@@ -20,7 +20,8 @@ fn own_bough(place:vec2<f32>,b:f32,mean:vec3<f32>,species:u32)->Bough{
  let gone=step(1.5,b)*step(h.w,.06+.07*step(side,-.3));
  return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*select(.24,.10,species==5u),(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone)*select(1.,mix(1.,.66,clamp(anchor.y*1.6+.5,0.,1.)),species==5u),vec2(c,s));
 }
-fn leaf_card(i:Out)->bool{return i.part.x<.45&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
+fn is_card(part:vec4<f32>,kind:u32)->bool{return part.x<.45&&part.y> -4.5&&(part.y< -3.5||(kind>=4u&&part.y< -.5&&part.y> -1.5));}
+fn leaf_card(i:Out)->bool{return is_card(i.part,i.kind);}
 /// Cells 8 to 11 are the quarters of cell 4: whole branches, half the size of the others.
 fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{
  let q=clamp(uv,vec2(.004),vec2(.996));let whole=vec2(f32(cell%4u),f32(cell/4u))+q;
@@ -50,8 +51,17 @@ fn species_cell(species:u32,branch:bool)->u32{
 fn species_green(species:u32)->vec3<f32>{
  return array<vec3<f32>,7>(vec3(1.,1.,1.35),vec3(.82,.92,1.35),vec3(1.10,1.04,1.50),vec3(.80,.88,1.15),vec3(.93,.98,1.55),vec3(1.02,1.10,1.30),vec3(1.,1.02,1.50))[min(species,6u)];
 }
-fn leaf_green(tree:vec3<f32>,species:u32,own:f32,shade:f32)->vec3<f32>{
- let grey=dot(tree,vec3(.3,.59,.11));let c=mix(vec3(grey),tree,.80)*species_green(species)*.66;
+/// A tree's own green, from its colour in the aerial photograph. That overstates dry crowns
+/// and the roofs behind them, and a summer leaf's red stays under three quarters of its green:
+/// the median tree has .59. Purple trees have more blue too: theirs is a dark wine red.
+fn leaf_tint(tree:vec3<f32>,species:u32)->vec3<f32>{
+ let grey=dot(tree,vec3(.3,.59,.11));var c=mix(vec3(grey),tree,.80);
+ let g=max(c.g,.0001);let over=max(c.r/g-.62,0.);
+ let purple=smoothstep(.95,1.2,c.r/g)*smoothstep(.36,.55,c.b/g);
+ let green=vec3(min(c.r,g*(.62+.12*over/(over+.12))),c.gb)*species_green(species);
+ return mix(green,c*vec3(.52,.36,.84),purple)*.66;
+}
+fn leaf_green(c:vec3<f32>,own:f32,shade:f32)->vec3<f32>{
  // Young shoots at the surface are yellower, old leaves inside bluer and duller.
  let hue=clamp(own*.8+(shade-.6)*.5,0.,1.);
  return c*mix(vec3(.85,.91,.98),vec3(1.10,1.05,.88),hue);

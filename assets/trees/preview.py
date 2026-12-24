@@ -7,7 +7,8 @@
 Real sun and sky of a June day at 13 h, with a sun shadow map; the street, the wall and the tonemap are
 approximations. --street uses the near models as on foot; without it, the overhead ones.
 --time prints how long a picture takes and its
-triangles. --shade puts the whole street in a building's shadow. --forest fills the picture
+triangles. --shade puts the whole street in a building's shadow.
+--colours FILE.npy gives the trees rows of linear colours, such as the real ones of a tile. --forest fills the picture
 with crowns. --reach measures, on 60 trees seen straight from above, how far the leaves come.
 """
 import argparse, gzip, json, math, re, struct
@@ -21,7 +22,7 @@ a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("--from", dest="eye", default="0,95,40"), a.add_argument("--at", default="0,3,0")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--street", action="store_true"), a.add_argument("--far", action="store_true")
 a.add_argument("--species", type=int, default=-1), a.add_argument("--bare", type=float, default=0), a.add_argument("--turn", type=float, default=0)
-a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000"), a.add_argument("--shade", action="store_true")
+a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000"), a.add_argument("--shade", action="store_true"), a.add_argument("--colours"), a.add_argument("--fresh", type=float, default=0)
 o = a.parse_args()
 src = root / "rust/crates/sop-render/src"
 read = lambda p: Path(p).read_text(encoding="utf8").replace("\r\n", "\n")
@@ -105,6 +106,7 @@ for side in (-1, 1):
         m = [math.cos(t) * sx, 0, -math.sin(t) * sx, 0, 0, sy, 0, 0, math.sin(t) * sz, 0, math.cos(t) * sz, 0, *(BASE + [x, h, z]), 1]
         colour = np.array(lin([0x6f9440, 0x7f9c45, 0x5f8638][r.integers(3)])) + r.uniform(-.02, .02)
         year = r.random() * .98 + 4 * round(h / (radius * deep) * 128)
+        if o.colours: colour = np.load(o.colours)[len(rows) % len(np.load(o.colours))][:3]
         species = o.species if o.species >= 0 else (0 if side < 0 else 1 + k // 3)
         rows.append((int(radius >= 5), [*m, *colour, year, *r.uniform(.82, 1.12, 8)], species))
 if o.forest or o.reach:
@@ -147,6 +149,7 @@ sunview = np.array([[1 / S, 0, 0, 0], [0, 1 / S, 0, 0], [0, 0, -1 / 200, 0], [0,
 suncam = np.array([*sunview.T.ravel(), *(BASE + sun * 100), 1], "<f4")
 light = np.array([*sun, 0, 3.9, 2.996, 2.056, 0, .677, .815, 1.193, 0, .311, .258, .162, 0, .677, .815, 1.193, 0, .311, .258, .162, 0, 0, 0, 0, 1, 0, 0, 0, 0], "<f4")
 frame = np.zeros(32, "<f4")
+frame[0], frame[2] = o.turn, o.fresh
 frame[4], frame[7], frame[8:12] = o.bare, float(not o.street), (3, .3, .93, .37)
 
 buf = lambda d, usage: device.create_buffer_with_data(data=d if isinstance(d, bytes) else d.tobytes(), usage=usage)

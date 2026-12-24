@@ -16,6 +16,9 @@ four sprays along each. Boughs, trunk and collisions are as they were.
 - Triangles near you, small and large crown: 3986 and 5096 (were 2492 and 3193), medium 3352
   and 4309, low 1519 and 1831. Far and overhead crowns keep their meshes.
 - `preview.py --shade` puts the street in a building's shadow.
+- A tree's green follows the aerial photograph, but its red stays under three quarters of its
+  green (`leaf_tint` in `crowns.wgsl`): dry crowns and roofs read from the photograph made one
+  tree in twenty lemon yellow. Purple trees, one in three hundred, are wine red.
 
 ## Crowns, leaves and bark (22 December 2026)
 
