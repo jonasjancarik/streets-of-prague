@@ -991,7 +991,7 @@ pub(super) fn place_with_cancel(
 fn party_plaster(c: [f32; 3]) -> [f32; 3] {
     let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
     let l = luma(c).clamp(0.002, 1.);
-    let to = if l < 0.5 { 0.15 + l * 0.7 } else { l };
+    let to = if l < 0.6 { 0.24 + l * 0.6 } else { l };
     let grey = 0.3 + 0.5 * (1. - (l / 0.25).min(1.));
     std::array::from_fn(|i| {
         let warm = [1.08, 1., 0.86][i] * to;
@@ -1003,9 +1003,9 @@ fn party_plaster(c: [f32; 3]) -> [f32; 3] {
 fn party_walls_are_plaster_and_not_shade() {
     let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
     let dark = party_plaster([0.012, 0.016, 0.014]);
-    assert!(luma(dark) > 0.14 && dark[0] > dark[2], "{dark:?}");
+    assert!(luma(dark) > 0.23 && dark[0] > dark[2], "{dark:?}");
     // Light walls keep their tone, and the order of light and dark stays.
-    assert!((luma(party_plaster([0.6, 0.55, 0.45])) - 0.55).abs() < 0.02);
+    assert!((luma(party_plaster([0.6, 0.55, 0.45])) - 0.56).abs() < 0.03);
     assert!(luma(party_plaster([0.3; 3])) > luma(party_plaster([0.1; 3])));
 }
 fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) -> Result<Split> {

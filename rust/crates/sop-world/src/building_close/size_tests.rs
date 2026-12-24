@@ -500,6 +500,114 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
     ensure!(failed == 0, "{failed} fronts do not fit");
     Ok(())
 }
+/// The plain walls round a place with their colour, and how their foot meets the ground: the
+/// height the walls are built for and the one that is drawn. `SOP_FRONTS=lat,lon,metres`.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn what_the_walls_are_made_of() -> Result<()> {
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.093915,14.376296,60".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let (tile, [x, y]) = tile_near([place[0], place[1], place[2]])?;
+    let srgb = |v: f32| (if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 } * 255.).round() as i32;
+    let mut walls = std::collections::BTreeMap::<_, (usize, f64, [f32; 3], [f32; 2], Vec<i32>)>::new();
+    for c in tile.facade_chunks.iter() {
+        let g = &c.geometry;
+        for t in g.indices.as_chunks::<3>().0 {
+            let v = t.map(|i| g.vertices[i as usize]);
+            let p = v.map(|v| glam::DVec3::from_array(v.position.map(f64::from)));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            if n.length() < 1e-6 || n.normalize().y.abs() > 0.3 || (p[0].x - x).hypot(p[0].z + y) > place[2] {
+                continue;
+            }
+            let a = n.normalize();
+            let key = (format!("{:?}", c.family), g.attributes.get(t[0] as usize).map_or(-1, |a| a.facade[3].floor() as i32), v[0].color.map(srgb), (a.x * 10.).round() as i32, ((a.x * p[0].x + a.z * p[0].z) * 2.).round() as i64);
+            let w = walls.entry(key).or_insert((0, 0., v[0].position, [f32::INFINITY, f32::NEG_INFINITY], Vec::new()));
+            w.4.extend(t.iter().filter_map(|i| g.attributes.get(*i as usize)).map(|a| (a.sky * 100.) as i32));
+            w.0 += 1;
+            w.1 += n.length() * 0.5;
+            for v in v {
+                if v.position[1] < w.2[1] { w.2 = v.position; }
+                w.3 = [w.3[0].min(v.position[1]), w.3[1].max(v.position[1])];
+            }
+        }
+    }
+    let mut walls = walls.into_iter().filter(|(_, w)| w.1 > 6.).collect::<Vec<_>>();
+    walls.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+    for ((family, style, colour, nx, _), (n, area, at, [low, high], mut sky)) in walls {
+        let nx = f64::from(nx) / 10.;
+        sky.sort_unstable();
+        sky.dedup();
+        sky.truncate(6);
+        let [px, _, pz] = at.map(f64::from);
+        let nz = (1. - nx * nx).max(0.).sqrt();
+        let ground = [-0.6, 0.6].map(|d| {
+            let q = [px + nx * d, -(pz + nz * d)];
+            (tile.world.mapped_fence_height(q[0], q[1]), tile.world.ground(q[0], q[1]))
+        });
+        let [lon, lat] = tile.world.index.projection().unwrap().to_lon_lat(px, -pz).unwrap();
+        println!("{family} style {style} faces {nx:.1} east, sky {sky:?} {colour:?} {area:.0} m2 {n} tris {low:.2}..{high:.2} at {lat:.6},{lon:.6}; built for / drawn ground {:.2}/{:.2} and {:.2}/{:.2}", ground[0].0, ground[0].1, ground[1].0, ground[1].1);
+    }
+    Ok(())
+}
+/// How far the pavement that is drawn lies from the one the houses are built on, along the
+/// foot of every detailed front. `SOP_FRONTS=lat,lon,metres`.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn pavement_drawn_at_the_foot_of_houses() -> Result<()> {
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.071234,14.409003,60".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let (tile, [x, y]) = tile_near([place[0], place[1], place[2]])?;
+    let world = &tile.world;
+    let mut cells = std::collections::HashMap::<[i32; 2], Vec<[glam::DVec3; 3]>>::new();
+    let cell = |v: f64| v.floor() as i32;
+    let mut add = |p: [glam::DVec3; 3]| {
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        if n.length() < 1e-9 || n.normalize().y.abs() < 0.7 || (p[0].x - x).hypot(p[0].z + y) > place[2] + 60. {
+            return;
+        }
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        for i in cell(lo.x)..=cell(hi.x) {
+            for j in cell(lo.z)..=cell(hi.z) {
+                cells.entry([i, j]).or_default().push(p);
+            }
+        }
+    };
+    let point = |v: &crate::Vertex| glam::DVec3::from_array(v.position.map(f64::from));
+    for t in world.mesh.vertices.as_chunks::<3>().0 {
+        add(t.each_ref().map(point));
+    }
+    let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
+    let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
+    let mut off = Vec::new();
+    for w in source.walls.iter().filter(|w| (f64::from(w.bounds[0][0]) - x).hypot(f64::from(w.bounds[0][2]) + y) < place[2]) {
+        let [nx, _, nz] = w.normal.map(f64::from);
+        for k in 1..8 {
+            // Along the wall, whichever way its box runs.
+            let t = f64::from(k) / 8.;
+            let [a, b] = w.bounds.map(|p| p.map(f64::from));
+            let px = a[0] + (b[0] - a[0]) * t;
+            let pz = if nx * nz > 0. { b[2] + (a[2] - b[2]) * t } else { a[2] + (b[2] - a[2]) * t };
+            let (px, pz) = (px + nx * 0.25, pz + nz * 0.25);
+            let built = world.mapped_fence_height(px, -pz);
+            let drawn = cells.get(&[cell(px), cell(pz)]).into_iter().flatten().filter_map(|t| {
+                let d = (t[1].z - t[2].z) * (t[0].x - t[2].x) + (t[2].x - t[1].x) * (t[0].z - t[2].z);
+                let u = ((t[1].z - t[2].z) * (px - t[2].x) + (t[2].x - t[1].x) * (pz - t[2].z)) / d;
+                let v = ((t[2].z - t[0].z) * (px - t[2].x) + (t[0].x - t[2].x) * (pz - t[2].z)) / d;
+                let h = u * t[0].y + v * t[1].y + (1. - u - v) * t[2].y;
+                (u >= -1e-6 && v >= -1e-6 && u + v <= 1.000001 && (h - built).abs() < 1.5).then_some(h)
+            }).fold(f64::NEG_INFINITY, f64::max);
+            if drawn.is_finite() {
+                let [lon, lat] = world.index.projection().unwrap().to_lon_lat(px, -pz).unwrap();
+                off.push((drawn - built, lat, lon));
+            }
+        }
+    }
+    off.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let share = |f: &dyn Fn(f64) -> bool| 100. * off.iter().filter(|o| f(o.0)).count() as f64 / off.len().max(1) as f64;
+    println!("{} points; more than 5 cm too low {:.1} %, 10 cm {:.1} %, 20 cm {:.1} %; more than 5 cm too high {:.1} %", off.len(), share(&|d| d < -0.05), share(&|d| d < -0.1), share(&|d| d < -0.2), share(&|d| d > 0.05));
+    for (d, lat, lon) in off.iter().step_by((off.len() / 200).max(1)).take(8) { println!("{d:.2} at {lat:.6},{lon:.6}"); }
+    Ok(())
+}
 /// Trees stand in every map area named in `SOP_AREAS=i,j;i,j`. Where they fail, nothing else
 /// stands on the streets for areas around, and the game waits for them for good.
 #[test]
