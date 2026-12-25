@@ -43,10 +43,41 @@ fn output(rgb:vec3f,a:f32)->vec4f {
     let linear = select(c/12.92,pow((c+.055)/1.055,vec3(2.4)),c>vec3(.04045));
     return vec4(select(c,linear,srgb_output),a);
 }
-fn face(p:vec2f, u:vec4f)->vec4f {
+// Screen-space coverage keeps the same width through the entrance animation.
+fn coverage(pixels:f32)->f32 {return smoothstep(-.65,.65,pixels);}
+fn face(p:vec2f, u:vec4f, size:vec2f)->vec4f {
     let edge = .06*clamp((p.y-.22)/.78,0.,1.);
-    if p.x<edge || p.x>1.-edge || p.y<0. || p.y>1. { return vec4(0.); }
-    return textureSampleLevel(faces,filtered,mix(u.xy,u.zw,p),0.);
+    let mask=coverage((min(p.x,1.-p.x)-edge)*size.x)*coverage(min(p.y,1.-p.y)*size.y);
+    if mask==0. {return vec4(0.);}
+    // Same alpha-weighted footprint as portraits.wgsl. The atlas bounds
+    // are already inset by half a texel. Keep all taps inside this slot.
+    let uv=mix(u.xy,u.zw,p);
+    let step_uv=(u.zw-u.xy)/size;
+    let extent=step_uv*vec2f(textureDimensions(faces));
+    if max(extent.x,extent.y)<=1. {
+        let v=textureSampleLevel(faces,filtered,clamp(uv,u.xy,u.zw),0.);
+        return vec4(v.rgb,v.a*mask);
+    }
+    var sum=vec4(0.);
+    for(var k=0u;k<4u;k++){
+        let delta=(vec2f(f32(k&1u),f32(k>>1u))-.5)*step_uv*.5;
+        let v=textureSampleLevel(faces,filtered,clamp(uv+delta,u.xy,u.zw),0.);
+        sum+=vec4(v.rgb*v.a,v.a);
+    }
+    return vec4(sum.rgb/max(sum.a,1e-6),sum.a*.25*mask);
+}
+fn sky_colour(uv:vec2f,step_uv:vec2f)->vec3f {
+    let size=step_uv*vec2f(textureDimensions(skyline));
+    if max(size.x,size.y)<=1. {
+        return textureSampleLevel(skyline,filtered,vec2(fract(uv.x),uv.y),0.).rgb;
+    }
+    // Preserve the skyline's wrapping at both ends of a slow pan.
+    var sum=vec3(0.);
+    for(var k=0u;k<4u;k++){
+        let p=uv+(vec2f(f32(k&1u),f32(k>>1u))-.5)*step_uv*.5;
+        sum+=textureSampleLevel(skyline,filtered,vec2(fract(p.x),p.y),0.).rgb;
+    }
+    return sum*.25;
 }
 fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     if kind==1u { return mix(c,ink,max(.5-y,0.)); }
@@ -58,13 +89,17 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
             let d=q-starts[i];
             let line=select(vec2(-5.,30.),vec2(-4.,22.),i==5u);
             let f=clamp(dot(d,line)/dot(line,line),0.,1.);
-            if length(d-line*f)<.75 { return mix(c,paper,.45); }
+            let alpha=coverage(.75-length(d-line*f));
+            if alpha>0. { return mix(c,paper,.45*alpha); }
         }
     }
     if kind==5u {
         let q=fract((p-vec2(0.,t*160./7.))/160.)*160.;
         let flakes=array(vec3(20.,24.,2.5),vec3(96.,12.,1.6),vec3(60.,70.,3.),vec3(132.,52.,2.),vec3(28.,112.,1.8),vec3(110.,124.,2.8),vec3(76.,148.,1.5));
-        for(var i=0u;i<7u;i++){ if distance(q,flakes[i].xy)<flakes[i].z {return mix(c,paper,.8);} }
+        for(var i=0u;i<7u;i++){
+            let alpha=coverage(flakes[i].z-distance(q,flakes[i].xy));
+            if alpha>0. {return mix(c,paper,.8*alpha);}
+        }
     }
     return c;
 }
@@ -73,26 +108,29 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     let size=i.info.xy;
     let t=i.info.z;
     if i.mode==1u {
-        let tex=face(p,i.uv);
+        let tex=face(p,i.uv,size);
         let d=.005*t/size;
-        let edge=max(max(face(p+vec2(d.x,0.),i.uv).a,face(p-vec2(d.x,0.),i.uv).a),face(p-vec2(0.,d.y),i.uv).a);
-        let shadow=.55*face(p-.012*t/size,i.uv).a;
+        let edge=max(max(face(p+vec2(d.x,0.),i.uv,size).a,face(p-vec2(d.x,0.),i.uv,size).a),face(p-vec2(0.,d.y),i.uv,size).a);
+        let shadow=.55*face(p-.012*t/size,i.uv,size).a;
         return output(mix(mix(ink,paper,edge),encode(tex.rgb),tex.a),i.info.w*max(max(tex.a,edge),shadow));
     }
     if i.mode==2u {
         let top=.78+t-.0699268*(p.x-.5)*size.x/size.y;
         let stripe=.783-.0699268*p.x*size.x/size.y;
-        if p.y>top {
-            let r=length(fract((p-vec2(0.,top))*size/(.009*size.y))-.5);
-            let dots=(1.-smoothstep(.38,.42,r))*.22*clamp(((p.y-top)/.36-.05)/.65,0.,1.);
-            return output(mix(vec3(200.,36.,29.)/255.,ink,dots),1.);
-        }
-        if p.y>top-.02 { return output(ink,1.); }
-        if p.x<i.info.w && abs(p.y-stripe)<.007 {return output(paper,1.);}
-        discard;
+        let signed_y=(p.y-top)*size.y;
+        let edge=coverage(signed_y+.02*size.y);
+        let dash=coverage((.007-abs(p.y-stripe))*size.y)*coverage((i.info.w-p.x)*size.x);
+        if max(edge,dash)==0. {discard;}
+        let diameter=.009*size.y;
+        let r=length(fract((p-vec2(0.,top))*size/diameter)-.5);
+        let dots=coverage((.4-r)*diameter)*.22*clamp(((p.y-top)/.36-.05)/.65,0.,1.);
+        let red=mix(vec3(200.,36.,29.)/255.,ink,dots);
+        let colour=mix(ink,red,coverage(signed_y));
+        let white=dash*(1.-edge);
+        return output((colour*edge+paper*white)/max(edge+white,1e-6),edge+white);
     }
     let uv=mix(i.uv.xy,i.uv.zw,p);
-    let sky=encode(textureSampleLevel(skyline,filtered,vec2(fract(uv.x),uv.y),0.).rgb);
+    let sky=encode(sky_colour(uv,(i.uv.zw-i.uv.xy)/size));
     let base=vec4(sky,1.);
     var c=vec3(dot(i.r,base),dot(i.g,base),dot(i.b,base));
     let disc=i.disc;
@@ -100,10 +138,8 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     if !upright && disc.w>0. {
         let r=disc.z*size.y*.5;
         let center=vec2((1.-disc.x)*size.x-r,disc.y*size.y+r);
-        if distance(p*size,center)<r {
-            let glow=mix(min(c/(1.-paper),vec3(1.)),paper,i.extras.y);
-            c=mix(c,glow,disc.w);
-        }
+        let glow=mix(min(c/(1.-paper),vec3(1.)),paper,i.extras.y);
+        c=mix(c,glow,disc.w*coverage(r-distance(p*size,center)));
     }
     let clean=c;
     for(var k=0u;k<4u;k++){
@@ -112,9 +148,9 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     if i.extras.x>0. { c+=i.extras.x*(weather(clean,5u,p*size,p.y,t)-clean); }
     c=mix(c,paper,i.extras.z*i.weights.z);
     let x=p.x+i.info.w;
-    var wedge=x<.46-.1*p.y;
-    if size.x<=1.5*size.y {wedge=x<.56-.1*p.y;}
-    if size.y<=500. && size.x>=size.y {wedge=x<.64-.08*p.y;}
-    if upright {wedge=p.y<.76-.16*x;}
-    return output(select(c,mix(c,ink,.93),wedge),1.);
+    var wedge=(.46-.1*p.y-x)*size.x;
+    if size.x<=1.5*size.y {wedge=(.56-.1*p.y-x)*size.x;}
+    if size.y<=500. && size.x>=size.y {wedge=(.64-.08*p.y-x)*size.x;}
+    if upright {wedge=(.76-.16*x-p.y)*size.y;}
+    return output(mix(c,ink,.93*coverage(wedge)),1.);
 }

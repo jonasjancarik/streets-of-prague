@@ -3,7 +3,9 @@
 use super::*;
 
 const TITLE: &[u8] = include_bytes!("start_poster/wordmark.bin");
-const MAX_TITLE_VERTICES: usize = TITLE.len() / 2; // xy i16, two passes
+// Eight bytes per contour point (six fringe vertices) and two per fill
+// index. Only one language is drawn, with a second pass for the shadow.
+const MAX_TITLE_VERTICES: usize = TITLE.len() * 3 / 2;
 
 // The second wedge in portraits.ts sits above the red band but below
 // menu ink. Clip a screen rectangle against two CSS half planes. At most
@@ -25,7 +27,14 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
     };
     let mut points = [[0., 0.], [0., h], [w, h], [w, 0.], [0.; 2], [0.; 2]];
     let mut n = 4;
-    for [a, b, c] in [side, [0.07, 1., end]] {
+    // Clip just outside both antialiased edges. Their signed distances
+    // are linear across each triangle, including at the shared corner.
+    let planes = [side, [0.07, 1., end]].map(|[a, b, c]| {
+        let scale = a.hypot(b).recip();
+        [a * scale, b * scale, c * scale]
+    });
+    for [a, b, c] in planes {
+        let c = c + 0.65;
         let input = points;
         let mut prev = input[n - 1];
         let distance = |p: [f32; 2]| a * p[0] + b * p[1] - c;
@@ -52,9 +61,10 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
     let before = out.len();
     for i in 2..n {
         for [x, y] in [points[0], points[i - 1], points[i]] {
+            let [side, base] = planes.map(|[a, b, c]| c - a * x - b * y);
             out.push(Vertex {
                 position: [2. * x / w - 1., 1. - 2. * y / h, 0.],
-                normal: [0., 0.93, 0.],
+                normal: [5. + side, 0.93, base],
                 color: [0.007, 0.004, 0.00368],
                 uv: [0.; 2],
             });
@@ -82,7 +92,9 @@ pub(super) fn wordmark(out: &mut Vec<Vertex>, width: u32, height: u32, cs: bool,
     let mut bytes = TITLE;
     for line in 0..4 {
         let n = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
-        let (points, tail) = bytes[2..].split_at(n * 4);
+        let count = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
+        let (points, tail) = bytes[4..].split_at(n * 8);
+        let (indices, tail) = tail.split_at(count * 2);
         bytes = tail;
         if (line >= 2) != cs {
             continue;
@@ -95,19 +107,34 @@ pub(super) fn wordmark(out: &mut Vec<Vertex>, width: u32, height: u32, cs: bool,
             (0.6 / 13. * em, if lower { black } else { red }),
             (0., if lower { red } else { paper }),
         ] {
-            for p in points.as_chunks::<4>().0 {
-                let px = x + offset + f32::from(i16::from_le_bytes([p[0], p[1]])) * em / 1000.;
-                let py = y + offset + f32::from(i16::from_le_bytes([p[2], p[3]])) * em / 1000.;
-                out.push(Vertex {
+            // The same miter on the fill and fringe avoids internal seams.
+            // Offsets are measured in display pixels, independent of title size.
+            let vertex = |id: usize, inner: bool| {
+                let p = &points[id * 8..];
+                let inset = if inner { 0.55 } else { -0.55 };
+                let xy = |k: usize| {
+                    let unit = i16::from_le_bytes([p[k * 2], p[k * 2 + 1]]) as f32;
+                    unit * em / 1000. + f32::from(p[k + 4] as i8) * (inset / 60.)
+                };
+                Vertex {
                     position: [
-                        2. * px / width as f32 - 1.,
-                        1. - 2. * py / height as f32,
+                        2. * (x + offset + xy(0)) / width as f32 - 1.,
+                        1. - 2. * (y + offset + xy(1)) / height as f32,
                         0.,
                     ],
-                    normal: [0., alpha, 0.],
+                    normal: [0., if inner { alpha } else { 0. }, 0.],
                     color,
                     uv: [0.; 2],
-                });
+                }
+            };
+            for &index in indices.as_chunks::<2>().0 {
+                out.push(vertex(u16::from_le_bytes(index) as usize, true));
+            }
+            for (i, p) in points.as_chunks::<8>().0.iter().enumerate() {
+                let j = u16::from_le_bytes([p[6], p[7]]) as usize;
+                let (a, b) = (vertex(i, true), vertex(j, true));
+                let (c, d) = (vertex(i, false), vertex(j, false));
+                out.extend([a, b, c, c, b, d]);
             }
         }
     }
@@ -233,7 +260,9 @@ mod tests {
             for v in &vertices {
                 let x = (1. + v.position[0]) * w as f32 * 0.5;
                 let y = (1. - v.position[1]) * h as f32 * 0.5;
-                furthest = furthest.max(y + x * 0.07);
+                // The shader reads style 4 and takes the smaller distance.
+                assert!(v.normal[0] > 4. && v.normal[2] >= -0.651);
+                furthest = furthest.max(y + x * 0.07 + v.normal[2] * 1.000_f32.hypot(0.07));
             }
             assert!((furthest - end).abs() < 0.01);
         }
@@ -288,10 +317,13 @@ mod tests {
     }
     #[test]
     fn mesh_contains_both_localized_lines_and_shadow() {
-        for (cs, n) in [(false, 4854), (true, 2034)] {
+        for (cs, fill, points) in [(false, 4854, 829), (true, 2034, 353)] {
             let mut out = Vec::with_capacity(MAX_TITLE_VERTICES);
             wordmark(&mut out, 1280, 720, cs,[1.;3]);
-            assert_eq!(out.len(), n);
+            assert_eq!(out.len(), fill + 12 * points);
+            assert!(out.len() <= MAX_TITLE_VERTICES);
+            assert_eq!(out.iter().filter(|v| v.normal[1] == 0.).count(), 6 * points);
+            assert!(out.iter().all(|v| v.position.iter().all(|p| p.is_finite())));
             assert!(
                 out.iter()
                     .all(|v| v.position[0] < -0.2 && v.position[1] > 0.4)

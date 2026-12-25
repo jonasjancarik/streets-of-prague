@@ -1,7 +1,9 @@
 //! Offline title mesh, run from the repository root with ttf-parser 0.25.1
 //! and earcutr 0.4.3. Source text: portraits.ts and cs.ts. Bebas Neue
 //! Regular (OFL), trailer/media, SHA256 08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73.
-//! One em = 1000. Each line is a LE u16 vertex count followed by i16 XY pairs.
+//! Each line starts with u16 point and index counts. Each point stores
+//! XY in 1/1000 em (i16), XY inset in 1/60 px (i8), and the next point
+//! on the same contour (u16). Fill indices follow as u16. All little endian.
 use ttf_parser::{Face, OutlineBuilder};
 
 #[derive(Default)]
@@ -43,6 +45,31 @@ fn area(r: &[[f32; 2]]) -> f32 {
         .sum::<f32>()
         * 0.5
 }
+// A one-pixel coverage strip joins the fill to the transparent outside.
+// The miter points towards ink, including around counters such as the O.
+fn add_ring(out: &mut Vec<[i16; 4]>, ring: &[[f32; 2]], hole: bool, left: i16) {
+    let sign = area(ring).signum() * if hole { -1. } else { 1. };
+    let normal = |a: [f32; 2], b: [f32; 2]| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let k = sign / x.hypot(y);
+        [-y * k, -x * k] // y flips in screen coordinates
+    };
+    let first = out.len();
+    let n = ring.len();
+    for (i, &p) in ring.iter().enumerate() {
+        let a = normal(ring[(i + n - 1) % n], p);
+        let b = normal(p, ring[(i + 1) % n]);
+        let k = 60. / (1. + a[0] * b[0] + a[1] * b[1]).max(0.5);
+        let miter = [0, 1].map(|j| i8::try_from(((a[j] + b[j]) * k).round() as i32).unwrap());
+        out.push([
+            left + p[0].round() as i16,
+            700 - p[1].round() as i16,
+            i16::from_le_bytes(miter.map(|v| v as u8)),
+            i16::try_from(first + (i + 1) % n).unwrap(),
+        ]);
+    }
+}
+
 fn main() {
     let ttf = std::fs::read("trailer/media/BebasNeue-Regular.ttf").unwrap();
     let font = Face::parse(&ttf, 0).unwrap();
@@ -51,6 +78,7 @@ fn main() {
     for line in ["Streets", "of Prague", "Ulice", "Prahy"] {
         let mut left = 0;
         let mut vertices = Vec::new();
+        let mut indices = Vec::new();
         for ch in line.chars() {
             let id = font.glyph_index(ch).unwrap();
             let mut path = Path::default();
@@ -61,7 +89,9 @@ fn main() {
                     .sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
                 let mut holes = Vec::new();
                 let mut flat = Vec::new();
+                let base = vertices.len();
                 for r in &path.rings {
+                    add_ring(&mut vertices, r, !flat.is_empty(), left);
                     if !flat.is_empty() {
                         holes.push(flat.len() / 2);
                     }
@@ -76,8 +106,8 @@ fn main() {
                     let points = [tri[0], tri[1], tri[2]]
                         .map(|i| [flat[2 * i] as f32, flat[2 * i + 1] as f32]);
                     actual += area(&points).abs();
-                    for [x, y] in points {
-                        vertices.push([left + x as i16, 700 - y as i16]);
+                    for &index in tri {
+                        indices.push(u16::try_from(base + index).unwrap());
                     }
                 }
                 assert!(
@@ -87,9 +117,18 @@ fn main() {
             }
             left += font.glyph_hor_advance(id).unwrap() as i16 + 10;
         }
-        println!("{line} {left} {} vertices", vertices.len());
+        println!(
+            "{line} {left} {} points {} indices {} vertices",
+            vertices.len(),
+            indices.len(),
+            2 * (vertices.len() * 6 + indices.len())
+        );
         data.extend(u16::try_from(vertices.len()).unwrap().to_le_bytes());
+        data.extend(u16::try_from(indices.len()).unwrap().to_le_bytes());
         for v in vertices.into_iter().flatten() {
+            data.extend(v.to_le_bytes());
+        }
+        for v in indices {
             data.extend(v.to_le_bytes());
         }
     }

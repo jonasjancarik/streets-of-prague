@@ -18,6 +18,10 @@ struct Output {
     if normal.x<0. {
         out.style=3u;
         out.local=vec2(-normal.x-1.,normal.z);
+    } else if normal.x>4. {
+        // The clipped start menu stores pixel distances from both slanted edges.
+        out.style=4u;
+        out.local=vec2(normal.x-5.,normal.z);
     } else if normal.x>1.5 {
         out.style=2u;
         out.local=vec2(normal.x-2.,normal.z)*2.-1.;
@@ -30,6 +34,8 @@ struct Output {
     var alpha=in.color.a;
     if in.style==3u {
         alpha*=textureSampleLevel(glyphs,linear_filter,in.local,0.).r;
+    } else if in.style==4u {
+        alpha*=smoothstep(-.65,.65,min(in.local.x,in.local.y));
     } else if in.style==1u {
         alpha*=clamp((length(in.local)*0.70710678-0.45)/0.55,0.,1.);
     } else if in.style==2u {
