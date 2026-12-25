@@ -641,7 +641,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
             }),
             eye,
             true,
-            native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: false },
+            native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: true },
             |_, _| false,
         )
     };
@@ -678,9 +678,11 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
             .preparation_bound
     );
     assert_eq!(source.bytes, source.owned_bytes()?);
-    assert_eq!(source.bytes, 293_888 + 61);
-    assert_eq!(source.context_work, 356_094 + 37);
-    assert_eq!(p.cpu_budget_bytes, 27_957_226 + 61);
+    // Current full-city survey, including the wall empty bitmap and wire fittings.
+    // Keep the usage checks separate from the exact Source wall comparisons.
+    assert_eq!(source.bytes, 330_233);
+    assert_eq!(source.context_work, 357_881);
+    assert_eq!(p.cpu_budget_bytes, 36_064_973);
     let mut last_eye = Some(eye);
     let mut proofs = Vec::new();
     for wall in [3428, 4182] {
@@ -911,7 +913,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
         }),
         eye,
         false,
-        native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: false },
+        native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: true },
         |_, _| panic!("inactive distance/visibility work"),
     )?;
     assert!(off.is_empty() && off_count == 0);
@@ -1031,7 +1033,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
     else {
         panic!("modeled wall classified empty")
     };
-    assert_eq!(modeled.work, 2_807_232);
+    assert_eq!(modeled.work, 4_271_583);
     drop(modeled);
     let weak = Arc::downgrade(&source);
     drop(p);
