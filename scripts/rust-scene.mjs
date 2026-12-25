@@ -41,6 +41,7 @@ export async function sceneLaunch({ save, place, hour, quality, set, options: o,
   const river = ['--boats', '--boat-model-cache', join(bank, 'river-boats-v1.bin'), '--ferries', '--ferry-model-cache', join(bank, 'ferry-service-v1.bin'),
     '--funiculars', '--funicular-model-cache', join(bank, 'funicular-v1.bin'), '--player-helicopters'];
   const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || o.trams || place.trams ? life : []), ...(o.river ? river : []), ...(set.ao ? ['--ao', set.ao] : []),
+    ...(o.reflections ? ['--reflections', o.reflections] : []),
     ...(metrics
       ? ['--profile-population-time-ms', '1781604000000', '--profile-drive-telemetry', '--metrics-out', metrics, '--diagnostics', 'gpu']
       : ['--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250', '--diagnostics', 'basic']),

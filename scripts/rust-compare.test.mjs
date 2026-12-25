@@ -49,6 +49,27 @@ test('scripted and live sessions share the scene, only live collects timings', a
   assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
 });
 
+test('night comparisons pass the same weather, reflection, AO and tram choices to both builds', async t => {
+  const dir = temporary(t);
+  const { settings: options, runs } = plan([...args, '--weather','rain', '--hours','22',
+    '--reflections','mirror', '--ao','1', '--trams']);
+  assert.throws(() => plan([...args, '--reflections','oops']));
+  assert.throws(() => plan([...args, '--ao','0']));
+  assert.throws(() => plan([...args, '--weather','fog']));
+  for (const { role, hour } of runs) {
+    const save = join(dir, role);
+    const set = { bank: dir, data: dir, assets: dir, departures: dir, ao: options.ao };
+    const { args: cmd } = await sceneLaunch({ save, metrics: join(save, 'metrics'), place,
+      hour, quality: 'high', set, options, width: '1600', height: '900' });
+    const data = JSON.parse(readFileSync(join(save,'kv-736176653a6175746f.json')));
+    assert.equal(data.weather.kind, 'rain');
+    assert.equal(data.clock, 86400 + 22*3600);
+    assert.equal(cmd[cmd.indexOf('--reflections') + 1], 'mirror');
+    assert.equal(cmd[cmd.indexOf('--ao') + 1], '1');
+    assert(cmd.includes('--trams'));
+  }
+});
+
 test('fixture checks detect wrong editions and changed tile bytes before compilation', t => {
   const dir = temporary(t), data = join(dir, 'ujezd_now'), record = join(dir, 'verified.json');
   const env = { SOP_SOURCE_DATA: data };

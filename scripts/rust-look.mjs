@@ -13,7 +13,8 @@
 //                     its own hour, so that day and night fit into one run; b@17+trams adds
 //                     --life and --trams there
 //   --season 175      day of the year; 340 has the Christmas lights
-//   --weather clear   clear, cloudy, rain, snow, fog …
+//   --weather clear   clear, cloudy, rain, storm, snow or mist
+//   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
@@ -63,7 +64,7 @@ const { values: o } = parseArgs({ options: {
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
-  map: { type: 'string' }, river: { type: 'boolean', default: false },
+  map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -130,9 +131,22 @@ async function look(place, hour, slot, set, tour, again = false) {
     }
   };
   const step = async (n) => {
+    let lastProgress = Date.now();
     while (n > 0) {
       const reply = await call({ op: 'step', dt: 1 / 60, input: {}, count: Math.min(n, 120) });
-      if (reply.batch?.completed) n -= reply.batch.completed; else await delay(150);
+      if (reply.batch?.completed) {
+        n -= reply.batch.completed;
+        lastProgress = Date.now();
+      } else {
+        if (Date.now() - lastProgress > 120_000) {
+          const state = await call({ op: 'status' });
+          throw Error('No simulation progress for 120 s. ' + JSON.stringify({
+            batch: reply.batch, failure: state.failure, missing: state.streaming?.required_missing,
+            parking: state.parking?.wait, trams: state.trams?.wait, fronts: state.close_facades?.visible_walls,
+          }));
+        }
+        await delay(150);
+      }
     }
     return call({ op: 'status' });
   };

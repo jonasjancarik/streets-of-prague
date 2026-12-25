@@ -67,6 +67,9 @@ export function report({ settings, builds, runs, comparisons, complete }) {
   const lines = [
     '# Native walking comparison',
     '',
+    [settings.weather, settings.reflections && 'wet surfaces ' + settings.reflections,
+      settings.ao && 'ambient shading ' + settings.ao, settings.trams && 'trams on'].filter(Boolean).join(' · '),
+    '',
     `${settings.spot}, ${settings.quality}, ${settings.size}, ${settings.mode} mode. ${control ? 'A/A control with identical binaries.' : 'A/B comparison.'}`,
     !complete ? '**Incomplete run.**' : settings.mode === 'quick' ? 'Preliminary results from a single pair per hour.' : 'Pairs alternate order. Check the spread and an unchanged build before interpreting small differences.',
     '',

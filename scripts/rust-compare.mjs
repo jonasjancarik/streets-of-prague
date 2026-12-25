@@ -24,7 +24,8 @@ export function plan(args) {
   const { values: o } = parseArgs({ args, options: {
     baseline: string, candidate: string, control: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
-    quality: string, map: string, assets: string,
+    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string,
+    trams: { type: 'boolean' },
   } });
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
   const mode = o.mode ?? 'quick', spot = o.spot ?? 'borivojova', quality = o.quality ?? 'high';
@@ -38,8 +39,12 @@ export function plan(args) {
   assert(Object.hasOwn(places, spot), `Unknown spot ${spot}`);
   const order = mode === 'quick' ? 'AB' : 'ABBA';
   const runs = hours.flatMap(hour => [...order].map(c => ({ hour, role: c === 'A' ? 'baseline' : 'candidate' })));
+  const weather = o.weather ?? 'clear';
+  assert(['clear','cloudy','rain','storm','mist','snow'].includes(weather), 'Invalid weather');
+  assert(o.reflections === undefined || ['none','lights','mirror'].includes(o.reflections), 'Invalid reflections');
+  assert(o.ao === undefined || ['off','on','1','2','3'].includes(o.ao), 'Invalid ambient shading');
   const settings = { mode, spot, quality, size, views, hours, laps: mode === 'quick' ? 1 : 4,
-    life: true, weather: 'clear', season: 175 };
+    life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   return { o, settings, place: places[spot], runs };
 }
 
@@ -48,15 +53,18 @@ function snapshot(s) {
     walls: s.close_facades?.visible_walls, cars: s.parking?.live?.accepted, clock: s.progress?.clock };
 }
 
-async function waitFor(call, condition, label) {
-  const until = Date.now() + 120_000;
+async function waitFor(call, condition, label, timeout = 120_000) {
+  const until = Date.now() + timeout;
+  let last;
   do {
     const s = await call({ op: 'status' });
     if (s.failure || s.tile_errors?.length) throw Error(JSON.stringify(s.failure ?? s.tile_errors.slice(0, 1)));
     if (condition(s)) return s;
+    last = { frame: s.frames, missing: s.streaming?.required_missing, fine: s.streaming?.fine_ready,
+      cars: s.parking?.live?.accepted, wait: s.parking?.wait, fronts: s.close_facades?.visible_walls };
     await delay(300);
   } while (Date.now() < until);
-  throw Error('Timed out waiting for ' + label);
+  throw Error('Timed out waiting for ' + label + ' ' + JSON.stringify(last));
 }
 
 function ready(s, view) {
@@ -77,7 +85,12 @@ async function walk(call, first, heading, laps) {
       const dy = first.y + metres * Math.sin(heading) - walker.y;
       const distance = Math.hypot(dx, dy);
       if (distance < .34) break;
-      assert(Date.now() < until, 'Could not reach the next walking target');
+      if (Date.now() >= until) {
+        const s = await call({ op: 'status' });
+        throw Error('Could not reach the next walking target. ' + JSON.stringify({
+          ...snapshot(s), remaining: distance, missing: s.streaming?.required_missing, wait: s.parking?.wait,
+        }));
+      }
       let h = Math.atan2(dy, dx), mag = Math.min(.74, distance * .7);
       if (first.view === 'eye') {
         const d = h - walker.h, forward = Math.cos(d) / (Math.cos(d) > 0 ? 3.6 : 2), side = Math.sin(d) / 3;
@@ -99,7 +112,7 @@ async function driveViews(call, ctx) {
   const { settings, place, out, name } = ctx;
   const heading = (90 - place.at[2]) * Math.PI / 180;
   await waitFor(call, s => s.ready && s.graphics?.ready && s.ground_ready && s.physics?.r2_ready &&
-    s.streaming?.required_missing === 0 && s.streaming?.fine_ready >= 9, 'city loading');
+    s.streaming?.required_missing === 0 && s.streaming?.fine_ready >= 9, 'city loading', 240_000);
   await delay(8000);
   const windows = [];
   for (const view of settings.views) {
@@ -170,7 +183,7 @@ async function main() {
   const { o, settings, place, runs } = plan(process.argv.slice(2));
   const shared = dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim());
   const bank = resolve(o.map ?? defaultBank(shared));
-  const set = { bank, data: join(bank, 'praha_now'), assets: resolve(o.assets ?? join(root, 'public')) };
+  const set = { bank, data: join(bank, 'praha_now'), assets: resolve(o.assets ?? join(root, 'public')), ao: settings.ao };
   const inputs = verifyScene(set, shared, settings);
   const build = path => ({ path: resolve(path), hash: fileHash(path) });
   const baseline = build(o.baseline);

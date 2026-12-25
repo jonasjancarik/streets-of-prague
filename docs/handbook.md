@@ -109,6 +109,7 @@ settings for each launch. It captures each view before the timed walk.
 ```sh
 node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
 node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode thorough --hours 14,22
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --hours 22 --weather rain --reflections mirror --ao 1
 node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough
 ```
 
@@ -119,6 +120,8 @@ baseline, candidate, candidate, baseline with four times as many walking passes.
 Pick a named street with parked cars and two clear metres ahead. Use `--map`
 for a folder containing `praha_now` and service banks, and `--assets` for the
 public folder. `--dry-run` verifies inputs and displays the plan without launching.
+Both picture and comparison runs accept `--weather`, `--reflections none|lights|mirror`,
+`--ao off|1|2|3` and `--trams`. Both sides of a comparison use the same options.
 
 Each comparison writes a new folder under `docs/evidence/` or a fresh `--out`
 path. Open `report.md` for paired results and pictures. `results.json` retains
