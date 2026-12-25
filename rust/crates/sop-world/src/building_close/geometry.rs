@@ -123,7 +123,7 @@ struct Output {
     flight_draws: Vec<([Vertex; 3], [FacadeVertex; 3])>,
     flight_feet: Vec<(u32, [f64; 8])>,
     flight_tag: Option<u32>,
-    board_tag: Option<u32>,
+    board_tag: Option<(u32, [f32; 3])>,
     board_faces: Vec<BoardFace>,
     /// Where the heights of what is being written land on the wall.
     bend: slope::Bend,
@@ -200,6 +200,14 @@ impl Output {
         let u = DVec3::from_array(src[1].vertex.position.map(f64::from)) - x;
         let v = DVec3::from_array(src[2].vertex.position.map(f64::from)) - x;
         let n = u.cross(v).normalize();
+        // A shared wall can contain the neighbour's reverse-facing triangles.
+        // Clipping the same board to both sides would merge two stands nearly
+        // two metres apart into one collider. Keep the pavement side only.
+        if let Some((_, outward)) = self.board_tag
+            && n.dot(DVec3::from_array(outward.map(f64::from))) < 0.
+        {
+            return Ok(());
+        }
         let place = |p: P| {
             let dx = [p.x - av[0], p.y - av[1]];
             let a = cell::cross(dx, vv) / det;
@@ -305,7 +313,7 @@ impl Output {
                         sky: self.fields[4][i],
                     }
                 });
-                if let Some(ordinal) = self.board_tag {
+                if let Some((ordinal, _)) = self.board_tag {
                     self.meter.tick(self.board_faces.len())?;
                     ensure!(
                         self.board_faces
@@ -337,6 +345,38 @@ impl Output {
         Ok(())
     }
 }
+#[test]
+fn ujezd_chalkboard_is_only_clipped_to_the_street_side() -> Result<()> {
+    // At Újezd, tile 51_61 wall 658 also includes two triangles from
+    // the next building facing back into the café. Both share its UVs.
+    let at = |x: f32, y: f32| InputVertex {
+        vertex: Vertex {
+            position: [-x, y, 0.],
+            normal: [0., 0., 1.],
+            color: [0.5; 3],
+            uv: [0.; 2],
+        },
+        facade: [x, y, 3., 2.],
+        sky: 1.,
+    };
+    let (a, b, c, d) = (at(0., -0.5), at(3., -0.5), at(3., 1.5), at(0., 1.5));
+    let faces = kit::chalkboard(1.5, 0.95, [0.2; 3], 0);
+    let mut out = Output::new(0, PREPARATION_BYTES);
+    out.board_tag = Some((0, [0., 0., 1.]));
+    for src in [[a, c, b], [a, d, c], [a, b, c], [a, c, d]] {
+        for f in &faces {
+            out.emit(&src, &f.points, 0, f.ao, f.kind, f.paint, f.finish, 3.)?;
+        }
+    }
+    let points = out.board_faces.iter().flat_map(|f| f.world).collect::<Vec<_>>();
+    assert!(!points.is_empty());
+    assert!(points.iter().all(|p| (0.8..1.1).contains(&p[2])));
+    // Both halves of the clipped board survive the diagonal.
+    assert!(points.iter().any(|p| p[0] < -1.7));
+    assert!(points.iter().any(|p| p[0] > -1.3));
+    Ok(())
+}
+
 fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
     if poly.is_empty() {
         return Vec::new();
@@ -621,7 +661,7 @@ pub(crate) fn prepare_limited(
         }
         for board in &fronts.boards {
             out.bend = slope::Bend::Floor(w.pavement(board.x, width));
-            out.board_tag = Some(board.bay as u32);
+            out.board_tag = Some((board.bay as u32, w.normal));
             for face in shopfront::chalkboard(board) {
                 out.emit(src, &face.points, 0, face.ao, face.kind, face.paint, face.finish, bay)?;
             }
@@ -985,7 +1025,7 @@ pub(crate) fn prepare_limited(
                     })
                     && pick(seed, j as f64, 25.) < 0.55
                 {
-                    out.board_tag = Some(j as u32);
+                    out.board_tag = Some((j as u32, w.normal));
                     let x = j as f64 * bay
                         + bay
                             * if pick(seed, j as f64, 26.) < 0.5 {

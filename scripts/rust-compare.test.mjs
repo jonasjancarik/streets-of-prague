@@ -5,8 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plan } from './rust-compare.mjs';
 import { measure, pairs, report } from './rust-compare-report.mjs';
-import { sceneLaunch, verifyScene } from './rust-scene.mjs';
+import { pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
+
+test('picture runs can confirm the private port with quiet inherited logging', () => {
+  assert.equal(pictureLog('warn'), 'warn,sop_native::test_server=info');
+  assert.equal(pictureLog('sop_render=debug,off'), 'sop_render=debug,off,sop_native::test_server=info');
+  assert.match(pictureLog(''), /sop_native=info,.*sop_native::test_server=info$/);
+});
 
 function temporary(t) {
   const path = mkdtempSync(join(tmpdir(), 'sop-compare-'));
