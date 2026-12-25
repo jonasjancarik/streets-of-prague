@@ -742,8 +742,10 @@ mod tests {
     }
     #[test]
     fn actual_bench_standing_handoff_car_timber_and_shared_ownership() {
-        let files =
-            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/ujezd_now")));
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let catalogue = Arc::new(
             Catalogue::decode(

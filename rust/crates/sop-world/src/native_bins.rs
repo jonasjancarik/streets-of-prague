@@ -1067,7 +1067,9 @@ mod tests {
     #[ignore = "actual local Ujezd data; CPU worker only, not native/GPU acceptance"]
     fn actual_route_bins_keep_source_exclusion_height_owner_and_old_entry_unrequested() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let files = Files(root.join("public/data/ujezd_now"));
+        let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.join("public/data/ujezd_now")));
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let json = ready(files.read("street-furniture.json")).unwrap();
         let survey = ready(files.read("lamps.bin.gz")).unwrap();

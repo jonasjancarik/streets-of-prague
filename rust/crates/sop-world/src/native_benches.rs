@@ -576,8 +576,10 @@ mod tests {
     }
     #[test]
     fn actual_home_starter_and_dense_benches_keep_all_rows_and_source_standing_cells() {
-        let files =
-            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/ujezd_now")));
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let catalogue = Arc::new(
             Catalogue::decode(
