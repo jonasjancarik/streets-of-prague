@@ -4,7 +4,7 @@ These experiments live on `codex/graphics-next`. The usual directional lamps and
 
 ## Where to look
 
-Start on the pavement below Petřín at **Újezd × Vítězná**. Look east over the tracks toward most Legií, then look diagonally across the junction. Rain makes the difference between polished metal, smooth puddles and rough stone easier to see. For daylight, compare the shaded plaster opposite the sunlit buildings on Bořivojova.
+Start on the west pavement of **Újezd × Vítězná** below Petřín. Look east along Vítězná toward most Legií, then diagonally across the curving tracks. Use the same positions at 14:00 in clear weather and 22:00 in rain. Compare sunlit and shaded plaster in the afternoon, then wet stone, car paint and tram cables at night.
 
 | Option | Effect in first and third person |
 | --- | --- |
@@ -25,7 +25,7 @@ $env:SOP_LOCAL_REFLECTIONS = '1'
 $env:SOP_WET_GLOSS = '1'
 $env:SOP_FRONT_RANGE = 'max'
 node scripts/rust-look.mjs --out docs/evidence/ujezd --spots ujezd-vitezna@22,ujezd-wires@22 --weather rain --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
-node scripts/rust-look.mjs --out docs/evidence/day --spots borivojova@14 --weather clear --quality ultra --size 1600x900 --views eye,overhead --life --ao street
+node scripts/rust-look.mjs --out docs/evidence/day --spots ujezd-vitezna@14,ujezd-wires@14 --weather clear --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
 ```
 
 Set `--bin` to the preview executable and `--assets` to the public directory if the worktree has no local game or assets. The scripted test command `{"op":"probe_gi","enabled":true}` uses the session switch. Check `indirect_light.active`, `settings.graphics.car_probe.gpu.projected_walls`, `wires.gpu.glint_beams` and `shared_lighting.post.ambient.drawn` in the status reply. Allow two complete cubemaps to warm up.

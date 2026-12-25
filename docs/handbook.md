@@ -63,7 +63,7 @@ the default.
 
 On the graphics branch, **F9** switches the additional indirect light on and
 off in play. See [Native lighting and reflections](graphics-reflections.md)
-for the Újezd × Vítězná night scene, comparison switches and current limits.
+for the Újezd × Vítězná day and night scenes, comparison switches and current limits.
 
 ### Testing
 
@@ -101,7 +101,7 @@ models and maps untouched. The fixture names correspond to these loaders.
 
 #### Native pictures and comparisons
 
-`node scripts/rust-look.mjs --out docs/evidence/street --spots borivojova@14 --views eye,overhead --quality high --life`
+`node scripts/rust-look.mjs --out docs/evidence/street --spots ujezd-vitezna@14 --views eye,overhead --quality high --life`
 takes both pictures in one load. Specify `--bin PATH` for a particular build.
 The shared queue prioritizes benchmarks. There is no fixed delay between runs.
 Memory checks, reserved quiet periods and the four-load limit still apply.
