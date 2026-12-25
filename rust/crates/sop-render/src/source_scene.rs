@@ -3187,7 +3187,7 @@ impl Renderer {
   let mut next=*probe.state.lock().unwrap();
   if !probe.queue_ready(self)?{
    // One namespace-disable write may follow the outstanding full batch. Its
-   //48B is prepaid by the fixed off-binding Queue carve, whose upload was ACKed
+   // uniform is prepaid by the fixed off-binding Queue carve, whose upload was ACKed
    //before full preparation. Further pending frames cannot write again.
    if next.is_reset()&&next.uniform!=*probe.uploaded.lock().unwrap(){return Ok(Some(crate::car_probe::Advance{next,camera:None,families:None,lamp:Default::default(),sun:crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}}));}
    return Ok(None);
@@ -3199,7 +3199,14 @@ impl Renderer {
   // the matching matrix BEFORE this frame's main sun preparation changes it.
   let atmosphere=self.shared_atmosphere.as_ref().context("Source probe atmosphere")?;
   let sun=atmosphere.sun_shadows.last.lock().unwrap().map_or(crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]},|last|last.uniform);
-  let mut lamp=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|l|l.uniform);lamp.control[1]=0.;
+  let mut lamp=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|l|l.uniform);
+  // Pools were rendered before this pass. Reuse their colours and ordinary
+  // shadows, leaving screen-local posed shadow filtering to the primary view.
+  if packet.car_probe.is_some_and(|i|i.local) {
+   lamp.roi[3]=0.;
+  } else {
+   lamp.control[1]=0.;
+  }
   let families=if let Some(face)=camera{
    let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
    let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;

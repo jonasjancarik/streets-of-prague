@@ -161,7 +161,7 @@ impl Sampling {
             ..Default::default()
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Source probe position/fade/cube roles48"),
+            label: Some("Source probe position, fade, cube roles and street planes"),
             contents: bytemuck::bytes_of(&frame::Uniform::default()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -256,6 +256,7 @@ pub struct Status {
     pub completed: u64,
     pub face: u32,
     pub active: bool,
+    pub projected_walls: usize,
     pub mix: f32,
     pub queue_pending: bool,
     pub uncertain: bool,
@@ -503,7 +504,7 @@ impl Renderer {
                     mapped_at_creation: false,
                 })
             };
-            let lamp = buffer("Source probe lamps off", crate::street_lamps::UNIFORM_BYTES);
+            let lamp = buffer("Source probe lamp snapshot", crate::street_lamps::UNIFORM_BYTES);
             let sun = buffer("Source probe previous completed sun matrix", 80);
             let a = self
                 .shared_atmosphere
@@ -652,6 +653,7 @@ impl Renderer {
             completed: state.map_or(0, |s| s.completed()),
             face: state.map_or(0, |s| s.next_face()),
             active: state.is_some_and(|s| s.uniform.at[3] > 0.5),
+            projected_walls: state.map_or(0, |s| s.projected_walls()),
             mix: state.map_or(1., |s| s.uniform.fade[0]),
             queue_pending: ready.is_some_and(|r| r.pending.lock().unwrap().is_some()),
             uncertain: self.car_probe_failed.is_some() || ready.is_some_and(|p|p.family_join.is_some()),
@@ -675,6 +677,9 @@ impl Renderer {
         }
     }
     pub fn car_probe_capture_anchor(&self)->Option<[f64;2]>{self.car_probe.as_ref().and_then(|p|p.state.lock().unwrap().capture_anchor())}
+    pub fn car_probe_starts_cube(&self) -> bool {
+        self.car_probe.as_ref().is_some_and(|p| p.state.lock().unwrap().starts_cube())
+    }
     pub fn car_probe_ready(&self) -> bool {
         self.car_probe_failed.is_none()
             && self

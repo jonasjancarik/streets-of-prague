@@ -1,6 +1,7 @@
 //! Native Source probe.ts. Three real128 HDR cubes, not a side-camera mirror.
 //! The browser keeps its existing bindings until its separate gate is met.
 mod frame;
+mod street;
 pub use frame::{Input,FAR};
 #[cfg(not(target_arch = "wasm32"))]
 mod shader;

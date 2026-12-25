@@ -1,9 +1,10 @@
 //! probe.ts's rendered-frame cadence and three completed/working cube roles.
 //! No gameplay clock, RNG, world query or visibility selection lives here.
+use super::street::Street;
 use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3};
 pub const SIZE: u32 = 128;
-pub const FAR:f64=150.;
+pub const FAR: f64 = 150.;
 pub const EVERY: u64 = 3;
 pub const CUBE_BYTES: u64 = 6 * SIZE as u64 * SIZE as u64 * 8;
 pub const FACE_BYTES: u64 = CUBE_BYTES / 6;
@@ -15,15 +16,21 @@ pub struct Uniform {
     pub at: [f32; 4],
     pub fade: [f32; 4],
     pub layers: [u32; 4],
+    previous: [f32; 4],
+    street: Street,
+    previous_street: Street,
 }
 pub const UNIFORM_BYTES: u64 = std::mem::size_of::<Uniform>() as u64;
-const _: () = assert!(UNIFORM_BYTES == 48);
+const _: () = assert!(UNIFORM_BYTES == 160);
 impl Default for Uniform {
     fn default() -> Self {
         Self {
             at: [0.; 4],
             fade: [1., 1.2, 70., 35.],
             layers: [0, 1, 0, 0],
+            previous: [0.; 4],
+            street: Street::default(),
+            previous_street: Street::default(),
         }
     }
 }
@@ -34,6 +41,8 @@ pub struct Input {
     pub(crate) at: [f64; 3],
     pub(crate) epoch: u64,
     pub(crate) on: bool,
+    pub(crate) local: bool,
+    street: Street,
 }
 impl Input {
     /// A disable command needs no terrain/camera proof. Its position is never
@@ -43,6 +52,11 @@ impl Input {
             at: [0.; 3],
             epoch,
             on: false,
+            local: false,
+            street: Street {
+                walls: [[0.; 4]; 2],
+                limits: [0.; 4],
+            },
         }
     }
     pub fn from_source(point: [f64; 2], ground: f64, epoch: u64, on: bool) -> Result<Self> {
@@ -54,7 +68,22 @@ impl Input {
             at: [point[0], ground + 2., -point[1]],
             epoch,
             on,
+            local: false,
+            street: Street::default(),
         })
+    }
+
+    /// Keep a single anchor and pair of walls throughout each six-face cycle.
+    pub fn with_street<'a>(
+        mut self,
+        starting: bool,
+        facades: impl Iterator<Item = &'a sop_world::building_close::Source>,
+    ) -> Self {
+        self.local = true;
+        if starting {
+            self.street = Street::gather(self.at, facades);
+        }
+        self
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +100,7 @@ pub(crate) struct State {
     done: u64,
     roles: [u32; 3],
     at: [f64; 3],
+    street: Street,
     mix: f64,
     pub uniform: Uniform,
 }
@@ -83,6 +113,7 @@ impl Default for State {
             done: 0,
             roles: [0, 1, 2],
             at: [0.; 3],
+            street: Street::default(),
             mix: 1.,
             uniform: Uniform::default(),
         }
@@ -92,6 +123,9 @@ impl State {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+    pub fn starts_cube(&self) -> bool {
+        self.face == 0 && self.tick.wrapping_add(1).is_multiple_of(EVERY)
+    }
     /// Candidate-only mutation. Publish it only after this face was encoded into
     /// the same accepted frame; a refused capture leaves all current roles intact.
     pub fn next(&mut self, input: Input, origin: [f64; 3]) -> Result<Option<Face>> {
@@ -99,6 +133,7 @@ impl State {
             self.reset();
             self.epoch = Some(input.epoch);
         }
+        self.uniform.layers[2] = u32::from(input.local && input.on);
         if !input.on {
             self.uniform.at[3] = 0.;
             self.done = 0;
@@ -113,6 +148,7 @@ impl State {
         }
         if self.face == 0 {
             self.at = input.at;
+            self.street = input.street;
         }
         let face = Face {
             // The sixth face still sees the previous pair before publication.
@@ -125,6 +161,11 @@ impl State {
             self.face = 0;
             self.roles = [self.roles[2], self.roles[0], self.roles[1]];
             self.done = self.done.saturating_add(1);
+            // The previous cube still contributes during the crossfade. Each
+            // lookup must use the origin that its own six faces were drawn from.
+            self.uniform.previous = self.uniform.at;
+            self.uniform.previous_street = self.uniform.street;
+            self.uniform.street = self.street;
             self.uniform.at = [
                 self.at[0] as f32,
                 self.at[1] as f32,
@@ -138,7 +179,7 @@ impl State {
                 } else {
                     self.roles[0]
                 },
-                0,
+                u32::from(input.local),
                 0,
             ];
             self.mix = 0.;
@@ -149,10 +190,23 @@ impl State {
     pub fn is_reset(&self) -> bool {
         self.epoch.is_none()
     }
+    pub fn projected_walls(&self) -> usize {
+        if self.uniform.layers[2] == 0 || self.uniform.at[3] < 0.5 {
+            return 0;
+        }
+        self.uniform
+            .street
+            .walls
+            .iter()
+            .filter(|wall| wall[2] > 0.)
+            .count()
+    }
     pub fn completed(&self) -> u64 {
         self.done
     }
-    pub fn capture_anchor(&self)->Option<[f64;2]>{(self.face!=0).then_some([self.at[0],-self.at[2]])}
+    pub fn capture_anchor(&self) -> Option<[f64; 2]> {
+        (self.face != 0).then_some([self.at[0], -self.at[2]])
+    }
     pub fn next_face(&self) -> u32 {
         self.face
     }
@@ -205,6 +259,41 @@ fn cube_frame(
     })
 }
 
+#[test]
+fn street_projection_tracks_each_completed_cube_and_skips_intermediate_scans() {
+    let mut state = State::default();
+    let mut scans = 0;
+    for tick in 1..=54 {
+        let mut input = Input::from_source([tick as f64, -1.], 0., 1, true).unwrap();
+        input.local = true;
+        if state.starts_cube() {
+            scans += 1;
+            input.street.walls[0] = [1., 0., tick as f32, 12.];
+        }
+        let face = state.next(input, [0.; 3]).unwrap();
+        if tick == 54 {
+            let previous = face.unwrap().previous;
+            assert_eq!(previous.at[0], 21.);
+            assert_eq!(previous.previous[0], 3.);
+            assert_eq!(previous.previous_street.walls[0][2], 3.);
+        }
+    }
+    assert_eq!(scans, 3);
+    assert_eq!(state.uniform.at[0], 39.);
+    assert_eq!(state.uniform.previous[0], 21.);
+    assert_eq!(state.uniform.street.walls[0][2], 39.);
+    assert_eq!(state.uniform.previous_street.walls[0][2], 21.);
+    assert_eq!(state.uniform.layers[2], 1);
+    assert_eq!(state.projected_walls(), 1);
+    state
+        .next(Input::from_source([0.; 2], 0., 1, true).unwrap(), [0.; 3])
+        .unwrap();
+    assert_eq!(state.uniform.layers[2], 0);
+    assert_eq!(state.projected_walls(), 0);
+    state.next(Input::off(2), [0.; 3]).unwrap();
+    assert_eq!(state.uniform.street, Street::default());
+}
+
 #[cfg(test)]
 pub(crate) fn assert_source_rules() {
     let mut state = State::default();
@@ -219,8 +308,15 @@ pub(crate) fn assert_source_rules() {
             assert_eq!(face.frame.eye[1], 5.);
             assert_eq!(face.frame.eye[0], if tick <= 18 { 3. } else { 21. });
         }
-        assert_eq!(state.uniform.at[3]>0.5,tick>=36);
-        if (3..18).contains(&tick)||(21..36).contains(&tick){assert_eq!(state.capture_anchor(),Some([if tick<=18{3.}else{21.},-20.]));}else{assert_eq!(state.capture_anchor(),None);}
+        assert_eq!(state.uniform.at[3] > 0.5, tick >= 36);
+        if (3..18).contains(&tick) || (21..36).contains(&tick) {
+            assert_eq!(
+                state.capture_anchor(),
+                Some([if tick <= 18 { 3. } else { 21. }, -20.])
+            );
+        } else {
+            assert_eq!(state.capture_anchor(), None);
+        }
     }
     assert_eq!(layers, [12, 13, 14, 15, 16, 17, 6, 7, 8, 9, 10, 11]);
     assert_eq!(state.completed(), 2);
@@ -228,13 +324,16 @@ pub(crate) fn assert_source_rules() {
     assert_eq!(state.uniform.fade, [0., 1.2, 70., 35.]);
     let mut third = state;
     for tick in 37..=54 {
-        if let Some(face) = third.next(Input::from_source([0.,0.],0.,7,true).unwrap(), [0.;3]).unwrap() {
-            assert_eq!(face.previous.layers, [1,2,0,0]);
+        if let Some(face) = third
+            .next(Input::from_source([0., 0.], 0., 7, true).unwrap(), [0.; 3])
+            .unwrap()
+        {
+            assert_eq!(face.previous.layers, [1, 2, 0, 0]);
             assert_eq!(face.previous.at[3], 1.);
             assert_eq!(face.layer, tick / 3 - 13);
             if tick == 54 {
                 assert_eq!(face.previous.fade[0], 1.);
-                assert_eq!(third.uniform.layers, [0,1,0,0]);
+                assert_eq!(third.uniform.layers, [0, 1, 0, 0]);
                 assert_eq!(third.uniform.fade[0], 0.);
             }
         }
@@ -271,6 +370,6 @@ pub(crate) fn assert_source_rules() {
     }
     assert_eq!(CUBES_BYTES, 2_359_296);
     assert_eq!(DEPTH_BYTES, 65_536);
-    assert_eq!(UNIFORM_BYTES, 48);
+    assert_eq!(UNIFORM_BYTES, 160);
     assert!(Input::from_source([f64::NAN, 0.], 0., 1, true).is_err());
 }
