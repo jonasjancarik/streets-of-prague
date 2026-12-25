@@ -340,11 +340,16 @@ pub fn ground_light(assembled: &str) -> Result<String> {
     ))
 }
 
+/// Use the same launch choice for the ground shader and the light streak pass.
+pub fn wet_gloss() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("SOP_WET_GLOSS").as_deref() == Ok("1"))
+}
+
 /// Swap the plain hook for the mirror reading in an assembled ground shader
 /// whose group 2 is the ground mirror layout.
 pub fn ground_shader(code: &str) -> Result<String> {
-    let gloss = std::env::var("SOP_WET_GLOSS").as_deref() == Ok("1");
-    ground_shader_variant(code, gloss)
+    ground_shader_variant(code, wet_gloss())
 }
 
 pub(crate) fn ground_shader_variant(code: &str, gloss: bool) -> Result<String> {

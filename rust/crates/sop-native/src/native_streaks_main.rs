@@ -28,7 +28,48 @@ const fn lowest(phase: Phase) -> usize {
     }
 }
 
+// The ground mirror captures the scene, but it does not draw the glows.
+// On a wet street let the existing light streaks fill in those highlights.
+// Keep part of the reflected energy in the mirror image of the lamp or car.
+fn streak_weight(reflections: crate::native_mirror_main::ReflectionState, look: bool, street: bool, gloss: bool) -> f32 {
+    if !look {
+        0.
+    } else if reflections.lights_on() {
+        1.
+    } else if street && gloss && reflections.mirror_on() {
+        0.65
+    } else {
+        0.
+    }
+}
+
+#[test]
+fn wet_street_highlights_complement_the_mirror_only_at_street_level() {
+    use crate::native_mirror_main::ReflectionState;
+    let mode = |value| ReflectionState::from_option(value).unwrap();
+    let mirror = mode("mirror");
+    let scale = streak_weight(mirror, true, true, true);
+    assert!(scale > 0. && scale < 1.);
+    assert_eq!(streak_weight(mirror, true, true, false), 0.);
+    assert_eq!(streak_weight(mirror, true, false, true), 0.);
+    assert_eq!(streak_weight(mirror, false, true, true), 0.);
+    assert_eq!(streak_weight(mode("none"), true, true, true), 0.);
+    for street in [true, false] {
+        assert_eq!(streak_weight(mode("lights"), true, street, true), 1.);
+        assert_eq!(streak_weight(mode("lights"), false, street, true), 0.);
+    }
+}
+
 impl App {
+    fn streak_weight(&self) -> f32 {
+        streak_weight(
+            self.reflections,
+            self.graphics_settings.inputs().look,
+            self.game.view != crate::View::Overhead && !self.photo.active(),
+            sop_render::source_mirror::wet_gloss(),
+        )
+    }
+
     /// Stage this frame's streaks for the camera about to be drawn (the live
     /// frame and the Photo capture alike). A failure leaves nothing staged and
     /// is reported in status; it never stops the frame.
@@ -58,9 +99,12 @@ impl App {
             .street_lamps
             .view
             .filter(|_| self.street_lamps.input.is_some() && self.street_lamps.error.is_none());
+        let weight = self.streak_weight();
         let frame = match view {
-            Some(_) if source_streaks::gated(self.graphics_settings.inputs().look&&self.reflections.lights_on(), conditions.wet, lamp_on) => {
-                Some(StreakFrame::new(conditions.wet, conditions.rain, self.weather.borrow().time)?)
+            Some(_) if source_streaks::gated(weight > 0., conditions.wet, lamp_on) => {
+                let mut frame = StreakFrame::new(conditions.wet, conditions.rain, self.weather.borrow().time)?;
+                frame.control[3] *= weight;
+                Some(frame)
             }
             _ => None,
         };
@@ -95,9 +139,11 @@ impl App {
     pub(super) fn streak_status(&self) -> serde_json::Value {
         let conditions = self.progress.weather.conditions();
         let lamp_on = self.lighting_state.map_or(0., |s| s.dark);
-        let on = self.graphics_settings.inputs().look&&self.reflections.lights_on();
+        let weight = self.streak_weight();
+        let on = weight > 0.;
         serde_json::json!({
             "lights_on": on,
+            "weight": weight,
             "wet": conditions.wet,
             "lamp_on": lamp_on,
             "gate": source_streaks::GATE,

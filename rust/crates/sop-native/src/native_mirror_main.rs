@@ -211,7 +211,7 @@ impl App {
             "target_bytes": target.map(ReadySourceTarget::mirror_texture_bytes),
             "plane": plane,
             "drawn": sop_render::source_mirror::drawn(on, wet) && renderer && ground && target_ready && plane.is_some(),
-            "lights_reflect": "shared_lighting.streaks (Source streaks.ts, drawn only while 'lights' is chosen)",
+            "lights_reflect": "shared_lighting.streaks (lights setting or street-level wet gloss)",
         })
     }
 }
