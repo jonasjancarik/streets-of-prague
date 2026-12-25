@@ -1009,7 +1009,17 @@ pub(super) fn place_with_cancel(
     // The roof height lookup and shell surfaces are independent of these
     // decoration chunks. Only a full visual preparation can publish them.
     ensure!(!cancel(), "cancelled shell roof preparation");
-    let (roof,roof_stats)=if support_only || osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w,field),&vertices,codes,&roof_walls,&hidden,bare_roofs.as_deref().unwrap_or(&flat_hidden),roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
+    let (roof, roof_stats) = if support_only || osm.is_some() {
+        (Vec::new(), super::roof_clutter::Stats::default())
+    } else {
+        super::roof_clutter::prepare(
+            world,
+            &|x,y| world.mapped_fence_height(x,y),
+            &mut |v,a,w| input.detail_sky(world,v,a,w,field),
+            &vertices, codes, &roof_walls, &hidden,
+            bare_roofs.as_deref().unwrap_or(&flat_hidden), roof_room, cancel,
+        )?
+    };
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats,yards))
