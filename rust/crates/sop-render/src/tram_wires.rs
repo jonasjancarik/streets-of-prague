@@ -36,6 +36,9 @@ mod poles;
 pub use poles::{ACTOR_GPU_BYTES,ACTOR_GPU_ALLOWANCE_BYTES,ACTOR_UPLOAD_BYTES,ACTOR_METADATA_BYTES,PoleView};
 
 const MATERIAL_BYTES: u64 = 48;
+pub(crate) type Beams = [[f32; 12]; 4];
+const NO_BEAMS: Beams = [[0.; 12]; 4];
+const GLINT_MATERIAL_BYTES: u64 = MATERIAL_BYTES + std::mem::size_of::<Beams>() as u64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -120,12 +123,14 @@ impl<B> Resident<B> {
 pub struct Bank<B> {
     tiles: BTreeMap<Ticket, Resident<B>>,
     bytes: u64,
+    beam_allowance: u64,
 }
 impl<B> Default for Bank<B> {
     fn default() -> Self {
         Self {
             tiles: BTreeMap::new(),
             bytes: 0,
+            beam_allowance: 0,
         }
     }
 }
@@ -176,7 +181,7 @@ impl<B> Bank<B> {
             + g.garlands.len() as u64 * GARLAND_STRIDE;
         if g.wires.len() > u32::MAX as usize
             || g.poles.len() > u32::MAX as usize
-            || self.bytes + bytes + ACTOR_GPU_ALLOWANCE_BYTES + MATERIAL_BYTES > MAX_GPU_BYTES
+            || self.bytes + bytes + ACTOR_GPU_ALLOWANCE_BYTES + MATERIAL_BYTES + self.beam_allowance > MAX_GPU_BYTES
         {
             return Err(Error::Limit("vertex bytes"));
         }
@@ -292,6 +297,10 @@ impl<B> Bank<B> {
 
 /// The shader for the legacy surface (None) or a source scene profile.
 pub fn shader(profile: Option<SourceProfile>) -> anyhow::Result<String> {
+    wire_shader(profile, false)
+}
+
+pub(crate) fn wire_shader(profile: Option<SourceProfile>, glints: bool) -> anyhow::Result<String> {
     // The source lighting/atmosphere prefix of the World family, as the
     // stop-sign poles take it: everything before the camera block.
     let prefix = match profile {
@@ -326,7 +335,14 @@ pub fn shader(profile: Option<SourceProfile>) -> anyhow::Result<String> {
     } else {
         "return c;"
     };
+    let basic = r#"struct WireOut {@builtin(position) clip:vec4<f32>,@location(0) depth:f32};
+@vertex fn vs_wire(@location(0) position:vec3<f32>)->WireOut{
+ var out:WireOut;out.clip=camera.view_projection*vec4(position,1.);out.depth=out.clip.w;return out;
+}
+@fragment fn fs_wire(in:WireOut)->@location(0) vec4<f32>{return wire_fog(vec4(material.wire.rgb,1.),in.depth);}"#;
     let code = include_str!("../../../shaders/tram_wires.wgsl")
+        .replace("WIRE_BEAMS", if glints { "beams:array<vec4<f32>,12>," } else { "" })
+        .replace("WIRE_BODY", if glints { include_str!("../../../shaders/wire_glints.wgsl") } else { basic })
         .replace("LAMBERT_BODY", lambert)
         .replace("FOG_BODY", fog)
         .replace("WEAR_FUNCTIONS", &source_wear);
@@ -393,6 +409,7 @@ pub struct ReadyTramWires {
     wear: f32,
     festive: bool,
     glow: f32,
+    beams: Option<Beams>,
 }
 
 fn material_bytes(c: Colours, wear: f32, glow: f32) -> [f32; 12] {
@@ -490,7 +507,10 @@ impl ReadyTramWires {
             "tram wire colours"
         );
         let legacy_code = shader(None)?;
-        let source_code = i.source.map(|s| shader(Some(s.profile))).transpose()?;
+        let glints = i.source.is_some_and(|s| s.profile == SourceProfile::BaseLightingAtmosphereNoPost)
+            && std::env::var("SOP_WIRE_GLINTS").as_deref() == Ok("1");
+        let material_size = if glints { GLINT_MATERIAL_BYTES } else { MATERIAL_BYTES };
+        let source_code = i.source.map(|s| wire_shader(Some(s.profile), glints)).transpose()?;
         let device = i.device;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -502,14 +522,16 @@ impl ReadyTramWires {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(MATERIAL_BYTES),
+                    min_binding_size: wgpu::BufferSize::new(material_size),
                 },
                 count: None,
             }],
         });
+        let mut initial = [0u8; GLINT_MATERIAL_BYTES as usize];
+        initial[..MATERIAL_BYTES as usize].copy_from_slice(bytemuck::bytes_of(&material_bytes(c, 1., 0.)));
         let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tram wire colours and wear"),
-            contents: bytemuck::cast_slice(&material_bytes(c, 1., 0.)),
+            contents: &initial[..material_size as usize],
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let material_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -558,7 +580,8 @@ impl ReadyTramWires {
         }
         Ok(Self {
             device: device.clone(),
-            bank: Bank::default(),
+            // Prepay the retained beam tail and one full staging write.
+            bank: Bank { beam_allowance: 2 * (material_size - MATERIAL_BYTES), ..Bank::default() },
             actors,
             legacy,
             source,
@@ -571,6 +594,7 @@ impl ReadyTramWires {
             wear: 1.,
             festive: false,
             glow: 0.,
+            beams: glints.then_some(NO_BEAMS),
         })
     }
     /// Whether the bank's pipelines fit the renderer's current target:
@@ -638,7 +662,18 @@ impl ReadyTramWires {
     pub(crate) fn flush_poles(&self,queue:&wgpu::Queue)->anyhow::Result<(u64,u64)>{self.actors.flush(queue)}
     pub(crate) fn publish_poles(&mut self,token:usize){self.actors.publish(token);}
     pub fn buffer_bytes(&self) -> u64 {
-        self.bank.bytes() + MATERIAL_BYTES + ACTOR_GPU_BYTES
+        self.bank.bytes() + self.material.size() + ACTOR_GPU_BYTES
+    }
+    pub(crate) fn glint_beams(&self) -> usize {
+        self.beams.as_ref().map_or(0, |b| b.iter().filter(|beam| beam[3] > 0.).count())
+    }
+    pub(crate) fn set_beams(&mut self, queue: &wgpu::Queue, gather: impl FnOnce() -> Option<Beams>) -> u64 {
+        let Some(old) = &mut self.beams else { return 0 };
+        let next = gather().unwrap_or(NO_BEAMS);
+        if *old == next { return 0; }
+        queue.write_buffer(&self.material, MATERIAL_BYTES, bytemuck::bytes_of(&next));
+        *old = next;
+        std::mem::size_of::<Beams>() as u64
     }
     /// After the opaque world, inside the same pass. Group 0 (camera) and, for a
     /// source scene, group 3 (shared lighting) are the caller's; this binds
@@ -758,13 +793,16 @@ mod festive_tests {
     fn seasonal_shader_valid_for_legacy_and_source_with_and_without_fog() {
         for profile in [None, Some(SourceProfile::BaseLightingNoPost),
                         Some(SourceProfile::BaseLightingAtmosphereNoPost)] {
-            let code = shader(profile).unwrap();
-            let module = wgpu::naga::front::wgsl::parse_str(&code)
-                .unwrap_or_else(|e|panic!("{}",e.emit_to_string(&code)));
-            wgpu::naga::valid::Validator::new(
-                wgpu::naga::valid::ValidationFlags::all(),
-                wgpu::naga::valid::Capabilities::empty(),
-            ).validate(&module).unwrap();
+            for glints in [false, true] {
+                let code = wire_shader(profile, glints).unwrap();
+                assert_eq!(code.contains("offset_side"), glints);
+                let module = wgpu::naga::front::wgsl::parse_str(&code)
+                    .unwrap_or_else(|e|panic!("{}",e.emit_to_string(&code)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::empty(),
+                ).validate(&module).unwrap();
+            }
         }
     }
     #[test]

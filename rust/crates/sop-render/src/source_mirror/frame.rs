@@ -343,9 +343,37 @@ pub fn ground_light(assembled: &str) -> Result<String> {
 /// Swap the plain hook for the mirror reading in an assembled ground shader
 /// whose group 2 is the ground mirror layout.
 pub fn ground_shader(code: &str) -> Result<String> {
+    let gloss = std::env::var("SOP_WET_GLOSS").as_deref() == Ok("1");
+    ground_shader_variant(code, gloss)
+}
+
+pub(crate) fn ground_shader_variant(code: &str, gloss: bool) -> Result<String> {
     ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
     ensure!(!code.contains("@group(2) @binding(0)"), "ground shader group 2 already used");
-    Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1))
+    if !gloss {
+        return Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1));
+    }
+    let mirror = GROUND_MIRROR.replace(
+        "textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.)",
+        "wet_reflection(q,film)",
+    );
+    ensure!(mirror != GROUND_MIRROR, "wet reflection lookup moved");
+    Ok(code.replacen(GROUND_PLAIN, &(mirror + include_str!("wet_gloss.wgsl")), 1))
+}
+
+#[test]
+fn wet_gloss_validates_both_asphalt_variants() {
+    let base = crate::native_asphalt::shader().unwrap();
+    for gloss in [false, true] {
+        let code = ground_shader_variant(&base, gloss).unwrap();
+        assert_eq!(code.contains("fn wet_reflection("), gloss);
+        let module = wgpu::naga::front::wgsl::parse_str(&code)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        ).validate(&module).unwrap();
+    }
 }
 
 #[cfg(test)]

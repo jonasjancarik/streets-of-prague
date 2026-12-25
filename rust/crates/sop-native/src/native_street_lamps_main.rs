@@ -699,12 +699,14 @@ impl App {
         }
         self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
-        {let _tram = crate::native_cpu_phase("light_tram"); self.update_tram_lights()}
+        let eye = self.camera.filter(|_| street && !self.photo.active()).map(|camera| camera.eye);
+        let _tram = crate::native_cpu_phase("light_tram");
+        self.update_tram_lights(eye)
     }
 }
 
 impl App {
-    fn update_tram_lights(&mut self) -> Result<()> {
+    fn update_tram_lights(&mut self, street_eye: Option<[f64; 3]>) -> Result<()> {
         let Some(source) = self.street_lamp_source.as_ref() else {
             return Ok(());
         };
@@ -778,6 +780,7 @@ impl App {
             }
         }
         gpu.renderer.append_tram_lights(&source.models,&lights.pools,&lights.glows)?;
+        gpu.renderer.wire_headlights(street_eye, on, &self.street_lamps.vehicles.pools, &lights.pools);
         gpu.renderer.append_prop_lights(&source.models)?;
         gpu.renderer.append_police_searchlight(&source.models,self.police.air_spot)
     }
