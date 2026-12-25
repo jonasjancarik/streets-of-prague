@@ -100,6 +100,7 @@ pub struct TileBytes {
     land_trial:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
     roof_clutter:bool,
+    overhead_windows:bool,
     worker_budget:physics_budget::WorkerBudget,
     ground_work:crate::ground_work::Profile,
     passages:crate::passages::State,
@@ -339,6 +340,11 @@ impl TileBytes {
     pub fn with_ground_work(mut self,profile:crate::ground_work::Profile)->Self{self.ground_work=profile;self}
     /// Render-only Source subdivision; the physical default recipe stays fixed.
     pub fn with_roof_clutter(mut self, on:bool)->Self{self.roof_clutter=on;self}
+    /// Show already requested, complete atlas walls in the overhead view.
+    pub fn with_overhead_windows(mut self, on: bool) -> Self {
+        self.overhead_windows = on;
+        self
+    }
     pub fn with_ground_spacing(mut self, spacing:crate::ground_quality::Spacing)->Result<Self>{self.ground_spacing=Some(spacing.validate()?);self.source_ground_requested=true;Ok(self)}
     /// Host must hold this SAME validated recipe through worker/completion.
     /// Every cold phase below uses its ceiling before allocating.
@@ -474,7 +480,7 @@ impl TileBytes {
         Ok(Self {
             wire_ground: None,
             signs:None,signs_flags:Default::default(),
-            ground_spacing:Default::default(),roof_clutter:true,
+            ground_spacing:Default::default(),roof_clutter:true,overhead_windows:false,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
@@ -1357,7 +1363,8 @@ impl TileBytes {
                 ensure!(live.checked_add(bound).is_some_and(|n| n <= worker_bytes),
                     "shell same actual worker envelope: live {live}, preparation {bound}, limit {worker_bytes}, models {}, input {}", world.landmarks.retained_bytes(), input.bytes);
                 let mut prepared=crate::building_shell::prepare_limited_with_sky_cancelled(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref(),self.support_world_only,&cancelled)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
-                facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len()+prepared.surface_chunks.len())?;let(ready,mut chunks)=prepared.install(&mut world.mesh,start)?;
+                facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len()+prepared.surface_chunks.len())?;
+                let (ready, mut chunks) = prepared.install(&mut world.mesh, start, self.overhead_windows)?;
                 facade_chunks.append(&mut chunks);receipt=Some(ready);
             }
             let source=world.osm_buildings.as_ref().context("requested Source OSM producer absent")?.clone();
@@ -1367,7 +1374,9 @@ impl TileBytes {
             let live=phase_bytes(&world,metadata_budget,&facade_chunks,checked_bytes([sky_bytes,receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes)])?)?;
             let mut prepared=crate::building_shell::prepare_osm(&world,input,&source,worker_bytes.checked_sub(live).context("OSM Shell same remaining worker")?,relief_field.as_ref())?;
             prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
-            facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(other,mut chunks)=prepared.install(&mut world.mesh,start)?;facade_chunks.append(&mut chunks);
+            facade_chunks.try_reserve_exact(prepared.chunks.len())?;
+            let (other, mut chunks) = prepared.install(&mut world.mesh, start, self.overhead_windows)?;
+            facade_chunks.append(&mut chunks);
             let live=phase_bytes(&world,metadata_budget,&facade_chunks,checked_bytes([sky_bytes,receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes),other.retained_context_bytes()])?)?;
             let receipt=if let Some(first)=receipt{first.join(other,&world.index,world.tiles[0].metadata.ipr.as_ref().map_or(0,|p|p.triangles),chunk_offset,worker_bytes.checked_sub(live).context("OSM Shell join worker")?)?}else{other};
             Ok(Some(Box::new(receipt)))

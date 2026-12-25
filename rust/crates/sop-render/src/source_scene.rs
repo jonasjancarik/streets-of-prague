@@ -2560,7 +2560,7 @@ impl Renderer {
                             facade_state = Some(state);
                         }
                         if typed && chunk.family == sop_world::facade_route::FacadeFamily::Display {shop_glass.push(chunk);}
-                        chunk.draw(&mut pass, typed);
+                        chunk.draw_for_view(&mut pass, typed, self.world_view.0);
                         stats.world_draws += 1;
                         if is_board {stats.frontage_board_draws+=1;}
                         if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
@@ -3305,7 +3305,7 @@ impl Renderer {
     if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
     facade_state=Some(state);
    }
-   chunk.draw(&mut pass,typed);facades+=1;typed_draws+=u64::from(typed);d.triangles+=u64::from(chunk.count)/3;
+   chunk.draw_for_view(&mut pass,typed,self.world_view.0);facades+=1;typed_draws+=u64::from(typed);d.triangles+=u64::from(chunk.count)/3;
   }
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   // Lamps (lamps.ts models, close lanterns, knocked posts; no banners or

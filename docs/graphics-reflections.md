@@ -13,6 +13,7 @@ Start on the west pavement of **Újezd × Vítězná** below Petřín. Look east
 | `SOP_WIRE_GLINTS=1` | Moving vehicle and tram headlights catch the cables. Use traffic or trams after dark. |
 | `SOP_WET_GLOSS=1` | Breaks up reflections across wet stone, narrows highlights on rail heads and softens rain streaks. Choose Full mirror for wet streets or pass `--reflections mirror`. |
 | `SOP_LAMP_DISTRICTS=1` | Groups the existing arm-lamp colours in 200 m blocks. Bulb colours are inferred. Pole positions come from the survey. |
+| `SOP_OVERHEAD_WINDOWS=1` | Reuses the window atlas on the walls visible between roofs and streets at normal overhead zoom. Independent of the optional detailed models above. |
 | `SOP_FRONT_RANGE=tier` | On Ultra, allows hand-modelled façades out to 56 m. The existing limit is 42 m. |
 | `SOP_FRONT_RANGE=max` | Lets Ultra use the existing maximum of 54 fronts within 84 m. Other model budgets stay the same. |
 | `--ao street` | Runs the existing ambient shading pass on its lightest setting in street cameras. Skips shading overhead and keeps the texture ready for a camera change. |
@@ -26,6 +27,7 @@ $env:SOP_LOCAL_REFLECTIONS = '1'
 $env:SOP_WET_GLOSS = '1'
 $env:SOP_LAMP_DISTRICTS = '1'
 $env:SOP_FRONT_RANGE = 'max'
+$env:SOP_OVERHEAD_WINDOWS = '1'
 node scripts/rust-look.mjs --out docs/evidence/ujezd --spots ujezd-vitezna@22,ujezd-wires@22 --weather rain --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
 node scripts/rust-look.mjs --out docs/evidence/day --spots ujezd-vitezna@14,ujezd-wires@14 --weather clear --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
 ```
@@ -44,6 +46,8 @@ node scripts/rust-look.mjs --out docs/evidence/kinskych --spots kinskych-tele@9 
 The upper windows, drum and copper dome of Smíchov 612 on the Plaská corner reuse the roof mesh builder. The builder checks the surveyed roof shape and height at this address before adding the detail. See the [view across the tracks](https://commons.wikimedia.org/wiki/File:Ul._%C3%9Ajezd_-_Plask%C3%A1,_05.05.2009_-_panoramio.jpg) and the [view along Plaská](https://commons.wikimedia.org/wiki/File:Plask%C3%A1,_od_%C3%9Ajezdu.jpg). `ujezd-plaska` gives a closer view.
 
 ## How the effects work
+
+**Overhead walls.** The top-down camera sees the sides of tall buildings near the edges of the screen. Only walls with a prepared replacement switch from plain survey triangles to the existing façade atlas. The overhead view draws the complete list of wall vertices even when the previous street view still has a partially hidden wall in its index buffer. It reuses the same pattern of lit flats and skips parallax interiors, reflected shopfronts and detailed plaster. Party walls stay bare. No extra wall meshes or textures are requested.
 
 **Daylight.** The game reuses an idle lamp texture. Three 32 × 32 layers sample incident light at different heights. Each probe gathers 36 rays against a coarse grid of coloured walls and a road surface. Direct sun, occlusion and one exchange of reflected light between walls are evaluated before the gather. The stored colour and incoming direction occupy 48 KiB. Nearby updates run in the native worker pool, with the old atlas and its original centre kept together until a matching result arrives. A camera jump, a fresh scene or a mode change can still require a synchronous rebuild.
 

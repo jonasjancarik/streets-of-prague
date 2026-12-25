@@ -132,8 +132,8 @@ fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
 }
 #[test]
 fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction() {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let id = crate::streaming::TileId(2, 1);
     let inputs = ready(Inputs::fetch(&files, &index, id)).unwrap();
@@ -205,7 +205,9 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
         },
     });
     let bytes = crate::asset_hash::sha256(bytemuck::cast_slice(&mesh.vertices));
-    let (receipt, chunks) = protected.install(&mut mesh, 0).unwrap();
+    let (receipt, chunks) = protected.install(&mut mesh, 0, false).unwrap();
+    let walls = |c: &&crate::facade_route::FacadeChunk| c.family == crate::facade_route::FacadeFamily::Shell;
+    assert!(chunks.iter().filter(walls).all(|c| c.geometry.visibility.street_only));
     assert!(receipt.owns(&index) && !chunks.is_empty());
     assert_eq!(
         bytes,
@@ -213,9 +215,37 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
     );
     let overlap = prepare(&tile.world, &inputs, &raw, &[]).unwrap();
     let count = mesh.visibility.len();
-    assert!(overlap.install(&mut mesh, 0).is_err());
+    assert!(overlap.install(&mut mesh, 0, true).is_err());
     assert_eq!(mesh.visibility.len(), count);
     assert!(prepare_limited(&tile.world, &inputs, &raw, &[], 1).is_err());
+
+    let mut above = source();
+    let prepared = prepare(&tile.world, &inputs, &raw, &[excluded]).unwrap();
+    let parents = prepared.parents.clone();
+    let (_, shown) = prepared.install(&mut above, 0, true).unwrap();
+    assert_eq!(chunks.len(), shown.len());
+    assert!(shown.iter().any(|c| walls(&c)));
+    for (old, new) in chunks.iter().zip(&shown) {
+        assert_eq!(old.family, new.family);
+        assert_eq!(old.bytes(), new.bytes());
+        let g = &new.geometry;
+        if walls(&new) {
+            assert!(g.visibility.visible(false, false) && g.visibility.visible(true, false));
+            // Drawing the original triangle list above bypasses street-only index masks.
+            assert_eq!(g.indices.len(), g.vertices.len());
+            assert!(g.indices.iter().copied().eq(0..g.vertices.len() as u32));
+        } else {
+            assert_eq!(old.geometry.visibility, g.visibility);
+        }
+    }
+    let policy = |m: &Mesh, p: u32| m.visibility.iter()
+        .find(|r| r.vertices.contains(&(p as usize * 3))).map(|r| r.policy);
+    assert!(policy(&above, excluded).is_none());
+    for parent in parents {
+        assert!(policy(&mesh, parent).unwrap().visible(false, false));
+        let hidden = policy(&above, parent).unwrap();
+        assert!(!hidden.visible(false, false) && !hidden.visible(true, false));
+    }
 }
 
 #[test]

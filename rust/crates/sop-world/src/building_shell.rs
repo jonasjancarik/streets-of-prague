@@ -363,7 +363,11 @@ impl Prepared {
         self,
         mesh: &mut Mesh,
         start: usize,
+        overhead_windows: bool,
     ) -> Result<(Receipt, Vec<crate::facade_route::FacadeChunk>)> {
+        // Reuse the same atlas walls above the roofs. Only authenticated wall
+        // parents switch representation, never fine exclusions or missing data.
+        let show_above = self.all_views || overhead_windows;
         let mut ranges = Vec::<(std::ops::Range<usize>,bool)>::new();
         for (&p,roof) in self.parents.iter().map(|p|(p,false)).chain(self.surface_parents.iter().map(|p|(p,true))) {
             let at = start + p as usize * 3;
@@ -389,9 +393,13 @@ impl Prepared {
         chunks.extend(
             self.chunks
                 .into_iter()
-                .map(|geometry| crate::facade_route::FacadeChunk {
-                    family: if self.all_views{crate::facade_route::FacadeFamily::OsmBuilding}else{crate::facade_route::FacadeFamily::Shell},
-                    geometry,
+                .map(|mut geometry| {
+                    geometry.visibility.street_only = !show_above;
+                    crate::facade_route::FacadeChunk {
+                        family: if self.all_views { crate::facade_route::FacadeFamily::OsmBuilding }
+                                else { crate::facade_route::FacadeFamily::Shell },
+                        geometry,
+                    }
                 }),
         );
         let flat_chunks=self.stats.roof_clutter.flat_chunks;
@@ -400,12 +408,12 @@ impl Prepared {
             .extend(ranges.into_iter().map(|(vertices,roof)| crate::VisibilityRange {
                 vertices,
                 policy: crate::Visibility {
-                    above_only: true,street_only:self.all_views||roof,
+                    above_only: true,
+                    street_only: show_above || roof,
                     ..Default::default()
                 },
             }));
-        // Core roofs replace their own raw parents at every view; wall shell
-        // visibility remains Source street-only. Exact ranges cannot overlap.
+        // Roof replacement remains independent of the wall policy.
         chunks.extend(self.surface_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofSurface,geometry}));
         // Source inserts unconditional flat equipment before the separately
         // optional pitched clutter; both use the already retained roof kit.

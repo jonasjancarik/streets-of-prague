@@ -260,6 +260,12 @@ fn window_behind(input:Output,f:vec4<f32>,b:f32,wall:vec3<f32>,pixel:f32)->vec3<
  let house=household_of(u32(fract(f.w)*32768.),u32(cell.x),u32(cell.y)+1u);
  return mix(wall,household_far(house,at,size,way,pixel).color,glass);
 }
+// Keep the same flats lit across the atlas and detailed street views.
+fn window_lamp(f:vec4<f32>,cell:vec2<f32>,ground:bool)->vec3<f32>{
+ let lit=step(hash_of(cell.x+seed_of(f)*97.,cell.y),light.control.w*select(1.,1.6,ground));
+ let lamp=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(cell.y,cell.x));
+ return lamp*lit;
+}
 fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx:vec3<f32>,dwy:vec3<f32>,dfx:f32,dfy:f32)->vec3<f32>{
  // Steps from pixel to pixel come from the position seen from the eye: 3 km from the map's
  // origin the world position moves in quarter millimetres, and up close a step rounds to none.
@@ -268,11 +274,10 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
  let glass=glass_part(diffuse,input.color.rgb,f.y<st.x);
  if(windows>.005&&bn.y<.15&&f.z>.1&&b>.5){
   let wall0=vec3(bn.z,0.,-bn.x);let turned=dot(wall0,ex)*dfx+dot(wall0,ey)*dfy;let along=wall0*select(1.,-1.,turned<0.);let eye=normalize(input.world-camera.eye.xyz);
-  let lit=step(hash_of(cell.x+seed_of(f)*97.,cell.y),windows*select(1.,1.6,f.y<st.x));
-  let lamp=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(cell.y,cell.x));
+  let lamp=window_lamp(f,cell,f.y<st.x);
   let in_bay=vec2(fract(f.x/f.z*b),select(fract((f.y-st.x)/st.y),clamp(f.y/st.x,0.,1.),f.y<st.x));
   var seen=vec3(1.);if((u32(frame.parameters.z)&1u)!=0u){seen=room_at(in_bay,vec2(f.z/b,select(st.y,st.x,f.y<st.x)),along,eye,bn,hash_of(cell.x+3.7,cell.y+seed_of(f)*31.))*.78;}
-  g=lamp*lit*glass*.55*seen;
+  g=lamp*glass*.55*seen;
  }
  if(bn.y<.15&&f.z>.1&&b>.5){
   // The glass is flat, without the plaster's grain that bn carries.

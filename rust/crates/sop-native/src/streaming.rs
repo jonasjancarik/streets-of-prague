@@ -42,6 +42,11 @@ mod landmarks;
 mod tram_turn;
 mod worker_pool;
 use tram_turn::{TRAM_REACH, tram_way};
+
+fn overhead_windows() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("SOP_OVERHEAD_WINDOWS").as_deref() == Ok("1"))
+}
 #[cfg(feature = "rapier-physics")]
 pub(crate) use worker_pool::{WorkerRoom, retained_limit};
 #[cfg(all(test, feature = "rapier-physics"))]
@@ -1498,7 +1503,8 @@ impl Streaming {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?.with_scratch(scratch)?)}else{None};
                     let attempts=crate::streaming::download_retry::Attempts::default();
                 let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,ticket.tile).await?}else{TileBytes::fetch(&attempts.input(&*source),&index,ticket.tile).await?};
-                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
+                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_overhead_windows(overhead_windows())
+                        .with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
                     if let Some(scope)=&country{bytes.fetch_shell(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,shell_request).await;}else if source_worker{bytes.fetch_shell_reusing(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,shell_request,map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}else{bytes.fetch_shell(&attempts.input(&*source),&index,shell_request).await;}
                     if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.

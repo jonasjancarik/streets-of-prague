@@ -16,6 +16,12 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
 #[test]
 fn pitched_roofs_and_landmarks_use_the_same_source_sun() {
     let ordinary = super::roof_shader().unwrap();
+    let shell = super::shell_shader();
+    assert!(shell.contains("@fragment fn fs_shell"));
+    for material in [&ordinary, &shell] {
+        assert!(!material.contains("@fragment fn fs_windows"));
+        assert!(material.contains("fn window_lamp("));
+    }
     let landmark = crate::native_landmarks::shader::shader().unwrap();
     for family in [&ordinary, &landmark] {
         assert!(family.contains(super::ROOF_TILES));
