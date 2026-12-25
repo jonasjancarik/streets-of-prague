@@ -35,6 +35,7 @@ screenshots/
 .claude/worktrees/
 .codex-attachments/
 /rust/target-browser/
+/rust/target-android/
 
 # Links made in linked worktrees by scripts/rust-worktree.mjs, and the games built there.
 /docs/evidence
