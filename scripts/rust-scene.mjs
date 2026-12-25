@@ -10,6 +10,13 @@ import { sceneStamp } from './rust-test-assets.mjs';
 
 export const defaultBank = main => join(main, '.codex-attachments/native-beta-1fc762a18d6a');
 
+// The private server announces its assigned port at INFO. Keep that one
+// message even when the desktop has RUST_LOG=warn or off.
+export function pictureLog(filter = process.env.RUST_LOG) {
+  const base = filter || 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn';
+  return base + ',sop_native::test_server=info';
+}
+
 export function verifyScene(set, main, options) {
   const local = join(set.bank, 'praha_now');
   set.departures = existsSync(join(local, 'bus-timetable-0.json')) ? local : join(main, 'public/data/praha_now');

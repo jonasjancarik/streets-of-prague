@@ -44,7 +44,7 @@
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { defaultBank, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
+import { defaultBank, pictureLog, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -113,7 +113,7 @@ async function look(place, hour, slot, set, tour, again = false) {
   const { port, args } = await sceneLaunch({ save, place, hour, quality, set, options: o, width, height });
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
-    RUST_LOG: process.env.RUST_LOG ?? 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
+    RUST_LOG: pictureLog() } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
   const until = Date.now() + 420_000 + (tour?.length ?? 0) * 100_000;
