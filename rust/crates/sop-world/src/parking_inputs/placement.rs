@@ -544,6 +544,17 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
         } else {
             random::kind(&mut draw)?
         };
+        let road = own_edges[p.edge].raw();
+        if p.only
+            && road.oneway
+            && !input.rails.is_empty()
+            && pavement::alongside_tram(&input.rails, super::offers::line_at(&road.pts, p.station))
+        {
+            // As for other blocked offers, consume the constructor draws so
+            // unrelated parked cars retain their seeded models and colours.
+            construct(slot, Some(kind), &mut draw)?;
+            continue;
+        }
         let index = cars.values.len();
         if place(slot, Some(kind), &mut cars, &mut geometry, &mut draw)? {
             cars.values[index].pavement = Some((own_edges[p.edge].clone(), p.station));
