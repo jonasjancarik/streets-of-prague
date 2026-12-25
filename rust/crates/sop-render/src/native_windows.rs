@@ -30,6 +30,18 @@ pub fn sun_shader()->String{
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
     crate::sun_shadows::material_shader(WGSL)
 }
+/// Other wall materials share the atlas and lighting functions, but have
+/// their own fragment entries. Omit fs_windows before assembling them.
+pub(crate) fn material_prefix() -> String {
+    let (prefix, _) = WGSL.split_once("@fragment fn fs_windows")
+        .expect("source window fragment seam");
+    crate::sun_shadows::material_shader(prefix)
+}
+pub(crate) fn shell_shader() -> String {
+    let mut code = material_prefix();
+    code.push_str(include_str!("../../../shaders/native_shell.wgsl"));
+    code
+}
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32+crate::roof_fittings::BYTES;
 // Includes the shared sun and local lamp code in all three assembly copies.
@@ -46,7 +58,7 @@ const ROOF_SKIN: &str = concat!(
     include_str!("../../../shaders/roof_skin.wgsl"),
 );
 pub fn roof_shader() -> Result<String> {
-    let source = sun_shader();
+    let source = material_prefix();
     let tail = include_str!("../../../shaders/native_roof_clutter.wgsl");
     let fittings = include_str!("../../../shaders/native_roof_fittings.wgsl");
     ensure!(3 * (source.len() + ROOF_TILES.len() + ROOF_SKIN.len() + tail.len() + fittings.len() + 4) <= ROOF_ASSEMBLY_BYTES,
@@ -378,7 +390,7 @@ impl ReadyNativeWindow {
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         },stone.shadow_quality());
         let roof_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source roof clutter coverings"),source:wgpu::ShaderSource::Wgsl(roof_source.into())},stone.shadow_quality());
-        let shell_source=format!("{}\n{}",sun_shader(),include_str!("../../../shaders/native_shell.wgsl"));
+        let shell_source = shell_shader();
         let shell_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())},stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];

@@ -26,6 +26,7 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
     ];
     let fronts = [
         ("windows", Ok(crate::native_windows::sun_shader())),
+        ("wall shell", Ok(crate::native_windows::shell_shader())),
         ("roofs", crate::native_windows::roof_shader()),
         ("stone", Ok(crate::native_stone::sun_shader())),
         ("masonry", Ok(crate::native_masonry::shader())),

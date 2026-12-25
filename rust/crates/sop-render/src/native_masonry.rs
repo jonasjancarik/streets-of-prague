@@ -16,13 +16,9 @@ pub const PREPARATION_BYTES: u64 = 12 * 1024 * 1024;
 pub const PREPARATION_PAYLOAD_BYTES: u64 =
     masonry_mask::GPU_BYTES + masonry_mask::BASE_BYTES as u64 + crate::building_plaster_mips::NO_FLIP_BYTES;
 pub fn shader() -> String {
-    let source = crate::native_windows::sun_shader();
-    let at = source
-        .find("@fragment fn fs_windows")
-        .expect("source native windows fragment seam");
     format!(
         "{}\n{}\n{}",
-        &source[..at],
+        crate::native_windows::material_prefix(),
         crate::native_stone::tags::SHADER,
         // streetWallNormal uses a constant plaster slope for masonry,
         // like reveals and plinths. Close relief scales non-stone only.
