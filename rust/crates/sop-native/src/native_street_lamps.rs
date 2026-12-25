@@ -218,28 +218,30 @@ fn seed(row: Row) -> f64 {
         f64::from(row.id)
     }
 }
-fn colour(source: &Prepared, row: Row) -> [f32; 3] {
-    let key = match row.kind {
+fn palette_key(row: Row, districts: bool) -> &'static str {
+    match row.kind {
         2 | 8 => "GAS",
         4 => "FLOOD",
-        7 => {
-            if hash_seed(seed(row)) < 0.7 {
-                "WARM"
-            } else {
-                "SODIUM"
-            }
-        }
+        7 => if hash_seed(seed(row)) < 0.7 { "WARM" } else { "SODIUM" },
         _ => {
-            if hash_seed(seed(row)) < 0.55 {
-                "WARM"
-            } else if hash_seed(seed(row)) < 0.85 {
-                "SODIUM"
+            // The survey records fittings but no bulb temperature. Give arm
+            // lamps in a 200 m neighbourhood the same generation of optics.
+            // Use map positions, so streaming and camera changes cannot change it.
+            let r = if districts && row.kind == 0 {
+                let [x, y] = row.point.map(|v| (v / 200.).floor());
+                hash_seed(128. * x + y)
             } else {
-                "NEUTRAL"
-            }
+                hash_seed(seed(row))
+            };
+            if r < 0.55 { "WARM" } else if r < 0.85 { "SODIUM" } else { "NEUTRAL" }
         }
-    };
-    source.metadata().palette[key].map(|n| n as f32)
+    }
+}
+
+fn colour(source: &Prepared, row: Row) -> [f32; 3] {
+    static DISTRICTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let districts = *DISTRICTS.get_or_init(|| std::env::var("SOP_LAMP_DISTRICTS").as_deref() == Ok("1"));
+    source.metadata().palette[palette_key(row, districts)].map(|n| n as f32)
 }
 fn model(row: Row) -> Option<u8> {
     match row.kind {
@@ -1070,6 +1072,20 @@ mod posts_tests;
 #[cfg(test)]
 mod city_view_tests {
     use super::*;
+    #[test]
+    fn nearby_arm_lamps_share_optics_without_recolouring_other_fittings() {
+        let east = Row { id: 1001, point: [-4354.12, 2293.02], kind: 0 };
+        let west = Row { id: 64577, point: [-4375.1, 2333.2], kind: 0 };
+        assert_eq!(palette_key(east, false), "NEUTRAL");
+        assert_eq!(palette_key(west, false), "WARM");
+        assert_eq!(palette_key(east, true), "SODIUM");
+        assert_eq!(palette_key(east, true), palette_key(west, true));
+        for kind in 1..=9 {
+            let other = Row { kind, ..east };
+            assert_eq!(palette_key(other, true), palette_key(other, false));
+        }
+    }
+
     #[test]
     fn smoothed_centre_follows_actor_and_invalidates_on_scene_change() {
         let mut state = State::new().unwrap();
