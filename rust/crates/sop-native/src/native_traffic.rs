@@ -507,16 +507,39 @@ struct Batch {
 /// SpawnSampler's existing paid512-byte record allowance covers this wrapper.
 struct Selection { sampler: SpawnSampler, cursor: traffic::SpawnCursor, point: Option<[f64;2]> }
 const _:()=assert!(std::mem::size_of::<Selection>()+2*std::mem::size_of::<usize>()+64<=512);
+// cell() admits ±60,000. Bias each coordinate into 17 bits so a single
+// integer comparison preserves (resting, x, y) order, including negatives.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+struct CellKey(u64);
+
+impl CellKey {
+    const BIAS: i32 = 1 << 16;
+    const MASK: u64 = (1 << 17) - 1;
+
+    fn new(resting: bool, [x, y]: [i32; 2]) -> Self {
+        Self((u64::from(resting) << 34)
+            | (((x + Self::BIAS) as u64) << 17)
+            | (y + Self::BIAS) as u64)
+    }
+
+    fn coords(self) -> [i32; 2] {
+        [self.0 >> 17, self.0].map(|v| (v & Self::MASK) as i32 - Self::BIAS)
+    }
+
+    fn resting(self) -> bool {
+        self.0 >> 34 != 0
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Circle {
-    cell: [i32; 2],
+    cell: CellKey,
     order: u32,
     // Immutable parked snapshots stamp this before sorting. Live circles
     // have no row and are visited through their ordinary body handle.
     parked_row: u32,
     value: Obstacle,
     body: Option<BodyKey>,
-    resting: bool,
 }
 struct Snapshot {
     circles: Vec<Circle>,
@@ -566,12 +589,11 @@ impl Snapshot {
             }
         }
         self.circles.push(Circle {
-            cell,
+            cell: CellKey::new(resting, cell),
             order: u32::try_from(self.circles.len()).map_err(|_| NetworkError::Limit("native traffic circle order"))?,
             parked_row: u32::MAX,
             value,
             body,
-            resting,
         });
         Ok(())
     }
@@ -652,7 +674,7 @@ impl Snapshot {
     }
     fn finish(&mut self) {
         self.circles
-            .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
+            .sort_unstable_by_key(|c| (c.cell, c.order));
     }
     fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         self.visit_indexed(parked,p,radius,&mut |circle,_|visit(circle))
@@ -689,9 +711,8 @@ impl Snapshot {
         // per cell. The sorted live snapshot needs one search per column.
         for resting in [false, true] {
             for i in lo[0]..=hi[0] {
-                let mut at = self.circles.partition_point(|c| {
-                    (c.resting, c.cell) < (resting, [i, lo[1]])
-                });
+                let start = CellKey::new(resting, [i, lo[1]]);
+                let mut at = self.circles.partition_point(|c| c.cell < start);
                 for j in lo[1]..=hi[1] {
                     let key = [i, j];
                     if resting {
@@ -706,8 +727,9 @@ impl Snapshot {
                             }
                         }
                     }
+                    let target = CellKey::new(resting, key);
                     while let Some(c) = self.circles.get(at) {
-                        if c.resting != resting || c.cell != key {
+                        if c.cell != target {
                             break;
                         }
                         visit(c,None)?;
@@ -1491,7 +1513,7 @@ impl NativeTraffic {
         visit: &mut impl FnMut(BodyKey, [f64; 2], f64) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
         self.snapshot.visit_combined(&self.parking_frozen,p, radius, &mut |circle| {
-            if circle.resting
+            if circle.cell.resting()
                 && let Some(key) = circle.body
             {
                 visit(key, [circle.value.x, circle.value.y], circle.value.r)?;
@@ -2841,6 +2863,21 @@ mod snapshot_tests {
 #[cfg(test)]
 mod source_retirement_tests {
  use super::*;
+ #[test]
+ fn packed_cells_preserve_signed_order_and_motion_pass() {
+     let mut last = None;
+     for resting in [false, true] {
+         for x in [-60_000, -1, 0, 1, 60_000] {
+             for y in [-60_000, -1, 0, 1, 60_000] {
+                 let key = CellKey::new(resting, [x, y]);
+                 assert_eq!(key.coords(), [x, y]);
+                 assert_eq!(key.resting(), resting);
+                 assert!(last.is_none_or(|previous| previous < key));
+                 last = Some(key);
+             }
+         }
+     }
+ }
  fn vehicle(graph:&DriveGraph,ids:&CityIds)->CityVehicle{CityVehicle::from_restored_four_wheel(graph.budget(),ids,Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap(),Default::default(),"#112233").unwrap()}
  #[test]
  fn walker_circle_returns_on_release_and_never_duplicates_a_rider(){

@@ -48,7 +48,7 @@ impl Builder{
         // for every frozen revision of the same bank.
         let mut cells = [[i32::MAX; 2], [i32::MIN; 2]];
         for circle in &self.snapshot.circles {
-            for (i, value) in circle.cell.into_iter().enumerate() {
+            for (i, value) in circle.cell.coords().into_iter().enumerate() {
                 cells[0][i] = cells[0][i].min(value);
                 cells[1][i] = cells[1][i].max(value);
             }
@@ -141,6 +141,7 @@ impl Frame{
         Ok(self.live_row(row,id)?.map(|r|r.capsule.position))
     }
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle,Option<&Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        let key = super::CellKey::new(true, key);
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
         for c in &self.bank.snapshot.circles[at..] {
             if c.cell != key { break; }
@@ -269,7 +270,7 @@ mod tests {
         live.car(&Car::new(0.,0.,0.),BodyKey::Foreground,Some(0.),true,false).unwrap();
         live.car(&Car::new(10.,10.,0.),BodyKey::City(primary.id()),Some(0.),false,true).unwrap();
         live.finish();
-        let tag=|c:&Circle|(c.resting,c.cell,c.body,c.order);
+        let tag=|c:&Circle|(c.cell.resting(),c.cell.coords(),c.body,c.order);
         for n in [0,1,49,64,65] {
             let banks=&frames[..n];
             for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.)] {
@@ -295,7 +296,7 @@ mod tests {
                                 frame.visit_cell([i,j],&mut |c,_|{expected.push(tag(c));Ok(())}).unwrap();
                             }
                         }
-                        expected.extend(live.circles.iter().filter(|c|c.resting==resting&&c.cell==[i,j]).map(tag));
+                        expected.extend(live.circles.iter().filter(|c|c.cell.resting()==resting&&c.cell.coords()==[i,j]).map(tag));
                     }}
                 }
                 assert_eq!(actual,expected);

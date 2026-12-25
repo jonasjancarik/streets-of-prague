@@ -116,6 +116,7 @@ pub struct State {
     source: Arc<Source>,
     edges: BTreeMap<u64, Arc<DriveEdge>>,
     heads: Vec<Head>,
+    poles_complete: bool,
     staging: Vec<Head>,
     staged_edges: Vec<Arc<DriveEdge>>,
     near: Vec<usize>,
@@ -165,6 +166,7 @@ impl State {
         near.try_reserve_exact(MAX_DRAW)?;
         let state = Self {
             poles: Poles::default(),
+            poles_complete: false,
             source,
             edges: BTreeMap::new(),
             heads,
@@ -323,6 +325,7 @@ impl State {
             ensure!(self.poles.next.checked_add(self.staging.len() as u32).is_some(), "signal pole serial exhausted");
             for head in &mut self.staging { self.poles.bind(head)?; }
             self.heads.append(&mut self.staging);
+            self.poles_complete = false;
             self.dirty = true;
         }
         Ok(())
@@ -374,12 +377,24 @@ impl State {
     /// A road-adjustment still awaiting its genuine World cannot be treated
     /// as an absent post by cold parked-car placement.
     pub(crate) fn prepare_parking_region(&mut self,ground:&impl Ground,bounds:[f64;4])->Result<bool>{
+        // Resolved heads never move again. Removal keeps this proof valid,
+        // appending heads invalidates it. Partial regions cannot certify it.
+        let all = bounds == [f64::NEG_INFINITY,f64::NEG_INFINITY,f64::INFINITY,f64::INFINITY];
+        if self.poles_complete { return Ok(true); }
         let mut effort=0;let mut ready=true;
-        for h in &mut self.heads{if h.point[0]>=bounds[0]&&h.point[0]<=bounds[2]&&h.point[1]>=bounds[1]&&h.point[1]<=bounds[3]{ready&=resolve_road(h,ground,&mut effort)?; self.poles.bind(h)?;}}
+        for h in &mut self.heads {
+            if h.pole.is_some() { continue; }
+            if all || inside(h.point, bounds) {
+                ready &= resolve_road(h, ground, &mut effort)?;
+                self.poles.bind(h)?;
+            }
+        }
+        if all && ready { self.poles_complete = true; }
         Ok(ready)
     }
     #[cfg(feature="rapier-physics")]
     pub(crate) fn unresolved_contact(&self, query:impl Fn([f64;3],bool)->bool)->bool {
+        if self.poles_complete { return false; }
         // resolve_road can leave the original point or shift by 1..16.5 m.
         self.heads.iter().filter(|h|h.road).any(|h|{
             let (s,c)=h.heading.sin_cos();
@@ -392,7 +407,7 @@ impl State {
     pub(crate) fn parking_recipe_count_bound(&self)->usize{self.heads.len()}
     pub(crate) fn parking_recipe_owns(&self,index:&Arc<MapIndex>)->bool{self.source.owns(index)}
     pub(crate) fn parking_ready_for(&self,bounds:[f64;4])->bool {
-        !self.heads.iter().any(|h|h.road && inside(h.point,bounds))
+        self.poles_complete || !self.heads.iter().any(|h|h.road && inside(h.point,bounds))
     }
     pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2],u32))->Result<()>{
         ensure!(self.parking_ready_for(bounds), "parking actual signal pole pavement preparing");
@@ -482,6 +497,8 @@ impl State {
                 }
             }
         }
+        // Both passes above cover the entire registry, including off-screen heads.
+        self.poles_complete = self.status.pending_road == 0;
         self.at = Some(view);
         self.gathered_radius = r;
         self.dirty = blocked;
@@ -569,6 +586,11 @@ mod pole_tests {
         state.gather(&graph, &index, &missing, view)?;
         assert_eq!(state.near, [1, 0]);
         assert_eq!(state.status.pending_road, 1);
+        let all = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
+        assert!(state.prepare_parking_region(&missing, [5., 0., 5., 0.])?);
+        assert!(!state.poles_complete);
+        assert!(!state.prepare_parking_region(&missing, all)?);
+        assert!(!state.parking_ready_for(all));
         assert!(state.against([0., 0.], 0., 9., time)?);
         assert!(!state.against([0., 0.], 0., 4., time)?);
         state.draw(&missing, time, |_| panic!("no ground for a picture"))?;
@@ -587,6 +609,9 @@ mod pole_tests {
         state.gather(&graph, &index, &World(None, true), view)?;
         assert_eq!(state.near, [1, 2, 0]);
         assert_eq!(state.heads[2].point[0], 74.5);
+        assert!(state.poles_complete);
+        assert!(state.prepare_parking_region(&missing, all)?);
+        assert!(state.parking_ready_for(all));
         assert!(state.gathering_ready());
         Ok(())
     }
