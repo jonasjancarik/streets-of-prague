@@ -34,6 +34,7 @@ pub(super) const CAPACITY: usize = 8192;
 /// leave half the room to the rest of the street.
 const GRATE_REACH: [f32; 2] = [300., 110.];
 const GRATES: usize = CAPACITY / 2;
+pub(super) const GRATE_BOUNDS: [[f32; 3]; 2] = BOUNDS[1];
 pub(super) const POSE_BYTES: u64 = ((MAX_INSTANCES + CAPACITY) * 64) as u64;
 pub(super) const GPU_BYTES: u64 = (SOURCE.len() + FIXED.len()) as u64;
 const COUNTS: [[u32; 5]; 2] = [[72, 4314, 366, 3204, 1224], [36, 36, 36, 72, 36]];
@@ -55,6 +56,7 @@ pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 4] {
 impl Frame {
     pub(super) fn prepare_paving(&mut self, clip: glam::Mat4, status: &mut Status, accepted: bool) -> Result<()> {
         self.paving.clear();
+        let mut hidden_grates = 0;
         // Preserve Source row order within each kind. Transform the complete local bounds with the
         // actual sheared matrix so kerbs cannot cull the high edge of a grate.
         for (i, (kind, bounds)) in KINDS.into_iter().zip(BOUNDS).enumerate() {
@@ -93,6 +95,9 @@ impl Frame {
                     for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind) {
                         add(p.matrix)?;
                     }
+                } else if accepted && pin.scenery_hidden {
+                    // First use still validates every transform. Keep the candidate census.
+                    hidden_grates += pin.receipt.grates().len();
                 } else {
                     for &m in pin.receipt.grates() {
                         add(m)?;
@@ -100,6 +105,7 @@ impl Frame {
                 }
             }
         }
+        status.paving_candidates[1] += hidden_grates;
         Ok(())
     }
 }

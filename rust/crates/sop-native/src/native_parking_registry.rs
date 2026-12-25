@@ -151,7 +151,77 @@ fn cycle_rows_keep_source_order_across_empty_slots_and_reject_wrong_census() {
     assert!(cycle_rows(0, std::iter::empty()).unwrap().is_empty());
 }
 
-struct Home { cars: Vec<Entry>, cycle_rows: Vec<usize>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
+struct Home {
+    cars: Vec<Entry>,
+    cycle_rows: Vec<usize>,
+    recipe: Recipe,
+    builder: Option<Builder>,
+    bank: Option<Arc<Bank>>,
+    picture_bounds: std::sync::OnceLock<PictureBounds>,
+    _header_memory: Arc<TemporaryCpu>,
+}
+
+struct PictureBounds {
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+impl PictureBounds {
+    fn new(centres: impl IntoIterator<Item = [f64; 2]>) -> Self {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for point in centres {
+            for (i, v) in point.into_iter().enumerate() {
+                lo[i] = lo[i].min(v);
+                hi[i] = hi[i].max(v);
+            }
+        }
+        Self { lo, hi }
+    }
+
+    fn in_view(&self, view: sop_render::source_viewpoint::View) -> bool {
+        if self.lo[0] > self.hi[0] || self.lo[1] > self.hi[1] {
+            return false;
+        }
+        let closest = std::array::from_fn(|i| view.point[i].clamp(self.lo[i], self.hi[i]));
+        crate::native_vehicle_lights::in_view(view, closest)
+    }
+}
+
+impl Home {
+    // Settled cars can cross tile boundaries. Bound actual centres and keep
+    // the per-car view and cutaway tests. Removal only makes the box looser.
+    fn in_view(&self, view: sop_render::source_viewpoint::View) -> bool {
+        self.picture_bounds.get_or_init(|| {
+            PictureBounds::new(self.cars.iter().filter_map(|entry| {
+                let car = entry.owner.as_ref()?.car();
+                Some([car.x, car.y])
+            }))
+        }).in_view(view)
+    }
+}
+
+#[test]
+fn parked_picture_bounds_cover_strict_edges_and_displaced_cars() {
+    let view = sop_render::source_viewpoint::View {
+        point: [-90., 100.], height: 90., radius: 8., box_xy: None,
+    };
+    assert!(!PictureBounds::new([]).in_view(view));
+    assert!(!PictureBounds::new([[-100., 100.], [-400., 101.]]).in_view(view));
+    let centres = [[-400., 101.], [-99.99, 109.99], [200., -10.]];
+    let bounds = PictureBounds::new(centres);
+    for centre in centres {
+        for dx in [-10., -9.99, 0., 9.99, 10.] {
+            for dy in [-10., -9.99, 0., 9.99, 10.] {
+                let camera = sop_render::source_viewpoint::View {
+                    point: [centre[0] + dx, centre[1] + dy], ..view
+                };
+                if crate::native_vehicle_lights::in_view(camera, centre) {
+                    assert!(bounds.in_view(camera));
+                }
+            }
+        }
+    }
+}
 pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49],grounds:Vec<(usize,usize,AcceptedGround)>,_ground_memory:TemporaryCpu}
 #[cfg(feature="rapier-physics")]
 pub(crate) struct Handback {home:usize,row:usize,id:CityActorId,bank:Arc<Bank>,ground:AcceptedGround}
@@ -190,7 +260,11 @@ impl Registry {
     }
     pub fn mission_car_mut(&mut self,id:CityActorId)->Option<&mut sop_core::driving::Car>{
         if !self.ids.contains(id)||!self.ids.is_live(id){return None;}
-        self.homes.iter_mut().flat_map(|h|h.cars.iter_mut()).find_map(|e| e.mission_car_mut(id))
+        self.homes.iter_mut().find_map(|home| {
+            let car = home.cars.iter_mut().find_map(|e| e.mission_car_mut(id))?;
+            home.picture_bounds.take();
+            Some(car)
+        })
     }
     /// Actual logical owners are disjoint from active Motion/Traffic leases.
     /// Bank row and issuer authentication precede the borrowed callback.
@@ -252,7 +326,7 @@ impl Registry {
         let mut cohort=*source.take().context("parking prepared cohort disappeared")?;
         for (i,(cars,cycle_rows,builder)) in staging.into_iter().enumerate(){
             let recipe=cohort.take_recipe(i).context("parking completed recipe vanished")?;
-            homes.push(Home{cars,cycle_rows,recipe,builder:Some(builder),bank:None,_header_memory:memory.clone()});
+            homes.push(Home{cars,cycle_rows,recipe,builder:Some(builder),bank:None,picture_bounds:Default::default(),_header_memory:memory.clone()});
         }
         // Every new inline vector exists and is paid before any identity is issued.
         for home in &mut homes{
@@ -283,6 +357,10 @@ impl Registry {
         // authority to retire. All ownership checks still precede handback.
         let mut any = false;
         for e in self.homes.iter_mut().flat_map(|h|&mut h.cars) {
+            // Most cars are dormant. Avoid dirtying each row to store false again.
+            if e.active.is_none() && !e.selected {
+                continue;
+            }
             e.selected=match e.active {Some(id)=>candidate(id)?,None=>false};
             any |= e.selected;
         }
@@ -343,15 +421,24 @@ impl Registry {
             Some((p.id(), class, [car.x,car.y], car.burnt != Some(true)))
         })
     }
+    fn picture_entries(&self, view: Option<sop_render::source_viewpoint::View>) -> impl Iterator<Item = &Entry> {
+        self.homes.iter().filter(move |h| view.is_none_or(|v| h.in_view(v)))
+            .flat_map(|h| &h.cars)
+    }
     pub fn parked_instances(&self, peers:crate::native_vehicle_lights::PeerView) -> impl Iterator<Item = &sop_render::near_city_cars::Instance> {
-        self.homes.iter().flat_map(|h| &h.cars).filter_map(move |e|e.drawn_instance(peers))
+        self.picture_entries(peers.view).filter_map(move |e| e.drawn_instance(peers))
     }
     pub fn cycle_poses(&self)->impl Iterator<Item=crate::native_traffic::CyclePose>+'_ {
         self.homes.iter().flat_map(|h|h.cycle_rows.iter().map(|&i| &h.cars[i])).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
             Some(crate::native_traffic::CyclePose{stand:c.parked_stand(),share_system:c.share.as_ref().map(|s|s.system),id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
     }
-    pub fn visit_accepted_light(&self,visit:&mut AcceptedLightVisitor<'_>)->Result<()>{
-        for e in self.homes.iter().flat_map(|h|&h.cars){if let Some(p)=&e.owner&&p.car().four_wheel().is_some(){visit(p.id(),p.car(),&e.pose,&e.ground.pose,e.ground.floor,e.ground.below)?;}}Ok(())
+    pub fn visit_accepted_light(&self, view: Option<sop_render::source_viewpoint::View>, visit: &mut AcceptedLightVisitor<'_>) -> Result<()> {
+        for e in self.picture_entries(view) {
+            if let Some(p) = &e.owner && p.car().four_wheel().is_some() {
+                visit(p.id(), p.car(), &e.pose, &e.ground.pose, e.ground.floor, e.ground.below)?;
+            }
+        }
+        Ok(())
     }
     #[cfg(feature="rapier-physics")]
     fn current_ground(index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,car:&sop_core::driving::Car,support:&sop_core::support::Support,world:&impl Ground)->Result<Option<AcceptedGround>>{
@@ -425,7 +512,9 @@ impl Registry {
     }
     pub fn apply_epoch_stop(&mut self,mut plan:EpochStop,motion:&mut NativeMotion,mut proof:impl FnMut(CityActorId)->Option<sop_core::driving::StoppedExternal>)->Result<()>{
         let old=self.epoch;let mut grounds=plan.grounds.into_iter();
-        for (h,home) in self.homes.iter_mut().enumerate(){for (row,e) in home.cars.iter_mut().enumerate(){
+        for (h,home) in self.homes.iter_mut().enumerate(){
+            home.picture_bounds.take();
+            for (row,e) in home.cars.iter_mut().enumerate(){
             e.invalidate_views();
             if let Some(p)=&mut e.owner{p.apply_external_stop(proof(p.id()),old,plan.next)?;}
             else if let Some(id)=e.active{
@@ -457,6 +546,7 @@ impl Registry {
         ensure!(plan.id==witness.id()&&plan.id==vehicle.id()&&witness.epoch()==u64::from(self.epoch)&&self.homes[plan.home].cars[plan.row].active==Some(plan.id),"parked exact acknowledged handback");
         let pose=witness.pose();
         let owner=ParkedCar::restore_settled(vehicle,&self.ids,witness.epoch(),witness.sequence()).map_err(|_|anyhow::anyhow!("parked checked handback state changed"))?;
+        self.homes[plan.home].picture_bounds.take();
         let h=&mut self.homes[plan.home];let e=&mut h.cars[plan.row];e.invalidate_views();e.owner=Some(owner);e.active=None;e.pose=pose;e.ground=plan.ground;#[cfg(feature="rapier-physics")]{e.selected=false;}h.bank=Some(plan.bank);Ok(())
     }
     pub fn banks(&self)->impl Iterator<Item=Arc<Bank>>+'_ {self.homes.iter().filter_map(|h|h.bank.clone())}
@@ -480,9 +570,11 @@ impl Registry {
         let result=(||{
             let seeds=crate::native_cpu_phase("parking_seeds");
             for h in 0..self.homes.len(){for r in 0..self.homes[h].cars.len(){
-                // Clear every row before contact expansion, in the same pass
-                // as the independent seed tests. Only successful stages set it.
-                self.homes[h].cars[r].selected = false;
+                // Clear stale flags before the seed test without writing every row.
+                let entry = &mut self.homes[h].cars[r];
+                if entry.selected {
+                    entry.selected = false;
+                }
                 let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{None};
                 if let Some(source) = selected && !self.stage(h, r, motion, world, budget, source)? {
                     return Ok(false);

@@ -77,6 +77,36 @@ fn receipt(tile: TileId) -> (Arc<Receipt>, [u32; 6], bool) {
         .unwrap();
     (p.bins.unwrap().unwrap(), rows, covered)
 }
+
+#[test]
+fn hidden_street_page_preserves_grate_counts_and_light_pools() {
+    let (receipt, _, _) = receipt(TileId(2, 1));
+    let tile = TileView { ticket: Ticket { tile: receipt.tile(), generation: 1 }, receipt: &receipt };
+    let grates = receipt.grates();
+    assert!(!grates.is_empty());
+    let area = Pin::new(tile, None).scenery.unwrap();
+    // Look away from the entire page, while standing close enough for spill.
+    let [x, y, z] = area[1].map(f64::from);
+    let camera = CameraUniform::new(Camera {
+        eye: [x, y, z + 2.], target: [x, y, z + 3.], ..camera()
+    }, 1.5);
+    let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
+    assert!(!crate::city_cars::visible(area, clip));
+    for dark in [0., 1.] {
+        let draw = |hidden| {
+            let mut f = Frame::new();
+            let mut pin = Pin::new(tile, None);
+            pin.scenery_hidden = hidden;
+            f.next_pins.push(pin);
+            let mut s = Status { street: true, ..Default::default() };
+            f.prepare_paving(clip, &mut s, true).unwrap();
+            f.prepare_props(&camera, [0., dark], &mut s);
+            assert_eq!(s.paving_candidates[1], grates.len());
+            (s.paving_visible, s.props_visible, f.paving, f.props.lights.len())
+        };
+        assert_eq!(draw(false), draw(true));
+    }
+}
 #[test]
 fn actual_paving_follows_ticket_and_shear_in_both_views() {
     let (r, [_, stone_id, _, _, fountain_id, east_id], covered) = receipt(TileId(2, 1));
@@ -96,6 +126,11 @@ fn actual_paving_follows_ticket_and_shear_in_both_views() {
             let eye=if street{[x,y+1.6,z+1.]}else{[x,y+80.,z+0.5]};
             let c=Camera{eye,target:[x,y,z],..camera()};
             let (cam,s,options)=frame.prepare(c,1.5,street,1.,BOUNDS,[tile],|_|true).unwrap();
+            if i == 1 {
+                let area = frame.next_pins[0].scenery.unwrap();
+                let clip = glam::Mat4::from_cols_array_2d(&cam.view_projection);
+                assert!(crate::city_cars::visible(area, clip));
+            }
             let counts=[s.paving_visible[0],s.paving_visible[1],s.fixed_visible[2]];
             if i != 0 { assert_eq!(s.fixed_candidates,[0,0,1]); }
             assert!(counts[i]>0);
@@ -188,7 +223,9 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         )
         .unwrap();
     assert_eq!(status.candidates, 2);
-    assert_eq!(status.paving_candidates,[usize::from(!covered),28]);
+    // The survey changes independently of the rigid bin override.
+    assert!(!r.grates().is_empty());
+    assert_eq!(status.paving_candidates, [usize::from(!covered), r.grates().len()]);
     assert_eq!(f.paving.len(),status.paving_visible.iter().chain(&status.fixed_visible).sum::<usize>());
     assert_eq!((status.rigid_candidates, status.rigid_visible), (1, 1));
     assert_eq!(f.ids, [bin, other]);
@@ -267,7 +304,5 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
-    // The street props add their mesh bank and two poster sheets with mips.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 24 * 21 - 16 * 17) * 132 + 6 * 5_592_432 - 48 + 4_096 * 64 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, EXPECTED_GPU_BYTES);
 }

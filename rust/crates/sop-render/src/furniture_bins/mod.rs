@@ -14,6 +14,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 pub(crate) mod bollard;
+mod bounds;
 mod detail;
 mod fittings;
 mod gpu;
@@ -61,17 +62,31 @@ struct Pin {
     ticket: Ticket,
     receipt: Arc<Receipt>,
     kinds: u64,
+    scenery: Option<bounds::Bounds>,
+    scenery_hidden: bool,
 }
 impl Pin {
+    // Props and grates keep their transforms for the life of a receipt.
+    // Including broken props keeps the bound valid if damage changes.
+    fn scenery_bounds(receipt: &Receipt) -> Option<bounds::Bounds> {
+        use sop_world::native_bins::street_props::MESHES;
+        let grates = receipt.grates().iter().map(|&m| (m, paving::GRATE_BOUNDS));
+        let props = receipt.props().iter().map(|p| (p.matrix, MESHES[p.model as usize].bounds));
+        bounds::group(grates.chain(props))
+    }
+
     // Mapped rows are in Source order, including across billboard editions.
     // Most kinds are absent on most tiles. Skip their scans entirely.
     fn new(tile: TileView<'_>, previous: Option<&Self>) -> Self {
         const _: () = assert!(sop_world::furniture_placement::KINDS <= 64);
-        let kinds = match previous {
-            Some(pin) if Arc::ptr_eq(tile.receipt, &pin.receipt) => pin.kinds,
-            _ => tile.receipt.mapped().iter().fold(0u64, |set, row| set | (1 << row.kind as u32)),
+        let (kinds, scenery) = match previous {
+            Some(pin) if Arc::ptr_eq(tile.receipt, &pin.receipt) => (pin.kinds, pin.scenery),
+            _ => (
+                tile.receipt.mapped().iter().fold(0u64, |set, row| set | (1 << row.kind as u32)),
+                Self::scenery_bounds(tile.receipt),
+            ),
         };
-        Self { ticket: tile.ticket, receipt: Arc::clone(tile.receipt), kinds }
+        Self { ticket: tile.ticket, receipt: Arc::clone(tile.receipt), kinds, scenery, scenery_hidden: false }
     }
 
     fn has(&self, kind: u32) -> bool {
@@ -297,7 +312,9 @@ impl Frame {
                 ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
             }
             receipts[status.tiles] = Some(t.receipt);
-            self.next_pins.push(Pin::new(t, self.pins.get(status.tiles)));
+            let mut pin = Pin::new(t, self.pins.get(status.tiles));
+            pin.scenery_hidden = pin.scenery.is_some_and(|b| !crate::city_cars::visible(b, clip));
+            self.next_pins.push(pin);
             status.tiles += 1;
         }
         let options = [wear, f32::from(street), 0., 0.];

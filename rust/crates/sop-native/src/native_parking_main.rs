@@ -113,7 +113,16 @@ impl State {
             if let Some(live)=&mut self.live{live.follow_published(stream.index(),&stream.cache,replacement)?;}
         }Ok(())
     }
-    pub fn visit_accepted_light(&self,visit:&mut native_parking_registry::AcceptedLightVisitor<'_>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_light(visit)?;}Ok(())}
+    pub fn visit_accepted_light(
+        &self,
+        view: Option<sop_render::source_viewpoint::View>,
+        visit: &mut native_parking_registry::AcceptedLightVisitor<'_>,
+    ) -> Result<()> {
+        if let Some(live) = &self.live {
+            live.visit_accepted_light(view, visit)?;
+        }
+        Ok(())
+    }
     pub fn status(&self,point:[f64;2],motion:Option<&native_motion::NativeMotion>) -> serde_json::Value {
         serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"renderer_preparing":self.picture_pending.is_some(),"renderer_error":self.picture_error,"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
     }

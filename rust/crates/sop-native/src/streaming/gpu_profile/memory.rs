@@ -44,7 +44,12 @@ impl Plan {
         let mut cpu = 2048 * MIB;
         let mut gpu = 1280 * MIB;
         if let Some(r) = ram {
+            // Dedicated VRAM already has its own margin below. A reserve
+            // proportional to installed RAM can leave a busy desktop with
+            // less than one street worker beyond the active physics set,
+            // repeatedly evicting and rebuilding the same traffic tiles.
             let reserve = (r.total / 8).max(2048 * MIB);
+            let reserve = if shared { reserve } else { reserve.min(3072 * MIB) };
             // OS availability already excludes live pages. Add back at most
             // the charged share of observed usage, before applying total caps.
             let own = charged[0]
@@ -410,7 +415,15 @@ mod tests {
             true,
             [3 * gib, 2 * gib],
         );
-        assert_eq!((tight.cpu, tight.gpu), (2 << 30, 0));
+        // With 3 GiB free, the existing charge fits but cannot grow.
+        assert_eq!((tight.cpu, tight.gpu), (3 << 30, 0));
+        let busy = Ram { available: 4 * gib, ..ram };
+        let live = Plan::refresh(Some(busy), Some(local), true, [2 * gib, 0]);
+        assert_eq!(live.cpu, 3 << 30);
+        let unified = Plan::refresh(Some(busy), Some(local), false, [2 * gib, 0]);
+        assert!(unified.cpu + unified.gpu <= 2 << 30);
+        let depleted = Plan::refresh(Some(Ram { available: gib, ..ram }), Some(local), true, [2 * gib, 0]);
+        assert_eq!(depleted.cpu, 0);
         let missing = Plan::choose(None, Some(local), true);
         assert_eq!((missing.cpu, missing.gpu), (2048 << 20, 1280 << 20));
         for plan in [discrete, shared, tight, missing, Plan::fallback()] {

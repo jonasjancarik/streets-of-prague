@@ -70,7 +70,9 @@ impl App{
   // ONE accepted logical traversal supplies shade and the same lamp/grid Body.
   // These cached floor/below scalars are the accepted Source support proof;
   // historical stopped readbacks are not a reason to query terrain again.
-  self.parking.visit_accepted_light(&mut |id,car,body,ground,floor,below|{
+  // A controlled car can receive shade outside the ordinary lamp box.
+  let parked_view = (!self.game.driving || owned.is_none()).then_some(shade_view);
+  self.parking.visit_accepted_light(parked_view, &mut |id,car,body,ground,floor,below|{
    // The lamp view below is exactly the same strict box as the shade
    // view. A rejected peer contributes to neither bank. Keep the driven
    // exception and the separate cutaway check in accepted_ground.

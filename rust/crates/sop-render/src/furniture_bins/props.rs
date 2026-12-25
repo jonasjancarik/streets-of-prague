@@ -124,6 +124,8 @@ impl Frame {
         self.props.first = (MAX_INSTANCES + before) as u32;
         let room = paving::CAPACITY - before;
         for pin in &self.next_pins {
+            // At night even a completely hidden page may illuminate the pavement.
+            if pin.scenery_hidden && dark <= 0.02 { continue; }
             for (p, ground) in pin.receipt.props().iter().zip(pin.receipt.sunk()) {
                 if pin.receipt.shattered(p) {
                     continue;
@@ -143,7 +145,7 @@ impl Frame {
                         colour: [glow * tint[0], glow * tint[1], glow * tint[2], 0.],
                     });
                 }
-                if (status.street && away > mesh.reach)
+                if pin.scenery_hidden || (status.street && away > mesh.reach)
                     || (!status.street && away > FENCES_ABOVE && fence(p.model as usize))
                     || (!status.street && away > GRAVES_ABOVE && grave(p.model as usize))
                     || self.props.sorted.len() >= room
