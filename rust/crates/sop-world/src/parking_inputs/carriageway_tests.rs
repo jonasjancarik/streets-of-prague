@@ -51,7 +51,9 @@ fn every_ujezd_offer_matches_the_sample_first_query() {
         .unwrap();
     let offers =
         super::super::offers::prepare(receipt.inputs(), batch.edges(), 4 * 1024 * 1024).unwrap();
-    assert_eq!(offers.slots.len(), 302);
+    // The parking_inputs integration test pins the full Source census.
+    // Exercise both lot and kerb offers here, even when lane geometry changes.
+    assert!(offers.lot_count > 0 && offers.lot_count < offers.slots.len());
     let mut results = [0; 2];
     for slot in &offers.slots {
         for h in [slot.heading, slot.heading + 1.3] {
