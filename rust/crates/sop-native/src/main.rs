@@ -8084,6 +8084,12 @@ impl App {
     }
 
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>, all_street_chunks:bool) -> Result<()> {
+        self.draw_capture(path, clean, feedback, all_street_chunks, self.photo_overlays())
+    }
+    // A reference shot can omit overlays while retaining normal capture diagnostics,
+    // the same camera and the same weather as the live street.
+    fn draw_capture(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>,
+        all_street_chunks: bool, overlays: sop_render::source_scene::SourceOverlays) -> Result<()> {
         anyhow::ensure!(!self.manual_quality_pending(),"manual Quality transaction retains accepted canvas; capture after publication or rollback");
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
@@ -8212,7 +8218,7 @@ impl App {
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
-            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 target,
                 OutputAttachment {
@@ -8347,6 +8353,7 @@ impl App {
             serde_json::json!({"area":scene.index.area,"built":scene.index.built,"tile":[scene.tile.i,scene.tile.j],"box":scene.tile.r#box,"terrain_triangles":scene.terrain_triangles,"building_triangles":scene.building_triangles})
         };
         record["all_street_chunks"]=all_street_chunks.into();
+        record["hud_omitted"]=(!overlays.hud()).into();
         record["photo"]=self.photo_status();
         record["metro_trip"]=self.metro_trip_status();record["police"]=self.police_status();record["player_air"]=self.player_air_status();record["medical"]=self.medical_status();record["refuse"]=self.refuse_status();record["heavy_roads"]=self.heavy_road_status();record["fire"]=self.fire_status();
         record["lane_assist"]=self.lane_assist.status();record["satnav"]=self.satnav_status();record["navigation_map"]=self.navigation_map_status();record["navigation_line"]=self.navigation_line.status();record["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);record["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));record["navigation_indicators"]=self.navigation_indicators_status();
@@ -10689,7 +10696,7 @@ impl App {
         let gi_notice = self.local_light.notice(
             self.pause_menu.status().language,
             self.game.view != View::Overhead && self.options.source_atmosphere
-                && self.street_lamps.input.as_ref().is_some_and(|input| input.indirect_active()),
+                && gpu.renderer.street_indirect_active(),
         );
         let notice = self.ticket_notice.picture();
         let district_title=if self.game.paused || self.photo.active() {None}
@@ -11949,7 +11956,7 @@ impl App {
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
             value["indirect_light"] = serde_json::json!({
                 "requested": self.local_light.requested(),
-                "active": self.street_lamps.input.as_ref().is_some_and(|i| i.indirect_active()),
+                "active": self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.street_indirect_active()),
                 "local_reflections": self.local_light.local_reflections,
             });
             value["scripted_queue_poll"] = serde_json::json!(&self.scripted_queue_poll);
@@ -12887,9 +12894,10 @@ impl App {
                     error = Some("placement is outside safe ground".into());
                 }
             }
-            Command::Capture { path, all_street_chunks } => {
+            Command::Capture { path, all_street_chunks, hide_hud } => {
                 self.refresh(0.);
-                if let Err(e) = self.capture_frame_sink(Path::new(&path),false,None,all_street_chunks) {
+                let overlays = if hide_hud { sop_render::source_scene::SourceOverlays::None } else { self.photo_overlays() };
+                if let Err(e) = self.draw_capture(Path::new(&path),false,None,all_street_chunks,overlays) {
                     error = Some(format!("{e:#}"));
                 }
             }

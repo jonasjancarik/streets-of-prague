@@ -70,6 +70,12 @@ impl Input {
 }
 
 impl Renderer {
+    pub fn street_indirect_active(&self) -> bool {
+        self.shared_atmosphere.as_ref().is_some_and(|shared| {
+            shared.lamps.submitted_indirect.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
     pub fn prepare_street_bounce<'a>(
         &mut self,
         input: &mut Input,

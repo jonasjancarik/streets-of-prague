@@ -17,6 +17,7 @@
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
+//   --no-hud          omit interface overlays from the PNG without changing live settings
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one
@@ -66,7 +67,7 @@ const { values: o } = parseArgs({ options: {
   life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
-  map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' },
+  map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' }, 'no-hud': { type: 'boolean' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -267,7 +268,13 @@ async function look(place, hour, slot, set, tour, again = false) {
         }
       }
       for (const begun = Date.now(); ; s = await step(6)) {
-        try { await call({ op: 'capture', path: join(out, `${name}-${view}.png`) }); break; } catch (e) {
+        try {
+          await call({ op: 'capture', path: join(out, `${name}-${view}.png`), hide_hud: o['no-hud'] });
+          if (o['no-hud'] && !JSON.parse(readFileSync(join(out, `${name}-${view}.json`), 'utf8')).hud_omitted) {
+            throw Error('This build did not omit the HUD');
+          }
+          break;
+        } catch (e) {
           if (!/preparing/.test(e.message) || Date.now() - begun > 40_000) throw e;
         }
         await delay(250);

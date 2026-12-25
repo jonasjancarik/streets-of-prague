@@ -3123,6 +3123,12 @@ impl Renderer {
             stats.upload_calls += uploads.1;
             *uploads = (0, 0);
         }
+        if let Some(shared) = &self.shared_atmosphere {
+            shared.lamps.submitted_indirect.store(
+                packet.street_lamps.is_some_and(|lamp| lamp.indirect_active()),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         stats.total_cpu_ms = elapsed(start);
         Ok(stats)
     }

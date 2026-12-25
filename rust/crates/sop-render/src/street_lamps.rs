@@ -49,6 +49,9 @@ pub(crate) fn map_usage(layer: usize) -> wgpu::TextureUsages {
 }
 pub(crate) struct Maps {
     pub(crate) bounce: Option<local_light::Cache>,
+    // Status can gather the next street view before its lights are composed.
+    // Keep only the mode of the last submitted main picture for the UI.
+    pub(crate) submitted_indirect: std::sync::atomic::AtomicBool,
     pub size:u32,
     pub uniform: wgpu::Buffer,
     pub textures: [wgpu::Texture; 4],
@@ -111,6 +114,7 @@ impl Maps {
         });
         let maps = Self {
             bounce: None,
+            submitted_indirect: Default::default(),
             size,uniform,
             close:crate::lamp_shadows::posed::Maps::new(r)?,
             textures,

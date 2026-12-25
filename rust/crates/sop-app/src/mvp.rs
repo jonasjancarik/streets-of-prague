@@ -479,6 +479,9 @@ pub enum Command {
     },
     Capture {
         path: String,
+        /// Omit the HUD and minimap from this picture only.
+        #[serde(default)]
+        hide_hud: bool,
         /// Diagnostic reference using the same view without building occlusion.
         #[serde(default)]
         all_street_chunks: bool,
@@ -597,6 +600,17 @@ pub enum BusKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next
 #[cfg(test)]
 mod scripted_wait_protocol_tests {
     use super::*;
+    #[test]
+    fn scripted_capture_leaves_the_hud_in_place_unless_requested() {
+        for (request, expected) in [
+            (r#"{"op":"capture","path":"scene.png"}"#, false),
+            (r#"{"op":"capture","path":"scene.png","hide_hud":true}"#, true),
+        ] {
+            let Command::Capture {hide_hud, all_street_chunks, ..} = serde_json::from_str(request).unwrap() else { panic!() };
+            assert_eq!(hide_hud, expected);
+            assert!(!all_street_chunks);
+        }
+    }
     #[test]
     fn scripted_wait_transport_is_explicit_and_old_requests_stay_full() {
         for (raw,expected,drive) in [
