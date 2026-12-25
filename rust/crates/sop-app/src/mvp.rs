@@ -463,6 +463,8 @@ pub enum Command {
     Orbit {
         yaw: f64,
         pitch: f64,
+        /// Optional vertical degrees for the walking camera. Omission preserves the lens.
+        fov: Option<f64>,
     },
     /// Same session-only switch as F9. Repeatable for a fixed-camera comparison.
     ProbeGi { enabled: bool },

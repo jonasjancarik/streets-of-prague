@@ -17,6 +17,14 @@ export function pictureLog(filter = process.env.RUST_LOG) {
   return base + ',sop_native::test_server=info';
 }
 
+// Vertical degrees for a single walking camera. An omitted lens keeps the game's setting.
+export function walkingLens(value) {
+  if (value === undefined) return undefined;
+  const fov = Number(value);
+  if (!(fov >= 8 && fov <= 80)) throw Error('Expected a walking lens from 8 to 80 degrees');
+  return fov;
+}
+
 export function verifyScene(set, main, options) {
   const local = join(set.bank, 'praha_now');
   set.departures = existsSync(join(local, 'bus-timetable-0.json')) ? local : join(main, 'public/data/praha_now');

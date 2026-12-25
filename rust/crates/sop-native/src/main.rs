@@ -496,6 +496,9 @@ struct Options {
     /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
     #[arg(long)]
     dpr:Option<f64>,
+    /// Temporary walking camera lens in vertical degrees (8–80). Leaves saved settings alone.
+    #[arg(long, value_parser=native_desktop::eye_fov)]
+    eye_fov: Option<f64>,
     /// Source ?headingup experiment. Turn the overhead map with the vehicle.
     #[arg(long,alias="headingup")]
     heading_up:bool,
@@ -10372,7 +10375,7 @@ impl App {
                 match result {
                     Ok(Some(mut frame)) => {
                         frame.camera.fov = native_desktop::seat_or_walking_fov(
-                            walking_eye, self.audio_preferences.first_person().fov,
+                            walking_eye, self.audio_preferences.first_person().fov, self.options.eye_fov,
                         );
                         self.camera = Some(frame.camera);
                         if let Some(([x,y], heading)) = self.presentation_motion.walker()
@@ -12833,8 +12836,13 @@ impl App {
                     }
                 }
             }
-            Command::Orbit { yaw, pitch } => {
-                if yaw.is_finite() && pitch.is_finite() {
+            Command::Orbit { yaw, pitch, fov } => {
+                if fov.is_some_and(|degrees| !native_desktop::valid_eye_fov(degrees)) {
+                    error = Some("eye field of view outside 8 to 80 degrees".into());
+                } else if yaw.is_finite() && pitch.is_finite() {
+                    if fov.is_some() {
+                        self.options.eye_fov = fov;
+                    }
                     self.game.orbit(yaw, pitch);
                     self.native_follow.looked();
                 } else {

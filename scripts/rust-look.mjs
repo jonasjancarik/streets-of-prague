@@ -16,6 +16,7 @@
 //   --weather clear   clear, cloudy, rain, storm, snow or mist
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
+//   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one
@@ -44,7 +45,7 @@
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { defaultBank, pictureLog, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
+import { defaultBank, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +62,8 @@ const { values: o } = parseArgs({ options: {
   out: { type: 'string' }, spots: { type: 'string' }, at: { type: 'string' }, name: { type: 'string', default: 'spot' },
   views: { type: 'string', default: 'eye,third,overhead' }, hours: { type: 'string', default: '13' },
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
-  pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
+  pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, fov: { type: 'string' },
+  life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
   map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' },
@@ -76,6 +78,7 @@ const places = o.at
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
       return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
+for (const place of places) place.fov = walkingLens(o.fov ?? place.fov);
 const usualBank = resolve(o.map ?? defaultBank(main));
 const game = `sop-native${process.platform === 'win32' ? '.exe' : ''}`;
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night', game)) ? join(root, '.night', game) : join(main, 'rust/target/release', game)));
@@ -256,9 +259,12 @@ async function look(place, hour, slot, set, tour, again = false) {
       if (view !== 'overhead') {
         const turn = (90 - facing - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
-        await call({ op: 'orbit', yaw, pitch: Number(pitch ?? -0.06) });
+        await call({ op: 'orbit', yaw, pitch: Number(pitch ?? -0.06), fov: place.fov });
         s = await step(24);
         shown.push(`${stop ? `${name} ` : ''}${view} ${await fronts(`${name}-${view}`)}`);
+        if (view === 'eye' && place.fov !== undefined && !(Math.abs(s.camera?.fov - place.fov) < .01)) {
+          throw Error('This build did not apply the requested walking lens');
+        }
       }
       for (const begun = Date.now(); ; s = await step(6)) {
         try { await call({ op: 'capture', path: join(out, `${name}-${view}.png`) }); break; } catch (e) {

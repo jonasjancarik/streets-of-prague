@@ -16,8 +16,18 @@ pub(super) fn constrain_pitch(view: View, walking_eye: bool, pitch: &mut f64) {
     }
 }
 
-pub(super) fn seat_or_walking_fov(walking_eye: bool, preference: f64) -> f64 {
-    if walking_eye { preference } else { 55. }
+// Match a reference photograph without changing the saved walking lens.
+pub(super) fn eye_fov(raw: &str) -> Result<f64, &'static str> {
+    raw.parse::<f64>().ok().filter(|v| valid_eye_fov(*v))
+        .ok_or("expected a vertical field of view from 8 to 80 degrees")
+}
+
+pub(super) fn valid_eye_fov(degrees: f64) -> bool {
+    (8.0..=80.0).contains(&degrees)
+}
+
+pub(super) fn seat_or_walking_fov(walking_eye: bool, preference: f64, lens: Option<f64>) -> f64 {
+    if walking_eye { lens.unwrap_or(preference) } else { 55. }
 }
 
 #[derive(Default)]
@@ -489,6 +499,18 @@ mod tests {
         assert_eq!(idle.poll(at(20000), false), None);
     }
     #[test]
+    fn photograph_lens_stays_on_foot_and_never_replaces_the_saved_setting() {
+        let tele = eye_fov("19.5").unwrap();
+        assert_eq!(seat_or_walking_fov(true, 65., Some(tele)), 19.5);
+        assert_eq!(seat_or_walking_fov(false, 65., Some(tele)), 55.);
+        assert_eq!(seat_or_walking_fov(true, 65., None), 65.);
+        assert!(eye_fov("8").is_ok() && eye_fov("80").is_ok());
+        for bad in ["NaN", "inf", "0", "7.9", "80.1", ""] {
+            assert!(eye_fov(bad).is_err());
+        }
+    }
+
+    #[test]
     fn boarding_without_look_leaves_walking_lens_and_disembarking_restores_it() {
         for sign in [-1., 1.] {
             let mut pitch = sign * 82_f64.to_radians();
@@ -500,7 +522,7 @@ mod tests {
             ] {
                 constrain_pitch(view, walking, &mut pitch);
                 assert_eq!(pitch, sign * expected.to_radians());
-                assert_eq!(seat_or_walking_fov(walking, 80.), if walking { 80. } else { 55. });
+                assert_eq!(seat_or_walking_fov(walking, 80., None), if walking { 80. } else { 55. });
             }
             pitch = sign * 81_f64.to_radians();
             constrain_pitch(View::Third, false, &mut pitch);

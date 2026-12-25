@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { checkIn } from './game-lock.mjs';
 import { command } from './rust-control.mjs';
 import { confirmsPort } from './rust-portable-smoke.mjs';
-import { defaultBank, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
+import { defaultBank, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { fileHash } from './rust-test-assets.mjs';
 import { measure, pairs, report } from './rust-compare-report.mjs';
 
@@ -24,7 +24,7 @@ export function plan(args) {
   const { values: o } = parseArgs({ args, options: {
     baseline: string, candidate: string, control: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
-    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string,
+    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string, fov: string,
     trams: { type: 'boolean' },
   } });
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
@@ -45,6 +45,8 @@ export function plan(args) {
   assert(o.ao === undefined || ['off','on','1','2','3','street'].includes(o.ao), 'Invalid ambient shading');
   const settings = { mode, spot, quality, size, views, hours, laps: mode === 'quick' ? 1 : 4,
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
+  const fov = walkingLens(o.fov ?? places[spot].fov);
+  if (fov !== undefined) settings.fov = fov;
   return { o, settings, place: places[spot], runs };
 }
 
@@ -119,11 +121,15 @@ async function driveViews(call, ctx) {
     await call({ op: 'view', view });
     if (view === 'eye') {
       const s = await call({ op: 'status' });
-      await call({ op: 'orbit', yaw: heading - s.game.walker.h, pitch: place.pitch ?? -.06 });
+      const turn = heading - s.game.walker.h;
+      await call({ op: 'orbit', yaw: Math.atan2(Math.sin(turn), Math.cos(turn)), pitch: place.pitch ?? -.06, fov: settings.fov });
     }
     await delay(2500);
     const settled = () => waitFor(call, s => ready(s, view), view + ' fronts and population');
-    await settled();
+    const readyState = await settled();
+    if (view === 'eye' && settings.fov !== undefined) {
+      assert(Math.abs(readyState.camera?.fov - settings.fov) < .01, 'This build did not apply the requested walking lens');
+    }
     const shot = name + '-' + view + '.png';
     await call({ op: 'capture', path: join(out, shot) });
     await delay(1000);

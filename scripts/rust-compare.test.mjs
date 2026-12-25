@@ -23,6 +23,12 @@ function temporary(t) {
 const args = ['--baseline','one','--candidate','two'];
 const { settings, place } = plan(args);
 
+test('a temporary walking lens is opt-in and validated before the game queue', () => {
+  assert.equal(settings.fov, undefined);
+  for (const fov of ['8', '19.5', '80']) assert.equal(plan([...args, '--fov', fov]).settings.fov, Number(fov));
+  for (const bad of ['', 'NaN', '7.9', '80.01']) assert.throws(() => plan([...args, '--fov', bad]), /walking lens/);
+});
+
 test('one camera batch per build, AB for quick and ABBA per hour for thorough', () => {
   assert.deepEqual(settings.views, ['eye','overhead']);
   assert.deepEqual(plan(args).runs.map(r => r.role), ['baseline','candidate']);
