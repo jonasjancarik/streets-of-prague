@@ -2,6 +2,8 @@
   "siroka": { "at": [50.0892, 14.41864, 113], "note": "Josefov, late 19th-century houses and shops" },
   "andel": { "at": [50.07149, 14.40448, 243], "note": "Smíchov, trams, shelters and modern shopfronts" },
   "vinohradska": { "at": [50.07768, 14.43745, 95], "note": "Vinohrady main street with shops and trams" },
+  "ujezd-vitezna": { "at": [50.0811585, 14.4043845, 87], "note": "Újezd × Vítězná, west pavement below Petřín facing the tram junction and most Legií" },
+  "ujezd-wires": { "at": [50.0813132, 14.4043843, 143], "pitch": 0.08, "note": "Újezd × Vítězná, looking diagonally across the curving tram tracks and contact wires" },
   "zizkov": { "at": [50.0806, 14.4478, 120], "note": "Žižkov tenements, plain and worn" },
   "borivojova": { "at": [50.0826, 14.4462, 290], "note": "Žižkov, a narrow street lined with parked cars" },
   "letna": { "at": [50.0995, 14.4272, 90], "note": "Holešovice, Milady Horákové" },

@@ -30,6 +30,13 @@ test('one camera batch per build, AB for quick and ABBA per hour for thorough', 
   assert.equal(plan(['--baseline','one','--control']).runs.length, 2);
 });
 
+test('Újezd tram junction is a named night run with street-only shading', () => {
+  const { settings, place } = plan([...args, '--spot','ujezd-vitezna', '--hours','22', '--ao','street']);
+  assert.deepEqual(place.at, [50.0811585, 14.4043845, 87]);
+  assert.equal(settings.ao, 'street');
+  assert.deepEqual(settings.hours, [22]);
+});
+
 test('scripted and live sessions share the scene, only live collects timings', async t => {
   const dir = temporary(t);
   const set = { bank: dir, data: dir, assets: dir, departures: dir };

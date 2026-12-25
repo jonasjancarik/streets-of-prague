@@ -61,6 +61,10 @@ photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
 
+On the graphics branch, **F9** switches the additional indirect light on and
+off in play. See [Native lighting and reflections](graphics-reflections.md)
+for the Újezd × Vítězná night scene, comparison switches and current limits.
+
 ### Testing
 
 #### Native Rust checks
@@ -121,7 +125,7 @@ Pick a named street with parked cars and two clear metres ahead. Use `--map`
 for a folder containing `praha_now` and service banks, and `--assets` for the
 public folder. `--dry-run` verifies inputs and displays the plan without launching.
 Both picture and comparison runs accept `--weather`, `--reflections none|lights|mirror`,
-`--ao off|1|2|3` and `--trams`. Both sides of a comparison use the same options.
+`--ao off|1|2|3|street` and `--trams`. Both sides of a comparison use the same options.
 
 Each comparison writes a new folder under `docs/evidence/` or a fresh `--out`
 path. Open `report.md` for paired results and pictures. `results.json` retains

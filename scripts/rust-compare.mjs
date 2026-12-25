@@ -42,7 +42,7 @@ export function plan(args) {
   const weather = o.weather ?? 'clear';
   assert(['clear','cloudy','rain','storm','mist','snow'].includes(weather), 'Invalid weather');
   assert(o.reflections === undefined || ['none','lights','mirror'].includes(o.reflections), 'Invalid reflections');
-  assert(o.ao === undefined || ['off','on','1','2','3'].includes(o.ao), 'Invalid ambient shading');
+  assert(o.ao === undefined || ['off','on','1','2','3','street'].includes(o.ao), 'Invalid ambient shading');
   const settings = { mode, spot, quality, size, views, hours, laps: mode === 'quick' ? 1 : 4,
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   return { o, settings, place: places[spot], runs };

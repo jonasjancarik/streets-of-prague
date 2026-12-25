@@ -23,7 +23,7 @@
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --river           with boats, ferries, the funicular and helicopters
-//   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
+//   --ao 1            ambient shading for this run: off, 1, 2, 3 or street (default as set)
 //   --quality ultra   the graphics setting: auto, lowest, low, medium, high or ultra. Usually auto, as in
 //                     the game; but a scripted run counts as a slow one and is turned down after
 //                     some minutes, so a tour has ultra
