@@ -3178,10 +3178,13 @@ impl SecondaryTarget<'_>{
   if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,&probe.capture_environment,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
   t.draw(p,environment,self.shared,d);
  }
- fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
+ fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats,vp:&[[f32;4];4]){
   #[cfg(not(target_arch="wasm32"))]
-  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trees{t.draw_probe(p,d,&rows[0].one);}return;}
-  t.draw(p,d);
+  if let Some(probe)=self.probe{
+   if let Some(rows)=&probe.pipelines.trees{t.draw_reflected(p,d,vp,Some(&rows[0].one));}
+   return;
+  }
+  t.draw_reflected(p,d,vp,None);
  }
 }
 
@@ -3343,7 +3346,7 @@ impl Renderer {
   // them from probe capture, just like every other road-car mesh.
   if !secondary.is_probe()&&let Some(drivers)=&self.near_city_drivers{drivers.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
-  if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d,&vp);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Accepted Source overview signal cues also join MIRROR_LAYER. Preserve
   // the primary view's visibility and the probe's private lamp-off uniform.
   if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signal_cues(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
