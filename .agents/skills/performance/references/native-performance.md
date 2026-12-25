@@ -1,15 +1,67 @@
 # Native performance
 
+## Keep iteration short
+
+- When tests are slow, compare total elapsed time with Cargo's `Finished`
+  and the harness's `test result` lines. Look for build locks, toolchain or
+  target changes and repeated compilation. Compare a warm repeat with a
+  representative edit. A warm rerun alone says little about edit latency.
+- For a native binary test, use `test-native-fast` where available. See
+  [focused Rust checks](../../scene-testing/references/native-scenes.md#focused-rust-checks)
+  for the equivalent Cargo invocation and fixture selection. Avoid running
+  two Cargo jobs against the same target directory at once.
+- For a performance idea, profile the suspected work first. Use a short
+  matched release run to check the direction of change. Repeat on the
+  final executable with trial switches removed before attributing a gain
+  to that build. Distinguish a smoke check from a timed comparison.
+
+## Compare two native games
+
+For a live street walk in both cameras, run from the checkout root with
+two saved release binaries. Use a matched map and asset set throughout.
+
+```sh
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode thorough --hours 14,22
+node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough --hours 14,22
+```
+
+- Quick mode screens the idea in one pair. Thorough mode runs ABBA per
+  hour with longer walks. Use the same options for the A/A control.
+  Both views share one game load per build and hour. Screenshots are taken
+  before the timed walks. Expect some variation in live traffic.
+- Defaults are Bořivojova at 14h, High, 1600 × 900. Override with `--spot`,
+  `--hours`, `--quality`, `--size` and `--views`. Choose a named street with
+  parked cars and a clear two-metre path in the heading direction.
+  `--map` selects a prepared Prague edition and `--assets` the public root.
+  Use `--dry-run` to validate inputs and inspect the plan without launching.
+- Inspect `report.md` and `results.json` in the printed evidence directory.
+  Check the pictures, distance, parked counts, frame tails, CPU cost,
+  GPU sample coverage, held time and completed steps. The runner withholds
+  a pair's delta if the starts differ by over 0.6 m, distance by over 15%
+  or parking counts differ. Inspect the cause before repeating a failed run.
+  Use the route-specific tools below for driving or first-use issues.
+
 ## Choose comparable evidence
 
-- Start with existing traces. Record the executable revision, worktree, map,
-  route, camera, graphics settings, device, build profile and tracing flags.
-  Compare the TypeScript version used by that port. Check each active call
-  path, including feature flags and early exits.
-- For new runs, see `scripts/rust-bench.mjs` and `scripts/rust-bench-report.mjs`.
-  The interactive report expects `metrics.json` and its matching result schema.
-  Windows prerelease drives can instead have `trace.json`, `timeline.jsonl`
-  and `drive.json`. Inspect the actual fields before choosing an analyser.
+- Start with existing traces. Match the executable hash to the worktree,
+  revision and local edits. Check active flags and early exits. For a port
+  comparison use the TypeScript revision the port was based on.
+- Match map and asset versions, route, camera, graphics tier, resolution,
+  presentation mode, device, build profile, diagnostics, population and time
+  of day. Verify that the expected work is present. A fall in draw counts
+  can mean missing facades or cars.
+- `scripts/rust-bench.mjs` uses the checkout's Újezd data at 1920 × 1080.
+  Its default qualification runs three rounds of long drives, walks and
+  transitions. For a short initial check of those routes, set
+  `--suite=qualify --runs=1 --seconds=10`, a distinct `--out=...` for each
+  build and `--binary=...` for the intended release program. The transitions
+  still run for 18 seconds. Label this short run as preliminary even though
+  the suite is named `qualify`. The smoke suite includes an intentional stall.
+  For a full-city issue, reproduce the actual route with matching live traffic.
+- Check the result schema before using `scripts/rust-bench-report.mjs`.
+  Windows prerelease drives can have `trace.json`, `timeline.jsonl`
+  and `drive.json` instead of `metrics.json`.
 - Run one game at a time. Repeat matched release builds in alternating order.
   Check completion, distance, elapsed time, dropped frames and trace failures.
   Keep short or failed routes as diagnostic evidence. Report each run separately.

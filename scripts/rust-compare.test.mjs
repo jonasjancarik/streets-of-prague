@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { plan } from './rust-compare.mjs';
+import { measure, pairs, report } from './rust-compare-report.mjs';
+import { sceneLaunch, verifyScene } from './rust-scene.mjs';
+import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
+
+function temporary(t) {
+  const path = mkdtempSync(join(tmpdir(), 'sop-compare-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+
+const args = ['--baseline','one','--candidate','two'];
+const { settings, place } = plan(args);
+
+test('one camera batch per build, AB for quick and ABBA per hour for thorough', () => {
+  assert.deepEqual(settings.views, ['eye','overhead']);
+  assert.deepEqual(plan(args).runs.map(r => r.role), ['baseline','candidate']);
+  const full = plan([...args,'--mode','thorough','--hours','14,22']);
+  assert(full.settings.laps > settings.laps);
+  assert.deepEqual(full.runs.map(r => r.hour), [14,14,14,14,22,22,22,22]);
+  assert.deepEqual(full.runs.map(r => r.role[0]), [...'bccbbccb']);
+  assert.throws(() => plan([...args,'--control']));
+  assert.throws(() => plan([...args,'--views','unknown']));
+  assert.throws(() => plan([...args,'--hours','24']));
+  assert.equal(plan(['--baseline','one','--control']).runs.length, 2);
+});
+
+test('scripted and live sessions share the scene, only live collects timings', async t => {
+  const dir = temporary(t);
+  const set = { bank: dir, data: dir, assets: dir, departures: dir };
+  const make = async metrics => {
+    const save = join(dir, metrics ? 'live' : 'scripted');
+    const { args } = await sceneLaunch({ save, metrics, place, hour: 22, quality: 'high',
+      set, options: settings, width: '1600', height: '900' });
+    const data = JSON.parse(readFileSync(join(save,'kv-736176653a6175746f.json')));
+    assert.equal(data.clock, 86400 + 22*3600);
+    assert.deepEqual([data.lat, data.lon, data.heading], place.at);
+    assert(args.includes('--traffic') && args.includes('--near-traffic-cache'));
+    assert(!args.includes(undefined));
+    return args;
+  };
+  const still = await make(), live = await make(join(dir, 'metrics.json'));
+  assert(still.includes('--scripted') && !still.includes('--metrics-out'));
+  assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
+});
+
+test('fixture checks detect wrong editions and changed tile bytes before compilation', t => {
+  const dir = temporary(t), data = join(dir, 'ujezd_now'), record = join(dir, 'verified.json');
+  const env = { SOP_SOURCE_DATA: data };
+  mkdirSync(join(data, 'tiles'), { recursive: true });
+  const index = join(data, 'index.json'), tile = join(data, 'tiles/2_2.json');
+  const put = area => writeFileSync(index, JSON.stringify({ area, format: 2, built: 'test', tiles: [[2,2]] }));
+  put('praha');
+  assert.throws(() => verifyFixtures({ fixtures: 'bridge' }, env), /expected ujezd/);
+  put('ujezd');
+  writeFileSync(tile, 'first');
+  verifyFixtures({ fixtures: 'bridge', record }, env);
+  verifyFixtures({ expect: record }, env);
+  writeFileSync(tile, 'other');
+  assert.throws(() => verifyFixtures({ expect: record }, env), /differs/);
+  assert.throws(() => verifyFixtures({ fixtures: 'bridge', record }, env), /EEXIST/);
+});
+
+test('only tests that need ordinary traffic require all the car bodies', t => {
+  const dir = temporary(t);
+  assert.equal(inferFixtures(['native_vehicle_lights']), 'traffic');
+  assert.equal(inferFixtures(['native_parking_registry']), undefined);
+  assert.equal(inferFixtures(['native_vehicle_lights','--list']), undefined);
+  const body = Buffer.from(JSON.stringify({ nodes: [{ name: 'hatch' }] }));
+  const header = Buffer.alloc(20);
+  header.write('glTF'); header.writeUInt32LE(2, 4); header.writeUInt32LE(body.length + 20, 8);
+  header.writeUInt32LE(body.length, 12); header.write('JSON', 16);
+  writeFileSync(join(dir,'cars.glb'), Buffer.concat([header, body]));
+  assert.throws(() => trafficStamp(dir), /missing traffic bodies.*mini/);
+});
+
+test('scene preflight checks bank hashes only for enabled services', t => {
+  const bank = temporary(t), data = join(bank, 'praha_now'), set = { bank, data, assets: bank };
+  mkdirSync(data);
+  writeFileSync(join(data,'index.json'), JSON.stringify({ area: 'praha', format: 2, built: 'test', tiles: [[0,0]] }));
+  verifyScene(set, bank, {});
+  for (const name of ['buses.json','bus-timetable-0.json']) writeFileSync(join(data,name), '{}');
+  for (const name of ['bus-service-v1.bin','near-traffic-v1.bin']) writeFileSync(join(bank,name), 'valid');
+  const path = join(bank,'near-traffic-v1.bin');
+  writeFileSync(join(bank,'banks-verified.json'), JSON.stringify({ entries: { 'near-traffic-v1.bin': fileHash(path) } }));
+  verifyScene(set, bank, { life: true });
+  writeFileSync(path, 'wrong');
+  assert.throws(() => verifyScene(set, bank, { life: true }), /near-traffic-v1.bin does not match/);
+  verifyScene(set, bank, {});
+});
+
+function trace() {
+  const frames = Array.from({ length: 102 }, (_, frame) => ({
+    frame, interval_valid: true, interval_ms: 10, phase: 'interactive', scene_epoch: 2,
+    ground_valid: true, camera_clear: true, required_tiles_missing: 0, draw: { world_draws: 3 },
+    graphics_tier: 'high', size: [1600,900], position: [.05 * frame, 0],
+    completed_world_steps: Math.floor(frame / 2), cpu_work_ms: 2, fixed_step_held: false,
+  }));
+  const source_gpu_samples = frames.map(({ frame }) => ({ frame, encoder_ms: 3 }));
+  return { metadata: { gpu_timing: [true,102,0,0] }, frames, source_gpu_samples };
+}
+const window = { view: 'eye', first: { frame: 0, x: 0, y: 0, cars: 10 }, last: { frame: 101 }, shot: 'test.png' };
+
+test('measurement keeps slow frames, counts consecutive holds and excludes boundaries', () => {
+  const m = trace();
+  m.frames[0].interval_ms = 2000;
+  m.frames[101].interval_ms = 3000;
+  m.frames[20].interval_ms = 110;
+  for (const i of [19,20,45]) m.frames[i].fixed_step_held = true;
+  const w = measure(m, window, settings);
+  assert.equal(w.frames, 100);
+  assert.equal(w.ms.max, 110);
+  assert.equal(w.heldMs, 130);
+  assert.equal(w.longestHoldMs, 120);
+  assert.equal(w.fps, 1000 / 11);
+  assert.equal(w.gpu.mean, 3);
+  m.source_gpu_samples.length = 94;
+  assert.equal(measure(m, window, settings).gpu, null);
+});
+
+test('gaps, missing geometry, stalled simulation and tier changes invalidate a walk', () => {
+  for (const change of [{ frame: 3 }, { required_tiles_missing: 1 }, { ground_valid: false },
+    { draw: { world_draws: 0 } }, { scene_epoch: 3 }, { graphics_tier: 'low' }]) {
+    const m = trace();
+    Object.assign(m.frames[25], change);
+    assert.throws(() => measure(m, window, settings));
+  }
+  const m = trace();
+  for (const f of m.frames) f.completed_world_steps = 1;
+  assert.throws(() => measure(m, window, settings), /advance/);
+});
+
+test('BA pairs use the baseline denominator and report incomparable paths and populations', () => {
+  const w = measure(trace(), window, settings);
+  const runs = ['candidate','baseline'].map(role => ({ role, name: role, hour: 14, windows: [structuredClone(w)] }));
+  const b = runs[0].windows[0];
+  b.fps = 120;
+  assert(Math.abs(pairs(runs)[0].fpsPercent - 20) < .001);
+  b.first.x = 2;
+  assert.equal(pairs(runs)[0].fpsPercent, null);
+  b.first.x = 0;
+  b.first.cars++;
+  const builds = { baseline: { hash: 'same' }, candidate: { hash: 'same' } };
+  const text = report({ settings, runs, builds, comparisons: pairs(runs), complete: true });
+  assert.match(text, /A\/A control/);
+  assert.match(text, /Inconclusive.*parking/);
+  assert.match(text, /test.png/);
+});

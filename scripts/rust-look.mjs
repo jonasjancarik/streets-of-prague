@@ -36,15 +36,14 @@
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
 //
-// Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue, and
-// benchmarks go first. A checkout may have one run queued, of at most four pictures' loads,
-// and waits ten minutes between runs, so that the machine stays usable for others.
+// The shared queue gives benchmarks priority and serializes picture loads.
+// A checkout can queue one batch of up to four loads. Each load yields its
+// place to waiting jobs before the next one starts.
 // (Imports run before any statement, so the limit is itself the first import.)
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { createServer } from 'node:net';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { defaultBank, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -76,7 +75,7 @@ const places = o.at
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
       return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
-const usualBank = resolve(o.map ?? join(main, '.codex-attachments/native-beta-1fc762a18d6a'));
+const usualBank = resolve(o.map ?? defaultBank(main));
 const game = `sop-native${process.platform === 'win32' ? '.exe' : ''}`;
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night', game)) ? join(root, '.night', game) : join(main, 'rust/target/release', game)));
 const assets = resolve(o.assets ?? join(root, 'public'));
@@ -90,9 +89,6 @@ const tours = o.tour ? o.tour.split(',').map((file) => readFileSync(file, 'utf8'
 for (const tour of tours) if (tour?.length > 12) throw Error(`${tour.length} stops in one load; at most 12`);
 
 const hoursAt = (place) => (place.hour ?? o.hours).split(',').map(Number);
-const freePort = () => new Promise((done) => {
-  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
-});
 
 // Each set is one game to load: its name in the file names, its program and its shading.
 const sets = (o.sets ?? '').split(',').map((set) => {
@@ -112,29 +108,8 @@ async function look(place, hour, slot, set, tour, again = false) {
   const label = (place.hour || o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name)
     + (tours.length > 1 ? `-${tours.indexOf(tour) + 1}` : '') + (set.name && `-${set.name}`);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
-  mkdirSync(save, { recursive: true });
-  const [lat, lon, heading = 0] = place.at;
-  // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.
-  writeFileSync(join(save, 'kv-736176653a6175746f.json'), JSON.stringify({
-    v: 2, area: 'praha', at: 1781604000000, lon, lat, heading, money: 10000, health: 100, heat: 0,
-    clock: 86400 + hour * 3600, season: Number(o.season), street: null, car: null, ticket: null,
-    weather: { fixed: true, kind: o.weather }, jobs: { done: {}, failed: 0, earned: 0 }, rep: {},
-  }));
   const quality = o.quality ?? (tour ? 'ultra' : 'auto');
-  if (quality !== 'auto') writeFileSync(join(save, `kv-${Buffer.from('graphics').toString('hex')}.json`), quality);
-  const port = await freePort();
-  // An edition with timetables of its own also has its own stop signs beside it.
-  const { bank } = set, timetable = join(bank, 'praha_now'), stops = join(bank, 'stop-bank-v2');
-  const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
-    '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams || place.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
-    '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', existsSync(join(timetable, 'bus-timetable-0.json')) ? timetable : join(main, 'public/data/praha_now'),
-    ...(existsSync(stops) ? ['--stop-bank-cache', stops] : [])];
-  const river = ['--boats', '--boat-model-cache', join(bank, 'river-boats-v1.bin'), '--ferries', '--ferry-model-cache', join(bank, 'ferry-service-v1.bin'),
-    '--funiculars', '--funicular-model-cache', join(bank, 'funicular-v1.bin'), '--player-helicopters'];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(o.river ? river : []), ...(set.ao ? ['--ao', set.ao] : []),
-    '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
-    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
-    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', process.platform === 'darwin' ? 'auto' : 'dx12', '--present', 'immediate'];
+  const { port, args } = await sceneLaunch({ save, place, hour, quality, set, options: o, width, height });
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: process.env.RUST_LOG ?? 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
@@ -232,7 +207,7 @@ async function look(place, hour, slot, set, tour, again = false) {
     await arrived();
     for (const stop of tour ?? [undefined]) {
     try {
-    let [name, facing, pitch] = [label, heading, o.pitch ?? place.pitch];
+    let [name, facing, pitch] = [label, place.at[2] ?? 0, o.pitch ?? place.pitch];
     if (stop) {
       const [la, lo, he = 0] = stop.at;
       // The map's own metres, from its middle.
@@ -314,54 +289,19 @@ async function look(place, hour, slot, set, tour, again = false) {
 }
 
 let incomplete = false;
-// Quiet times agreed with others on this machine: [{ from, until }] in milliseconds.
-async function quietOver() {
-  const file = join(homedir(), '.cache/streets-of-prague/quiet.json');
-  for (let said = false; ; await delay(3000)) {
-    let times = [];
-    try { times = JSON.parse(readFileSync(file, 'utf8')); } catch {}
-    const now = times.find((q) => Date.now() > q.from - 90_000 && Date.now() < q.until);
-    if (!now) return;
-    if (!said) { said = true; console.error(`quiet time until ${new Date(now.until).toTimeString().slice(0, 5)}`); }
-  }
-}
-// The game keeps an eighth of the machine's memory free and gives up as it starts when what
-// is left can't hold the map, which happens while several builds run. Wait for enough before
-// a load, with no turn taken, so that nobody queues behind it.
-const NEEDED = Number(process.env.SOP_LOOK_MEMORY_GB || (process.platform === 'darwin' ? 5.5 : 9));
-async function enoughMemory() {
-  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
-  const start = Date.now();
-  for (let good = 0, said = false; good < 3;) {
-    // As the game reads it: on Windows the smaller of free memory and what can still be
-    // promised, on a Mac the free pages and the files' cache that can be dropped.
-    let free;
-    if (process.platform === 'darwin') {
-      const text = spawnSync('vm_stat', { encoding: 'utf8' }).stdout ?? '';
-      const [size, idle, inactive, files] = ['page size of', 'Pages free:', 'Pages inactive:', 'File-backed pages:'].map((k) => Number(text.match(new RegExp(`${k}\\s+(\\d+)`))?.[1]));
-      free = (idle + Math.min(inactive, files)) * size / 1024 ** 3;
-    } else {
-      const text = spawnSync('powershell', ['-NoProfile', '-Command',
-        '$o=Get-CimInstance Win32_OperatingSystem; [math]::Min($o.FreePhysicalMemory,$o.FreeVirtualMemory)'], { encoding: 'utf8' }).stdout;
-      free = Number(text) / 1024 ** 2;
-    }
-    if (!(free > 0)) return;
-    good = free >= NEEDED ? good + 1 : 0;
-    if (!good && !said) { said = true; console.error(`${free.toFixed(1)} GB of memory free, waiting for ${NEEDED}…`); }
-    if (Date.now() - start > 45 * 60_000) { console.error(`still only ${free.toFixed(1)} GB free after 45 minutes; trying anyway`); return; }
-    if (good < 3) await delay(good ? 3000 : 10_000);
-  }
-}
 
 const loads = places.reduce((n, place) => n + hoursAt(place).length, 0) * sets.length * tours.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
 if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
-const last = join(homedir(), '.cache/streets-of-prague', `look-${where.replaceAll(' ', '-')}`);
-const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() : 0;
-if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
-process.on('exit', () => writeFileSync(last, ''));
+for (const set of sets) {
+  const trams = o.trams || places.some(p => p.trams);
+  verifyScene(set, main, { life: o.life || trams, trams, river: o.river });
+}
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of hoursAt(place)) for (const tour of tours) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set, tour); }
+for (const place of places) for (const hour of hoursAt(place)) for (const tour of tours) for (const set of sets) {
+  await waitForMachine();
+  await look(place, hour, slot, set, tour);
+}
 // 3: every picture was taken, but at least one lacks its detailed house fronts.
 process.exit(process.exitCode ?? (incomplete ? 3 : 0));

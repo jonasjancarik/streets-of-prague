@@ -4,6 +4,8 @@
 //   node scripts/rust-worktree.mjs build              release game → .night/sop-native.exe
 //   node scripts/rust-worktree.mjs cargo check -p sop-render --release
 //   node scripts/rust-worktree.mjs cargo test -p sop-world --release rubbish
+//   node scripts/rust-worktree.mjs test-native-fast native_parking_registry
+//   node scripts/rust-worktree.mjs test-native-fast --fixtures=traffic native_vehicle_lights
 //
 // There are two lanes, game builds and everything else. A lane runs one cargo at a time,
 // first come, first served; a wait is the queue. Prefer --release for checks and tests:
@@ -19,6 +21,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { inferFixtures, verifyFixtures } from './rust-test-assets.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
@@ -36,11 +39,27 @@ if (action === 'setup') {
   }
   process.exit(0);
 }
-if (action !== 'build' && action !== 'cargo') { console.error('setup, build or cargo …'); process.exit(2); }
+const fast = action === 'test-native-fast';
+if (action !== 'build' && action !== 'cargo' && !fast) { console.error('setup, build, cargo … or test-native-fast [filters …]'); process.exit(2); }
+if (fast) {
+  // Run requested checks before joining the build queue. Other flags belong to libtest.
+  const checks = {};
+  while (/^--(fixtures|expect)=/.test(rest[0])) {
+    const option = rest.shift(), i = option.indexOf('=');
+    if (!option.slice(i + 1)) throw Error(`Empty value for ${option}`);
+    checks[option.slice(2, i)] = option.slice(i + 1);
+  }
+  if (!checks.expect && !checks.fixtures) checks.fixtures = inferFixtures(rest);
+  if (checks.fixtures || checks.expect) verifyFixtures(checks);
+}
 
 const lane = action === 'build' ? 'build' : 'checks';
 const portable = join(main, '.local-rust');
-const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? join(portable, 'night-targets', `${basename(root)}-${lane}`) };
+const laneTarget = join(portable, 'night-targets', `${basename(root)}-${lane}`);
+// A checkout built directly with Cargo may already have the release dependencies.
+const local = join(root, 'rust/target');
+const reuseLocal = fast && !existsSync(join(laneTarget, 'release')) && existsSync(join(local, 'release'));
+const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? (reuseLocal ? local : laneTarget) };
 if (existsSync(join(portable, 'cargo/bin/cargo.exe'))) {
   const mingw = readdirSync(portable).find((n) => /^llvm-mingw-.*-ucrt-x86_64$/.test(n));
   const bin = join(portable, mingw, 'bin'), clang = join(bin, 'x86_64-w64-mingw32-clang.exe');
@@ -104,7 +123,18 @@ if (!existsSync(packages)) for (const shared of ['night-target', 'night-target-c
   if (existsSync(from)) for (const name of readdirSync(from)) if (!name.startsWith('sop')) seed(join(from, name), join(packages, name));
 }
 
-const args = action === 'build' ? ['build', '--release', '--locked', '-p', 'sop-native', '--bin', 'sop-native', ...rest] : rest;
+const native = ['--release', '--locked', '-p', 'sop-native', '--bin', 'sop-native'];
+// Keep dependencies optimized. Only the native unit-test harness uses the faster
+// compile settings. Arguments go to libtest, so this cannot produce a game build.
+let args = rest;
+if (action === 'build') args = ['build', ...native, ...rest];
+if (fast) {
+  // build.rs watches the Git index. Let its version query refresh cached file
+  // times before Cargo takes its timestamp, or the next test can rebuild again.
+  spawnSync('git', ['describe', '--tags', '--always', '--dirty'], { cwd: root, stdio: 'ignore' });
+  args = ['test', ...native, '--config', 'profile.release.package.sop-native.opt-level=0',
+    '--config', 'profile.release.package.sop-native.codegen-units=256', '--', ...rest];
+}
 const began = Date.now();
 const { status } = spawnSync('cargo', [...args.slice(0, 1), '-j', process.env.SOP_JOBS ?? '5', ...args.slice(1)], { cwd: join(root, 'rust'), env, stdio: 'inherit' });
 console.error(`cargo ${args[0]}: ${((Date.now() - began) / 1000).toFixed(0)} s, exit ${status}`);
