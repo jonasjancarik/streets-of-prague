@@ -404,7 +404,9 @@ impl State {
         rows[0] = fallback.as_ref().map_or(heading,Title::text);
         // A street without a job still has a semantic task slot. Keep it
         // empty and preserve the original suffix used by pointer and speech.
-        if self.marks.pad_guide.is_some() && extra == 0
+        let keyboard_street = lines.get(1).is_some_and(|s|s.as_ref().starts_with("E "))
+            && lines.first().is_some_and(|s|s.as_ref().contains(':'));
+        if (self.marks.pad_guide.is_some() || keyboard_street) && extra == 0
             && lines.len() == usize::from(self.marks.street_rows)
             && (3..=12).contains(&lines.len()) && width > 640 && height >= 420
         {
@@ -964,6 +966,26 @@ fn ascii_glyph(c: char) -> [u8; 7] {
 mod tests {
     use super::*;
     use sop_world::asset_hash::sha256;
+
+    #[test]
+    fn idle_keyboard_street_uses_the_same_card_without_a_job() {
+        let mut s=State::new();
+        let rows=["TUE 14:00   10,000 Kč","E INTERACT   P PAUSE   F1 HELP   H HIDE",
+                  "SAVED   F5 SAVE AGAIN   N MAP","M SOUND MUTED"];
+        s.stage_street(rows.len(),0);
+        s.update_gameplay("BOŘIVOJOVA",&rows,1600,900,false).unwrap();
+        let l=s.layout().unwrap();
+        assert_eq!(l.rows,6);
+        assert!(l.row_rect(1).is_none());
+        for i in [3,4] {
+            let [x,y,_,_]=l.row_rect(i).unwrap();
+            assert!(y>800.);
+            assert_eq!(l.cell_at(x+3.,y+8.).unwrap().0,i);
+        }
+        s.stage_street(rows.len(),0);
+        s.update_gameplay("BOŘIVOJOVA",&rows,580,360,false).unwrap();
+        assert_eq!(s.layout().unwrap().rows,5);
+    }
 
     #[test]
     fn plain_pad_street_reserves_only_the_missing_task_slot() {

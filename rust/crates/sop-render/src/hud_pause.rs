@@ -59,7 +59,13 @@ impl Panel {
             Kind::More => Some(title),
             Kind::Game | Kind::Audio | Kind::Saves => None,
         };
-        (if self.cs { "Nastavení" } else { "Settings" }, context)
+        let heading=match (self.kind,self.cs) {
+            (Kind::Game,false)=>"Game paused",
+            (Kind::Game,true)=>"Hra pozastavena",
+            (_,true)=>"Nastavení",
+            (_,false)=>"Settings",
+        };
+        (heading,context)
     }
     // The title-bar close control dispatches the same action as Resume.
     fn close(self) -> [f32;4] {
@@ -345,7 +351,13 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
     let core=text.strip_suffix(" [<] [>]");
     let right=if core.is_some(){r-68.}else{r};
     let content=core.unwrap_or(text).trim_start_matches(" - ").trim();
-    let (label,value)=content.split_once("  ").map_or((content,""),|(l,v)|(l,v.trim()));
+    // The full ambient-occlusion label fills every column in the legacy
+    // text row, so it only has one space before the value.
+    let (label,value)=if let Some(value)=content.strip_prefix("AO (shade in corners and under cars) "){
+        ("Ambient occlusion",value.trim())
+    }else{
+        content.split_once("  ").map_or((content,""),|(l,v)|(l,v.trim()))
+    };
     // The F10 command rows carry legacy English shortcut labels. Render
     // the Source control names in Inter, keeping their semantic spans.
     let label = match label {
@@ -437,7 +449,7 @@ fn bilingual_tab_hits_follow_the_measured_labels_and_exclude_menu_rows() {
             let panel=layout.pause.unwrap();
             assert_eq!(panel.kind,kind);
             let (heading,context)=panel.heading(title);
-            assert_eq!(heading,if matches!(kind,Kind::Controls|Kind::Display) {"Nastavení"} else {"Settings"});
+            assert_eq!(heading,match kind {Kind::Game=>"Game paused",Kind::Controls|Kind::Display=>"Nastavení",_=>"Settings"});
             if kind==Kind::Controls {assert_eq!(context,Some("PĚŠKY"));}
             if kind==Kind::Display {assert_eq!(panel.heading("Nastavení - hra pozastavena | Střechy").1,Some("Střechy"));}
             assert!(panel.left+25.+Font::display(30.).width(heading)+22.<panel.close()[0]);
