@@ -26,9 +26,10 @@ struct Edge {
     /// Away from the street, one metre long.
     out: [f64; 2],
     ring: u32,
+    parking: bool,
 }
 /// The map draws a road and the parking beside it as two shapes, and their edges along the
-/// pavement often run a few centimetres apart. Only the outer of them has a kerb.
+/// pavement often run a few centimetres apart. They share one kerb.
 struct Edges {
     all: Vec<Edge>,
     cells: Vec<Vec<u32>>,
@@ -59,7 +60,7 @@ impl Edges {
         }
         Ok(out)
     }
-    /// Whether another shape's edge runs along this one here, farther out from the street.
+    /// Whether another shape's edge already carries the kerb here.
     fn doubled(&self, i: usize, p: [f64; 2]) -> bool {
         let own = &self.all[i];
         let [x, y] = self.cell(p);
@@ -71,7 +72,16 @@ impl Edges {
             let past = (e.a[0] - p[0]) * e.out[0] + (e.a[1] - p[1]) * e.out[1];
             let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
             let along = ((p[0] - e.a[0]) * dx + (p[1] - e.a[1]) * dy) / (dx * dx + dy * dy);
-            (0. ..=1.).contains(&along) && (past > 0.02 && past < Self::APART || past.abs() <= 0.02 && (j as usize) < i)
+            if !(0. ..=1.).contains(&along) || past.abs() >= Self::APART {
+                return false;
+            }
+            // Parking is cut away by both road and pavement in the ground pass.
+            // Following its survey line instead can strand mosaic in front of
+            // the kerb (15 cm on Bořivojova). Keep the actual road boundary.
+            if own.parking != e.parking {
+                return own.parking;
+            }
+            past > 0.02 || past.abs() <= 0.02 && (j as usize) < i
         })
     }
 }
@@ -177,7 +187,10 @@ impl Prepared {
         }
         let mut edges = Vec::new();
         let mut rings = 0u32;
-        for ring in r("road").iter().chain(r("sett")).chain(a("parking")).chain(r("trambed")).flatten() {
+        let groups = [(r("road"), false), (r("sett"), false), (a("parking"), true), (r("trambed"), false)];
+        for (ring, parking) in groups.into_iter().flat_map(|(polys, parking)| {
+            polys.iter().flatten().map(move |ring| (ring, parking))
+        }) {
             if cancelled() {
                 return Err(Error::Cancelled);
             }
@@ -194,7 +207,7 @@ impl Prepared {
                 let len = dx.hypot(dy);
                 let left = carriage((a[0] + b[0]) / 2. - dy / len * 0.6, (a[1] + b[1]) / 2. + dx / len * 0.6);
                 edges.try_reserve(1).map_err(|_| Error::Limit)?;
-                edges.push(Edge { a, b, out: if left { [dy / len, -dx / len] } else { [-dy / len, dx / len] }, ring: rings });
+                edges.push(Edge { a, b, out: if left { [dy / len, -dx / len] } else { [-dy / len, dx / len] }, ring: rings, parking });
             }
         }
         let edges = Edges::new(edges, [x0, y0])?;
@@ -527,13 +540,24 @@ mod tests {
         let mut first=None;prepared.top_with_coordinates(|_,uv|{if first.is_none(){first=Some(uv);}Ok(())}).unwrap();assert_eq!(first.unwrap().map(f64::to_bits),[start,start,start+length].map(f64::to_bits));
     }
     #[test]
-    fn of_two_edges_side_by_side_only_the_outer_has_a_kerb() {
+    fn a_parking_survey_cannot_move_the_kerb_onto_the_pavement() {
+        let edge = |y, parking| Edge {
+            a: [0., y], b: [20., y], out: [0., 1.], ring: 1 + u32::from(parking), parking,
+        };
+        for offset in [-0.15, 0., 0.15, 0.7] {
+            let edges = Edges::new(vec![edge(0., false), edge(offset, true)], [0., 0.]).unwrap();
+            assert!(!edges.doubled(0, [10., 0.]));
+            assert_eq!(edges.doubled(1, [10., offset]), offset.abs() < Edges::APART);
+        }
+    }
+    #[test]
+    fn of_two_edges_of_the_same_kind_only_the_outer_has_a_kerb() {
         let edge = |a: [f64; 2], b: [f64; 2], side: [f64; 2], ring| {
             let l = (b[0] - a[0]).hypot(b[1] - a[1]) * side[1];
-            Edge { a, b, out: [(a[1] - b[1]) / l, (b[0] - a[0]) / l], ring }
+            Edge { a, b, out: [(a[1] - b[1]) / l, (b[0] - a[0]) / l], ring, parking: false }
         };
         let n = [0., 1.];
-        // A road, the parking 0.1 m past it at one end and short of it at the other, another
+        // A road, a second road 0.1 m past it at one end and short of it at the other, another
         // edge right on the road's, and the far side of a narrow island.
         let edges = Edges::new(vec![
             edge([0., 0.], [40., 0.], n, 1),

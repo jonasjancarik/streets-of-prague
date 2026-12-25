@@ -772,7 +772,7 @@ mod tests {
                 .iter()
                 .map(|r| r.row)
                 .collect::<Vec<_>>(),
-            [690,708,821,822,829,830,833,848,859,860,861,898,899,901,902,903,904,907,908]
+            [690,708,821,822,829,830,833,848,859,898,899,901,902,903,904,907,908]
         );
         let mut cache = Cache::new(Budget {
             cpu_bytes: 768 * 1024 * 1024,
@@ -863,7 +863,7 @@ mod tests {
                 .unwrap()
                 .rows()
                 .len(),
-            19
+            17
         );
         assert!(scene.status().shape_reservation_bytes > base);
         // A purely standing bank has no birth/source pin of its own. Genuine
@@ -893,7 +893,7 @@ mod tests {
             }
             let rows=receipt.collision(world,ticket,&model,&pair).unwrap();
             assert_eq!(rows.excluded(),[690,821]);
-            assert_eq!(rows.rows().len(),17);
+            assert_eq!(rows.rows().len(),15);
             scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
             assert_eq!(scene.bench_count(),0);
         }
@@ -954,7 +954,7 @@ mod tests {
         let body = scene.props[0].body.body;
         let box_rows = receipt.collision(world, ticket, &model, &props).unwrap();
         assert_eq!(box_rows.excluded(), [899]);
-        assert_eq!(box_rows.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,901,902,903,904,907,908]);
+        assert_eq!(box_rows.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,898,901,902,903,904,907,908]);
         scene
             .prepare_benches(
                 1,
@@ -1130,13 +1130,13 @@ mod tests {
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
         assert_ne!(returned, ticket, "real reloaded Source has a new full ticket");
         assert!(!scene.benches_current(), "new Source cannot reuse retired bench generation");
-        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,901,902,903,904,907,908]);
+        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,898,901,902,903,904,907,908]);
         scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
         assert!(scene.benches_current(), "matching real Source bench publication unblocks readiness");
         assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
         let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
         let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");
-        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} remainingRows=18 birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
+        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} remainingRows=16 birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
         let joint = index.cols as usize * index.rows as usize
             + 64 * 1024
             + 128 * 1024

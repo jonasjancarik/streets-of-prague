@@ -100,7 +100,7 @@ async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl 
     let (caption_bytes, caption_work) =
         super::captions::resolve(assets, &world.index, primary.facade.complete(), &mut labels)
             .await?;
-    let draw = label_art::prepare(wall, primary.facade.complete(), &mut labels)?;
+    let draw = label_art::prepare(wall, primary.facade.complete(), &primary.opposite_doors, &mut labels)?;
     ensure!(!cancelled(), "close label artwork cancelled");
     let label_work = draw.work
         + caption_work

@@ -1,6 +1,6 @@
 //! Prague's enamelled plates: the street plate of the 1960 order (80 x 40 cm, the name in 9 cm
 //! letters over the quarter and district in 4.7 cm ones), the red conscription plate (32 x 25 cm)
-//! and the blue orientation plate (25 x 20 cm) below it. The sheet is domed and stands off the
+//! and the blue orientation plate (25 x 20 cm). The sheet is domed and stands off the
 //! wall on four bolts. Its woven frame, wear and gloss are painted by native_enamel.wgsl from
 //! the metres on the plate that travel in the facade attribute; only the letters are cut here.
 use super::*;

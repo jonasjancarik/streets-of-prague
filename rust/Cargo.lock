@@ -3282,6 +3282,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam 0.30.9",
+ "half",
  "image",
  "js-sys",
  "serde",

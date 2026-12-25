@@ -53,12 +53,32 @@ fn source_lamp_from(l:vec4<f32>,reference:vec4<f32>,world_y:f32,normal_y:f32,roo
  let k=(1.-smoothstep(3.,11.,dy))*smoothstep(low.x,low.y,dy)*(1.-smoothstep(facing.x,facing.y,normal_y)*smoothstep(over.x,over.y,dy));return l.rgb*k;
 }
 fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f32>{
- if lamp_frame.control.y<=.005 {return vec3(0.);}
+ if lamp_frame.control.y<=.005 {
+  // Daylight uses the first 32x32 texels of the idle open map. Each texel
+  // covers two metres. Look out from the receiving side of the surface.
+  if lamp_frame.selected.w!=2 || !has_normal {return vec3(0.);}
+  let delta=w.xz-lamp_frame.roi.xy;
+  let fade=1.-smoothstep(20.,29.,length(delta));
+  if fade<=0. {return vec3(0.);}
+  let texel=vec2(16.)+(delta+n.xz*1.6)*.5;
+  let field=textureSampleLevel(lamp_open,lamp_sampler,texel/vec2<f32>(textureDimensions(lamp_open)),0.);
+  let height=w.y-field.a/max(dot(field.rgb,vec3(.3,.59,.11)),.0001);
+  return field.rgb*fade*(1.-smoothstep(5.,15.,height))*smoothstep(-7.,-3.,height);
+ }
  let uv=(w.xz-lamp_frame.box_xz.xy)*lamp_frame.box_xz.zw*.5+vec2(.5);
  if any(uv<vec2(0.))||any(uv>vec2(1.)){return vec3(0.);}
  let at=vec2(uv.x,1.-uv.y);
  let low=source_lamp_low(w,at,n,has_normal);var c=source_lamp_from(low.light,low.reference,w.y,n.y,roofs,vec2(-22.,-16.));
  if lamp_frame.control.w>.5 {let h=textureSampleLevel(lamp_high,lamp_sampler,at,0.);c+=source_lamp_from(h,h,w.y,n.y,roofs,vec2(-5.,-2.5));}
+ if lamp_frame.selected.w==1 && has_normal && dot(n.xz,n.xz)>.04 && any(c>vec3(.001)) {
+  // Estimate the incident direction from the coarse light field.
+  // Only modulate the light that survived the existing visibility tests.
+  let offset=vec2(n.x,-n.z)*lamp_frame.box_xz.zw*.9;
+  let weights=vec3(.3,.59,.11);
+  let front=dot(textureSampleLevel(lamp_open,lamp_sampler,at+offset,0.).rgb,weights);
+  let back=dot(textureSampleLevel(lamp_open,lamp_sampler,at-offset,0.).rgb,weights);
+  c*=1.+.65*(front-back)/(front+back+.04);
+ }
  return c*lamp_frame.control.y;
 }
 fn source_lamp_particle(w:vec3<f32>)->vec3<f32>{return source_lamp_base(w,vec3(0.,-1.,0.),false,false);}

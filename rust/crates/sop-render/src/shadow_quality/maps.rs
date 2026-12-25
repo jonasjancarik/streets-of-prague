@@ -83,6 +83,7 @@ impl Publication<'_> {
             .coverage
             .store(false, std::sync::atomic::Ordering::Relaxed);
         a.lamps.size = a.lamps.textures[0].width();
+        a.lamps.bounce = None;
         r.shadow_quality = ready.wanted;
         r.shadow_inputs = ready.wanted_inputs;
         retired
@@ -295,8 +296,7 @@ impl RawMaps {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba16Float,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    usage: crate::street_lamps::map_usage(i),
                     view_formats: &[],
                 })
             })

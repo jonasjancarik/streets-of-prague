@@ -95,7 +95,7 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
     /// Adds a mount near each end that has none yet, and brings those the kit chose by the
     /// wall's plan, and the `doors`' plates, out to the stone. `positions` are the finished
     /// front's.
-    pub fn mounts(&self, positions: &[f32], mounts: &mut Vec<f32>, doors: &mut [f32]) {
+    pub fn mounts(&self, positions: &[f32], mounts: &mut Vec<f32>, doors: &mut [f32], opposite: &mut [[f32; 3]]) {
         let input = &self.wall.input;
         let place = |v: &InputVertex| DVec3::from_array(v.vertex.position.map(f64::from));
         let Some(first) = input.first() else { return };
@@ -118,15 +118,25 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
                 }
             }
         };
-        for (points, half) in [(&mut mounts[..], [0.40, 0.21]), (doors, [0.15, 0.24])] {
-            for m in points.as_chunks_mut::<3>().0 {
-                let at = DVec3::from_array(m.map(f64::from));
-                let [u, h, _] = local(at);
-                let mut relief = Relief::new([u - half[0], h - half[1]], half.map(|v| v * 2.));
-                wall(&mut relief);
-                if let Some(depth) = relief.flat([u, h], half).filter(|d| *d > 0.) {
-                    *m = (at + out * depth).to_array().map(|v| v as f32);
-                }
+        let seat = |m: &mut [f32; 3], half: V| {
+            let at = DVec3::from_array(m.map(f64::from));
+            let [u, h, _] = local(at);
+            let mut relief = Relief::new([u - half[0], h - half[1]], half.map(|v| v * 2.));
+            wall(&mut relief);
+            if let Some(depth) = relief.flat([u, h], half).filter(|d| *d > 0.) {
+                *m = (at + out * depth).to_array().map(|v| v as f32);
+            }
+        };
+        for m in mounts.as_chunks_mut::<3>().0 {
+            seat(m, [0.40, 0.21]);
+        }
+        for (a, b) in doors.as_chunks_mut::<3>().0.iter_mut().zip(opposite) {
+            if a == b {
+                seat(a, [0.16, 0.24]);
+                *b = *a;
+            } else {
+                seat(a, [0.16, 0.13]);
+                seat(b, [0.16, 0.13]);
             }
         }
         let there = mounts.as_chunks::<3>().0.iter().map(|m| local(DVec3::from_array(m.map(f64::from)))[0]).collect::<Vec<_>>();

@@ -97,6 +97,7 @@ impl Cut {
 }
 pub struct Prepared {
     pub cut: Cut,
+    pub(super) opposite_doors: Vec<[f32; 3]>,
     pub shop_mounts:Vec<displays::ShopMount>,
     pub key: Key,
     pub source: Arc<Source>,
@@ -1027,7 +1028,9 @@ pub(crate) fn prepare_limited(
         return Err(SourceNone{source:Arc::downgrade(&source),key,ordinal,work:out.meter.work}.into());
     }
     let [mut plates, mut doors] = [auxiliaries.plates, auxiliaries.doors];
-    corner_plates::Front { wall: w, width, bay, bays, ground, storey, busy: &auxiliaries.busy, module: &module_at }.mounts(&out.fields[0], &mut plates, &mut doors);
+    let mut opposite_doors = auxiliaries.opposite_doors;
+    corner_plates::Front { wall: w, width, bay, bays, ground, storey, busy: &auxiliaries.busy, module: &module_at }
+        .mounts(&out.fields[0], &mut plates, &mut doors, &mut opposite_doors);
     for (field, words) in [
         (8, plates),
         (9, auxiliaries.plaques),
@@ -1064,6 +1067,7 @@ pub(crate) fn prepare_limited(
         },
     )?;
     let extras = shop_mounts.capacity()*size_of::<displays::ShopMount>() + out.board_faces.capacity() * size_of::<BoardFace>()
+        + opposite_doors.capacity() * size_of::<[f32; 3]>()
         + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
         + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>();
@@ -1075,6 +1079,7 @@ pub(crate) fn prepare_limited(
     let work = out.meter.work + built.accounting().work;
     Ok(Prepared {
         cut,
+        opposite_doors,
         key,
         source,
         facade: built,
@@ -1123,6 +1128,7 @@ impl Prepared {
     }
     pub fn retained_aux_bytes(&self) -> usize {
         self.shop_mounts.capacity()*size_of::<displays::ShopMount>()+self.board_faces.capacity() * size_of::<BoardFace>()
+            + self.opposite_doors.capacity() * size_of::<[f32; 3]>()
             + self.steps.capacity() * size_of::<Step>()
             + self.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
             + self.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()

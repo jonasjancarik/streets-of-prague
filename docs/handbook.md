@@ -55,7 +55,79 @@ full-city acceptance remain tracked separately.
 The [remaining-stage ledger](rust-port-status.md) tracks the full port and the
 in-progress `--stream` path, including its current geometry and acceptance limits.
 
+In native streamed play, first and third person use directional lamplight at
+night and daylight reflected from nearby sunlit façades by day. Overhead and
+photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
+to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
+the default.
+
 ### Testing
+
+#### Native Rust checks
+
+`node scripts/rust-worktree.mjs test-native-fast native_parking_registry`
+runs matching unit tests in the `sop-native` binary. Replace the filter with
+one or more test names. Omitting filters runs all enabled binary unit tests.
+Only this command lowers optimization for `sop-native`. It reuses release
+dependencies. Use ordinary release builds for performance and final verification.
+
+Simple filters for known traffic, parking, bridge and tram tests check relevant
+assets before joining the build queue. Choose inputs explicitly with
+`--fixtures=traffic,parking` before the filters. To repeat a known-good run,
+record its inputs once, then check against that file.
+
+```sh
+node scripts/rust-test-assets.mjs --fixtures traffic,parking --record docs/evidence/inputs.json
+node scripts/rust-worktree.mjs test-native-fast --expect=docs/evidence/inputs.json native_vehicle_lights native_parking_job
+```
+
+The checker records the resolved roots and compares file contents,
+so moving an identical fixture is fine. It checks
+selected inputs, including map indexes and sample tiles. It leaves local
+models and maps untouched. The fixture names correspond to these loaders.
+
+| Fixture | Input |
+|---|---|
+| `traffic` | `cars.glb` under `SOP_NATIVE_PUBLIC_ROOT` or `public` |
+| `parking` | Prague map under `SOP_NATIVE_PUBLIC/data` or `public/data` |
+| `ujezd` | `SOP_TEST_UJEZD_DATA` or `public/data/ujezd_now` |
+| `bridge` | `SOP_SOURCE_DATA` or `public/data/ujezd_now` |
+| `survey` | Assembled Prague map at `SOP_SURVEY_DATA` |
+| `tram` | Checkout-local `public/data/praha_now` |
+
+#### Native pictures and comparisons
+
+`node scripts/rust-look.mjs --out docs/evidence/street --spots borivojova@14 --views eye,overhead --quality high --life`
+takes both pictures in one load. Specify `--bin PATH` for a particular build.
+The shared queue prioritizes benchmarks. There is no fixed delay between runs.
+Memory checks, reserved quiet periods and the four-load limit still apply.
+
+For a real-time test, save two release binaries under distinct paths.
+The comparison runner uses the same Prague data, assets, quality and population
+settings for each launch. It captures each view before the timed walk.
+
+```sh
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode thorough --hours 14,22
+node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough
+```
+
+Quick mode runs one baseline and one candidate per hour. Thorough mode runs
+baseline, candidate, candidate, baseline with four times as many walking passes.
+`--control` compares the baseline against itself to measure noise. Defaults are
+`--spot borivojova --hours 14 --views eye,overhead --quality high --size 1600x900`.
+Pick a named street with parked cars and two clear metres ahead. Use `--map`
+for a folder containing `praha_now` and service banks, and `--assets` for the
+public folder. `--dry-run` verifies inputs and displays the plan without launching.
+
+Each comparison writes a new folder under `docs/evidence/` or a fresh `--out`
+path. Open `report.md` for paired results and pictures. `results.json` retains
+input hashes, frame ranges and simulation progress. The runner keeps slow and
+held frames, flags mismatched routes and parking counts, and reports unavailable
+GPU timing when sample coverage is insufficient. Live traffic can still differ.
+Use repeated pairs for conclusions and scripted pictures for visual parity.
+
+#### Browser checks
 
 Startup coordination checks run with `npm run test:startup`, locally and in CI.
 `window.__startupLog` records menu readiness, location preparation, the Start click
@@ -585,16 +657,17 @@ each face its metres along and below the top and sets cap stones that stand prou
 renderer sees. `retaining_walls.wgsl` draws joints, stains, damp, moss and the odd tag from those
 metres.
 
-Beside a house door, at head height, hang the house's two numbers: the red conscription
-number (číslo popisné) above the blue street number (číslo orientační). They are the
+In Rust the red conscription number (číslo popisné) and the blue street number
+(číslo orientační) flank the entrance near lintel height, red on the viewer's left.
+Where only one side has room the plates hang together, red above blue. They are the
 address's own, from RÚIAN through OpenStreetMap (`pipeline/build_addresses.py` →
 `addresses.json` and `addresses/`, 174,066 in `praha`, split into 500 m cells loaded as
 walls come close; `src/houseNumbers.ts`). As with shops, a ray from the address's street
 to its point finds the wall, and the plates go by its nearest house door. A door no
 address reaches has no plates rather than made-up numbers; a map without the files has
-none. The other side of the door has the flats' bell panel: steel, a speaker and a
+none. By the entrance is the flats' bell panel with steel, a speaker and a
 column of name strips and buttons (inferred, `cellShape` in `src/map/streetFacade.ts`).
-Under the numbers, where the wall has room, is the steel door of the house's gas main
+Lower down, where the wall has room, is the steel door of the house's gas main
 (yellow) or its electricity meters (grey), above the plinth (`utilityDoor`). Where
 OpenStreetMap maps a memorial plaque, a stone or bronze tablet hangs on the nearest clear
 plaster at about head height (`plaqueMounts`, `src/plaques.ts`); its engraving is only
@@ -1612,7 +1685,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   Granite kerbs (`kerbWear`) know how far each point is from their street edge (`kerbAt`,
   built in `kerbStones` in `src/ground.ts`): the edge is rounded, with a small nick
   roughly every 50 m on average. The face grows grimier towards the gutter and carries tyre marks. Sand
-  lies in the joint behind. Lawns seen from the street run drier and lusher in broad
+  lies in the joint behind. On some asphalt streets Rust lays two courses of grey
+  15/17 granite in the gutter (`kerb_row.rs`). The choice is procedural by block.
+  Lawns seen from the street run drier and lusher in broad
   swathes and are a little less vivid than from above.
   Road paint seen from the street (`pPaint`) lets the asphalt's pits show through as grey
   dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears, and

@@ -6,7 +6,8 @@ use crate::ground_subdivision as g;
 use anyhow::{Context, Result};
 type Point = [f64; 2];
 
-pub(super) const WIDE: f64 = 0.24;
+/// Two courses of 15/17 granite (přídlažba). Keep the pitch in kerb_row() in sync.
+pub(super) const WIDE: f64 = 2. * 0.16;
 /// Values from here up in the wear layer are a row of setts: twice the whole
 /// two-degree step of its direction, a half, and how far across it a point lies.
 pub(super) const CODE: f64 = 1024.;

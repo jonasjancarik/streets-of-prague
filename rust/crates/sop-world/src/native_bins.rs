@@ -523,10 +523,14 @@ pub(crate) fn prepare(
     };
     struct Survey<'a>{
         rows:&'a [Row],
+        pavement: [&'a [Polygon]; 2],
         ground:&'a dyn Fn(f64,f64)->Result<f64,furniture::Error>,
         obstructed:&'a dyn Fn(f64,f64,bool)->bool,
     }
     impl furniture::Height for Survey<'_>{
+        fn pavement(&self, x: f64, y: f64) -> bool {
+            self.pavement.into_iter().flatten().any(|p| crate::bounded::in_polygon(p, x, y))
+        }
         fn sample(&mut self,x:f64,y:f64)->Result<f64,furniture::Error>{(self.ground)(x,y)}
         fn size(&self,i:usize)->Option<[f64;2]>{self.rows[i].size}
         fn blocked(&self,x:f64,y:f64,play:bool)->bool{(self.obstructed)(x,y,play)}
@@ -542,7 +546,8 @@ pub(crate) fn prepare(
             Err(furniture::Error::Unready)
         }
     };
-    let mut height=Survey{rows:&selected,ground:&ground,obstructed:&blocked};
+    let pavement = ["pavement", "pavement_asphalt"].map(|key| meta.roads.get(key).map_or(&[][..], Vec::as_slice));
+    let mut height=Survey{rows:&selected,ground:&ground,obstructed:&blocked,pavement};
     ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
     let complete=world.standing_request==crate::standing_trees::Request::Requested && !world.index.is_source_anywhere();
     let (mut out,ordinals,grates,staging_bytes)=if complete{
@@ -1083,10 +1088,10 @@ mod tests {
         let r = p.bins.as_ref().unwrap().as_ref().unwrap();
         assert!(r.owns(&p.world, &c));
         assert_eq!(r.inferred(),None);
-        // Source mappedSpots, treeGrates and furnitureMatrices on 2_1.
+        // On 2_1, stands 860 and 861 fail the pavement clearance check.
         assert_eq!(r.mapped().iter().map(|m|(m.row,m.kind as u8)).collect::<Vec<_>>(),[
             (690,4),(708,4),(821,3),(822,3),(829,7),(830,8),(833,12),(848,4),
-            (853,14),(859,4),(860,3),(861,3),(898,4),(901,10),(902,9),(903,7),
+            (853,14),(859,4),(898,4),(901,10),(902,9),(903,7),
             (904,8),(908,4),(945,18)]);
         // Row 945 is a permanent drinking fountain in the Source oracle.
         let physical = fetch().with_source_ground()
@@ -1107,7 +1112,7 @@ mod tests {
         let first=r.grates()[0];
         assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);
         assert!(r.grates().iter().any(|m|m[1]!=0.||m[9]!=0.));
-        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,899,901,902,903,904,907,908]);
+        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,898,899,901,902,903,904,907,908]);
         assert_eq!(r.source_digest(), p.source_digest);
         assert_eq!(
             r.instances().iter().map(|i| i.row).collect::<Vec<_>>(),

@@ -230,10 +230,12 @@ fn kerb_row(i:Output)->vec4<f32>{
     let way=floor(code*.5);let across=clamp(code-way*2.-.5,0.,.9999)*2.;let row=floor(across);
     let a=way*3.14159265/90.;let axes=vec2(cos(a),-sin(a));
     let foot=mat2x2<f32>(dpdx(p),dpdy(p));
-    var o=i;o.color=vec3(.254,.231,.195);let c=o.color*.85;
-    let stone=setts_stone(vec2(p.x*axes.x-p.y*axes.y,(across-row-.5)*.12),way*2.+row+977.,.12,.145);
+    // Grey 15/17 granite at road level, darkened by runoff against the kerb.
+    let course=.16;
+    let c=vec3(.108,.109,.111)*mix(.72,1.,smoothstep(0.,1.4,across));
+    let stone=setts_stone(vec2(p.x*axes.x-p.y*axes.y,(across-row-.5)*course),way*2.+row+977.,course,.17);
     let bed=setts_bed(c,Laid(stone,vec2(1.,0.)),p,.25,foot);
-    let lit=setts_lit(o,vec3(0.,1.,0.),true,p,axes,bed.colour,bed,street_at(p),0.);
+    let lit=setts_lit(i,vec3(0.,1.,0.),true,p,axes,bed.colour,bed,street_at(p),0.);
     // From above two courses are thinner than a pixel and only tint the edge.
     return vec4(lit.rgb,1.-.65*smoothstep(.07,.2,min(length(foot[0]),length(foot[1]))));
 }

@@ -41,8 +41,14 @@ fn two_pulses_per_side_keep_strict_source_edges() {
     }
 }
 mod types;
+mod local_light;
 pub use types::*;
+pub(crate) fn map_usage(layer: usize) -> wgpu::TextureUsages {
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    if layer == 2 { usage | wgpu::TextureUsages::COPY_DST } else { usage }
+}
 pub(crate) struct Maps {
+    pub(crate) bounce: Option<local_light::Key>,
     pub size:u32,
     pub uniform: wgpu::Buffer,
     pub textures: [wgpu::Texture; 4],
@@ -68,9 +74,7 @@ impl Maps {
             "lamp aggregate group3 capabilities"
         );
         ensure!(
-            f.allowed_usages.contains(
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
-            ) && f.flags.contains(
+            f.allowed_usages.contains(map_usage(2)) && f.flags.contains(
                 wgpu::TextureFormatFeatureFlags::FILTERABLE
                     | wgpu::TextureFormatFeatureFlags::BLENDABLE
             ),
@@ -95,8 +99,7 @@ impl Maps {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: map_usage(i),
                 view_formats: &[],
             })
         });
@@ -107,6 +110,7 @@ impl Maps {
             ..Default::default()
         });
         let maps = Self {
+            bounce: None,
             size,uniform,
             close:crate::lamp_shadows::posed::Maps::new(r)?,
             textures,

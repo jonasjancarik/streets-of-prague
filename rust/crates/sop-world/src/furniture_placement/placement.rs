@@ -58,6 +58,7 @@ pub struct Input<'a> {
 pub trait Height {
     fn size(&self,_ordinal:usize)->Option<[f64;2]>{None}
     fn blocked(&self,_x:f64,_y:f64,_play:bool)->bool{false}
+    fn pavement(&self, _x: f64, _y: f64) -> bool { false }
     fn sample(&mut self, x: f64, y: f64) -> Result<f64, Error>;
 }
 impl<F: FnMut(f64, f64) -> Result<f64, Error>> Height for F {
@@ -350,8 +351,8 @@ impl<'a> Polys<'a> {
     fn contains(&self, x: f64, y: f64, b: &mut Budget) -> Result<bool, Error> {
         Ok(self.containing(x, y, b)?.is_some())
     }
-    /// The nearest edge within `reach` metres: how far it is and which way it runs.
-    fn nearest(&self, x: f64, y: f64, reach: f64, b: &mut Budget) -> Result<Option<(f64, f64)>, Error> {
+    /// Distance to the nearest edge, its direction and the closest point on it.
+    fn nearest(&self, x: f64, y: f64, reach: f64, b: &mut Budget) -> Result<Option<(f64, f64, Point)>, Error> {
         let mut best = None;
         let mut within = reach;
         for (poly, box_) in self.polygons.iter().zip(&self.boxes) {
@@ -371,7 +372,7 @@ impl<'a> Polys<'a> {
                     let gap = hypot2(p[0] + t * dx - x, p[1] + t * dy - y);
                     if gap < within {
                         within = gap;
-                        best = Some((gap, dy.atan2(dx)));
+                        best = Some((gap, dy.atan2(dx), [p[0] + t * dx, p[1] + t * dy]));
                     }
                 }
             }
@@ -729,6 +730,40 @@ fn mapped(
         } else if inside.contains(x, y, b)? || on_road.contains(x, y, b)? {
             continue;
         }
+        // A surveyed stand is a point. On narrow pavements the long axis of
+        // the hoop (local Z) belongs along the kerb, in the furniture strip.
+        let mut moved_stand = false;
+        if kind == Kind::BikeStand && height.pavement(x, y)
+            && let Some((_, along, [ex, ey])) = on_road.nearest(x, y, 2.25, b)?
+        {
+            let (s, c) = along.sin_cos();
+            let side = ((y - ey) * c - (x - ex) * s).signum();
+            let (nx, ny) = (-side * s, side * c);
+            let offset = KERB + 0.15;
+            // Keep the hoop near the survey point. Try half a hoop along
+            // the kerb either way when an obstruction clips one end.
+            let [half_width, half_length] = kind.size();
+            'candidate: for shift in [0., half_length, -half_length] {
+                x = ex + nx * offset + c * shift;
+                y = ey + ny * offset + s * shift;
+                // Allow space for handlebars, then 1.5 m for walking past the bike.
+                for u in [-half_length, 0., half_length] {
+                    for v in [-half_width, 0., 0.35, 0.85, 1.35, 1.85] {
+                        let (px, py) = (x + c * u + nx * v, y + s * u + ny * v);
+                        b.take(1)?;
+                        if !height.pavement(px, py) || height.blocked(px, py, false)
+                            || inside.contains(px, py, b)? || on_road.contains(px, py, b)?
+                        {
+                            continue 'candidate;
+                        }
+                    }
+                }
+                moved_stand = true;
+                break;
+            }
+            if !moved_stand { continue; }
+            angle = along + std::f64::consts::FRAC_PI_2;
+        }
         let (s,c)=angle.sin_cos();
         if matches!(kind,Kind::Billboard|Kind::DoubleBillboard|Kind::LitBillboard|Kind::LitDoubleBillboard){
             let mut u=-2.6;
@@ -741,6 +776,12 @@ fn mapped(
         let mut slope=None;
         let size=height.size(ordinal);
         let [hx,hz]=size.unwrap_or_else(||kind.size());
+        if moved_stand {
+            for v in [-hz, hz] {
+                let foot = sample(height, x + s * v, y - c * v, b)?;
+                if !(0. ..0.07).contains(&(foot - z).abs()) { continue 'item; }
+            }
+        }
         if cabinet {
             if !z.is_finite(){continue;}
             let n=(2.*hx/0.4).ceil() as usize;
@@ -752,6 +793,8 @@ fn mapped(
                         || !(0. ..0.24).contains(&(sample(height,px,py,b)?-z).abs()) {continue 'item;}
                 }
             }
+        }
+        if cabinet || moved_stand {
             for o in &out {
                 let o:&Spot=o;
                 b.take(1)?;
@@ -878,7 +921,7 @@ impl<'a,'r> Paved<'a,'r>{
             return Ok(None);
         }
         let mut half=0.6f64;
-        let mut along=kerb.map(|(_,angle)|angle);
+        let mut along=kerb.map(|(_,angle,_)|angle);
         if let Some(pit)=pit {
             // Square to the hole itself, and as wide, as far as castings go.
             let ring=&pit[0];
@@ -1148,6 +1191,34 @@ pub fn prepare_mapped_only(
 #[cfg(test)]
 mod mapped_stage_tests {
     use super::*;
+    #[test]
+    fn bike_stands_leave_a_walkway_on_either_side_of_the_street() {
+        struct Site(f64);
+        impl Height for Site {
+            fn sample(&mut self, _: f64, y: f64) -> Result<f64, Error> { Ok(y) }
+            fn pavement(&self, _: f64, y: f64) -> bool {
+                (3. ..3. + self.0).contains(&y.abs())
+            }
+        }
+        let road = [vec![vec![[-10., -3.], [10., -3.], [10., 3.], [-10., 3.]]]];
+        let rows = [[3., 1., 4., 0.], [3., 1., -4., 0.], [3., 6., 9., 0.]];
+        let place = |width| prepare_mapped_only(&rows, &[], &road, &mut Site(width), Limits::default()).unwrap().into_indexed();
+        let (output, ids) = place(2.8);
+        assert_eq!(ids, [0, 1, 2]);
+        let matrices = &output.matrices[Kind::BikeStand as usize];
+        for (i, sign) in [1., -1.].into_iter().enumerate() {
+            let spot = output.spots[i];
+            assert!((spot.y - sign * 3.47).abs() < 1e-6);
+            assert_eq!(spot.z, spot.y);
+            assert_eq!(matrices[i][14], -spot.y as f32);
+            assert!(matrices[i][8].abs() > 0.999 && matrices[i][10].abs() < 1e-6);
+        }
+        // The narrow pavement can't accommodate a bike. The inland stand stays put.
+        let (narrow, ids) = place(2.1);
+        assert_eq!(ids, [2]);
+        assert_eq!([narrow.spots[0].y, narrow.spots[0].angle], [9., 0.]);
+    }
+
     #[test]
     fn traced_sandpit_scales_before_shear_and_lockers_yield_to_other_survey_rows(){
         struct Site;

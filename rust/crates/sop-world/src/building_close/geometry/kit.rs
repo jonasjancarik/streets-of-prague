@@ -27,6 +27,8 @@ pub(super) struct WallKit {
     pub plates: Vec<f32>,
     pub plaques: Vec<f32>,
     pub doors: Vec<f32>,
+    /// One address per door. If only one pier is clear, both numbers share its mount.
+    pub opposite_doors: Vec<[f32; 3]>,
 }
 /// Source's two outward-lettered slates and four narrow timber feet.
 pub(super) fn chalkboard(x: f64, outward: f64, paint: [f64; 3], word: i32) -> Vec<Face> {
@@ -139,72 +141,40 @@ fn box_faces(out: &mut Vec<Face>, a: [f64; 3], b: [f64; 3], kind: i32) {
         quad(out, p, kind, ao);
     }
 }
-fn utility(lo: f64, hi: f64, paint: i32) -> Vec<Face> {
+/// The finished render can stand several centimetres ahead of the structural wall.
+/// Keep the entire door, including the dark joint, in front of that surface.
+fn utility(lo: f64, hi: f64, foot: f64, proud: f64, gas: bool) -> Vec<Face> {
     let mut out = Vec::new();
-    for (x, y, r, t, z, k) in [
-        (lo, 0.64, hi, 0.665, 0.034, 15),
-        (lo, 1.095, hi, 1.12, 0.034, 15),
-        (lo, 0.665, lo + 0.025, 1.095, 0.034, 15),
-        (hi - 0.025, 0.665, hi, 1.095, 0.034, 15),
-        (lo + 0.025, 0.665, hi - 0.025, 1.095, 0.026, 11),
-        (hi - 0.075, 0.86, hi - 0.055, 0.90, 0.036, 8),
+    let z = proud + 0.024;
+    for (x, y, r, t, back, front, kind) in [
+        (lo, 0.64, hi, 0.665, 0.001, z, 15),
+        (lo, 1.095, hi, 1.12, 0.001, z, 15),
+        (lo, 0.665, lo + 0.025, 1.095, 0.001, z, 15),
+        (hi - 0.025, 0.665, hi, 1.095, 0.001, z, 15),
+        (lo + 0.025, 0.665, hi - 0.025, 1.095, 0.001, z - 0.011, 8),
+        (lo + 0.031, 0.671, hi - 0.031, 1.089, z - 0.011, z - 0.004, 11),
+        (hi - 0.075, 0.86, hi - 0.055, 0.90, z - 0.004, z + 0.006, 8),
+        (lo + 0.018, 0.72, lo + 0.036, 0.77, z - 0.004, z + 0.006, 8),
+        (lo + 0.018, 0.99, lo + 0.036, 1.04, z - 0.004, z + 0.006, 8),
     ] {
-        for (p, ao) in [
-            (
-                [
-                    P::new(x, y, z),
-                    P::new(r, y, z),
-                    P::new(r, t, z),
-                    P::new(x, t, z),
-                ],
-                1.,
-            ),
-            (
-                [
-                    P::new(x, y, 0.001),
-                    P::new(r, y, 0.001),
-                    P::new(r, y, z),
-                    P::new(x, y, z),
-                ],
-                0.75,
-            ),
-            (
-                [
-                    P::new(x, t, 0.001),
-                    P::new(r, t, 0.001),
-                    P::new(r, t, z),
-                    P::new(x, t, z),
-                ],
-                0.95,
-            ),
-            (
-                [
-                    P::new(x, y, 0.001),
-                    P::new(x, t, 0.001),
-                    P::new(x, t, z),
-                    P::new(x, y, z),
-                ],
-                0.85,
-            ),
-            (
-                [
-                    P::new(r, y, 0.001),
-                    P::new(r, t, 0.001),
-                    P::new(r, t, z),
-                    P::new(r, y, z),
-                ],
-                0.85,
-            ),
-        ] {
-            quad(&mut out, p, k, ao);
-        }
+        box_faces(&mut out, [x, foot + y, back], [r, foot + t, front], kind);
     }
     for f in &mut out {
         if f.kind == 11 {
-            f.paint = Some(color(if paint == -3 { 0xd6ad2b } else { 0x8d918d }));
+            f.paint = Some(color(if gas { 0xd6ad2b } else { 0x8d918d }));
         }
     }
     out
+}
+#[test]
+fn utility_door_clears_the_render_and_sits_behind_the_rim() {
+    for proud in [0.03, 0.088] {
+        let faces = utility(0., 0.4, -0.3, proud, false);
+        let depth = |kind| faces.iter().filter(|f| f.kind == kind)
+            .flat_map(|f| &f.points).map(|p| p.z).reduce(f64::max).unwrap();
+        assert!(proud < depth(11) && depth(11) < depth(15));
+        assert!(depth(15) < depth(8));
+    }
 }
 fn tube(out: &mut Vec<Face>, u: f64, path: &[[f64; 3]], paint: [f64; 3], strap: bool, open: bool) {
     let mut rings = Vec::new();
@@ -288,6 +258,7 @@ pub(super) fn wall(
         plates: Vec::new(),
         plaques: Vec::new(),
         doors: Vec::new(),
+        opposite_doors: Vec::new(),
     };
     let mut pipe = -1.;
     if width >= 5.5 && style != 3 && pick(seed, 0., 37.) < 0.56 {
@@ -411,7 +382,8 @@ pub(super) fn wall(
         }
     }
     let [wide, low, high] = tables().door_plates;
-    let mut plated = Vec::<[f64; 2]>::new();
+    let half = (high - low) * 0.5;
+    let mut plated = Vec::<[f64; 3]>::new();
     for j in 0..bays {
         let layer = module(j, 0);
         if !cell::house_door(layer) || !fits(w, layer, j, 0., ground, bay) {
@@ -439,6 +411,7 @@ pub(super) fn wall(
             lo >= 0.
                 && hi <= width
                 && (pipe < 0. || pipe < lo - 0.08 || pipe > hi + 0.08)
+                && !plated.iter().any(|[a, c, _]| hi > *a - 0.05 && lo < *c + 0.05)
                 && [lo, hi]
                     .into_iter()
                     .all(|x| on_wall(w, x, b) && on_wall(w, x, t))
@@ -458,32 +431,40 @@ pub(super) fn wall(
                         }
                     })
         };
-        let beside = l - reach - 0.04;
-        let above = r + reach + 0.05 + 0.13 / 2.;
-        let u = if clear(beside - wide, beside, low, high) {
-            beside - wide * 0.5
-        } else if clear(above - wide * 0.5, above + wide * 0.5, low, high) {
-            above
-        } else {
-            -1.
-        };
-        if u < 0. {
+        // Bořivojova 35 and 101 have a level pair high on the entrance piers.
+        // Follow the lintel, with clearance below the first horizontal moulding.
+        let foot = w.pavement((l + r) * 0.5, width);
+        let head = (1. - portal[1] / 512.) * ground;
+        let h = head.clamp(foot + 2.65, foot + 3.20).min(ground - 0.30 - half);
+        if h < foot + 2.1 {
             continue;
         }
-        let Some(at) = world_at(w, u, (low + high) * 0.5) else {
-            continue;
+        let pier = |edge: f64, side: f64| {
+            [0.14, 0.05].into_iter().find_map(|gap| {
+                let u = edge + side * (reach + gap + wide * 0.5);
+                if !clear(u - wide * 0.5, u + wide * 0.5, h - half, h + half) {
+                    return None;
+                }
+                world_at(w, u, h).map(|p| (u, p.to_array().map(|v| v as f32)))
+            })
         };
-        out.doors.extend(at.to_array().map(|n| n as f32));
-        if u < l && clear(beside - 0.40, beside, 0.64, 1.12) {
-            out.busy.push([beside - 0.4, beside]);
-            out.faces.extend(utility(
-                beside - 0.4,
-                beside,
-                if layer % 2 == 1 { -3 } else { -4 },
-            ));
+        let pair = [pier(l, -1.), pier(r, 1.)];
+        let Some((_, at)) = pair[0].or(pair[1]) else { continue };
+        out.doors.extend(at);
+        out.opposite_doors.push(pair[1].map_or(at, |(_, p)| p));
+        if let Some((u, _)) = pair[0] {
+            let base = w.pavement(u, width);
+            if clear(u - 0.2, u + 0.2, base + 0.64, base + 1.12) {
+                let set = blocks::set_for(f64::from(w.input[0].facade[3]));
+                out.busy.push([u - 0.2, u + 0.2]);
+                out.faces.extend(utility(u - 0.2, u + 0.2, base, set.map_or(0.03, blocks::Set::proud), layer % 2 == 1));
+            }
         }
-        plated.push([u - wide * 0.5, u + wide * 0.5]);
-        out.busy.push([u - wide * 0.5, u + wide * 0.5]);
+        for (u, _) in pair.into_iter().flatten() {
+            let span = [u - wide * 0.5, u + wide * 0.5];
+            plated.push([span[0], span[1], h + half]);
+            out.busy.push(span);
+        }
     }
     let mut taken = Vec::<[f64; 4]>::new();
     let busy = &mut out.busy;
@@ -499,10 +480,9 @@ pub(super) fn wall(
             || l < 0.
             || r > width
             || t > ground - 0.30
-            || (b < high + 0.05
-                && plated
-                    .iter()
-                    .any(|[lo, hi]| r > *lo - 0.05 && l < *hi + 0.05))
+            || plated.iter().any(|[lo, hi, top]| {
+                b < *top + 0.05 && r > *lo - 0.05 && l < *hi + 0.05
+            })
         {
             return false;
         }

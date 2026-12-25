@@ -261,7 +261,33 @@ impl App {
             let Some(ground)=env.terrain(roi) else{state.pending+=1;return Ok(());};
             for (i,c) in chosen.into_iter().enumerate(){if let Some((c,weight))=c {slots[i]=sop_render::lamp_shadows::close::aim(c,weight,roi,ground)?;ordinals[i]=c.ordinal as i32;rows[i]=c.row;}}
         }
-        self.street_lamps.input = Some(input.with_shadows(level, eye)?.with_close(slots,roi,ordinals,now,self.scene_epoch,rows)?);
+        let mut input = input.with_shadows(level, eye)?.with_close(slots,roi,ordinals,now,self.scene_epoch,rows)?;
+        // The street cameras use both effects by default. Keep individual overrides for comparisons.
+        static LOCAL_LIGHT: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+        let &(lamps, bounce) = LOCAL_LIGHT.get_or_init(|| {
+            match std::env::var("SOP_LOCAL_LIGHT").as_deref() {
+                Ok("off") => (false, false),
+                Ok("lamps") => (true, false),
+                Ok("bounce") => (false, true),
+                _ => (true, true),
+            }
+        });
+        if let Some((eye, _)) = eye {
+            if active && lamps {
+                input.directional_lamps();
+            } else if !active && bounce
+                && let (Some(light), Some(stream)) = (self.lighting_state, &self.streaming)
+            {
+                let facades = stream.cache.residents().filter_map(|r| {
+                    let shell = r.payload.as_ref()?.shell.as_ref().ok()?.as_ref()?;
+                    Some(shell.close.as_ref().ok()?.as_ref())
+                });
+                gpu.renderer.prepare_street_bounce(
+                    &mut input, eye, &light, (self.scene_epoch, stream.joined()), facades,
+                );
+            }
+        }
+        self.street_lamps.input = Some(input);
         state.prepared = true;
         ensure!(
             state.current(self.scene_epoch, &mvp.world.index),

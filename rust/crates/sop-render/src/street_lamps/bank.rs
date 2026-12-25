@@ -248,6 +248,10 @@ impl Ready {
     pub(crate) fn pools(&self, r: &Renderer, encoder: &mut wgpu::CommandEncoder) {
         let maps = &r.shared_atmosphere.as_ref().unwrap().lamps;
         for (layer, t) in maps.textures.iter().enumerate() {
+            // The open pool map holds the cached daylight field while the lamps are off.
+            if layer == 2 && maps.bounce.is_some() && self.status.on <= 0.005 {
+                continue;
+            }
             let view = t.create_view(&Default::default());
             let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Source low/high/open/near additive pools"),
@@ -825,6 +829,9 @@ impl Renderer {
             }
         }
         s.banners.update(&self.queue,banners,gather);
+        if input.uniform.control[1] > 0.005 && let Some(a) = self.shared_atmosphere.as_mut() {
+            a.lamps.bounce = None;
+        }
         s.status = Status {
             police_spots:0,ultra_available:false,ultra_active:false,ultra_depth_passes:0,ultra_atlas_width:1,
             cable_vertices: cables.len(),

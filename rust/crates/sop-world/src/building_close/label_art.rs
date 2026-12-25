@@ -68,9 +68,23 @@ impl Draw {
         Ok(())
     }
 }
+/// The wall's local direction can run either way. Red goes on the viewer's left.
+fn house_mounts(a: DVec3, b: DVec3, right: DVec3, both: bool) -> [DVec3; 2] {
+    if !both {
+        return [a, a];
+    }
+    if a == b {
+        let [_, low, high] = tables().door_plates;
+        let red = (high - low - enamel::Kind::Conscription.size()[1]) * 0.5;
+        let blue = (high - low - enamel::Kind::Orientation.size()[1]) * 0.5;
+        return [a + DVec3::Y * red, a - DVec3::Y * blue];
+    }
+    if (b - a).dot(right) > 0. { [a, b] } else { [b, a] }
+}
 pub fn prepare(
     w: &Wall,
     geometry: &crate::building_stone::CompleteFacade,
+    opposite_doors: &[[f32; 3]],
     labels: &mut labels::Resolved,
 ) -> Result<Draw> {
     use enamel::Kind;
@@ -93,21 +107,21 @@ pub fn prepare(
             out.plaque(at, outward, right, (seed + k as f64) % 2. != 0.)?;
         }
     }
-    let [_, low, high] = tables().door_plates;
+    ensure!(opposite_doors.len() == geometry.door_plates().len(), "door mount count");
     for house in &labels.houses {
         let at = DVec3::from_array(geometry.door_plates()[house.mount].map(f64::from));
+        let other = DVec3::from_array(opposite_doors[house.mount].map(f64::from));
         let both = !house.cp.is_empty() && !house.co.is_empty();
         let age = enamel::age(&house.cp, at);
-        // The orientation number always hangs below the conscription number.
-        for (number, kind, up) in [
-            (&house.cp, Kind::Conscription, (high - low - Kind::Conscription.size()[1]) * 0.5),
-            (&house.co, Kind::Orientation, (low - high + Kind::Orientation.size()[1]) * 0.5),
+        let [red, blue] = house_mounts(at, other, right, both);
+        for (number, kind, at) in [
+            (&house.cp, Kind::Conscription, red),
+            (&house.co, Kind::Orientation, blue),
         ] {
             if number.is_empty() {
                 continue;
             }
             ensure!(number.len() <= 32, "house number length");
-            let at = if both { at + DVec3::Y * up } else { at };
             let lines = if kind == Kind::Conscription { &house.quarter[..] } else { &[] };
             // Now and then only one of the two was ever replaced.
             let age = if kind == Kind::Orientation && age > 0.35 { enamel::age(number, at).max(age * 0.6) } else { age };
@@ -129,4 +143,15 @@ pub fn prepare(
         "whole label work/complete triangles"
     );
     Ok(out)
+}
+
+#[test]
+fn house_plates_read_from_the_street() {
+    let a = DVec3::new(0., 3., 0.);
+    let b = DVec3::new(2., 3., 0.);
+    assert_eq!(house_mounts(a, b, DVec3::X, true), [a, b]);
+    assert_eq!(house_mounts(a, b, -DVec3::X, true), [b, a]);
+    assert_eq!(house_mounts(a, b, DVec3::X, false), [a, a]);
+    let [red, blue] = house_mounts(a, a, DVec3::X, true);
+    assert!(red.y - 0.125 > blue.y + 0.10);
 }

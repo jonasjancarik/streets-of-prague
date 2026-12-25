@@ -59,7 +59,7 @@ pub fn tables() -> &'static Tables {
         let mut tables: Tables =
             serde_json::from_slice(include_bytes!("../../../assets/close-facade-data-v1.json"))
                 .expect("generated Source facade tables");
-        // Room for the plates Prague really hangs: 32 x 25 cm red over 25 x 20 cm blue.
+        // Width and vertical envelope when one pier has to take both plates.
         tables.door_plates = [0.32, 2.03, 2.495];
         // Two cellar windows as they stand in their pictures; the first took in all the
         // brickwork round it, which was then drawn as glass.
