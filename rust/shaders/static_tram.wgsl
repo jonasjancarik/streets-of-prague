@@ -45,7 +45,21 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
  if(wet>.01){if(!paved){c*=mix(1.,.78,wet);}else{c=wet_ground(c,p,street_at(p),wet,wet,.6,0.,length(fwidth(p)));var gloss=1.;if(id==18u){gloss=tram_band(i.lay,.483,.865,.01)*1.5+.8;}shine=(wet_pool*.4+gloss*.1)*wet;}}
  if(w.y>.01&&id!=17u){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
  var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==27u){n=tram_bumped(i.world,smoothstep(0.,.012,path_border_edge(p,i.lay,i.color.x))*.005*asphalt_frame.control.w,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
- c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);lit=wet_light(lit,n,i.world);if(id==12u||id==13u||i.source_ground==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);
+ lit=wet_light(lit,n,i.world);
+ if id==18u && tram_frame.held.w>.5 {
+  // The wheel polishes the rail head. Average its width over the pixel
+  // footprint so the sunlit strip does not flicker on distant bends.
+  let edge=max(.006,fwidth(i.lay)*.6);
+  let head=tram_band(i.lay,.483,.865,edge)*smoothstep(.48,.91,n.y);
+  let view=normalize(asphalt_frame.eye.xyz-i.world);
+  let grazing=1.-clamp(dot(view,n),0.,1.);
+  let sky=source_atmosphere.horizon.rgb*source_ground_sky(i.world);
+  let sheen=mix(.14,.46,grazing*grazing)*(1.-wet_pool);
+  let glint=road_lamp_glints(i.world,n,.08+.08*wet,.006);
+  lit=mix(lit,sky,sheen*head*(1.-w.y))+glint*(head*(1.-w.y));
+ }
+ if(id==12u||id==13u||i.source_ground==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay,vec2(i.world.x,-i.world.z)),18u,front);}
 @fragment fn fs_tram_kerb(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,surface_kerb_colour(tram_linear(vec3(171.,167.,158.)/255.),vec2(i.world.x,-i.world.z),i.lay,tram_kerb_at(i.world)),20u,front);}

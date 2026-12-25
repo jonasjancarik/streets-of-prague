@@ -63,7 +63,8 @@ fn source_car_probe(base:vec3<f32>,r:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if car_probe.layers.z!=0u {
   // Captures clear to transparent. Coverage is already in the filtered
   // colour at a roof edge. Applying it a second time makes a dark line.
-  return base*(1.-sample.a*weight)+sample.rgb*(car_probe.fade.y*weight);
+  let local=sample.rgb*car_probe.fade.y+probe_lamps(r,world,spread);
+  return base*(1.-sample.a*weight)+local*weight;
  }
  return mix(base,sample.rgb*car_probe.fade.y,sample.a*weight);
 }

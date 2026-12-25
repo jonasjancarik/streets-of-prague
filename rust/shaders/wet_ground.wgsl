@@ -54,7 +54,7 @@ fn wet_light(lit:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if(share<.004){return lit+source_atmosphere.horizon.rgb*wet_splash*.32;}
  var r=reflect(-v,up);r.y=abs(r.y)+.1*(1.-wet_pool);r=normalize(r);
  var seen=mix(source_atmosphere.horizon.rgb,source_atmosphere.zenith.rgb,smoothstep(0.,.58,r.y)*.57);
- let image=source_wet_image(world,wet_lean,1.-wet_pool);
+ let image=source_wet_image(world,wet_lean,1.-wet_pool,n);
  if(image.a>=0.){seen=seen*(1.-image.a)+image.rgb;}else{
   // No picture of the street is drawn: the houses stand where the ground maps have them.
   let p=vec2(world.x,-world.z);let flat_=max(length(r.xz),.001);let h=vec2(r.x,-r.z)/flat_;let climb=r.y/flat_;let soft=mix(.95,.35,wet_pool);

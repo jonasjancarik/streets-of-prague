@@ -2,10 +2,15 @@
 // spreads mostly along the projected vertical, especially at grazing angles.
 // Integrate premultiplied colour and coverage together, so a bright window
 // can spread across the roof edge without darkening the reflected sky.
-fn wet_reflection(q:vec4<f32>,film:f32)->vec4<f32>{
+fn wet_reflection(hit:vec4<f32>,film:f32,n:vec3<f32>)->vec4<f32>{
  let tex=ground_mirror_map;
  let s=ground_mirror_sampler;
- if asphalt_frame.control.y<.5 {return textureSampleLevel(tex,s,q.xy/q.w,0.);}
+ if asphalt_frame.control.y<.5 {return textureSampleLevel(tex,s,hit.xy/hit.w,0.);}
+ // Each mosaic stone already has its own tilt and bevel. Shift the reflected
+ // lookup along those slopes while leaving the surface of puddles level.
+ let tilt=clamp(n.xz,vec2(-.16),vec2(.16))*smoothstep(.6,.95,n.y);
+ let offset_xz=tilt*(film*min(2.4,.48*max(hit.w,0.)));
+ let q=hit+ground_mirror.matrix[0]*offset_xz.x+ground_mirror.matrix[2]*offset_xz.y;
  if q.w<=.01 {return vec4(0.);}
  let uv=q.xy/q.w;
  let edge=min(uv,vec2(1.)-uv);

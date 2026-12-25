@@ -291,14 +291,14 @@ impl GroundMirrorUniform {
 
 /// The ground hook every Source ground shader carries (webgpu.ts keeps
 /// mirrorOf in every ground graph too). Default: the sky only.
-pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
+pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32,n:vec3<f32>)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
 /// mirrorOf: the sky under what the mirror drew, wavering with the ripples.
 /// Needs road_noise and asphalt_frame (time .control.x, rain .weather.w).
 pub const GROUND_MIRROR: &str = r#"struct GroundMirror{matrix:mat4x4<f32>,control:vec4<f32>,night:vec4<f32>};
 @group(2) @binding(0) var<uniform> ground_mirror:GroundMirror;
 @group(2) @binding(1) var ground_mirror_map:texture_2d<f32>;
 @group(2) @binding(2) var ground_mirror_sampler:sampler;
-fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{
+fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32,n:vec3<f32>)->vec4<f32>{
  if(ground_mirror.control.x<.5){return vec4(0.,0.,0.,-1.);}
  let p=vec2(w.x,-w.z);let time=asphalt_frame.control.x;
  let o=(vec2(road_noise(p*3.+vec2(time*.7)),road_noise(p*3.+vec2(17.)-vec2(time*.6)))-vec2(.5))*(asphalt_frame.weather.w*.1+.02)+lean*.35;
@@ -360,7 +360,7 @@ pub(crate) fn ground_shader_variant(code: &str, gloss: bool) -> Result<String> {
     }
     let mirror = GROUND_MIRROR.replace(
         "textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.)",
-        "wet_reflection(q,film)",
+        "wet_reflection(q,film,n)",
     );
     ensure!(mirror != GROUND_MIRROR, "wet reflection lookup moved");
     Ok(code.replacen(GROUND_PLAIN, &(mirror + include_str!("wet_gloss.wgsl")), 1))

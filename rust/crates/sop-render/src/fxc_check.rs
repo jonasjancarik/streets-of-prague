@@ -11,6 +11,10 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
         ("lab reflection wet street", crate::native_asphalt::shader()
             .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
         ("pavement", crate::native_pavement::shader()),
+        ("lab reflection wet mosaic", crate::native_pavement::shader()
+            .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
+        ("lab reflection wet setts", crate::native_setts::shader()
+            .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
         ("setts", crate::native_setts::shader()),
         ("land use", crate::land_use::shader()),
         ("tram track", crate::static_tram::shader(false)),

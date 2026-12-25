@@ -3,6 +3,9 @@
 use anyhow::{Context, Result, ensure};
 use std::borrow::Cow;
 pub(crate) const WGSL: &str = include_str!("probe.wgsl");
+const LAMPS: &str = include_str!("lamps.wgsl");
+const NO_LAMPS: &str =
+    "fn probe_lamps(r:vec3<f32>,world:vec3<f32>,spread:f32)->vec3<f32>{return vec3(0.);}\n";
 const SOURCE_LIMIT: usize = crate::shadow_quality::SHADER_CPU_BYTES;
 #[derive(Clone, Copy)]
 struct Edit {
@@ -12,6 +15,7 @@ struct Edit {
 }
 pub(crate) const CPU_BYTES: usize = SOURCE_LIMIT
     + WGSL.len()
+    + LAMPS.len()
     + 256
     + 16 * std::mem::size_of::<Option<Edit>>()
     + std::mem::size_of::<String>();
@@ -102,14 +106,21 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
     const SKY_ACTIVE:&str="fn source_coach_probe_active()->bool{return false;}";
     if let Some(at)=source.find(SKY_ACTIVE){push(at,at+SKY_ACTIVE.len(),"fn source_coach_probe_active()->bool{return car_probe.at.w>=.5;}")?;}
     edits[..len].sort_unstable_by_key(|e| e.as_ref().unwrap().at);
+    // The lean car profiles do not bind the close-shadow atlas. Keep their
+    // projection and coat roughness without importing any new resources.
+    let lamps = if source.contains("var lamp_close:texture_depth_2d;") {
+        LAMPS
+    } else {
+        NO_LAMPS
+    };
     let bytes = edits[..len]
         .iter()
-        .fold(source.len() + WGSL.len(), |bytes, e| {
+        .fold(source.len() + WGSL.len() + lamps.len(), |bytes, e| {
             let e = e.unwrap();
             bytes + e.text.len() - (e.end - e.at)
         });
     ensure!(
-        bytes <= SOURCE_LIMIT + WGSL.len() + 256,
+        bytes <= SOURCE_LIMIT + WGSL.len() + LAMPS.len() + 256,
         "Source probe output shader envelope"
     );
     let mut out = String::new();
@@ -123,6 +134,7 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
         from = edit.end;
     }
     out.push_str(&source[from..]);
+    out.push_str(lamps);
     out.push_str(WGSL);
     debug_assert_eq!(out.len(), bytes);
     Ok(Cow::Owned(out))

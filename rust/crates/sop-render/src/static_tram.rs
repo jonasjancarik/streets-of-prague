@@ -102,7 +102,11 @@ impl Input {
         self.held = [factor, 1.6, 0., 0.];
         Ok(self)
     }
-    pub fn with_source_street(mut self,street:bool)->Self{self.held[2]=f32::from(street);self}
+    pub fn with_source_street(mut self, street: bool) -> Self {
+        self.held[2] = f32::from(street);
+        self.held[3] = f32::from(street && crate::source_mirror::wet_gloss());
+        self
+    }
     pub(crate) fn street(&self)->bool{self.held[2]>0.}
     pub(crate) fn record_view(&self, stats: &mut crate::diagnostics::DrawStats) {
         stats.static_tram_held_factor = self.held[0];
