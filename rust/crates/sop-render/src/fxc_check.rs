@@ -40,6 +40,8 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
         ("tram wires", crate::tram_wires::shader(Some(PROFILE))),
         ("lab reflection tram wires", crate::tram_wires::wire_shader(Some(PROFILE), true)),
         ("umbrellas", crate::umbrellas::shader(true)),
+        ("rain and snow", crate::precipitation::seed_shader(false)),
+        ("rain and snow with vertex seeds", crate::precipitation::seed_shader(true)),
     ];
     let traffic = [
         ("near cars", crate::city_cars::near::shader(Some(PROFILE))),

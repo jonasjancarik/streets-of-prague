@@ -69,6 +69,16 @@ fn photo_zoom_controls_fog_and_precipitation_without_moving_the_lens() -> Result
         assert_eq!(street.values[4], [0.,(altitude-4.) as f32,30.,42.]);
         assert_eq!(street.values[5][0], 18.);
         assert_eq!(street.counts(), [3500,0]);
+        assert_eq!(wide.values[11], [0.; 4]);
+        let lens = rain_lens(&view, 0., true);
+        assert_eq!(lens, [0.; 4]);
+        let foot = View {street: true, ..view};
+        assert_eq!(rain_lens(&foot, 1., false), [0.; 4]);
+        let regular = rain_lens(&foot, 0., true);
+        let storm = rain_lens(&foot, 1., true);
+        assert!(regular[0] > 0. && regular[0] < storm[0] && storm[0] < 1.);
+        assert!(regular[1] > 0. && regular[1] < storm[1] && storm[1] < 1.);
+        assert!(regular[2] > 0. && regular[2] < 0.1);
         assert!(Input::at_height(view, weather, &sky, f64::NAN).is_err());
     }
     Ok(())
@@ -238,6 +248,7 @@ impl Input {
         // Previously unused frame192 slot10: Source display tint/exposure before
         // the per-drop lamplight is added and the display curve is undone.
         values[10]=[sky.atmosphere.tint[0]as f32,sky.atmosphere.tint[1]as f32,sky.atmosphere.tint[2]as f32,sky.lighting.exposure as f32];
+        values[11] = rain_lens(&v, w.storm, crate::source_mirror::wet_gloss());
         ensure!(
             values.iter().flatten().all(|v| v.is_finite()),
             "precipitation representable actual frame"
@@ -264,6 +275,18 @@ impl Input {
         })
     }
 }
+// Narrow the streaks in a street lens. The last unused frame slot holds
+// shutter scale, opacity and a projected limit of 1.7% of the image height
+// per drop, independent of resolution. Snow keeps its original exposure.
+fn rain_lens(v: &View, storm: f64, enabled: bool) -> [f32; 4] {
+    if !enabled || !v.street {
+        return [0.; 4];
+    }
+    let storm = storm.clamp(0., 1.) as f32;
+    let span = (v.camera.fov.to_radians() * 0.5).tan() as f32 * 0.034;
+    [0.56 + 0.18 * storm, 0.48 + 0.17 * storm, span, 0.]
+}
+
 pub(crate) struct Ready {
     owner: Arc<()>,
     samples: u32,

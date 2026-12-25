@@ -25,7 +25,23 @@ fn dry_particle()->Out {
 }
 @vertex fn rain_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[i];
  if seed.w>f.rain.w {return dry_particle();}
- let tail=f32(v);let length=mix(.9+seed.w*.6,.15+seed.w*.14,f.extent.w);let p=drop_at(seed,9.,0.)-normalize(vec3(f.wind_time.y,-9.,f.wind_time.z))*tail*length;var o:Out;o.position=camera.view_projection*vec4(p,1.);let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-2.5));o.colour=vec4(weather_display_to_scene(f.reserved[0].rgb+lit),(1.-tail*.7)*exposure(p)*(.35+max(lit.r,lit.g)*.6));o.corner=vec2(0.);return o;}
+ let tail=f32(v);
+ let start=drop_at(seed,9.,0.);
+ var span=mix(.9+seed.w*.6,.15+seed.w*.14,f.extent.w);
+ var opacity=1.;
+ let lens=f.reserved[1];
+ if lens.x>0. {
+  // Distant drops retain their speed. The nearest drops would otherwise
+  // become solid white dashes through a long lens or against a shop.
+  let depth=max(.05,-(f.view*vec4(start,1.)).z);
+  span=min(span*lens.x,depth*lens.z);
+  opacity=lens.y;
+ }
+ let p=start-normalize(vec3(f.wind_time.y,-9.,f.wind_time.z))*tail*span;
+ var o:Out;o.position=camera.view_projection*vec4(p,1.);
+ let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-2.5));
+ o.colour=vec4(weather_display_to_scene(f.reserved[0].rgb+lit),(1.-tail*.7)*exposure(p)*(.35+max(lit.r,lit.g)*.6)*opacity);
+ o.corner=vec2(0.);return o;}
 @fragment fn rain_fragment(i:Out)->@location(0) vec4<f32>{return i.colour;}
 @vertex fn snow_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[13000u+i];
  if seed.w>f.snow.w {return dry_particle();}
