@@ -607,7 +607,7 @@ impl Scene {
     /// One actual solved-world/manifold scan shared by player, owned and NPC bodies.
     /// Returns Source thresholds only; callers apply one selected wall outcome.
     #[allow(clippy::too_many_arguments)]
-    fn solved_world_impacts(&mut self,car:&mut Car,source:Option<sop_core::city_identity::CityActorId>,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>,controlled:bool)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
+    fn solved_world_impacts(&mut self,car:&mut Car,source:Option<sop_core::city_identity::CityActorId>,chassis:Body,pairs:backend::Candidates,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>,controlled:bool)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
         let collider=chassis.collider;
         let mut observe = controlled && tracing::enabled!(target: "sop_physics::wall_contact", tracing::Level::DEBUG);
         let mut landing = vehicle_landing.map(|l| motion::Impact {
@@ -632,6 +632,11 @@ impl Scene {
             .chain(step_handles.into_iter().flatten())
             .chain(self.benches.iter().flat_map(|b|b.handles()))
         {
+            // Reuse the chassis pair mask, including first-half contacts. Keep
+            // Source order and the full handle lookup for every possible hit.
+            if !pairs.may_contain(other) {
+                continue;
+            }
             for sample in self.backend.surface_hits(collider, other) {
                 let backend::substeps::Hit { normal, point, lever, impulse: lambda, face, .. } = sample?;
                 let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
@@ -1316,7 +1321,7 @@ impl Scene {
                 let landing=r.riders.slots.iter_mut().flatten().find(|v|v.id==id).ok_or(Error::ForeignSource)?.bike.take_landing();
                 let(v,w)=am.components();
                 let source_damage_before=p.vehicle.car.damage;
-                let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,v,w,landing,board_wall,false)?;
+                let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,pairs,v,w,landing,board_wall,false)?;
                 let landing=apply_landing(&mut p.vehicle.car,landing)?;
                 let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
@@ -1411,7 +1416,7 @@ impl Scene {
                 wall = Some(hit);
             }
         }
-        let (wall,landing)=self.solved_world_impacts(car,source,chassis,velocity,omega,vehicle_landing,wall,controls.is_some())?;
+        let (wall,landing)=self.solved_world_impacts(car,source,chassis,pairs,velocity,omega,vehicle_landing,wall,controls.is_some())?;
         let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
         let wall_damage = wall.map_or(0., |hit| if hit.kind==motion::ImpactKind::Post{0.}else{(hit.speed - toughness).max(0.) * impact_scale(car)});
         if let Some(trunks) = self.trunks.as_mut() {

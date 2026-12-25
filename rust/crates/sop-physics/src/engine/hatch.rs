@@ -692,6 +692,51 @@ mod tests {
         h.publish(b, 7, c).unwrap();
     }
     #[test]
+    fn raised_patch_compresses_only_the_wheel_above_it() {
+        // Compare the first suspension solve, before chassis roll can transfer
+        // load to the other wheels. Exercise both axles and both sides.
+        let sample = |raised: Option<usize>| {
+            let (mut b, mut h, mut car) = fixture();
+            let patch = raised.map(|i| {
+                let wheel = &h.vehicle.controller().wheels()[i];
+                let at = *b.world.bodies[h.body()].position() * wheel.chassis_connection_point_cs;
+                let handle = b.insert_static(
+                    ColliderBuilder::cuboid(0.18, 0.02, 0.18)
+                        .translation(Vector::new(at.x, 0.02, at.z))
+                        .build(),
+                );
+                let bounds = b.world.colliders[handle].compute_aabb();
+                b.world.broad_phase.set_aabb(&b.world.integration_parameters, handle, bounds);
+                handle
+            });
+            let tires = h.source_tire_targets(&car, Default::default(), false).unwrap();
+            h.update(&mut b, None, tires, &car).unwrap();
+            b.step();
+            h.publish(&b, 7, &mut car).unwrap();
+            std::array::from_fn::<_, 4, _>(|i| {
+                let wheel = &h.vehicle.controller().wheels()[i];
+                let hit = wheel.raycast_info();
+                assert!(hit.is_in_contact);
+                assert_eq!(hit.ground_object == patch, raised == Some(i));
+                assert_eq!(car.external_motion.unwrap().suspension_length[i], hit.suspension_length);
+                (car.travel[i], wheel.wheel_suspension_force)
+            })
+        };
+        let flat = sample(None);
+        for i in 0..4 {
+            let raised = sample(Some(i));
+            for j in 0..4 {
+                if i == j {
+                    assert!((raised[j].0 - flat[j].0 - 0.04).abs() < 1e-8);
+                    assert!(raised[j].1 > flat[j].1);
+                } else {
+                    assert_eq!(raised[j], flat[j]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn gravity_landing_uses_raw_damage_but_a_single_scaled_blow_for_dents_and_feedback() {
         use sop_core::driving::motion::{Impact, ImpactKind};
         for height in [1., 3., 6.] {

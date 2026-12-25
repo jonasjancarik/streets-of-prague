@@ -20,7 +20,7 @@ fn movers<'a>(
 }
 
 // A 2 KiB occupancy mask over all real swept road and rail envelopes. Aliasing
-// across the 2048 m period can only add exact tests. Never use a camera or a
+// across the 1024 m period can only add exact tests. Never use a camera or a
 // distance from the player as a proxy for road contacts. Exceptional queries
 // always run the full scan. Props, sleeping contacts, fire and walker validation
 // remain independent of this mask.
@@ -30,9 +30,10 @@ pub(super) struct Sweeps {
 }
 
 impl Sweeps {
-    const PARKED_RADIUS: f64 = 8.;
-    const PARKED_LENGTH: f64 = 16.;
-    const CELL: f64 = 16.;
+    // Cars exceeding either bound still take the exact path in may_reach.
+    const PARKED_RADIUS: f64 = 4.;
+    const PARKED_LENGTH: f64 = 8.;
+    const CELL: f64 = 8.;
 
     pub(super) fn build(traffic: &NativeTraffic, motion: &NativeMotion,index:Option<&Index<'_>>) -> Self {
         let mut mask = Self {
@@ -99,7 +100,7 @@ impl Sweeps {
 #[test]
 fn road_mask_covers_cell_edges_wrapping_sweeps_and_full_fallback() {
     let mut car = Car::new(0., 0., 0.);
-    for x in [-4096., -2048.1, -16., -0.01, 0., 15.99, 2048., 4302.7] {
+    for x in [-4096., -2048.1, -16., -8., -0.01, 0., 7.99, 15.99, 1024., 2048., 4302.7] {
         for speed in [0., 13., 73.] {
             let mut other = Car::new(x, -x, 0.2);
             other.vy = speed;
@@ -123,6 +124,12 @@ fn road_mask_covers_cell_edges_wrapping_sweeps_and_full_fallback() {
             car.vx = 800.;
             assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
             car.vx = 0.;
+            mask.mark([x, -x], 128.);
+            assert!(!mask.may_reach(driver::ParkedProbe::new(&car, None)));
+            car.x = x + 128.;
+            car.y = -x - 128.;
+            assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
+            car.x = x + 224.;
             mask.mark([x, -x], f64::INFINITY);
             assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
         }

@@ -185,6 +185,9 @@ mod tests {
                         .is_some();
                     let candidate = filter.may_contain(p.collider);
                     assert!(!expected || candidate);
+                    if !candidate {
+                        assert!(b.surface_hits(car.collider, p.collider).next().is_none());
+                    }
                     found += usize::from(expected);
                     lookups += usize::from(candidate);
                 }
