@@ -43,7 +43,7 @@ mod tram_turn;
 mod worker_pool;
 use tram_turn::{TRAM_REACH, tram_way};
 
-fn overhead_windows() -> bool {
+pub(crate) fn overhead_windows() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("SOP_OVERHEAD_WINDOWS").as_deref() == Ok("1"))
 }

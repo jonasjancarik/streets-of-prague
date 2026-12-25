@@ -38,13 +38,14 @@ pub async fn load_seed(
     let assets = &Urgent(assets);
     let facades = facades.map(Urgent);
     let facades = facades.as_ref();
+    let overhead_windows = crate::streaming::overhead_windows();
     if data.inner.dynamic_country().is_some(){
         let home=sop_world::streaming::Coverage::new(&index).at(at).ok_or_else(||anyhow::anyhow!("initial position outside actual country domain"))?;
         // This is the existing one-home cold Source worker recipe, before
         // Streaming/actors exist; generation borrows up to one third before geometry starts.
         let scope=data.inner.scoped_country(index.clone(),home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
         let bounded=CountryCapped{scope:&scope,trace:&data.trace};
-        return sop_app::mvp::load_streamed_from_index(index,&Urgent(&bounded),assets,at,facades,true,requested,standing,shell,ground_work).await;
+        return sop_app::mvp::load_streamed_from_index(index,&Urgent(&bounded),assets,at,facades,true,requested,standing,shell,ground_work,overhead_windows).await;
     }
     if requested {
         sop_app::mvp::load_streamed_from_index(
@@ -55,11 +56,11 @@ pub async fn load_seed(
             facades,
             true,
             true,
-            standing,shell,ground_work,
+            standing,shell,ground_work,overhead_windows,
         )
         .await
     } else {
-        sop_app::mvp::load_streamed_from_index(index,&Urgent(data), assets, at, facades, true,false,standing,shell,ground_work).await
+        sop_app::mvp::load_streamed_from_index(index,&Urgent(data), assets, at, facades, true,false,standing,shell,ground_work,overhead_windows).await
     }
 }
 impl AssetSource for Capped<'_> {
