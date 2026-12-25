@@ -1110,9 +1110,22 @@ mod tests {
         let bounds=layer.bounds();
         assert!((bounds[0][2]-(z-0.04)).abs()<1e-6);
         assert!((bounds[1][2]-bounds[0][2]-1.065).abs()<1e-6);
-        assert_eq!(r.grates().len(),28);
-        let first=r.grates()[0];
-        assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);
+        // Tree grates follow the paving and can shift up to 30 cm to clear a kerb.
+        // This fixture includes paved trees marked as conifers in the survey.
+        let raw = ready(files.read("tiles/2_1.json")).unwrap();
+        let tile: RawTile = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(r.grates().len(), 41);
+        let first = r.grates()[0];
+        assert_eq!([first[12], first[14], first[0]], [-8.028355, 104.607704, 1.2319005]);
+        let mut covered = std::collections::BTreeSet::new();
+        for m in r.grates() {
+            let (x, y) = (f64::from(m[12]), -f64::from(m[14]));
+            let (id, distance) = tile.trees.iter().enumerate()
+                .map(|(i, tree)| (i, (x - tree[0]).hypot(y - tree[1])))
+                .min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            assert!(distance <= 0.301, "grate at ({x}, {y}) misses tree {id}");
+            assert!(covered.insert(id), "duplicate grate for tree {id}");
+        }
         assert!(r.grates().iter().any(|m|m[1]!=0.||m[9]!=0.));
         assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,898,899,901,902,903,904,907,908]);
         assert_eq!(r.source_digest(), p.source_digest);
@@ -1130,7 +1143,6 @@ mod tests {
                 .ground(f64::from(i.matrix[12]), -f64::from(i.matrix[14]));
             assert_eq!(i.matrix[13], (z - 0.04) as f32);
         }
-        let raw = ready(files.read("tiles/2_1.json")).unwrap();
         assert_eq!(r.metadata_hash(), sha256(&raw));
         assert!(
             prepare(
