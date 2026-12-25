@@ -11,7 +11,8 @@ Start on the west pavement of **Újezd × Vítězná** below Petřín. Look east
 | `SOP_PROBE_GI=1` | Starts with the extra bounce enabled. F9 switches back to the usual lighting. |
 | `SOP_LOCAL_REFLECTIONS=1` | Projects the active car reflection probe onto nearby façades. Choose Ultra or enable the probe in Custom. |
 | `SOP_WIRE_GLINTS=1` | Moving vehicle and tram headlights catch the cables. Use traffic or trams after dark. |
-| `SOP_WET_GLOSS=1` | Softens the reflection on wet stone. Choose Full mirror for wet streets or pass `--reflections mirror`. |
+| `SOP_WET_GLOSS=1` | Breaks up reflections across wet stone, narrows highlights on rail heads and softens rain streaks. Choose Full mirror for wet streets or pass `--reflections mirror`. |
+| `SOP_LAMP_DISTRICTS=1` | Groups the existing arm-lamp colours in 200 m blocks. Bulb colours are inferred. Pole positions come from the survey. |
 | `SOP_FRONT_RANGE=tier` | On Ultra, allows hand-modelled façades out to 56 m. The existing limit is 42 m. |
 | `SOP_FRONT_RANGE=max` | Lets Ultra use the existing maximum of 54 fronts within 84 m. Other model budgets stay the same. |
 | `--ao street` | Runs the existing ambient shading pass on its lightest setting in street cameras. Skips shading overhead and keeps the texture ready for a camera change. |
@@ -23,6 +24,7 @@ $env:SOP_PROBE_GI = '1'
 $env:SOP_WIRE_GLINTS = '1'
 $env:SOP_LOCAL_REFLECTIONS = '1'
 $env:SOP_WET_GLOSS = '1'
+$env:SOP_LAMP_DISTRICTS = '1'
 $env:SOP_FRONT_RANGE = 'max'
 node scripts/rust-look.mjs --out docs/evidence/ujezd --spots ujezd-vitezna@22,ujezd-wires@22 --weather rain --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
 node scripts/rust-look.mjs --out docs/evidence/day --spots ujezd-vitezna@14,ujezd-wires@14 --weather clear --quality ultra --size 1600x900 --views eye,overhead --life --trams --reflections mirror --ao street
@@ -30,14 +32,25 @@ node scripts/rust-look.mjs --out docs/evidence/day --spots ujezd-vitezna@14,ujez
 
 Set `--bin` to the preview executable and `--assets` to the public directory if the worktree has no local game or assets. The scripted test command `{"op":"probe_gi","enabled":true}` uses the session switch. Check `indirect_light.active`, `settings.graphics.car_probe.gpu.projected_walls`, `wires.gpu.glint_beams` and `shared_lighting.post.ambient.drawn` in the status reply. Allow two complete cubemaps to warm up.
 
+### Two views along Újezd
+
+For the portrait comparisons, stand on the east side at Mělnická in rain and look north from náměstí Kinských in the morning. The saved views include the camera pitch and vertical angle of view. Override the latter with `--fov` on a walking shot. The game also accepts `--eye-fov` at launch. Both leave the player's saved lens alone. `--no-hud` hides the interface only for scripted PNGs.
+
+```powershell
+node scripts/rust-look.mjs --out docs/evidence/melnicka --spots ujezd-melnicka@22 --weather rain --season 319 --quality ultra --size 864x1151 --views eye --life --trams --reflections mirror --ao street --no-hud
+node scripts/rust-look.mjs --out docs/evidence/kinskych --spots kinskych-tele@9 --weather cloudy --season 319 --quality ultra --size 864x1151 --views eye --life --trams --reflections mirror --ao street --no-hud
+```
+
+The upper windows, drum and copper dome of Smíchov 612 on the Plaská corner reuse the roof mesh builder. The builder checks the surveyed roof shape and height at this address before adding the detail. See the [view across the tracks](https://commons.wikimedia.org/wiki/File:Ul._%C3%9Ajezd_-_Plask%C3%A1,_05.05.2009_-_panoramio.jpg) and the [view along Plaská](https://commons.wikimedia.org/wiki/File:Plask%C3%A1,_od_%C3%9Ajezdu.jpg). `ujezd-plaska` gives a closer view.
+
 ## How the effects work
 
 **Daylight.** The game reuses an idle lamp texture. Three 32 × 32 layers sample incident light at different heights. Each probe gathers 36 rays against a coarse grid of coloured walls and a road surface. Direct sun, occlusion and one exchange of reflected light between walls are evaluated before the gather. The stored colour and incoming direction occupy 48 KiB. Nearby updates run in the native worker pool, with the old atlas and its original centre kept together until a matching result arrives. A camera jump, a fresh scene or a mode change can still require a synchronous rebuild.
 
 **Night.** Three samples of the shadowed street-light texture estimate the light returned from the pavement to nearby vertical surfaces. The sample height comes from the existing lamp data. Roofs and upward-facing surfaces skip this contribution. F9 leaves direct lamps and headlights alone. `SOP_LOCAL_LIGHT=lamps` or `off` disables the bounce path, including the preview.
 
-**Car glass and paint.** The game already captures a cubemap one face at a time. This adapts [Arm’s local cubemap projection](https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/achieving-high-quality-mobile-vr-games) to two finite surveyed walls. Coincident wall sections cannot crowd out the opposite façade. Each completed cube keeps its own projection during crossfades. The correction fades out past corners and roof lines. A wet, clean car keeps sharper reflections than a dirty one. The probe reuses the ordinary lamp map at night. No new scene capture is required.
+**Car glass and paint.** The game already captures a cubemap one face at a time. This adapts [Arm’s local cubemap projection](https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/achieving-high-quality-mobile-vr-games) to two finite surveyed walls. Coincident wall sections cannot crowd out the opposite façade. Each completed cube keeps its own projection during crossfades. The correction fades out past corners and roof lines. A wet, clean car keeps sharper reflections than a dirty one. The probe reuses the ordinary lamp map at night. The three lamps with close shadows can reflect in glass and paint when visible in the shadow atlas. Car profiles without that atlas keep the projected cubemap alone. No new scene capture is required.
 
-**Wet paving and wires.** Rough surfaces use four additional samples of the existing half-resolution ground mirror, aligned to the projected vertical. The filter keeps coverage and colour together. Smooth puddles and overhead views keep a single lookup. The wire shader derives the cable axis from the existing ribbons. Up to four nearby headlight groups contribute, fading near the selection boundary. A change uploads 192 bytes.
+**Wet paving and wires.** Rough surfaces use four additional samples of the existing half-resolution ground mirror, aligned to the projected vertical. The stone normal offsets each reflection and the filter keeps coverage and colour together. The existing streak pass adds elongated shop, lamp and vehicle glints in rain. Smooth puddles and overhead views keep a single lookup. The wire shader derives the cable axis from the existing ribbons. Up to four nearby headlight groups contribute, fading near the selection boundary. A change uploads 192 bytes.
 
 **Limits.** The light field approximates outdoor walls and ground. It does not trace arbitrary geometry, interiors or moving occluders. Cables use estimated upward spill. A single ground reflection plane can slip on hills. A two-wall proxy cannot represent every surface at an intersection. The extended front range still uses the existing bounded queue and can add load during travel. These experiments do not require hardware ray tracing.

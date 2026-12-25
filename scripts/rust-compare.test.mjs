@@ -49,6 +49,17 @@ test('Újezd tram junction is a named night run with street-only shading', () =>
   assert.deepEqual(settings.hours, [22]);
 });
 
+test('Újezd portraits keep their pitch and use a named lens unless overridden', () => {
+  for (const [spot, fov, pitch] of [['ujezd-melnicka', 62, -.133], ['kinskych-tele', 19.2, .075]]) {
+    const run = [...args, '--spot', spot, '--size', '864x1151'];
+    const named = plan(run);
+    assert.equal(named.settings.fov, fov);
+    assert.equal(named.place.pitch, pitch);
+    assert.equal(plan([...run, '--fov', '35']).settings.fov, 35);
+    assert.equal(plan(run).settings.fov, fov);
+  }
+});
+
 test('scripted and live sessions share the scene, only live collects timings', async t => {
   const dir = temporary(t);
   const set = { bank: dir, data: dir, assets: dir, departures: dir };
