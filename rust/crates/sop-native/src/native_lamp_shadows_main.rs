@@ -4,6 +4,63 @@ use crate::{
     native_lamp_shadows::Key,
 };
 use anyhow::{Context as _, Result, ensure};
+use sop_app::persistence::preferences::Lang;
+use sop_render::car_environment::frame::titles::{Banner, Title};
+use std::time::{Duration, Instant};
+
+/// Session controls survive renderer rebuilds and never change a save or camera.
+pub(super) struct LocalLight {
+    lamps: bool,
+    bounce: bool,
+    probe_gi: bool,
+    pub(super) local_reflections: bool,
+    notice_until: Option<Instant>,
+}
+
+impl LocalLight {
+    pub(super) fn from_env() -> Self {
+        let (lamps, bounce) = match std::env::var("SOP_LOCAL_LIGHT").as_deref() {
+            Ok("off") => (false, false),
+            Ok("lamps") => (true, false),
+            Ok("bounce") => (false, true),
+            _ => (true, true),
+        };
+        Self {
+            lamps,
+            bounce,
+            probe_gi: std::env::var("SOP_PROBE_GI").as_deref() == Ok("1"),
+            local_reflections: std::env::var("SOP_LOCAL_REFLECTIONS").as_deref() == Ok("1"),
+            notice_until: None,
+        }
+    }
+
+    pub(super) fn requested(&self) -> bool {
+        self.probe_gi
+    }
+
+    pub(super) fn toggle_probe_gi(&mut self) {
+        self.probe_gi = !self.probe_gi;
+        self.notice_until = Some(Instant::now() + Duration::from_secs(2));
+    }
+
+    pub(super) fn notice(&mut self, lang: Lang, active: bool) -> Option<Title> {
+        let left = self.notice_until?.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.notice_until = None;
+            return None;
+        }
+        let text = match (lang, self.probe_gi, self.bounce && active) {
+            (Lang::Cs, false, _) => "GI vypnuto",
+            (Lang::Cs, true, true) => "GI zapnuto",
+            (Lang::Cs, true, false) => "GI zapnuto · zde neaktivní",
+            (_, false, _) => "GI off",
+            (_, true, true) => "GI on",
+            (_, true, false) => "GI on · inactive here",
+        };
+        Title::notice(text, Banner::Card, left.as_secs_f64())
+    }
+}
+
 impl App {
     pub(super) fn update_lamp_shadows(&mut self) -> Result<()> {
         let Some(state) = self.lamp_shadows.as_mut() else {
@@ -262,20 +319,10 @@ impl App {
             for (i,c) in chosen.into_iter().enumerate(){if let Some((c,weight))=c {slots[i]=sop_render::lamp_shadows::close::aim(c,weight,roi,ground)?;ordinals[i]=c.ordinal as i32;rows[i]=c.row;}}
         }
         let mut input = input.with_shadows(level, eye)?.with_close(slots,roi,ordinals,now,self.scene_epoch,rows)?;
-        // The street cameras use both effects by default. Keep individual overrides for comparisons.
-        static LOCAL_LIGHT: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-        let &(lamps, bounce) = LOCAL_LIGHT.get_or_init(|| {
-            match std::env::var("SOP_LOCAL_LIGHT").as_deref() {
-                Ok("off") => (false, false),
-                Ok("lamps") => (true, false),
-                Ok("bounce") => (false, true),
-                _ => (true, true),
-            }
-        });
         if let Some((eye, _)) = eye {
-            if active && lamps {
-                input.directional_lamps();
-            } else if !active && bounce
+            if active {
+                input.night_lighting(self.local_light.lamps, self.local_light.bounce && self.local_light.probe_gi);
+            } else if self.local_light.bounce
                 && let (Some(light), Some(stream)) = (self.lighting_state, &self.streaming)
             {
                 let facades = stream.cache.residents().filter_map(|r| {
@@ -283,7 +330,9 @@ impl App {
                     Some(shell.close.as_ref().ok()?.as_ref())
                 });
                 gpu.renderer.prepare_street_bounce(
-                    &mut input, eye, &light, (self.scene_epoch, stream.joined()), facades,
+                    &mut input, eye, &light, (self.scene_epoch, stream.joined()),
+                    self.local_light.probe_gi, facades,
+                    |gather| { self.runtime.spawn_blocking(gather); },
                 );
             }
         }
@@ -295,4 +344,26 @@ impl App {
         );
         Ok(())
     }
+}
+
+#[test]
+fn live_probe_gi_switch_keeps_the_base_lights_and_expires() {
+    let mut light = LocalLight {
+        lamps: true, bounce: true, probe_gi: false, local_reflections: false, notice_until: None,
+    };
+    assert!(light.notice(Lang::En, true).is_none());
+    light.toggle_probe_gi();
+    assert!(light.probe_gi);
+    assert_eq!(light.notice(Lang::En, true).unwrap().text(), "GI on");
+    assert_eq!(light.notice(Lang::Cs, true).unwrap().text(), "GI zapnuto");
+    assert_eq!(light.notice(Lang::En, false).unwrap().text(), "GI on · inactive here");
+    light.notice_until = Some(Instant::now());
+    assert!(light.notice(Lang::En, true).is_none());
+    assert!(light.probe_gi);
+    light.toggle_probe_gi();
+    assert!(!light.probe_gi && light.lamps && light.bounce);
+    assert_eq!(light.notice(Lang::En, true).unwrap().text(), "GI off");
+    light.bounce = false;
+    light.toggle_probe_gi();
+    assert_eq!(light.notice(Lang::Cs, true).unwrap().text(), "GI zapnuto · zde neaktivní");
 }

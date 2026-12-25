@@ -52,15 +52,57 @@ fn source_lamp_from(l:vec4<f32>,reference:vec4<f32>,world_y:f32,normal_y:f32,roo
  let facing=select(vec2(.5,.8),vec2(.34,.57),roofs);let over=select(vec2(3.5,5.5),vec2(1.2,2.2),roofs);
  let k=(1.-smoothstep(3.,11.,dy))*smoothstep(low.x,low.y,dy)*(1.-smoothstep(facing.x,facing.y,normal_y)*smoothstep(over.x,over.y,dy));return l.rgb*k;
 }
+// Approximate the first diffuse reflection from the pavement. The existing
+// shadowed light map contains lamps, headlight beams, trams and shop spills.
+// Alpha is ground height relative to the map origin, weighted by luminance.
+fn pavement_sample(uv:vec2<f32>,y:f32)->vec3<f32>{
+ let s=textureSampleLevel(lamp_map,lamp_sampler,uv,0.);
+ let luma=dot(s.rgb,vec3(.3,.59,.11));
+ let height=y-(lamp_frame.control.x+s.a/max(luma,.0001));
+ // Ground below a bridge or on another level should contribute very little.
+ let reach=smoothstep(-.4,.65,height)*(1.-smoothstep(2.5,8.,height));
+ return s.rgb*(reach/(1.+.22*luma));
+}
+fn pavement_bounce(w:vec3<f32>,n:vec3<f32>,at:vec2<f32>)->vec3<f32>{
+ // Sample the hemisphere in front of the receiver. Surfaces facing up
+ // already get the direct light. Keep the work close to street level.
+ let fade=1.-smoothstep(28.,45.,distance(w.xz,lamp_frame.box_xz.xy));
+ let side=dot(n.xz,n.xz);
+ if fade<=0. || side<.10 || n.y>.55 {return vec3(0.);}
+ let axis=vec2(n.x,-n.z)*inverseSqrt(side);
+ let across=vec2(-axis.y,axis.x);
+ let scale=lamp_frame.box_xz.zw*.5;
+ let centre=at+axis*scale*3.4;
+ let edge=across*scale*1.65;
+ let near=pavement_sample(at+axis*scale*1.4,w.y);
+ let far=pavement_sample(centre-edge,w.y)+pavement_sample(centre+edge,w.y);
+ // Cosine-weighted lower hemisphere, with pale paving beside darker asphalt.
+ let response=clamp(.5*sqrt(side)-.35*n.y,0.,.75);
+ return (.46*near+.27*far)*(.27*response*fade);
+}
 fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f32>{
  if lamp_frame.control.y<=.005 {
   // Daylight uses the first 32x32 texels of the idle open map. Each texel
   // covers two metres. Look out from the receiving side of the surface.
-  if lamp_frame.selected.w!=2 || !has_normal {return vec3(0.);}
+  if (lamp_frame.selected.w!=2 && lamp_frame.selected.w!=3) || !has_normal {return vec3(0.);}
   let delta=w.xz-lamp_frame.roi.xy;
   let fade=1.-smoothstep(20.,29.,length(delta));
   if fade<=0. {return vec3(0.);}
   let texel=vec2(16.)+(delta+n.xz*1.6)*.5;
+  if lamp_frame.selected.w==3 {
+   let altitude=w.y-lamp_frame.roi.z;
+   let level=clamp(altitude*.2,0.,2.);
+   let layer=min(floor(level),1.);
+   let at=clamp(texel,vec2(.5),vec2(31.5))+vec2(0.,32.*layer);
+   let scale=1./vec2<f32>(textureDimensions(lamp_open));
+   let t=level-layer;
+   let flux=mix(textureSampleLevel(lamp_open,lamp_sampler,at*scale,0.).rgb,
+                textureSampleLevel(lamp_open,lamp_sampler,(at+vec2(0.,32.))*scale,0.).rgb,t);
+   let moment=mix(textureSampleLevel(lamp_open,lamp_sampler,(at+vec2(32.,0.))*scale,0.).rgb,
+                  textureSampleLevel(lamp_open,lamp_sampler,(at+vec2(32.,32.))*scale,0.).rgb,t);
+   let direction=moment/max(dot(flux,vec3(.3,.59,.11)),.0001);
+   return flux*fade*clamp(1.+dot(n,direction),.08,1.9)*smoothstep(-8.,-3.,altitude)*(1.-smoothstep(10.,17.,altitude));
+  }
   let field=textureSampleLevel(lamp_open,lamp_sampler,texel/vec2<f32>(textureDimensions(lamp_open)),0.);
   let height=w.y-field.a/max(dot(field.rgb,vec3(.3,.59,.11)),.0001);
   return field.rgb*fade*(1.-smoothstep(5.,15.,height))*smoothstep(-7.,-3.,height);
@@ -70,7 +112,7 @@ fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f3
  let at=vec2(uv.x,1.-uv.y);
  let low=source_lamp_low(w,at,n,has_normal);var c=source_lamp_from(low.light,low.reference,w.y,n.y,roofs,vec2(-22.,-16.));
  if lamp_frame.control.w>.5 {let h=textureSampleLevel(lamp_high,lamp_sampler,at,0.);c+=source_lamp_from(h,h,w.y,n.y,roofs,vec2(-5.,-2.5));}
- if lamp_frame.selected.w==1 && has_normal && dot(n.xz,n.xz)>.04 && any(c>vec3(.001)) {
+ if (lamp_frame.selected.w==1 || lamp_frame.selected.w==5) && has_normal && dot(n.xz,n.xz)>.04 && any(c>vec3(.001)) {
   // Estimate the incident direction from the coarse light field.
   // Only modulate the light that survived the existing visibility tests.
   let offset=vec2(n.x,-n.z)*lamp_frame.box_xz.zw*.9;
@@ -79,6 +121,7 @@ fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f3
   let back=dot(textureSampleLevel(lamp_open,lamp_sampler,at-offset,0.).rgb,weights);
   c*=1.+.65*(front-back)/(front+back+.04);
  }
+ if lamp_frame.selected.w>=4 && has_normal && !roofs {c+=pavement_bounce(w,n,at);}
  return c*lamp_frame.control.y;
 }
 fn source_lamp_particle(w:vec3<f32>)->vec3<f32>{return source_lamp_base(w,vec3(0.,-1.,0.),false,false);}

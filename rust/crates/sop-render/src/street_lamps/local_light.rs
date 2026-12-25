@@ -1,9 +1,12 @@
 //! Local diffuse light for the native street cameras. In daylight the open
-//! lamp layer is idle, so its first 32 rows can carry a small irradiance map.
+//! lamp layer is idle, so its top left corner can carry a small irradiance map.
 use super::Input;
 use crate::{Renderer, lighting::SourceLightingSnapshot};
 use glam::{Vec2, Vec3};
 use sop_world::building_close::{Source, Wall};
+mod refresh;
+mod volume;
+pub(crate) use refresh::Cache;
 
 const SIZE: usize = 32;
 const CELL: f32 = 2.;
@@ -12,18 +15,57 @@ const BOUNCE_GAIN: f32 = 0.54;
 const GRID: usize = SIZE + 2 * (REACH + 16);
 const LUMA: Vec3 = Vec3::new(0.3, 0.59, 0.11);
 
-#[derive(PartialEq)]
-pub(crate) struct Key {
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    // The simple map and probe atlas share a texture, even at floor zero.
+    probe_gi: bool,
+    floor: f32,
     scene: (u32, u64),
     center: Vec2,
     sun: Vec3,
     radiance: Vec3,
 }
 
+impl Key {
+    fn new(
+        eye: [f64; 3],
+        scene: (u32, u64),
+        direction: Vec3,
+        intensity: Vec3,
+        probe_gi: bool,
+    ) -> Self {
+        // Snap by whole cells so a rebuild doesn't shift samples as we walk.
+        let center = (Vec2::new(eye[0] as f32, eye[2] as f32) / 6.).round() * 6.;
+        Self {
+            probe_gi,
+            floor: if probe_gi {
+                (eye[1] as f32 / 4.).round() * 4.
+            } else {
+                0.
+            },
+            scene,
+            center,
+            sun: (direction * 128.).round().normalize_or_zero(),
+            radiance: (intensity * 32.).round() / 32.,
+        }
+    }
+
+    fn apply(&self, input: &mut Input) {
+        // Close shadows use roi only at night. Keep roi.w disabled.
+        input.uniform.roi = [self.center.x, self.center.y, self.floor, 0.];
+        input.uniform.selected[3] = if self.probe_gi { 3 } else { 2 };
+    }
+}
+
 impl Input {
-    pub fn directional_lamps(&mut self) {
-        // Only xyz are close shadow slots. The fourth ordinal is reserved.
-        self.uniform.selected[3] = 1;
+    /// Only xyz name close shadow slots. Day uses 2 (single map) or 3 (volume).
+    /// At night bit 0 enables directionality and bit 2 enables pavement bounce.
+    pub fn night_lighting(&mut self, directional: bool, bounce: bool) {
+        self.uniform.selected[3] = i32::from(directional) | (i32::from(bounce) << 2);
+    }
+
+    pub fn indirect_active(&self) -> bool {
+        matches!(self.uniform.selected[3], 3..=5)
     }
 }
 
@@ -34,7 +76,9 @@ impl Renderer {
         eye: [f64; 3],
         light: &SourceLightingSnapshot,
         scene: (u32, u64),
+        probe_gi: bool,
         facades: impl Iterator<Item = &'a Source>,
+        submit: impl FnOnce(Box<dyn FnOnce() + Send>),
     ) {
         let Some(a) = self.shared_atmosphere.as_mut() else {
             return;
@@ -47,48 +91,61 @@ impl Renderer {
         {
             return;
         }
-        // Snap by whole cells so a rebuild doesn't shift samples as we walk.
-        let center = (Vec2::new(eye[0] as f32, eye[2] as f32) / 6.).round() * 6.;
         let direction = Vec3::from_array(light.sun_direction.map(|v| v as f32));
         let intensity = Vec3::from_array(light.sun_radiance.map(|v| v as f32))
             * (1. - 0.5 * light.cloud[2] as f32);
-        let key = Key {
-            scene,
-            center,
-            sun: (direction * 128.).round().normalize_or_zero(),
-            radiance: (intensity * 32.).round() / 32.,
-        };
+        let gi = probe_gi
+            && texture.width() >= volume::WIDTH as u32
+            && texture.height() >= volume::HEIGHT as u32;
+        let key = Key::new(eye, scene, direction, intensity, gi);
         if !key.center.is_finite() || key.sun.y <= 0. || !key.radiance.is_finite() {
             return;
         }
-        if maps.bounce.as_ref() != Some(&key) {
+        if maps.bounce.as_ref().is_some_and(|cache| cache.key == key) {
+            key.apply(input);
+            return;
+        }
+        let rasterize = || {
             let mut cells = vec![Cell::default(); GRID * GRID];
             for wall in facades.flat_map(|s| &s.walls) {
-                raster(&mut cells, center, wall);
+                raster(&mut cells, key.center, wall);
             }
+            cells
+        };
+        let (width, height, pixels) = if gi {
+            let pixels = if let Some(cache) = maps.bounce.as_mut().filter(|c| c.can_cover(&key)) {
+                let Some(pixels) = cache.update(key, rasterize, submit) else {
+                    cache.key.apply(input);
+                    return;
+                };
+                pixels
+            } else {
+                refresh::gather(&rasterize(), &key)
+            };
+            (volume::WIDTH, volume::HEIGHT, pixels)
+        } else {
+            let mut cells = rasterize();
             illuminate(&mut cells, key.sun);
-            let pixels = probes(&cells, key.radiance);
-            let data = bytemuck::cast_slice(&pixels);
-            self.queue.write_texture(
-                texture.as_image_copy(),
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(SIZE as u32 * 8),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: SIZE as u32,
-                    height: SIZE as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-            maps.bounce = Some(key);
-            self.record_upload(data.len() as u64, 1);
-        }
-        // Close shadows use roi only at night. Keep roi.w disabled.
-        input.uniform.roi = [center.x, center.y, 0., 0.];
-        input.uniform.selected[3] = 2;
+            (SIZE, SIZE, probes(&cells, key.radiance))
+        };
+        let data = bytemuck::cast_slice(&pixels);
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width as u32 * 8),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: width as u32,
+                height: height as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        key.apply(input);
+        maps.bounce = Some(Cache::new(key));
+        self.record_upload(data.len() as u64, 1);
     }
 }
 
@@ -213,6 +270,38 @@ fn probes(cells: &[Cell], radiance: Vec3) -> Vec<[u16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stationary_probe_gi_switch_changes_cache_and_shader_even_at_floor_zero() {
+        let eye = [12., 1.7, -24.];
+        let key = |gi| Key::new(eye, (1, 2), Vec3::Y, Vec3::ONE, gi);
+        let mut input = Input::from_source([0.; 2], 80., None, 0., 0., 0., true).unwrap();
+        let mut cached = key(false);
+        for (gi, rebuild, mode) in [(true, true, 3), (true, false, 3), (false, true, 2)] {
+            let next = key(gi);
+            assert_eq!(next != cached, rebuild);
+            next.apply(&mut input);
+            assert_eq!(input.uniform.selected[3], mode);
+            assert_eq!(input.uniform.roi, [12., -24., 0., 0.]);
+            cached = next;
+        }
+    }
+
+    #[test]
+    fn night_bounce_is_independent_of_directional_light_and_close_shadows() {
+        let mut input = Input::from_source([0.; 2], 80., None, 0., 1., 0., true).unwrap();
+        input.uniform.selected = [1, 21, 33, -1];
+        for (lamps, gi, mode) in [
+            (true, true, 5),
+            (false, true, 4),
+            (true, false, 1),
+            (false, false, 0),
+        ] {
+            input.night_lighting(lamps, gi);
+            assert_eq!(input.uniform.selected, [1, 21, 33, mode]);
+            assert_eq!(input.indirect_active(), gi);
+        }
+    }
 
     fn plaster() -> Cell {
         Cell {

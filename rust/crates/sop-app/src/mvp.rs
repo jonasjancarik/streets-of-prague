@@ -464,6 +464,8 @@ pub enum Command {
         yaw: f64,
         pitch: f64,
     },
+    /// Same session-only switch as F9. Repeatable for a fixed-camera comparison.
+    ProbeGi { enabled: bool },
     /// Test-only placement, validated against the same collision/ground data.
     Place {
         x: f64,

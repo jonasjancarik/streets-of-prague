@@ -641,9 +641,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
             }),
             eye,
             true,
-            1024.,
-            1032.,
-            54,
+            native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: false },
             |_, _| false,
         )
     };
@@ -913,9 +911,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
         }),
         eye,
         false,
-        1024.,
-        1032.,
-        54,
+        native_close_selection::Range { reach: 1024., keep: 1032., limit: 54, extend_authored: false },
         |_, _| panic!("inactive distance/visibility work"),
     )?;
     assert!(off.is_empty() && off_count == 0);
@@ -925,7 +921,9 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
     drop(reentered);
     assert_eq!(source.empty_count(), 2);
     assert!(
-        native_close_selection::collect(std::iter::empty(), eye, true, 42., 50., 55, |_, _| false)
+        native_close_selection::collect(std::iter::empty(), eye, true,
+            native_close_selection::Range { reach: 42., keep: 50., limit: 55, extend_authored: false },
+            |_, _| false)
             .is_err()
     );
     let modeled_distance = source
@@ -946,9 +944,10 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
         }),
         eye,
         true,
-        modeled_distance - 0.01,
-        modeled_distance + 0.01,
-        54,
+        native_close_selection::Range {
+            reach: modeled_distance - 0.01, keep: modeled_distance + 0.01,
+            limit: 54, extend_authored: false,
+        },
         |_, wall| wall == 4334,
     )?;
     assert!(kept.iter().any(|r| r.2 == 4334));

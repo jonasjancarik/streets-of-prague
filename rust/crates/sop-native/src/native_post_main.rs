@@ -34,7 +34,7 @@ pub struct PostState {
     /// Graphics Custom "ambient shading" 0..3 (Source graphics.ts POST.aoValue,
     /// persisted by the UI owner; Source default 0).
     pub ao_level: u8,
-    /// `--ao off|on|1|2|3` (Source `?ao`) for one run; None follows `ao_level`.
+    /// `--ao off|on|1|2|3|street` for one run. None follows `ao_level`.
     pub ao_asked: Option<u8>,
 }
 impl PostState {
@@ -84,11 +84,17 @@ pub fn ao_option(ao: &str) -> Result<Option<u8>> {
         "tier" => None,
         "off" => Some(0),
         "on" => Some(2),
-        "1" => Some(1),
+        "1" | "street" => Some(1),
         "2" => Some(2),
         "3" => Some(3),
         other => bail!("unknown --ao {other}"),
     })
+}
+
+// Keep the existing AO target resident across camera switches. A zero level
+// skips the GTAO pass and selects the ordinary unshaded post pipeline.
+fn view_ao(option: &str, level: u8, street: bool) -> u8 {
+    if option == "street" && !street { 0 } else { level }
 }
 
 fn earlier_loose(scope: Option<&sop_core::city_identity::SourceLooseScope>, a: &Car, b: &Car) -> bool {
@@ -117,6 +123,8 @@ impl App {
         target: Option<&ReadySourceTarget>,
     ) -> Result<SourceFramePacket> {
         let mut settings = self.post.settings();
+        settings.ao_level = view_ao(&self.options.ao, settings.ao_level,
+            self.game.view != sop_core::play::View::Overhead && !self.photo.active());
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);
         // Ambient shading needs the prepared GTAO owner and this target's AO
         // texture; until `set_post_state`/startup/recovery prepared them the
@@ -259,6 +267,8 @@ impl App {
         let gpu = self.gpu.as_ref();
         let target = gpu.and_then(|g| g.source_target.as_ref());
         let settings = self.post.settings();
+        let level = view_ao(&self.options.ao, settings.ao_level,
+            self.game.view != sop_core::play::View::Overhead && !self.photo.active());
         let renderer_ambient = gpu.is_some_and(|g| g.renderer.source_post_ambient_ready());
         let target_ambient = target.is_some_and(ReadySourceTarget::post_ambient_ready);
         serde_json::json!({
@@ -272,7 +282,8 @@ impl App {
                 "wanted_level": settings.ao_level,
                 "renderer_ready": renderer_ambient,
                 "target_ready": target_ambient,
-                "drawn": settings.ao_level > 0 && renderer_ambient && target_ambient,
+                "view_level": level,
+                "drawn": level > 0 && renderer_ambient && target_ambient,
                 "extent": target.map(|t| sop_render::source_post::ao_extent([t.extent().width(), t.extent().height()])),
                 "target_bytes": target.filter(|t| t.post_ambient_ready())
                     .map(|t| sop_render::source_post::ambient_target_bytes([t.extent().width(), t.extent().height()])),
@@ -285,6 +296,15 @@ impl App {
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::GraphBudget,vehicle::{self,FourWheelClass}};
+
+    #[test]
+    fn street_ambient_keeps_the_target_and_skips_overhead_shading() {
+        let level = ao_option("street").unwrap().unwrap();
+        assert_eq!(view_ao("street", level, true), 1);
+        assert_eq!(view_ao("street", level, false), 0);
+        assert_eq!(view_ao("tier", 3, false), 3);
+        assert_eq!(view_ao("off", 0, true), 0);
+    }
 
     #[test]
     fn loose_ties_follow_splices_and_only_final_bodies_request_support() {

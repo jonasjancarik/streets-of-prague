@@ -48,7 +48,7 @@ pub(crate) fn map_usage(layer: usize) -> wgpu::TextureUsages {
     if layer == 2 { usage | wgpu::TextureUsages::COPY_DST } else { usage }
 }
 pub(crate) struct Maps {
-    pub(crate) bounce: Option<local_light::Key>,
+    pub(crate) bounce: Option<local_light::Cache>,
     pub size:u32,
     pub uniform: wgpu::Buffer,
     pub textures: [wgpu::Texture; 4],

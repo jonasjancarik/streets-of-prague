@@ -3595,7 +3595,7 @@ impl Streaming {
      &mut self,
      epoch: u64,
      eye: [f64; 3],
-     street:sop_app::persistence::graphics::Street,
+     street:crate::native_close_facades::Request,
      active: bool,
      walker: Option<[f64; 2]>,
      physics: &mut crate::native_physics_main::State,

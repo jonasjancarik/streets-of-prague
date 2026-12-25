@@ -262,6 +262,52 @@ pub struct Finished {
     result: Result<Outcome, String>,
     _permit: Arc<TemporaryCpu>,
 }
+/// Apply the distance trial only to this consumer of the street tier.
+/// The overhead model radius and the rest of the quality row stay untouched.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Request {
+    street: Street,
+    extend_authored: bool,
+}
+
+impl Request {
+    pub(super) fn for_view(street: Street, street_view: bool) -> Self {
+        static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let mode = MODE.get_or_init(|| std::env::var("SOP_FRONT_RANGE").unwrap_or_default());
+        Self::new(street, street_view, mode)
+    }
+
+    fn new(street: Street, street_view: bool, mode: &str) -> Self {
+        if street_view && matches!(mode, "tier" | "max") && street.wall_reach > 42. {
+            let street = if mode == "max" && Some(street) == Street::from_source("ultra") {
+                Street::from_source("max").expect("built-in maximum")
+            } else {
+                street
+            };
+            Self { street, extend_authored: true }
+        } else {
+            Self { street, extend_authored: false }
+        }
+    }
+}
+
+#[test]
+fn front_range_changes_only_detailed_street_views() {
+    let tier = |key| Street::from_source(key).unwrap();
+    let ultra = tier("ultra");
+    assert_eq!(Request::new(ultra, true, "max").street, tier("max"));
+    let same = Request::new(ultra, true, "tier");
+    assert!(same.extend_authored);
+    assert_eq!(same.street, ultra);
+    assert!(!Request::new(ultra, true, "").extend_authored);
+    assert!(!Request::new(tier("high"), true, "max").extend_authored);
+    for overhead in [ultra, ultra.overhead(90.), tier("low").overhead(90.)] {
+        let request = Request::new(overhead, false, "max");
+        assert!(!request.extend_authored);
+        assert_eq!(request.street, overhead);
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     signs: building_close::signs::Pool,
@@ -276,7 +322,7 @@ pub struct State {
     serial: u64,
     epoch: u64,
     active: bool,
-    street:Option<Street>,
+    street:Option<Request>,
     requested:Option<CloseFacades>,
     quality:Option<CloseFacades>,
     scene_flights: usize,
@@ -447,7 +493,7 @@ impl State {
         epoch: u64,
         revision: u64,
         eye: [f64; 3],
-        street:Street,
+        street:Request,
         active: bool,
         walker: Option<[f64; 2]>,
         cache: &mut Cache<PreparedTile>,
@@ -485,7 +531,7 @@ impl State {
             );
         }
         let quality=if self.street==Some(street){self.quality.expect("accepted close input")}
-            else {let Some(q)=street.close_facades().filter(|q|q.walls<=WALLS)else{
+            else {let Some(q)=street.street.close_facades().filter(|q|q.walls<=WALLS)else{
                 self.backpressure=Some("unsupported Source close tier; accepted selection kept");return Ok(());
             };q};
         self.requested=Some(quality);
@@ -510,7 +556,7 @@ impl State {
             self.live_plates=live_plates;
             self.rows=rows;self.pending=pending;self.kept=kept;self.boards=boards;self.metadata=Some(memory);
         }
-        let quality_changed=self.quality!=Some(quality);
+        let quality_changed=self.quality!=Some(quality) || self.street!=Some(street);
         self.street=Some(street);self.quality=Some(quality);
         let active=active&&quality.walls>0;
         if self.epoch != epoch {
@@ -541,7 +587,11 @@ impl State {
             selection::retire_empty(&mut self.rows,|r|selection::EmptyRowState{current:r.current(cache),empty:r.source_none,cpu:r.cpu,visible:r.visible,summary:r.summary.is_some(),error:r.error.is_some()})?;
             let select_phase = crate::native_cpu_phase("close_select");
             let views=cache.residents().filter_map(|r|{let p=r.payload.as_ref()?;let source=p.shell.as_ref().ok()?.as_ref()?.close.as_ref().ok()?;Some(selection::View{ticket:r.ticket,source,world:&p.world})});
-            let (interests,total)=selection::collect(views,eye,active,quality.reach,quality.keep(),quality.walls,|ticket,wall|self.rows.iter().any(|r|r.visible&&r.key.ticket==ticket&&r.key.wall==wall&&r.current(cache)))?;
+            let range = selection::Range {
+                reach: quality.reach, keep: quality.keep(), limit: quality.walls,
+                extend_authored: street.extend_authored,
+            };
+            let (interests,total)=selection::collect(views,eye,active,range,|ticket,wall|self.rows.iter().any(|r|r.visible&&r.key.ticket==ticket&&r.key.wall==wall&&r.current(cache)))?;
             drop(select_phase);
             self.interest_total=total;
             for (_, ticket, wall, source, world) in interests {

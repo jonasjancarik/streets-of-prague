@@ -645,7 +645,8 @@ struct Options {
     motion_blur:String,
     /// Custom ambient shading (Source GTAO + denoise): `tier` follows the Custom
     /// setting (Source default off), or Source `?ao=off|on|1|2|3` for one run.
-    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3"])]
+    /// `street` uses light ambient shading on foot and in chase or driver views.
+    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3","street"])]
     ao:String,
     /// What the wet streets reflect (Source `?reflections=`): `tier` follows the
     /// saved setting (Source default `lights`); `mirror` is the Full mirror.
@@ -1425,6 +1426,7 @@ struct App {
     cockpit_refusal: Option<native_vehicle_eye::Error>,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
+    local_light: native_lamp_shadows_main::LocalLight,
     visibility_loss: f64,
     /// Typed Source post controls (settings/UI owner writes; render reads).
     mist_tune: native_mist_tune::Mist,
@@ -9424,8 +9426,17 @@ impl App {
         if state == ElementState::Pressed && !repeat {
             let key=action_key;
             if self.options.developer_controls && !from_pad && self.developer_key(key) {return;}
-            if self.options.developer_pistol && key==KeyCode::F9 && !self.game.paused {
-                self.toggle_developer_pistol();
+            if key == KeyCode::F9 && !from_pad && !self.game.paused {
+                let shift = self.keyboard_keys.contains(&KeyCode::ShiftLeft)
+                    || self.keyboard_keys.contains(&KeyCode::ShiftRight);
+                if self.options.developer_pistol && !shift {
+                    self.toggle_developer_pistol();
+                } else {
+                    self.local_light.toggle_probe_gi();
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
                 return;
             }
             if self.pistol.armed && key==KeyCode::KeyF && !self.game.paused {
@@ -10672,8 +10683,14 @@ impl App {
             let viewport=[gpu.config.width,gpu.config.height].map(|n|(f64::from(n)/dpr).round() as u32);
             gpu.renderer.destination_edges(goals,camera,viewport);
         }
-        let notice=self.ticket_notice.picture();
+        let gi_notice = self.local_light.notice(
+            self.pause_menu.status().language,
+            self.game.view != View::Overhead && self.options.source_atmosphere
+                && self.street_lamps.input.as_ref().is_some_and(|input| input.indirect_active()),
+        );
+        let notice = self.ticket_notice.picture();
         let district_title=if self.game.paused || self.photo.active() {None}
+            else if gi_notice.is_some() {gi_notice}
             else if notice.is_some() {notice}
             else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()};
@@ -11927,6 +11944,11 @@ impl App {
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
+            value["indirect_light"] = serde_json::json!({
+                "requested": self.local_light.requested(),
+                "active": self.street_lamps.input.as_ref().is_some_and(|i| i.indirect_active()),
+                "local_reflections": self.local_light.local_reflections,
+            });
             value["scripted_queue_poll"] = serde_json::json!(&self.scripted_queue_poll);
             value["recovery"] = self.recovery.status(&self.random);
             value["tally"] = serde_json::json!({"wrecked":self.wrecked,"busted":self.police.arrest.as_ref().map_or(0,|a|a.busted),"wasted":self.recovery.wasted});
@@ -12802,6 +12824,14 @@ impl App {
             Command::View { view } => {
                 self.game.view = view;
                 self.game.camera.fresh = true;
+            }
+            Command::ProbeGi { enabled } => {
+                if self.local_light.requested() != enabled {
+                    self.local_light.toggle_probe_gi();
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
             }
             Command::Orbit { yaw, pitch } => {
                 if yaw.is_finite() && pitch.is_finite() {
@@ -14423,7 +14453,10 @@ impl ApplicationHandler<Event> for App {
                 drop(world_phase);
                 let close_phase=stream_phase("stream_close");
                 let close_eye=self.camera.map(|c|self.model_eye(c));
-                let close_quality=self.model_quality();
+                let close_quality = native_close_facades::Request::for_view(
+                    self.model_quality(),
+                    self.game.view != sop_core::play::View::Overhead && !self.photo.active(),
+                );
                 let close_active=self.game.view!=sop_core::play::View::Overhead || self.render_models();
                 if let(Some(stream),Some(gpu),Some(eye))=(&mut self.streaming,&mut self.gpu,close_eye){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.taxi.riding()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),eye,close_quality,close_active,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 drop(close_phase);
@@ -15840,6 +15873,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         cockpit_refusal: None,
         eye_error: None,
         lighting_state: None,
+        local_light: native_lamp_shadows_main::LocalLight::from_env(),
         visibility_loss: 0.,
         mist_tune,
         driving_tune,
