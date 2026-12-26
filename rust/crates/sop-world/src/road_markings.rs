@@ -10,6 +10,8 @@ use crate::{
     tile_sources::TileSources,
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+pub mod offline;
 pub(crate) mod zebra;
 pub(crate) mod paint;
 pub(crate) mod road;

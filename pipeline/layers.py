@@ -630,10 +630,12 @@ def survey_directory(out):
 
 def survey_lanes(out, keys):
     """Measure finished streets only after every neighbour has its final survey."""
-    script = map_tool("rust-survey-lanes.mjs")
-    with subprocess.Popen(["node", str(script), str(out)], stdin=subprocess.PIPE,
+    keys = sorted(keys)
+    if not keys:
+        return
+    with subprocess.Popen([str(map_tool()), "survey", str(out)], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8") as worker:
-        for key in sorted(keys):
+        for key in keys:
             path = out / "tiles" / f"{key}.json"
             tile = json.loads(path.read_text(encoding="utf-8"))
             drive = tile.get("drive", [])
@@ -643,7 +645,10 @@ def survey_lanes(out, keys):
                 edge.pop("sourceLanes", None)
             worker.stdin.write(dumps({"i": tile["i"], "j": tile["j"], "drive": drive}) + "\n")
             worker.stdin.flush()
-            result = json.loads(worker.stdout.readline())
+            reply = worker.stdout.readline()
+            if not reply:
+                raise RuntimeError(f"lane survey failed for {key} (exit {worker.wait()})")
+            result = json.loads(reply)
             rows = result["rows"]
             tile["nativeNearbyTrams"] = result["nativeNearbyTrams"]
             tile["nativePaint"] = result["nativePaint"]
@@ -681,15 +686,17 @@ def technical_parking(stack):
             tile["technicalLots"] = []
             return
         if worker is None:
-            script = map_tool("rust-technical-parking.mjs")
             worker = stack.enter_context(subprocess.Popen(
-                ["node", str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                [str(map_tool()), "parking"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 text=True, encoding="utf-8"))
         request = {"sections": sections, "lots": tile.get("lots"),
                    "areas": {"parking": tile.get("areas", {}).get("parking", [])}}
         worker.stdin.write(dumps(request) + "\n")
         worker.stdin.flush()
-        result = json.loads(worker.stdout.readline())
+        reply = worker.stdout.readline()
+        if not reply:
+            raise RuntimeError(f"parking projection failed (exit {worker.wait()})")
+        result = json.loads(reply)
         if not isinstance(result, list):
             raise ValueError("Invalid technical parking result")
         tile["technicalLots"] = result

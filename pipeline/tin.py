@@ -1,7 +1,7 @@
 """A triangulated ground (TIN) for each tile: stage 1 of docs/terrain-tin-plan.md.
 
 Stage 1 builds the TIN from today's heights exactly as the game draws them, read out of
-the game's own sampler by scripts/tin-target.mjs, and measures what it costs: vertices,
+the game's own sampler by sop-map terrain, and measures what it costs: vertices,
 triangles and bytes per tile. Nothing in the game reads these files yet.
 
 Per tile:
@@ -569,7 +569,7 @@ def main():
     ap.add_argument("--loose", type=float, help="the tolerance off paved ground (default: --tol)")
     ap.add_argument("--tiles")
     ap.add_argument("--out")
-    ap.add_argument("--target", help="the folder tin-target.mjs wrote (default .cache/tin/target)")
+    ap.add_argument("--target", help="the folder sop-map terrain wrote (default .cache/tin/target)")
     a = ap.parse_args()
     target = (Path(a.target) if a.target else HERE / ".cache/tin/target") / a.area
     out = Path(a.out) if a.out else HERE / ".cache/tin" / a.area

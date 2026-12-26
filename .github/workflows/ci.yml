@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - run: cargo test --locked -p sop-map
+        working-directory: rust
       # (Every script, not only those the tests import: a typo can stop one for weeks.)
       - run: uv run python -m compileall -q -x '/[.](venv|cache)/' .
         working-directory: pipeline

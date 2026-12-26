@@ -22,6 +22,7 @@ in those colours and has no landmarks.
 import argparse
 import json
 import os
+from functools import cache
 import shutil
 import subprocess
 import sys
@@ -124,22 +125,30 @@ def steps(area, quick, fetch=True, options=None):
     return out
 
 
-def map_tool(name):
-    """Locate the original offline map producers outside the game checkout."""
-    folder = os.environ.get("SOP_MAP_TOOLS")
-    if folder:
-        root = Path(folder).expanduser().resolve()
-        script = root / "scripts" / name
-        if script.is_file() and (root / "src" / "terrain.ts").is_file():
-            return script
-    raise RuntimeError(f"{name} requires SOP_MAP_TOOLS pointing to the map tools checkout "
-                       "(see docs/handbook.md#offline-map-tools)")
+@cache
+def map_tool():
+    """Build the host tool once per process, respecting Cargo target overrides."""
+    override = os.environ.get("SOP_MAP_BIN")
+    if override:
+        return Path(override).expanduser().resolve(strict=True)
+    workspace = HERE.parent / "rust"
+    if os.name == "nt" and (HERE.parent / ".local-rust/cargo/bin/cargo.exe").is_file():
+        cargo = [shutil.which("pwsh") or "powershell", "-NoProfile", "-File",
+                 str(HERE.parent / "scripts/rust.ps1")]
+    else:
+        cargo = ["cargo"]
+    result = subprocess.run([*cargo, "build", "--locked", "-p", "sop-map", "--message-format=json-render-diagnostics"],
+                            cwd=workspace, check=True, stdout=subprocess.PIPE, encoding="utf-8")
+    for line in result.stdout.splitlines():
+        event = json.loads(line)
+        if event.get("executable") and event["target"]["name"] == "sop-map":
+            return Path(event["executable"]).resolve(strict=True)
+    raise RuntimeError("Cargo did not produce sop-map")
 
 
 def prepare_passages(out):
     """Bind the final Prague tile and index bytes to the surveyed entrances."""
-    script = map_tool("rust-prepare-passages.mjs")
-    subprocess.run(["node", str(script), "--data", str(out), "--out", str(out), "--all"], check=True)
+    subprocess.run([str(map_tool()), "passages", str(out)], check=True)
 
 
 def refresh_passages(out):
@@ -171,16 +180,13 @@ def main():
     args = ap.parse_args()
 
     problems = missing_tools(args.quick)
-    try:
-        map_tool("rust-survey-lanes.mjs")
-    except RuntimeError as error:
-        problems.append(str(error))
     if problems:
         print("Can't build yet:", *problems, sep="\n  ", file=sys.stderr)
         sys.exit(2)
     uv = shutil.which("uv") or "uv"
     started = time.monotonic()
     env = os.environ.copy()
+    env["SOP_MAP_BIN"] = str(map_tool())
     if args.area == "praha" and not args.quick:
         env["SOP_ASSEMBLING_PRAGUE"] = "1"
     terrain, tin = map_options(args.area)

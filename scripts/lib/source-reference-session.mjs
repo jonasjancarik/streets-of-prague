@@ -1,12 +1,9 @@
 // Cold reference-tool control only. No browser or GPU imports or global caches.
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
-// Only offline grade comparisons need the original renderer.
+// Historical renderer comparisons run only alongside their original source.
 export function gradeReference() {
-    if (!process.env.SOP_MAP_TOOLS) throw Error('Set SOP_MAP_TOOLS to the original map tools checkout');
-    return import(pathToFileURL(resolve(process.env.SOP_MAP_TOOLS, 'scripts/rust-reference-grade.mjs')).href);
+    return import('../rust-reference-grade.mjs');
 }
 export class SourceDeadline {
     constructor(milliseconds, { now = () => performance.now(), yieldTurn = nextTurn } = {}) {
