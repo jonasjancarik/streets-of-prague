@@ -128,6 +128,9 @@ pub fn starter(car:&Car, world:&impl Ground)->Result<Starter,Error> {
     support.track(world, car.x, car.y);
     let surface = support.view(world);
     let center = surface.height(car.x, car.y);
+    if !world.starter_furniture_clear(car, center) {
+        return Ok(Starter::Blocked);
+    }
     let (sin, cos) = car.h.sin_cos();
     for [x, y] in car.world_samples() {
         let along = ((x - car.x) * cos + (y - car.y) * sin).abs();

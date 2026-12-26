@@ -104,7 +104,23 @@ fn ujezd_memorial_starters_use_a_stable_kerb() -> Result<()> {
     let sources = Arc::new(ready(TileSources::fetch(&files))?);
     let mut input = ready(TileBytes::fetch(&files, &index, TileId(51, 61)))?;
     ready(input.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
-    let world = input.build_source_support_world(index, sources, || false)?.world;
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::from_map(index.clone(), ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
+    let tile = input.with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_with_sources_and_coverage_and_bins_and_physics(index, Some(sources), &[], Some(catalogue), true, || false)?;
+    let world = tile.world.clone();
+    struct Street<'a>(&'a sop_world::bounded::World, &'a sop_world::native_bins::Receipt);
+    impl Ground for Street<'_> {
+        fn solid(&self,x:f64,y:f64)->bool { self.0.solid(x,y) }
+        fn height(&self,x:f64,y:f64)->f64 { self.0.height(x,y) }
+        fn road_at(&self,x:f64,y:f64)->Option<bool> { self.0.road_at(x,y) }
+        fn starter_bay_clear(&self,x:f64,y:f64)->bool { self.0.starter_bay_clear(x,y) }
+        fn starter_furniture_clear(&self,car:&Car,z:f64)->bool { self.1.starter_clear(car,z) }
+    }
+    let street = Street(&world, tile.bins.as_ref().unwrap().as_deref().unwrap());
+    let old = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, -4365.2932, 2423.0460, 1.5751).unwrap();
+    assert_eq!(native_car::starter(&old, &street), Ok(native_car::Starter::Blocked));
     let mut graph = DriveGraph::default();
     let batch = graph.add_batch(world.tiles[0].metadata.drive.iter()
         .map(sop_world::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?)?;
@@ -114,11 +130,11 @@ fn ujezd_memorial_starters_use_a_stable_kerb() -> Result<()> {
     let first = resolve(&stairs, &world, None)?;
     assert!(first.ready && first.omitted.is_some() && first.bike_omitted.is_some(),
         "stairs {:?}, bike {:?}, omissions {:?} {:?}", stairs.pose, first.bike, first.omitted, first.bike_omitted);
-    let (bay, parked) = search.nearby_parking(&world, false)?.context("missing stable parking")?;
+    let (bay, parked) = search.nearby_parking(&street, false)?.context("missing stable parking")?;
     assert!(parked.ready && parked.omitted.is_none() && parked.bike_omitted.is_none());
     assert_eq!(world.road_at(bay.pose[0], bay.pose[1]), Some(true));
     let bike = parked.bike.unwrap();
-    assert!((bike[0] - bay.pose[0]).hypot(bike[1] - bay.pose[1]) <= 4.31);
+    assert!((bike[0] - bay.pose[0]).hypot(bike[1] - bay.pose[1]) <= 6.31);
     assert_eq!(world.road_at(bike[0], bike[1]), Some(false));
     // The first nominal bay on Vítězná is still in the tram turn.
     assert!((bay.pose[0] + 4362.45).hypot(bay.pose[1] - 2390.67) > 5.);

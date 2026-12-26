@@ -3331,6 +3331,13 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn starter_furniture_clear(&self, car: &sop_core::driving::Car, z: f64) -> bool {
+        let Self::Stream(stream) = self else { return true };
+        stream.cache.residents().all(|row| {
+            let Some(tile) = row.payload.as_ref() else { return true };
+            tile.bins.as_ref().ok().and_then(Option::as_ref).is_none_or(|b| b.starter_clear(car, z))
+        })
+    }
     fn starter_bay_clear(&self, x: f64, y: f64) -> bool {
         self.boat_world(x, y).is_some_and(|world| world.starter_bay_clear(x, y))
     }

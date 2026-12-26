@@ -168,7 +168,7 @@ impl StreetSearch {
                 }) {
                     return;
                 }
-                for offset in [3.3, 4.3, 2.3] {
+                for offset in [3.3, 4.3, 2.3, 5.3, 6.3] {
                     // The bike starts 3 m ahead of the foot target. Keep it
                     // beside the hatch, within the length of the checked bay.
                     let foot_target = [x + h.sin() * offset - 3. * h.cos(), y - h.cos() * offset - 3. * h.sin()];
