@@ -279,9 +279,10 @@ async function look(place, hour, slot, set, tour, again = false) {
       }
       const capture = async (label) => {
         await call({ op: 'capture', path: join(out, `${label}.png`), hide_hud: o['no-hud'] });
-        if (o['no-hud'] && !JSON.parse(readFileSync(join(out, `${label}.json`), 'utf8')).hud_omitted) {
-          throw Error('This build did not omit the HUD');
-        }
+        if (!o['no-hud']) return;
+        const frame = JSON.parse(readFileSync(join(out, `${label}.json`), 'utf8'));
+        if (!frame.hud_omitted) throw Error('This build did not omit the HUD');
+        return frame;
       };
       for (const begun = Date.now(); ; s = await step(6)) {
         try {

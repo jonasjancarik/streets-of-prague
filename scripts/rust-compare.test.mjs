@@ -79,6 +79,21 @@ test('scripted and live sessions share the scene, only live collects timings', a
   assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
 });
 
+test('GI comparisons repeat the whole set once when streaming changes on the same tick', async () => {
+  let enabled = true, wanted = 21;
+  const call = async cmd => {
+    if (cmd.op === 'probe_gi') enabled = cmd.enabled;
+    return { game: { elapsed: 10 }, camera: { eye: [3, 5, 6] }, streaming: { wanted, fine_ready: 18 },
+      indirect_light: { active: enabled, requested: enabled } };
+  };
+  const labels = [];
+  await compareStreetGi(call, label => { labels.push(label); wanted = 20; });
+  assert.deepEqual(labels, ['off', 'off', 'on']);
+  assert(enabled);
+  await assert.rejects(compareStreetGi(call, () => ({ streaming: { wanted: 21, fine_ready: 18 } })), /both GI attempts/);
+  assert(enabled);
+});
+
 test('GI comparisons stay on the same tick, restore the requested field and detect fallback', async () => {
   for (const [trial, mode] of [[undefined, 3], ['solari', 6], ['ddgi', 7], ['solari', 9], ['ddgi', 8]]) {
     let light = { active: true, requested: true, ...(trial ? { reference: false, [trial]: { mode } } : {}) };

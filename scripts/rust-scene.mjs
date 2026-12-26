@@ -43,28 +43,44 @@ export async function compareStreetGi(call, capture, trial) {
   if (field && first.reference !== false) throw Error('The trial needs support for the original probe reference');
   const check = s => {
     if (s.game.elapsed !== start.game.elapsed || !isDeepStrictEqual(s.camera, start.camera)
-        || s.streaming?.required_missing || s.close_facades?.visible_walls !== start.close_facades?.visible_walls
-        || s.parking?.live?.accepted !== start.parking?.live?.accepted) {
+        || s.streaming?.required_missing || s.streaming?.failed) {
       throw Error('The scene changed during the GI comparison');
     }
   };
+  // Streamed detail and the parked bank can settle even on a frozen tick.
+  // Repeat only a changing set and replace the entire set in the same game.
+  const scene = s => [s.streaming?.wanted, s.streaming?.fine_ready,
+    s.close_facades?.visible_walls, s.parking?.live?.accepted];
   const labels = field ? ['off', 'reference', 'on'] : ['off', 'on'];
-  try {
+  const pictures = async expected => {
     for (const label of labels) {
       const enabled = label !== 'off', reference = label === 'reference';
       await call({ op: 'probe_gi', enabled, reference });
       for (const begin = Date.now(); ; ) {
         const s = await status(), light = s.indirect_light;
         check(s);
+        if (!isDeepStrictEqual(expected, scene(s))) return false;
         const mode = (light.solari ?? light.ddgi)?.mode;
         if (light.requested === enabled && light.active === enabled && Boolean(light.reference) === reference
             && (!enabled || !field || mode === (reference ? (field.mode >= 8 ? field.mode - 4 : 3) : field.mode))) break;
         if (Date.now() - begin > 10000) throw Error('GI switch did not reach ' + label);
         await delay(80);
       }
-      await capture(label);
-      check(await status());
+      const frame = await capture(label);
+      const after = await status();
+      check(after);
+      if (!isDeepStrictEqual(expected, scene(after))) return false;
+      if (frame?.streaming && (frame.streaming.wanted !== expected[0]
+          || frame.streaming.fine_ready !== expected[1] || frame.close_facades?.visible_walls !== expected[2])) return false;
     }
+    return true;
+  };
+  try {
+    if (await pictures(scene(start))) return;
+    await delay(350);
+    const settled = await status();
+    check(settled);
+    if (!await pictures(scene(settled))) throw Error('The streamed set changed during both GI attempts');
   } catch (error) {
     await call({ op: 'probe_gi', enabled: true }).catch(() => {});
     throw error;
