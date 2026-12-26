@@ -67,6 +67,10 @@ photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
 
+Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
+Display > Graphics level picks a level and changes it once, on Apply. See the
+[native menu notes](rust-native-menu.md).
+
 ## Historical implementation notes
 
 The sections below describe the original web game and the map pipeline.

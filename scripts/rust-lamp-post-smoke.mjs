@@ -27,7 +27,7 @@ import {bannerAt} from '../src/lampBanners.ts';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const read=(p,max=8*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
 const json=(p,v)=>{const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024);writeFileSync(p,s);};
-const QUALITY=manualQualitySourceRows(read(join(root,'src/graphics.ts'),128*1024).toString('utf8'));
+const QUALITY=manualQualitySourceRows();
 export function validateLampState(s){
  assert.equal(s.handling,'physical');assert(!s.error&&!s.failure&&!s.physics.error&&!s.physics.scene?.fault);
  const ready={ground_ready:s.ground_ready,blocked:s.blocked,camera_blocked:s.camera_blocked,presentation_error:s.presentation_error,tile_errors:s.tile_errors};

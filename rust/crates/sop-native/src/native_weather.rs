@@ -37,6 +37,23 @@ pub enum Action {
     Down,
     Activate,
 }
+const NAMES: [[&str; 8]; 2] = [
+    ["Changing", "Clear", "Cloudy", "Rain", "Thunderstorm", "Mist", "Snow", "Live"],
+    ["Proměnlivé", "Jasno", "Oblačno", "Déšť", "Bouřka", "Mlha", "Sníh", "Živě"],
+];
+/// Row of the choice in force: changing, one fixed kind or live.
+fn chosen(kind: Kind, fixed: bool, live: bool) -> usize {
+    if live {
+        7
+    } else if fixed {
+        CHOICES.iter().position(|v| *v == Some(kind)).unwrap_or(1)
+    } else {
+        0
+    }
+}
+pub fn name(lang: Lang, kind: Kind, fixed: bool, live: bool) -> &'static str {
+    NAMES[usize::from(lang == Lang::Cs)][chosen(kind, fixed, live)]
+}
 pub struct State {
     pub(super) spray_steps: sop_world::spray::PictureSteps,
     lightning_rng: u32,
@@ -128,13 +145,7 @@ impl State {
     }
     pub fn enter(&mut self, kind: Kind, fixed: bool, live: bool) {
         self.open = true;
-        self.selected = if live {
-            7
-        } else if fixed {
-            CHOICES.iter().position(|v| *v == Some(kind)).unwrap_or(1)
-        } else {
-            0
-        };
+        self.selected = chosen(kind, fixed, live);
         self.cache = None;
     }
     pub fn input(&mut self, action: Action) -> Option<Choice> {
@@ -180,54 +191,27 @@ impl State {
                 "WEATHER LOADING"
             });
         }
-        let names = if cs {
-            [
-                "Proměnlivé",
-                "Jasno",
-                "Oblačno",
-                "Déšť",
-                "Bouřka",
-                "Mlha",
-                "Sníh",
-                "Živě",
-            ]
-        } else {
-            [
-                "Changing",
-                "Clear",
-                "Cloudy",
-                "Rain",
-                "Thunderstorm",
-                "Mist",
-                "Snow",
-                "Live",
-            ]
-        };
-        for (i, name) in names.into_iter().enumerate() {
+        let current = chosen(current, fixed, live);
+        for (i, name) in NAMES[usize::from(cs)].into_iter().enumerate() {
             let line = &mut self.lines[i + 2];
             line.push_str(if i == self.selected { " - " } else { "   " });
             line.push_str(name);
-            if (i == 7 && live)
-                || (i < 7
-                    && !live
-                    && ((fixed && CHOICES[i] == Some(current)) || (!fixed && CHOICES[i].is_none())))
-            {
-                line.push_str(" *");
-            }
+            line.push_str(if i == current { " [o]" } else { " [ ]" });
         }
-        self.lines[10].push_str(if cs {
-            "ŠIPKY VÝBĚR - ENTER ZVOLIT"
-        } else {
-            "UP DOWN SELECT - ENTER CHOOSE"
+        self.lines[10].push_str(match (self.selected, cs) {
+            (0, false) => "The weather changes with the season and the hour.",
+            (0, true) => "Počasí se mění podle ročního období a hodiny.",
+            (7, false) => "The weather in Prague right now. OPEN-METEO.COM · CC BY 4.0",
+            (7, true) => "Počasí, které je teď v Praze. OPEN-METEO.COM · CC BY 4.0",
+            (_, false) => "Stays like this until you change it.",
+            (_, true) => "Zůstane takové, dokud ho nezměníte.",
         });
-        self.lines[11].push_str(if live {
-            "OPEN-METEO.COM · CC BY 4.0"
-        } else if cs {
-            "ESC ZPĚT - VOLBA SE UKLÁDÁ S HROU"
+        self.lines[11].push_str(if cs {
+            "NAHORU DOLŮ Výběr - ENTER Potvrdit - ESC Zpět"
         } else {
-            "ESC BACK - SAVED WITH THE GAME"
+            "UP DOWN Select - ENTER Choose - ESC Back"
         });
-        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 48));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
         &self.lines
     }
     pub fn status(&self, c: Conditions) -> serde_json::Value {

@@ -3,7 +3,7 @@ use crate::saves::catalog::language::{Lang, text};
 use crate::saves::catalog::{Catalog, Entry, Issue};
 use std::{fmt::Write, time::Duration};
 const ROWS: usize = 14;
-const WIDTH: usize = 48;
+const WIDTH: usize = 64;
 const PAGE: usize = 5;
 const CONFIRM: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -517,6 +517,7 @@ impl Panel {
                     Notice::None => match self.issue {
                         Some(Issue::Read) => "INCOMPLETE LIST - READ FAILED",
                         Some(Issue::Resource) => "SOME SAVES COULD NOT BE LISTED",
+                        None if self.entries.is_empty() => "R REFRESH - I IMPORT OR DROP JSON",
                         None => "R REFRESH - E EXPORT - I IMPORT OR DROP JSON",
                     },
                 },
@@ -525,7 +526,7 @@ impl Panel {
         self.lines[12].push_str(text(self.lang, message));
         self.lines[13].push_str(text(
             self.lang,
-            "UP DOWN - ENTER LOAD - D DELETE - ESC BACK",
+            if self.entries.is_empty() { "ESC BACK" } else { "UP DOWN SELECT - ENTER LOAD - D DELETE - ESC BACK" },
         ));
         if let Some(control) = self.controller_control {
             // Same enabled controls as controller_input; fixed storage and width.

@@ -229,7 +229,7 @@ fn mouse_takeover_same_entry_restores_footer_without_disarming_confirmation() {
     assert_eq!(panel.status().controller_control, None);
     assert_eq!(
         panel.rows(idle(), Duration::ZERO)[13],
-        "UP DOWN - ENTER LOAD - D DELETE - ESC BACK"
+        "UP DOWN SELECT - ENTER LOAD - D DELETE - ESC BACK"
     );
     assert!(panel.pointer_footer(13).unwrap().contains("D DELETE"));
     assert!(

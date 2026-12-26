@@ -405,10 +405,10 @@ mod tests {
         let mut p = prefs();
         assert_eq!(ORDER.len(), 12);
         assert!(ORDER.iter().all(|r| Row::parse(r.id()) == Some(*r)));
-        // Chips: Left On, Right Off, Enter flips; no redundant write.
-        assert!(step(Row::Sound, Key::Left, &p, NONE).is_none());
+        // Switches: Left off, Right on, Enter flips; no redundant write.
+        assert!(step(Row::Sound, Key::Right, &p, NONE).is_none());
         assert!(matches!(
-            step(Row::Sound, Key::Right, &p, NONE),
+            step(Row::Sound, Key::Left, &p, NONE),
             Some(PreferenceEdit::ToggleSound)
         ));
         assert!(matches!(

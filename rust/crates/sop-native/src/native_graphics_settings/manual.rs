@@ -11,13 +11,15 @@ mod probe_anchor;
 use probe_anchor::ProbeAnchor;
 
 #[derive(Default)]
-pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, device_failed:bool }
+pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, queued:Option<Choice>, device_failed:bool }
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("ManualQuality").field("pending",&self.request.is_some()).finish()}}
 pub(super) struct Request {
     pub(super) prefs:GraphicsPrefs, write_custom:bool, row:Row, inputs:Effective, previous:Option<Spacing>, clutter:bool,
     epoch:u32, generation:u64, pub(super) display:RetainedSourceDisplay,
     boundary:ManualBoundary, probe_anchor:Option<ProbeAnchor>,
     rollback:bool, cancel:bool, resume:bool, _cpu:TemporaryCpu,
+    begun:std::time::Instant, wait:&'static str, done:u8,
+    ahead:sop_render::antialiasing::Ahead, _ahead_cpu:TemporaryCpu,
 }
 // The preference decoder already bounds Custom to64KiB. Hold old/candidate
 // text and typed request/display headers before cloning or retaining a handle.
@@ -25,6 +27,26 @@ pub(super) const CPU_BYTES:usize=size_of::<State>();
 const REQUEST_BYTES:usize=size_of::<Request>()+2*64*1024+6*size_of::<usize>();
 impl State {
     pub(crate) fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;}}
+    /// Not ready yet, and why. Named in the status and once in the log.
+    fn hold(&mut self,why:&'static str)->Result<bool>{
+        if let Some(r)=&mut self.request&&r.wait!=why{
+            r.wait=why;
+            tracing::info!(why,elapsed_ms=r.begun.elapsed().as_millis() as u64,"graphics level waits");
+        }
+        Ok(false)
+    }
+    /// Per cent prepared of a running level. A rollback isn't one.
+    pub(super) fn progress(&self)->Option<u8>{
+        self.request.as_ref().filter(|r|r.row==Row::Quality&&!r.cancel&&!r.rollback).map(|r|r.done)
+    }
+    /// The whole level being prepared or waiting its turn. A rollback has
+    /// already given its level up.
+    pub(super) fn applying(&self)->Option<Choice>{
+        self.queued.or_else(||self.request.as_ref()
+            .filter(|r|r.row==Row::Quality&&!r.cancel&&!r.rollback).map(|r|r.prefs.choice))
+    }
+    pub(super) fn kept(&self)->bool{self.shortcut.is_some()}
+    pub(super) fn drop_queued(&mut self)->bool{self.queued.take().is_some()}
 }
 impl App {
     // G shares the existing paid candidate, retained canvas, readiness,
@@ -35,6 +57,11 @@ impl App {
             || self.city_continuation.is_some() || self.tram_service.frame_pending()
             || self.pending_restore.is_some() || self.exit_requested { return; }
         let choice=sop_app::settings::next_graphics_choice(self.audio_preferences.graphics().choice);
+        self.start_level(choice);
+    }
+    /// Change the level from play: hold the picture until the new one is ready.
+    fn start_level(&mut self,choice:Choice) {
+        self.graphics_settings.manual.queued=None;
         self.statistics.setting("Graphics",choice.as_str());
         self.game.paused=true;
         let receipt=if choice==Choice::Auto {
@@ -54,7 +81,70 @@ impl App {
     }
     pub(crate) fn shortcut_holds_picture(&self)->bool {
         self.graphics_settings.manual.shortcut.is_some_and(|choice|choice!=Choice::Auto)
-            && self.manual_quality_pending()
+            && self.manual_quality_pending() && !self.pause_menu.is_open()
+    }
+    /// Apply was pressed. One request covers the whole way to the new level.
+    /// If the scene is busy, the level waits here instead of being refused.
+    pub(crate) fn apply_level(&mut self,choice:Choice) {
+        self.graphics_settings.preparing();
+        self.graphics_settings.manual.queued=Some(choice);
+        self.poll_queued_level();
+    }
+    /// Whether every owner can take this level now. Auto can need the
+    /// reflection kit, which this prepares.
+    fn level_ready(&mut self,choice:Choice)->bool {
+        if self.manual_quality_pending()||self.auto_quality_pending() {return false;}
+        if choice!=Choice::Auto {return self.manual_quality_available();}
+        if !self.auto_quality_selectable() {return false;}
+        match self.auto_kit_ready() {
+            Ok(ready)=>ready,
+            Err(error)=>{
+                self.graphics_settings.refuse(Row::Quality,&error);
+                self.graphics_settings.manual.queued=None;
+                false
+            }
+        }
+    }
+    /// The same from play. Starting holds the game first, and the owners only
+    /// accept a change while it is held.
+    fn level_ready_once_held(&mut self,choice:Choice)->bool {
+        let paused=std::mem::replace(&mut self.game.paused,true);
+        let ready=self.level_ready(choice);
+        self.game.paused=paused;
+        ready
+    }
+    pub(crate) fn poll_queued_level(&mut self) {
+        let Some(choice)=self.graphics_settings.manual.queued else {return};
+        if self.exit_requested||self.menu_loading||self.start.screen.is_open() {
+            self.graphics_settings.manual.queued=None;
+            return;
+        }
+        if self.settings_panel.is_open() {
+            if self.level_ready(choice) {
+                self.graphics_settings.manual.queued=None;
+                if let Some(receipt)=self.graphics_edit(Edit::ManualQuality(choice)) {self.settings_receipt=Some(receipt);}
+            }
+        } else if !self.pause_menu.is_open()&&!self.game.paused
+            &&self.city_continuation.is_none()&&!self.tram_service.frame_pending()&&self.pending_restore.is_none()
+            &&self.level_ready_once_held(choice) {
+            self.start_level(choice);
+        }
+        if let Some(window)=&self.window {window.request_redraw();}
+    }
+    /// Give up a level that is waiting or being prepared. The one in use stays.
+    pub(crate) fn cancel_level(&mut self)->bool {
+        let waiting=self.graphics_settings.manual.drop_queued();
+        let preparing=self.graphics_settings.manual.applying().is_some();
+        if preparing {self.graphics_settings.manual.cancel();}
+        waiting||preparing
+    }
+    /// The menu closes while a level or setting is being prepared: finish it over the
+    /// held picture, then go on playing.
+    pub(crate) fn keep_level_without_menu(&mut self) {
+        if let Some(choice)=self.graphics_settings.manual.request.as_ref()
+            .filter(|r|!r.cancel&&!r.rollback).map(|r|r.prefs.choice) {
+            self.graphics_settings.manual.shortcut=Some(choice);
+        }
     }
     pub(crate) fn cancel_graphics_shortcut(&mut self) {
         if self.shortcut_holds_picture() { self.graphics_settings.manual.cancel(); }
@@ -83,26 +173,27 @@ impl App {
             let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
             let rows=self.start.screen.portrait_rows(true);
             gpu.renderer.start_hud(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height,cs)
-        }else if self.graphics_settings.manual.shortcut.is_some(){
+        }else if self.graphics_settings.manual.shortcut.is_some()&&!self.pause_menu.is_open(){
+            let done=self.graphics_settings.manual.progress().unwrap_or(0);
             let line=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
-                "PŘÍPRAVA GRAFIKY    ESC ZRUŠIT"
+                format!("PŘÍPRAVA GRAFIKY {done} %    ESC ZRUŠIT")
             }else{
-                "PREPARING GRAPHICS    ESC CANCEL"
+                format!("PREPARING GRAPHICS {done} %    ESC CANCEL")
             };
-            gpu.renderer.hud_with_layout(&[line.to_owned()],gpu.config.width,gpu.config.height)
+            gpu.renderer.hud_with_layout(&[line],gpu.config.width,gpu.config.height)
         }else if let Some(settings)=settings{
             let rows=self.settings_panel.rows(settings);
-            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0),gpu.config.width,gpu.config.height)
+            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12),gpu.config.width,gpu.config.height)
         }else{
             let rows=self.pause_menu.rows(pause);
-            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13),gpu.config.width,gpu.config.height)
+            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),2),gpu.config.width,gpu.config.height)
         };
         self.pointer.publish(panel,layout);
     }
     pub(crate) fn manual_quality_status(&self)->serde_json::Value{
         let r=self.graphics_settings.manual.request.as_ref();
         serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending()&&!self.auto_quality_pending(),
-            "next_edit_wait":self.manual_quality_next_edit_wait(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
+            "next_edit_wait":self.manual_quality_next_edit_wait(),"requested":r.map(|r|r.prefs.choice),"waits_for":r.map(|r|r.wait),"done":self.graphics_settings.manual.progress(),"pipelines":r.map(|r|r.ahead.progress()),"queued":self.graphics_settings.manual.queued,"blocked_by":self.manual_quality_block(),"rollback":r.is_some_and(|r|r.rollback),
             "accepted_canvas_current":self.manual_quality_canvas_current(),"request_cpu_bytes":REQUEST_BYTES,
             "retained_auxiliary_credit":self.gpu.as_ref().and_then(|g|g.auxiliary_credit.as_ref()).map(AuxiliaryCredit::bytes),
             "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":self.auto_quality_available()})
@@ -143,19 +234,32 @@ impl App {
     pub(crate) fn manual_quality_pending(&self)->bool{self.graphics_settings.manual.request.is_some()}
     pub(crate) fn manual_quality_target(&self)->Option<Effective>{self.graphics_settings.manual.request.as_ref().filter(|r|!r.rollback&&!r.cancel).map(|r|r.inputs)}
     pub(crate) fn manual_quality_available(&self)->bool{
-        self.manual_quality_pending() || self.antialiasing_edit_available()&&self.presentation_frame_ready
-            &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
-            &&self.city_continuation.is_none()&&self.contact_prefix.is_none()
-            &&!self.scene_stop.pending_reset&&!self.scene_stop.holds_picture()
-            &&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
-            &&self.quality_population_ready()
-            &&self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.manual_quality_pages_ready(&g.renderer))
-            // A live probe flight delays publication, not this paid intent.
-            // Request owns the accepted canvas and drains it in try_publish.
+        self.manual_quality_pending() || self.manual_quality_block().is_none()
+    }
+    /// What keeps a new level from starting now.
+    // A live probe flight delays publication, not this paid intent.
+    // Request owns the accepted canvas and drains it in try_publish.
+    fn manual_quality_block(&self)->Option<&'static str>{
+        [
+            (self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent()),"street work"),
+            (self.antialiasing_edit_available(),"picture edit"),
+            (self.presentation_frame_ready,"picture"),
+            (self.look_consumers_ready(),"look"),
+            (self.graphics_view_reflections_ready(),"reflections"),
+            (self.city_continuation.is_none(),"city step"),
+            (self.contact_prefix.is_none(),"contact step"),
+            (!self.scene_stop.pending_reset&&!self.scene_stop.holds_picture(),"stopped scene"),
+            (self.source_crowd.cold.is_none()&&!self.source_crowd.constructing(),"crowd"),
+            (self.quality_population_ready(),"traffic"),
+            (self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.manual_quality_pages_ready(&g.renderer)),"streets"),
+        ].into_iter().find_map(|(ready,what)|(!ready).then_some(what))
     }
     pub(crate) fn hold_manual_quality_pause(&mut self){
         if let Some(r)=&mut self.graphics_settings.manual.request
-            &&!self.game.paused{r.resume=true;r.cancel=true;self.game.paused=true;}
+            &&!self.game.paused{
+            // A level kept on closing the menu goes on behind the held picture.
+            if self.graphics_settings.manual.shortcut.is_none(){r.resume=true;r.cancel=true;}
+            self.game.paused=true;}
     }
     pub(crate) fn cancel_manual_quality_for_resize(&mut self)->bool{
         if self.manual_quality_pending(){self.graphics_settings.manual.cancel();true}else{false}
@@ -204,10 +308,13 @@ impl App {
             gpu.renderer.check_retained_source_display(target,&display)?;
             self.preflight_manual_population(inputs)?;
             // Validate adapters/formats before any world descriptor changes.
-            gpu.renderer.manual_quality_invoice(self.manual_quality_gpu_request(inputs)?)?;
+            let picture=self.manual_quality_gpu_request(inputs)?;
+            gpu.renderer.manual_quality_invoice(picture)?;
+            let ahead_cpu=stream.cache.reserve_temporary_cpu(gpu.renderer.ahead_cpu_bytes()).context("Quality pipelines CPU credit")?;
+            let ahead=gpu.renderer.prepare_ahead(picture);
             Ok(Request{prefs,write_custom:edit.is_some(),row,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
                 boundary:ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},
-                probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu})
+                probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu,begun:std::time::Instant::now(),wait:"streets",done:0,ahead,_ahead_cpu:ahead_cpu})
         })();
         match candidate{
             Ok(r)=>{
@@ -284,6 +391,13 @@ impl App {
             if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(row,&anyhow::anyhow!("{error}"));}
             let _=stream.set_ground_spacing(r.previous);stream.set_roof_clutter(r.clutter);r.rollback=true;
         }
+        if let Some(gpu)=&self.gpu{
+            // The streets take most of the time. Never count back when a
+            // street joins the required ones.
+            let share=|[ready,all]:[usize;2],most:usize|if all==0{0}else{ready*most/all};
+            let done=share(stream.manual_quality_pages(&gpu.renderer),80)+share(r.ahead.progress(),19);
+            r.done=r.done.max(done as u8);
+        }
         if !self.gpu.as_ref().is_some_and(|g|stream.manual_quality_pages_ready(&g.renderer)){self.graphics_settings.manual.request=Some(r);return;}
         if r.rollback{
             let resume=r.resume;
@@ -311,31 +425,39 @@ impl App {
     }
     fn try_publish_manual_quality(&mut self)->Result<bool>{
         let inputs=self.manual_quality_target().context("manual Quality request cancelled")?;
-        if inputs.probe&&!self.prepare_probe_kit()?{return Ok(false);}
+        if inputs.probe&&!self.prepare_probe_kit()?{return self.graphics_settings.manual.hold("reflection kit");}
         let gpu=self.gpu.as_ref().context("manual Quality GPU lost")?;
         let stream=self.streaming.as_ref().context("manual Quality Cache lost")?;
         if let Some(error)=stream.view_distance_failure(&gpu.renderer){anyhow::bail!("{error}");}
-        if !stream.view_distance_ready(&gpu.renderer)?||!stream.manual_quality_pages_ready(&gpu.renderer){return Ok(false);}
+        if !stream.view_distance_ready(&gpu.renderer)?{return self.graphics_settings.manual.hold("streets in view");}
+        if !stream.manual_quality_pages_ready(&gpu.renderer){return self.graphics_settings.manual.hold("streets");}
+        if self.graphics_settings.manual.request.as_ref().is_some_and(|r|!r.ahead.ready()){return self.graphics_settings.manual.hold("picture");}
         if inputs.probe{
             let point=self.manual_quality_probe_point().context("manual Quality retained probe camera owner changed")?;
-            if !stream.probe_interest_ready(self.scene_epoch,point,gpu.renderer.car_probe_capture_anchor(),&gpu.renderer)?{return Ok(false);}
+            if !stream.probe_interest_ready(self.scene_epoch,point,gpu.renderer.car_probe_capture_anchor(),&gpu.renderer)?{return self.graphics_settings.manual.hold("reflection streets");}
         }
-        if !self.prepare_manual_standing_picture(inputs)?{return Ok(false);}
+        if !self.prepare_manual_standing_picture(inputs)?{return self.graphics_settings.manual.hold("trees");}
         let gpu=self.gpu.as_ref().context("manual Quality GPU lost")?;
         let crowd=self.preflight_manual_population(inputs)?;
         // The last accepted frame may still own a probe submission even when
         // the desired tier disables it. Keep the paid canvas/request pending;
         // prepare/check/publish AA only after that actual fence completes.
-        if !gpu.renderer.car_probe_queue_ready()?{return Ok(false);}
+        if !gpu.renderer.car_probe_queue_ready()?{return self.graphics_settings.manual.hold("reflection picture");}
         let q=self.manual_quality_gpu_request(inputs)?;
         let r=self.graphics_settings.manual.request.as_ref().unwrap();
         r.boundary.check(ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:self.window.as_ref().map(|w|{let s=w.inner_size();[s.width,s.height]}).unwrap_or([gpu.config.width,gpu.config.height])},self.game.paused,r.cancel).map_err(anyhow::Error::msg)?;
         gpu.renderer.check_retained_source_display(gpu.source_target.as_ref().context("accepted target lost")?,&r.display)?;
         self.stage_light_fx_request(inputs.lights)?;
-        self.publish_manual_quality_gpu(q,Resolution::new(inputs.max_ratio,self.options.dpr)?)?;
+        // Held outside the state while the whole App publishes.
+        let r=self.graphics_settings.manual.request.take().unwrap();
+        let published=Resolution::new(inputs.max_ratio,self.options.dpr)
+            .and_then(|resolution|self.publish_manual_quality_gpu(q,resolution,Some(&r.ahead)));
+        self.graphics_settings.manual.request=Some(r);
+        published?;
         // All fallible preparation has completed; no await/RNG/roster changes
         // occur between resource publication, scalar commit and the Source key.
         let r=self.graphics_settings.manual.request.take().unwrap();
+        tracing::info!(level=r.prefs.choice.as_str(),elapsed_ms=r.begun.elapsed().as_millis() as u64,"graphics level ready");
         self.settings_receipt=Some(self.publish_manual_quality_scalars(r.prefs,r.write_custom,inputs,crowd));
         self.sync_view_distance();self.sync_car_probe_interest();
         self.street_lamps.input=None;
@@ -363,7 +485,7 @@ impl App {
         if let Some(gpu)=&mut self.gpu{gpu.destroy_device();}
         self.graphics_settings.manual.device_failed=true;
     }
-    pub(crate) fn publish_manual_quality_gpu(&mut self,q:manual_quality::Request,resolution:Resolution)->Result<()> {
+    pub(crate) fn publish_manual_quality_gpu(&mut self,q:manual_quality::Request,resolution:Resolution,ahead:Option<&sop_render::antialiasing::Ahead>)->Result<()> {
         let gpu=self.gpu.as_mut().context("manual Quality GPU absent")?;
         let stream=self.streaming.as_mut().context("manual Quality Cache absent")?;
         ensure!(gpu.aa_failed_credit.is_none()&&gpu.target_failed_credit.is_none()&&stream.shadow_failed_gpu.is_none()
@@ -376,7 +498,7 @@ impl App {
         let shadow_bytes=bill.shadow_gpu_bytes.max(retained.saturating_sub(stream.shadow_gpu.bytes()));
         let mut shadow=stream.cache.reserve_temporary_gpu(shadow_bytes).with_context(||format!("manual Quality old/candidate shadow maps: requested {shadow_bytes}B, page+external {}B/{}B",stream.cache.counts().gpu_bytes+stream.cache.counts().external_gpu_bytes,stream.cache.gpu_capacity()))?;
         let mut target=crate::native_render_targets::Credit::reserve(&stream.cache,bill.attachments.target)?;
-        let ready=match self.runtime.block_on(gpu.renderer.prepare_manual_quality(q,&stream.cache,&cpu,&auxiliary)){
+        let ready=match self.runtime.block_on(gpu.renderer.prepare_manual_quality(q,&stream.cache,&cpu,&auxiliary,ahead)){
             Ok(ready)=>ready,
             Err(error)=>{
                 // Every uncertain submitted owner is retired with its actual

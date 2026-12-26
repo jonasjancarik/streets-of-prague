@@ -3,8 +3,8 @@
 pub(super) fn row(car:bool,beacon:bool,streaming:bool,cs:bool)->Option<&'static str>{
     if !car||!beacon{return None;}
     Some(match (streaming,cs){
-        (true,false)=>"SHIFT LANE ASSIST; A / D TURN    X LIGHTS / SIREN / OFF",
-        (true,true)=>"SHIFT ASISTENT; A / D ODBOČIT    X MAJÁKY / SIRÉNA / VYP",
+        (true,false)=>"SHIFT LANE ASSIST    A / D TURN    X LIGHTS / SIREN / OFF",
+        (true,true)=>"SHIFT ASISTENT    A / D ODBOČIT    X MAJÁKY / SIRÉNA / VYP",
         (false,false)=>"X BLUE LIGHTS / SIREN / OFF",
         (false,true)=>"X MAJÁKY / SIRÉNA / VYPNUTO",
     })

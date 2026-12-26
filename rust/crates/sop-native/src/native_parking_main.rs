@@ -369,6 +369,18 @@ impl App {
             self.parking.wait=Some("actual required World worker before parking");
         }
     }
+    /// Parked cars only move on with the running game. A claim left from the
+    /// moment of the pause would hold the streets that a new graphics level
+    /// waits for, until the game resumes. The cars start over after it.
+    pub(super) fn yield_parking_for_paused_level(&mut self) {
+        if !self.game.paused || !self.parking.live_mode || !self.street_change_pending() { return; }
+        let (Some(stream), Some(cohort)) = (&mut self.streaming, &mut self.parking.cold) else { return; };
+        if !stream.parking_claimed() { return; }
+        cohort.yield_required_world();
+        self.parking.previous = None;
+        self.parking.clear_claims(stream);
+        self.parking.wait = Some("graphics level before parking");
+    }
     fn poll_parking_work(&mut self, epoch: u32, target: [f64; 2], night: bool, current: Option<Homes>) -> Result<bool> {
         let live = current.is_some();
         if !self.parking_requested() { return Ok(true); }

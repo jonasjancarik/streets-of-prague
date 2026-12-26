@@ -1,13 +1,50 @@
 # Native pause, save and load menu
 
-The native streamed game now has an in-session pause menu. Escape or P opens it;
-Up/Down selects Resume, Save game, Load game, Sound settings, Weather, Settings,
-Quit game, New game or Return to main menu, and
-Enter activates the selection. Escape/P closes it. Opening clears held movement,
-pointer and horn input and pauses gameplay. Closing restores the pause state from
-before opening. F10 opens the working sound panel over the menu; closing that
-panel keeps the menu's pause. A successfully loaded scene becomes the new pause
-authority instead of inheriting the old menu's state.
+Escape or P pauses the game and opens the menu: Resume, Save game, Load game,
+Weather, Difficulty, Controller vibration, Language, New game, Return to main
+menu and Quit game. Escape/P closes it. Opening clears held movement, pointer
+and horn input. Closing restores the pause state from before opening. A
+successfully loaded scene becomes the new pause authority instead of inheriting
+the old menu's state.
+
+Every settings page has the same frame: the tabs Game, Display, Controls,
+Sound and More, a back button on the pages below a tab, a close button, the rows, one
+line about the selected row, and the keys. Up/Down select. Left/Right change a
+row that shows arrows; Enter opens or chooses. Escape goes back one page. Ctrl+Tab,
+Ctrl+Shift+Tab or the controller's shoulder buttons change tab. The mouse works on
+all of it, and the sliders drag. A row that can't be used is dim and says why when it is
+selected. F1, F10 and F11 still open help, sound and the first-person camera
+directly.
+
+Controls shows every key, or every controller button, for what you are doing now.
+More leads to credits, feedback and news, privacy and the game version
+(`native_controls_help/more.rs`). `node scripts/rust-menu-tour.mjs --out DIR` opens
+every page in the game, takes pictures and changes level with the mouse, the
+keyboard and a controller. `--life` adds people and traffic, `--levels` leaves
+the pictures out and `--quick` takes only the pictures.
+
+## Graphics levels
+
+Display > Graphics level lists Auto, Ultra, High, Medium, Low, Lowest and Custom.
+Choosing a level only marks it; nothing changes until Apply. Going from Ultra to
+Low is therefore one change instead of three. While a level is being prepared
+its row counts up in per cent and Apply becomes Cancel, and the game keeps the old
+picture until the new one is ready. Closing the menu lets the change finish.
+A choice made before the city can change level waits and starts by itself.
+
+The streets are rebuilt one after another while the new shaders are compiled on
+other threads (`antialiasing/ahead.rs`), so the menu stays alive. With traffic,
+Ultra to Low takes 10 to 16 seconds on the development PC. The game log says
+what a change waited for and how long it took (`graphics level waits`, `graphics
+level ready`). Parked cars give up their turn on the shared worker while the game
+is paused for a change.
+
+Single settings are under Display > Graphics; changing one makes the level
+Custom. The model is `sop-app/src/settings.rs`, the pages are painted by
+`sop-render/src/hud_pause.rs`, and `native_graphics_settings/manual.rs` owns the
+change of level.
+
+## Saves
 
 Saving is opt-in through `--save-dir`. Save game creates a source timestamped
 manual slot. Load game opens the newest-first saved-games panel: Up/Down selects,

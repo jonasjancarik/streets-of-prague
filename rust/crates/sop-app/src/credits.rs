@@ -26,86 +26,61 @@ impl Destination {
         }
     }
 }
-pub fn rows(lang: Lang) -> [&'static str; 15] {
-    let cs = lang == Lang::Cs;
-    [
-        if cs {
-            "STREETS OF PRAGUE - ZDROJE"
-        } else {
-            "STREETS OF PRAGUE - CREDITS"
-        },
-        "© OpenStreetMap contributors - ODbL",
-        "IPR Praha - 3D city, terrain, streets - CC BY",
-        "ČÚZK / RÚIAN - districts and terrain",
-        if cs { "PID/ROPID - jízdní řády CC BY 4.0    TSK - parkování a provoz" }
-        else { "PID/ROPID - timetables CC BY 4.0    TSK Praha - parking, traffic" },
-        "Microsoft Rocketbox / CodePawl - avatars - MIT",
-        "Poly Haven - materials - CC0",
-        "Freesound - recordings and authors linked below",
-        "Open-Meteo / ČHMÚ - live Prague weather",
-        "Chromium / Blink - native audio - BSD notices",
-        if cs {
-            "ÚPLNÉ ZDROJE, AUTOŘI A LICENCE V PROHLÍŽEČI:"
-        } else {
-            "FULL SOURCES, AUTHORS AND LICENCES IN YOUR BROWSER:"
-        },
-        if cs {
-            "ENTER ZDROJE A LICENCE    D SOUKROMÍ"
-        } else {
-            "ENTER OPEN FULL CREDITS AND LICENCES    D PRIVACY"
-        },
-        if cs {
-            "S ZDROJOVÝ KÓD    A ZVUKY    L PAMÁTKY A NAHRÁVKY"
-        } else {
-            "S SOURCE CODE    A AUDIO    L LANDMARKS AND RECORDINGS"
-        },
-        "github.com/jonasjancarik/streets-of-prague",
-        if cs {
-            "C OVLÁDÁNÍ    F1 / ESC / P ZAVŘÍT"
-        } else {
-            "C CONTROLS    F1 / ESC / P CLOSE"
-        },
-    ]
+/// What the game is made from. Two spaces separate a subject from its source.
+pub fn rows(lang: Lang) -> [&'static str; 9] {
+    if lang == Lang::Cs {
+        [
+            "Ulice a místa  © Přispěvatelé OpenStreetMap, ODbL",
+            "3D město a terén  IPR Praha, CC BY",
+            "Městské části a výšky  ČÚZK / RÚIAN",
+            "Jízdní řády  PID / ROPID, CC BY 4.0",
+            "Parkování a provoz  TSK Praha",
+            "Lidé  Microsoft Rocketbox a CodePawl, MIT",
+            "Materiály  Poly Haven, CC0",
+            "Živé počasí  Open-Meteo a ČHMÚ",
+            "Zvuk  Autoři z Freesound, Chromium / Blink (BSD)",
+        ]
+    } else {
+        [
+            "Streets and places  © OpenStreetMap contributors, ODbL",
+            "3D city and terrain  IPR Praha, CC BY",
+            "Districts and heights  ČÚZK / RÚIAN",
+            "Timetables  PID / ROPID, CC BY 4.0",
+            "Parking and traffic  TSK Praha",
+            "People  Microsoft Rocketbox and CodePawl, MIT",
+            "Materials  Poly Haven, CC0",
+            "Live weather  Open-Meteo and ČHMÚ",
+            "Sound  Freesound authors, Chromium / Blink (BSD)",
+        ]
+    }
 }
 
 /// Local details are available even if the player is offline. Artwork and
 /// recordings have separate public source lists and individual licence links.
-pub fn authors(lang: Lang) -> [&'static str; 15] {
+pub fn authors(lang: Lang) -> [&'static str; 9] {
     if lang == Lang::Cs {
         [
-            "PAMÁTKY A NAHRÁVKY",
-            "Úpravy fotografií a modelů pod CC BY-SA 4.0",
+            "Upravené fotografie a modely pod CC BY-SA 4.0:",
             "Staroměstská radnice, Týn, sv. Mikuláš a mariánský sloup",
-            "Sv. Mikuláš na Malé Straně - IPR Praha, Ludek,",
+            "Sv. Mikuláš na Malé Straně: IPR Praha, Ludek,",
             "Petr Šmerkl (Wikipedia), Radler59, Matěj Orlický, Joker Island",
-            "Pomník Jana Husa - Enfo, VasuVR, Wisniowy, Kawon Kez Sel",
-            "Freesound - motor tramvaje, ozvuk (CC BY 4.0)",
-            "Staré Město, vonfleisch (CC BY 3.0)",
-            "Doprava, aUREa (CC BY 4.0)",
-            "Nárazy, Halleck a j_soundeffects (CC BY 4.0)",
-            "",
-            "ENTER FOTOGRAFIE, MODELY A LICENCE",
-            "A NAHRÁVKY A LICENCE",
-            "assets/SOURCES.md    public/audio/SOURCES.md",
-            "C ZPĚT    F1 / ESC / P ZAVŘÍT",
+            "Pomník Jana Husa: Enfo, VasuVR, Wisniowy, Kawon Kez Sel",
+            "Motor tramvaje  ozvuk, CC BY 4.0",
+            "Staré Město  vonfleisch, CC BY 3.0",
+            "Doprava  aUREa, CC BY 4.0",
+            "Nárazy  Halleck a j_soundeffects, CC BY 4.0",
         ]
     } else {
         [
-            "LANDMARKS AND RECORDINGS",
-            "Adapted photographs and models under CC BY-SA 4.0",
+            "Adapted photographs and models under CC BY-SA 4.0:",
             "Old Town Hall, Týn Church, St Nicholas and the Marian Column",
-            "St Nicholas in Malá Strana - IPR Praha, Ludek,",
+            "St Nicholas in Malá Strana: IPR Praha, Ludek,",
             "Petr Šmerkl (Wikipedia), Radler59, Matěj Orlický, Joker Island",
-            "Jan Hus Memorial - Enfo, VasuVR, Wisniowy, Kawon Kez Sel",
-            "Freesound - tram motor by ozvuk (CC BY 4.0)",
-            "Old Town crowd by vonfleisch (CC BY 3.0)",
-            "Traffic by aUREa (CC BY 4.0)",
-            "Crashes by Halleck and j_soundeffects (CC BY 4.0)",
-            "",
-            "ENTER PHOTOGRAPHS, MODELS AND LICENCES",
-            "A RECORDINGS AND LICENCES",
-            "assets/SOURCES.md    public/audio/SOURCES.md",
-            "C BACK    F1 / ESC / P CLOSE",
+            "Jan Hus Memorial: Enfo, VasuVR, Wisniowy, Kawon Kez Sel",
+            "Tram motor  ozvuk, CC BY 4.0",
+            "Old Town crowd  vonfleisch, CC BY 3.0",
+            "Traffic  aUREa, CC BY 4.0",
+            "Crashes  Halleck and j_soundeffects, CC BY 4.0",
         ]
     }
 }

@@ -18,6 +18,10 @@ struct Output {
     if normal.x<0. {
         out.style=3u;
         out.local=vec2(-normal.x-1.,normal.z);
+    } else if normal.x>3.5 {
+        // Menu discs and pill ends: a hard circle with one smoothed pixel.
+        out.style=4u;
+        out.local=vec2(normal.x-4.,normal.z)*2.-1.;
     } else if normal.x>1.5 {
         out.style=2u;
         out.local=vec2(normal.x-2.,normal.z)*2.-1.;
@@ -28,12 +32,16 @@ struct Output {
 }
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32>{
     var alpha=in.color.a;
+    let reach=length(in.local);
+    let pixel=max(fwidth(reach),1e-5);
     if in.style==3u {
         alpha*=textureSampleLevel(glyphs,linear_filter,in.local,0.).r;
     } else if in.style==1u {
         alpha*=clamp((length(in.local)*0.70710678-0.45)/0.55,0.,1.);
     } else if in.style==2u {
-        alpha*=max(0.,1.-length(in.local));
+        alpha*=max(0.,1.-reach);
+    } else if in.style==4u {
+        alpha*=clamp((1.-reach)/pixel,0.,1.);
     }
     return vec4(in.color.rgb,alpha);
 }

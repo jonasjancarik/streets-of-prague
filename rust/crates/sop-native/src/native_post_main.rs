@@ -168,7 +168,7 @@ impl App {
             let extent=gpu.render_extent()?;
             let mut inputs=*self.graphics_settings.inputs();inputs.ao=state.ao_level;inputs.post=state.tier_glow;
             let mut request=self.manual_quality_gpu_request(inputs)?;request.extent=extent;
-            return self.publish_manual_quality_gpu(request,resolution);
+            return self.publish_manual_quality_gpu(request,resolution,None);
         }
         let samples = gpu.renderer.source_scene().context("post ambient needs the installed Source scene")?.sample_count();
         let ready = self.runtime.block_on(gpu.renderer.prepare_source_post(samples, true))?;

@@ -56,7 +56,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, Mark as MenuMark, split_mark as split_menu_mark, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod eye_relative;

@@ -11,13 +11,6 @@ const TABS: [SettingsTab; 5] = [
     SettingsTab::Game, SettingsTab::Display, SettingsTab::Controls, SettingsTab::Sound, SettingsTab::More,
 ];
 
-// Native audio uses Right to set a preference and Left to clear it.
-// The Source buttons appear in the opposite order, On followed by Off.
-fn sound_choice(boxes:[[f64;4];2],x:f64,y:f64)->Option<KeyCode> {
-    boxes.into_iter().zip([KeyCode::ArrowRight,KeyCode::ArrowLeft])
-        .find_map(|([l,t,r,b],key)|((l..r).contains(&x)&&(t..b).contains(&y)).then_some(key))
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Panel {
@@ -50,10 +43,10 @@ impl Target {
     // the footer, which navigates back one level in the native panels.
     fn closes_settings(self) -> bool {
         self.key == KeyCode::Tab && self.item.is_none()
-            && matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help)
+            && matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help|Panel::Camera|Panel::Weather|Panel::Saves)
     }
     fn tab(self) -> Option<SettingsTab> {
-        if self.key != KeyCode::Tab || !matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help) {
+        if self.key != KeyCode::Tab || !matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help|Panel::Camera|Panel::Weather|Panel::Saves) {
             return None;
         }
         TABS.get(self.item?).copied()
@@ -492,6 +485,7 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
     let mut result = None;
     for token in line.split_inclusive(char::is_whitespace) {
         let word = token.trim();
+        if at <= column && word == "DOLŮ" { result = Some(KeyCode::ArrowDown); }
         if at <= column && word.len() <= 6 && word.is_ascii() {
             let mut upper = [0u8; 6];
             for (o, i) in upper.iter_mut().zip(word.bytes()) {
@@ -528,17 +522,15 @@ mod panel_keys;
 
 impl App {
     fn active_settings_tab(&self) -> Option<SettingsTab> {
-        if self.saved_games.is_open() || self.transfer.is_open() || self.transfer.busy()
+        if self.transfer.is_open() || self.transfer.busy()
             || self.menu_loading || self.startup_pending() || self.exit_requested
-            || self.first_person_settings.is_open() || self.weather.borrow().open
         { return None; }
         match self.pointer_panel() {
-            Panel::Pause => Some(SettingsTab::Game),
-            Panel::Settings => Some(SettingsTab::Display),
+            Panel::Pause | Panel::Weather | Panel::Saves => Some(SettingsTab::Game),
+            Panel::Settings | Panel::Camera => Some(SettingsTab::Display),
             Panel::Audio => Some(SettingsTab::Sound),
-            Panel::Help if self.controls_help.updates_open() => Some(SettingsTab::More),
-            Panel::Help if !self.controls_help.credits_open() && !self.controls_help.privacy_open()
-                && !self.controls_help.authors_open() && !self.controls_help.services_open() => Some(SettingsTab::Controls),
+            Panel::Help if self.controls_help.chart_open() => Some(SettingsTab::Controls),
+            Panel::Help => Some(SettingsTab::More),
             _ => None,
         }
     }
@@ -548,6 +540,9 @@ impl App {
             self.controls_help_action(sop_app::mvp::ControlsHelpAction::Close)?;
         }
         if self.audio_settings.is_open() { self.settings_action(AudioSettingsAction::Close)?; }
+        if self.first_person_settings.is_open() { self.first_person_settings_action(FirstPersonSettingsAction::Close)?; }
+        if self.weather.borrow().open { self.weather_action(native_weather::Action::Close)?; }
+        if self.saved_games.is_open() { self.saved_games.dismiss(); }
         if self.settings_panel.is_open() {
             self.graphics_settings.cancel_ground();
             self.settings_panel.close();
@@ -559,7 +554,12 @@ impl App {
     fn select_settings_tab(&mut self, tab:SettingsTab, event_loop:&ActiveEventLoop) -> Result<()> {
         use sop_app::mvp::ControlsHelpAction as Help;
         let Some(current) = self.active_settings_tab() else { return Ok(()) };
-        if current != tab {
+        // The held picture can only carry this page and the game page.
+        if self.manual_quality_pending() || self.auto_quality_pending() { return Ok(()); }
+        let below = matches!(self.pointer_panel(), Panel::Weather | Panel::Saves | Panel::Camera)
+            || self.controls_help.below_more()
+            || self.settings_panel.is_open() && self.settings_panel.page() != sop_app::settings::Page::Main;
+        if current != tab || below {
             // F1 and F10 can also open directly in the street. Return the
             // previous pause ownership before establishing a common parent.
             self.leave_settings_tab()?;
@@ -575,8 +575,7 @@ impl App {
                 SettingsTab::Controls => self.controls_help_action(Help::Toggle)?,
                 SettingsTab::More => {
                     self.controls_help_action(Help::Toggle)?;
-                    self.controls_help_action(Help::Services)?;
-                    self.controls_help_action(Help::Updates)?;
+                    self.controls_help_action(Help::More)?;
                 }
             }
             if let Some(window)=&self.window { window.request_redraw(); }
@@ -588,9 +587,12 @@ impl App {
     }
 
     pub(super) fn cycle_settings_tab(&mut self,event_loop:&ActiveEventLoop) -> bool {
+        let backwards=self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight);
+        self.step_settings_tab(backwards,event_loop)
+    }
+    pub(super) fn step_settings_tab(&mut self,backwards:bool,event_loop:&ActiveEventLoop) -> bool {
         let Some(current)=self.active_settings_tab() else { return false };
         let Some(index)=TABS.iter().position(|&t|t==current) else {return false};
-        let backwards=self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight);
         let next=(index+if backwards {TABS.len()-1}else{1})%TABS.len();
         if let Err(error)=self.select_settings_tab(TABS[next],event_loop){
             tracing::warn!(%error,"settings tab unavailable");
@@ -628,8 +630,7 @@ impl App {
         panel_keys::translate(panel, key, shift, range, repeat)
     }
 
-    /// Footer key at a glyph column. The pause menu's vibration span is its own
-    /// key; a global "V" token would capture the Czech word "v" elsewhere.
+    /// Footer key at a glyph column.
     fn footer_shortcut(
         &self,
         panel: Panel,
@@ -637,7 +638,7 @@ impl App {
         line: &str,
         column: usize,
     ) -> Option<KeyCode> {
-        if panel == Panel::Help {
+        if panel == Panel::Help && self.controls_help.chart_open() {
             return help_shortcut(line, column);
         }
         if panel == Panel::Taxi {
@@ -651,13 +652,11 @@ impl App {
         if panel == Panel::Start && column >= line.chars().count() {
             return None;
         }
-        if panel == Panel::Pause && self.pause_menu.pointer_vibration(row, column) {
-            return Some(KeyCode::KeyV);
-        }
         shortcut(line, column)
     }
     pub(super) fn pointer_panel(&self) -> Panel {
-        self.visible_panel(self.input_focused)
+        // A scripted run may lose the focus to other work on the machine.
+        self.visible_panel(self.input_focused||self.options.scripted)
     }
     pub(super) fn visible_panel(&self, focused: bool) -> Panel {
         if self.exit_requested || !focused {
@@ -712,6 +711,7 @@ impl App {
                 .and_then(|i| self.start.screen.pointer_identity(i))
                 .unwrap_or_else(||self.start.screen.revision()),
             Panel::Settings => self.settings_panel.page() as u64,
+            Panel::Help => self.controls_help.page_number(),
             Panel::MapSearch => self.navigation_map.search().map_or(0, |s| s.revision()),
             _ => 0,
         }
@@ -923,6 +923,9 @@ impl App {
         if layout.settings_close_hit(x,y) && self.active_settings_tab().is_some() {
             return Some(Target {panel,item:None,key:KeyCode::Tab,witness:layout.revision});
         }
+        if layout.menu_back_hit(x,y) {
+            return Some(Target {panel,item:None,key:KeyCode::Escape,witness:layout.revision});
+        }
         if panel == Panel::StartMap {
             let frame=self.navigation_map.picture().map(|p|p.frame);
             let key=if let Some((row,col))=layout.cell_at(x,y) {
@@ -987,7 +990,7 @@ impl App {
                 self.start.screen.pointer_footer(row),
             ),
             Panel::Transfer => (None, self.transfer.pointer_footer(row)),
-            Panel::Help => (None, self.controls_help.pointer_footer(row)),
+            Panel::Help => (self.controls_help.pointer_item(row), self.controls_help.pointer_footer(row)),
             Panel::MapSearch => (
                 self.navigation_map
                     .search()
@@ -1018,26 +1021,15 @@ impl App {
             _ => return None,
         };
         if let Some(item) = item {
-            if panel==Panel::Audio
-                && let Some(text)=self.gpu.as_ref()?.renderer.hud_lines()?.get(row)
-                && let Some(boxes)=layout.mixer_choices(row,text)
-            {
-                let key=sound_choice(boxes,x,y)?;
-                return Some(Target {panel,item:Some(item),key,witness:self.pointer_witness(panel,Some(item))});
-            }
-            // These glyphs are appended by the two actual numeric-row writers.
-            let arrows = panel == Panel::Audio || (panel == Panel::Camera && item < 2);
-            let n = usize::from(layout.columns[row]);
-            let key = if arrows && col >= n.saturating_sub(3) {
-                KeyCode::ArrowRight
-            } else if arrows && (n.saturating_sub(7)..n.saturating_sub(4)).contains(&col) {
-                KeyCode::ArrowLeft
-            } else {
-                KeyCode::Enter
+            let text=self.gpu.as_ref()?.renderer.hud_lines()?.get(row)?;
+            let key = match layout.menu_step(row,text,x,y) {
+                Some(step) if step<0 => KeyCode::ArrowLeft,
+                Some(_) => KeyCode::ArrowRight,
+                None => KeyCode::Enter,
             };
             // Keep track presses distinct from label presses. Release may
             // move along the same track, but never onto another control.
-            let slider = panel == Panel::Audio && layout.mixer_track(row,self.audio_settings.volume_item(item).is_some())
+            let slider = key==KeyCode::Enter && layout.mixer_track(row,self.slider_item(panel,item))
                 .is_some_and(|[left,_,right,_]| (left..=right).contains(&x));
             Some(Target {
                 panel,
@@ -1056,6 +1048,36 @@ impl App {
                 })
         }
     }
+    fn slider_item(&self,panel:Panel,item:usize)->bool {
+        match panel {
+            Panel::Audio => self.audio_settings.volume_item(item).is_some(),
+            Panel::Camera => item<2,
+            _ => false,
+        }
+    }
+    /// A press on a slider's track moves the knob, and dragging follows.
+    fn slide(&mut self,target:Target,x:f64)->Result<()> {
+        let panel=target.panel;
+        let Some(item)=target.item.filter(|&i|self.slider_item(panel,i)) else {return Ok(())};
+        let track=self.gpu.as_ref().and_then(|g|g.renderer.hud_layout()).and_then(|layout|{
+            let row=(0..usize::from(layout.rows)).find(|&row|match panel {
+                Panel::Audio => self.audio_settings.pointer_item(row),
+                _ => self.first_person_settings.pointer_item(row),
+            }==Some(item))?;
+            layout.mixer_track(row,true)
+        });
+        let Some([left,_,right,_])=track else {return Ok(())};
+        let position=(x-left)/(right-left);
+        if panel==Panel::Audio && item==self.audio_settings.selection() {
+            if let Some(edit)=self.audio_settings.set_position(position,self.audio_preferences.audio()) {self.audio_preference(edit)?;}
+        } else if panel==Panel::Camera && item==self.first_person_settings.selection()
+            && let Some(edit)=self.first_person_settings.set_position(position,self.audio_preferences.first_person()) {
+            self.first_person_receipt=Some(self.audio_preferences.apply_first_person(edit)
+                .map_err(|error|anyhow::anyhow!("camera preferences: {error:?}"))?);
+        }
+        if let Some(window)=&self.window {window.request_redraw();}
+        Ok(())
+    }
     fn pointer_focus(&mut self, target: Target) -> bool {
         if target.tab().is_some() { return false; }
         let Some(item) = target.item else {
@@ -1066,6 +1088,7 @@ impl App {
             Panel::Audio => self.audio_settings.pointer_focus(item),
             Panel::Camera => self.first_person_settings.pointer_focus(item),
             Panel::Settings => self.settings_panel.pointer_focus(item),
+            Panel::Help => self.controls_help.focus(item),
             Panel::Saves => self.saved_games.pointer_focus(item),
             Panel::Start => self.start.screen.pointer_focus(item),
             Panel::Weather => self.weather.borrow_mut().pointer_focus(item),
@@ -1189,6 +1212,11 @@ impl App {
                     self.pointer.invalidate();
                 }
                 self.pointer.position = Some([x, y]);
+                if let Some(held)=self.pointer.pressed && held.panel==panel
+                    && matches!(panel,Panel::Audio|Panel::Camera) && held.item.is_some() && held.witness==1 {
+                    self.slide(held,x)?;
+                    return Ok(false);
+                }
                 if let Capture::Map(drag)=&mut self.pointer.capture
                     && self.navigation_map.pan(drag,[x,y]) && let Some(w)=&self.window {
                     // Redraw publishes the latest centre once for the whole mouse batch.
@@ -1271,6 +1299,7 @@ impl App {
                 }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
                     if target.closes_settings() {
+                        self.keep_level_without_menu();
                         self.leave_settings_tab()?;
                         if self.pause_menu.is_open() {
                             self.pause_action(PauseMenuAction::Close,event_loop)?;
@@ -1350,18 +1379,8 @@ impl App {
                             code=>self.radio_command(audio::RadioCommand::Pick(code as i32-5)),
                         };
                         if let Err(error)=outcome {tracing::warn!(%error,"radio button refused");}
-                    } else if panel == Panel::Audio && target.witness == 1 {
-                        if let Some([x,y]) = self.pointer.position
-                            && let Some(layout) = self.gpu.as_ref().and_then(|g| g.renderer.hud_layout())
-                            && let Some((row,_)) = layout.cell_at(x,y)
-                            && let Some(item) = target.item
-                            && item == self.audio_settings.selection()
-                            && let Some([left,_,right,_]) = layout.mixer_track(row,self.audio_settings.volume_item(item).is_some())
-                            && let Some(edit) = self.audio_settings.set_position((x-left)/(right-left),self.audio_preferences.audio())
-                        {
-                            self.audio_preference(edit)?;
-                            if let Some(window) = &self.window { window.request_redraw(); }
-                        }
+                    } else if matches!(panel,Panel::Audio|Panel::Camera) && target.item.is_some() && target.witness == 1 {
+                        if let Some([x,_]) = self.pointer.position { self.slide(target,x)?; }
                     } else if panel == Panel::Help && target.key == KeyCode::NumpadEnter {
                         self.toggle_fullscreen();
                     } else if panel==Panel::Start && target.key==KeyCode::Enter
@@ -1388,7 +1407,6 @@ impl App {
                         panel,
                         Panel::None
                             | Panel::Busy
-                            | Panel::Help
                             | Panel::Transfer
                             | Panel::StartMap
                             | Panel::MapSearch
@@ -1605,14 +1623,13 @@ impl App {
         let rows:Vec<_>=layout.into_iter().flat_map(|l|(0..usize::from(l.rows)).filter_map(move|row|l.row_rect(row).map(|rect|(row,rect)))).map(|(row,rect)|{
             let target=self.pointer_target((rect[0]+rect[2])/2.,(rect[1]+rect[3])/2.);
             let text=self.gpu.as_ref().and_then(|g|g.renderer.hud_lines()).and_then(|lines|lines.get(row)).map(String::as_str).unwrap_or("");
-            let choices=layout.and_then(|l|l.mixer_choices(row,text));
-            let item=if choices.is_some() && current==Panel::Audio {self.audio_settings.pointer_item(row)}
-                else {target.and_then(|t|t.item)};
-            let arrows=current==Panel::Audio||(current==Panel::Camera&&item.is_some_and(|i|i<2));
+            let item=target.and_then(|t|t.item);
             let n=text.chars().count();
             let span=|a,b|layout.and_then(|l|l.span_rect(row,a,b));
             let mut shortcuts=Vec::new();
-            if current==Panel::Taxi||target.is_some_and(|t|t.item.is_none()){
+            // A line of keys is shorter than its row, whose middle can be empty.
+            let keys=target.or_else(||span(0,1).and_then(|r|self.pointer_target((r[0]+r[2])/2.,(r[1]+r[3])/2.)));
+            if current==Panel::Taxi||keys.is_some_and(|t|t.item.is_none()){
                 let mut start=0;let mut previous=self.footer_shortcut(current,row,text,0);
                 for col in 1..=n{
                     let next=if col==n{None}else{self.footer_shortcut(current,row,text,col)};
@@ -1622,13 +1639,11 @@ impl App {
                     }
                 }
             }
-            let (increase,decrease)=if let Some([on,off])=choices {(Some(on),Some(off))}
-                else if arrows {(span(n.saturating_sub(3),n),span(n.saturating_sub(7),n.saturating_sub(4)))}
-                else {(None,None)};
-            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.audio_settings.volume_item(i).is_some())),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
+            let (decrease,increase)=layout.and_then(|l|l.menu_arrows(row,text)).map_or((None,None),|[a,b]|(Some(a),Some(b)));
+            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.slider_item(current,i))),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
         }).collect();
         serde_json::json!({"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
-            "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
+            "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }
 
@@ -1638,22 +1653,13 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 mod tests {
     use super::*;
     #[test]
-    fn sound_choices_set_explicit_values_and_ignore_the_gap() {
-        let boxes=[[45.,10.,85.,40.],[90.,10.,134.,40.]];
-        assert_eq!(sound_choice(boxes,45.,10.),Some(KeyCode::ArrowRight));
-        assert_eq!(sound_choice(boxes,90.,39.),Some(KeyCode::ArrowLeft));
-        for (x,y) in [(85.,20.),(89.,20.),(45.,40.),(134.,12.),(f64::NAN,22.)] {
-            assert_eq!(sound_choice(boxes,x,y),None);
-        }
-    }
-    #[test]
     fn dialog_close_is_distinct_from_back_and_cannot_cross_panels() {
-        for panel in [Panel::Pause,Panel::Settings,Panel::Audio,Panel::Help] {
+        for panel in [Panel::Pause,Panel::Settings,Panel::Audio,Panel::Help,Panel::Camera,Panel::Weather,Panel::Saves] {
             let close=Target {panel,item:None,key:KeyCode::Tab,witness:43};
             assert!(close.closes_settings());
             assert_eq!(close.tab(),None);
             for other in [Target {key:KeyCode::Escape,..close}, Target {item:Some(0),..close},
-                Target {panel:Panel::Saves,..close}, Target {witness:44,..close}] {
+                Target {panel:Panel::Transfer,..close}, Target {witness:44,..close}] {
                 let mut state=State {pressed:Some(close),..Default::default()};
                 assert_eq!(state.release(Some(other)),None);
                 assert_eq!(other.closes_settings(),other.witness==44);
@@ -1677,20 +1683,17 @@ mod tests {
             assert_eq!(state.release(Some(changed)),None);
             assert_eq!(state.release(Some(target)),None);
         }
-        assert_eq!(Target {panel:Panel::Saves,..target}.tab(),None);
+        assert_eq!(Target {panel:Panel::Saves,..target}.tab(),Some(SettingsTab::Display));
+        assert_eq!(Target {panel:Panel::Transfer,..target}.tab(),None);
         assert_eq!(Target {item:None,..target}.tab(),None);
     }
     #[test]
     fn help_taps_ignore_czech_conjunctions_and_empty_margins() {
-        let rows = sop_app::credits::rows(sop_app::persistence::preferences::Lang::Cs);
-        assert_eq!(help_shortcut("ALT ENTER FULLSCREEN    F1 CLOSE", 9), Some(KeyCode::NumpadEnter));
-        let width = rows[12].chars().count();
-        assert_eq!(help_shortcut(rows[12], width - 1), Some(KeyCode::KeyL));
-        assert_eq!(help_shortcut(rows[12], width), None);
-        assert_eq!(help_shortcut(rows[11], 16), Some(KeyCode::Enter));
-        assert_eq!(help_shortcut(rows[11], rows[11].chars().count()-1), Some(KeyCode::KeyD));
-        let authors = sop_app::credits::authors(sop_app::persistence::preferences::Lang::Cs);
-        assert_eq!(help_shortcut(authors[11], authors[11].chars().count()-1), Some(KeyCode::Enter));
+        let row = "ALT ENTER CELÁ OBRAZOVKA    ESC ZPĚT";
+        assert_eq!(help_shortcut(row, 9), Some(KeyCode::NumpadEnter));
+        let width = row.chars().count();
+        assert_eq!(help_shortcut(row, width - 1), Some(KeyCode::Escape));
+        assert_eq!(help_shortcut(row, width), None);
     }
     #[test]
     fn corner_commits_only_the_same_icon_owner_and_layout() {

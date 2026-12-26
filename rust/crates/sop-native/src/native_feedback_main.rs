@@ -25,8 +25,7 @@ impl App {
             ).map_err(|error| anyhow::anyhow!("feedback Save As: {error:?}"))?
         };
         let Some(path) = path else {
-            self.controls_help
-                .report_feedback("EXPORT CANCELLED", "EXPORT ZRUŠEN");
+            self.controls_help.report("Nothing was saved", "Nic se neuložilo");
             return Ok(());
         };
         anyhow::ensure!(
@@ -130,10 +129,7 @@ impl App {
         drop(capsule);
         drop(png);
         drop(cpu);
-        self.controls_help.report_feedback(
-            "REPORT SAVED - B REVIEW IN BROWSER",
-            "ZPRÁVA ULOŽENA - B OTEVŘÍT V PROHLÍŽEČI",
-        );
+        self.controls_help.report_saved();
         Ok(())
     }
 }

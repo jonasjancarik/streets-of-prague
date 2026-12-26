@@ -43,14 +43,10 @@ impl App {
             let result = self
                 .source_links
                 .open(sop_app::credits::Destination::PublishedGame);
-            self.controls_help.report_link(result.is_ok());
+            self.controls_help.report_link(sop_app::credits::Destination::PublishedGame, result.is_ok());
             return result;
         }
         if matches!(action, ControlsHelpAction::Updates) {
-            anyhow::ensure!(
-                self.controls_help.services_open(),
-                "open web services first"
-            );
             self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
             self.clear_play_input();
             return Ok(());

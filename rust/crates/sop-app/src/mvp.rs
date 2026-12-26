@@ -528,6 +528,8 @@ pub enum SettingsAction {
     Digit(u8),
     Decimal,
     Erase,
+    /// From the pause menu to the Display tab, for scripted checks.
+    Open,
     Back,
     Up,
     Down,
@@ -563,12 +565,15 @@ pub enum PauseMenuAction {
     Up,
     Down,
     Activate,
+    Left,
+    Right,
+    Vibration,
     Sound,
     Language,
 }
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ControlsHelpAction { Toggle, Close, Credits, Services, Privacy, Authors, OpenArtwork, OpenCredits, OpenSource, OpenAudio, OpenNewsletter, PrepareFeedback, OpenFeedback, Updates, CheckUpdates, ToggleWebChecks, OpenPublishedGame }
+pub enum ControlsHelpAction { Toggle, Close, More, Back, Up, Down, Activate, Credits, Services, Privacy, Authors, OpenArtwork, OpenCredits, OpenSource, OpenAudio, OpenNewsletter, PrepareFeedback, OpenFeedback, Updates, CheckUpdates, ToggleWebChecks, OpenPublishedGame }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedGamesAction {
