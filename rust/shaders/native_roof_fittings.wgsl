@@ -243,6 +243,5 @@ fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,nigh
   c+=o.base*source_lamp_light(input.world,nw,ng.y>.15);
  }
  let rgba=max(vec4(c+glow,1.),vec4(0.));
- if(atmosphere.fog_control.z<.5){return rgba;}
- return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+ return skyline_fog(rgba,input.world,-input.view_position.z);
 }

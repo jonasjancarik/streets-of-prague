@@ -91,6 +91,5 @@ fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
  let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
- if(atmosphere.fog_control.z<.5){return rgba;}
- return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+ return skyline_fog(rgba,input.world,-input.view_position.z);
 }

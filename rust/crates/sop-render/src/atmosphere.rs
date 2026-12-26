@@ -5,6 +5,7 @@ use crate::lighting::{
 };
 use anyhow::{Result, ensure};
 use std::f64::consts::PI;
+pub(crate) mod skyline;
 pub const FOG_WGSL: &str = include_str!("../../../shaders/atmosphere_fog.wgsl");
 #[derive(Clone, Copy, Debug)]
 pub struct SourceAtmosphereInput {
@@ -113,6 +114,18 @@ pub(crate) fn before_curve(seen: [f64; 3], exposure: f64) -> [f64; 3] {
 }
 /// Current source WebGPU grade profile; optional old grade remains unadmitted.
 pub fn source_sky(
+    input: SourceAtmosphereInput,
+    light: LightTune,
+    grade: GradeTune,
+) -> Result<SourceSkyFrame> {
+    let mut frame = base_sky(input, light, grade)?;
+    if input.lighting.street && skyline::enabled() {
+        skyline::low_clouds(input, &mut frame);
+    }
+    Ok(frame)
+}
+
+fn base_sky(
     input: SourceAtmosphereInput,
     light: LightTune,
     grade: GradeTune,

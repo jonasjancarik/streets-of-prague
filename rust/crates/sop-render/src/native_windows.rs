@@ -26,7 +26,8 @@ pub const WGSL: &str = concat!(
     include_str!("../../../shaders/native_windows_fragment.wgsl"),
 );
 pub fn sun_shader()->String{
-    // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
+    // Bit 1 disables look. Bit 2 selects the overhead atlas. Bit 3 keeps
+    // contrast in the skyline above the street haze.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
     crate::sun_shadows::material_shader(WGSL)
 }
@@ -81,6 +82,10 @@ impl WindowUniform{
     fn set_flag(&mut self, bit:u8, on:bool) {
         self.parameters[2]=f32::from((self.parameters[2] as u8 & !bit) | if on {bit} else {0});
     }
+    fn set_view(&mut self, models: bool, skyline: bool) {
+        self.set_flag(4, !models);
+        self.set_flag(8, models && skyline);
+    }
     fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
         self.parameters[1]=f32::from(c.close_relief);
         self.set_flag(2,!c.look);self
@@ -104,7 +109,9 @@ impl NativeWindowFrame {
         self.stone=self.stone.with_look(c.look);self.uniform=self.uniform.with_ground_controls(c);self
     }
     pub(crate) fn set_roof_quality(&mut self,detail:bool,clutter:bool){self.uniform.set_flag(1,detail);self.roof_weather[1]=f32::from(!detail);self.roof_weather[2]=f32::from(!clutter);}
-    pub(crate) fn set_street_facades(&mut self, models:bool){self.uniform.set_flag(4,!models);}
+    pub(crate) fn set_street_facades(&mut self, models: bool) {
+        self.uniform.set_view(models, crate::atmosphere::skyline::enabled());
+    }
     pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
         self.uniform.parameters[3] = input.bare();
@@ -922,12 +929,14 @@ mod material_control_tests{
             assert_eq!(after.parameters[2]<1.5,look);assert_eq!(after.parameters[1]>0.5,close);
             if look&&close{assert_eq!(bytemuck::bytes_of(&after),bytemuck::bytes_of(&before));}
             let mut view=after;
-            view.set_flag(4,true);
+            view.set_view(true, true);
+            assert_eq!(view.parameters[2], after.parameters[2] + 8.);
+            view.set_view(false, true);
             view=view.with_ground_controls(c);
             view.set_flag(1,room>0.);
             assert_eq!(view.parameters[2],after.parameters[2]+4.);
             assert_eq!(view.parameters[2] as u32 & 2 == 0, look);
-            view.set_flag(4,false);
+            view.set_view(true, false);
             assert_eq!(bytemuck::bytes_of(&view),bytemuck::bytes_of(&after));
         }}}
     }
