@@ -251,6 +251,7 @@ impl Streaming {
             + usize::from(self.view_distance.candidate.is_some());
         let probe = self.probe_tiles().ok().flatten();
         self.view_distance.error = None;
+        self.view_distance.deferred = 0;
         if let Some(turn) = &mut self.view_distance.turn { turn.len = 0; }
         if count == 0 && probe.is_none() {
             return Ok(None);
