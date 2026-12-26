@@ -527,7 +527,7 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(b_code.into()),
             },self.shadow_quality());
         use crate::antialiasing::street_variants;
-        let (banks, worker) = street_variants::prepare::<{FAMILIES.len()},_,_>(self, |slot| {
+        let surface = |slot: usize| {
             let (kind, entry) = FAMILIES[slot];
             let mosaic = kind == Kind::DeckMosaic;
             let module = if mosaic { &b } else { &a };
@@ -619,10 +619,34 @@ impl crate::Renderer {
                     },
                 )
             })
-        }, street_variants::pop);
-        pipelines.extend(banks.into_iter().flatten());
+        };
+        let (project_layout, project) = projection::variants(self, samples)?;
+        // The clipped surfaces use the same immutable materials. Put both
+        // jobs in the existing queue so an idle lane can start either one.
+        #[cfg(not(target_arch = "wasm32"))]
+        let (projected, worker) = {
+            let ([rail, gravel, banks @ ..], worker) =
+                street_variants::prepare::<{ 2 + FAMILIES.len() }, _, _>(self, |slot| {
+                    if slot < 2 {
+                        project(slot)
+                    } else {
+                        let [pipeline] = surface(slot - 2);
+                        pipeline
+                    }
+                }, street_variants::pop);
+            pipelines.extend(banks);
+            ([rail, gravel], worker)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (projected, worker) = {
+            let (banks, worker) = street_variants::prepare::<{ FAMILIES.len() }, _, _>(
+                self, surface, street_variants::pop,
+            );
+            pipelines.extend(banks.into_iter().flatten());
+            (std::array::from_fn(project), worker)
+        };
         let ground = mask(self, &layout, &cut, 0, None)?;
-        let projection=projection::prepare(self,samples)?;
+        let projection = projection::Ready { layout: project_layout, pipeline: projected };
         Ok((pipelines,layout,cut,ground,projection,worker))
         })();
         let validation = validation.pop();

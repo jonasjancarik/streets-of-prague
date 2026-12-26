@@ -99,6 +99,8 @@ pub(crate) fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     e
 }
 mod fronts;
+mod packed;
+pub use packed::ShopTextures;
 pub use fronts::GPU_BYTES as FRONT_BYTES;
 pub(crate) mod layers;
 pub use layers::GPU_BYTES as LAYER_BYTES;
@@ -136,6 +138,7 @@ impl ReadyNativeDisplay {
         shared: &Arc<()>,
         stone: &ReadyNativeStone,
         mask:&crate::shop_signs::PreparedShopSigns,
+        packed: Option<&ShopTextures>,
         initial: &NativeDisplayFrame,
         shared_strips: Option<&wgpu::Texture>,
         filtering:crate::texture_filtering::Filtering,
@@ -166,9 +169,9 @@ impl ReadyNativeDisplay {
         crate::building_plaster_mips::validate_format(adapter.get_texture_format_features(crate::native_shop_signs::MASK_FORMAT),adapter.get_downlevel_capabilities().flags)?;
         let vinyl=crate::native_masonry::prepare_image(device,queue,mask.rgba(),crate::shop_signs::WIDTH,crate::shop_signs::HEIGHT);
         let vinyl_view=vinyl.create_view(&Default::default());
-        let fronts=fronts::create(device,queue);
+        let fronts=fronts::create(device,queue,packed.map(ShopTextures::fronts));
         let front_view=fronts.create_view(&Default::default());
-        let layer_view=layers::view(&layers::create(device,queue));
+        let layer_view=layers::view(&layers::create(device,queue,packed.map(ShopTextures::layers)));
         let mut layout_entries=entries();
         let mut art=layout_entries[1];art.binding=13;layout_entries.push(art);art.binding=11;layout_entries.push(art);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -376,6 +379,15 @@ impl crate::Renderer {
         self.prepare_native_displays_mask(assets,initial,&mask).await
     }
     pub async fn prepare_native_displays_mask(&mut self,assets:&CanonicalDisplayTextures,initial:&NativeDisplayFrame,mask:&crate::shop_signs::PreparedShopSigns)->Result<()> {
+        self.prepare_shop_displays(assets, initial, mask, None).await
+    }
+    pub async fn prepare_shop_displays(
+        &mut self,
+        assets: &CanonicalDisplayTextures,
+        initial: &NativeDisplayFrame,
+        mask: &crate::shop_signs::PreparedShopSigns,
+        packed: Option<&ShopTextures>,
+    ) -> Result<()> {
         let generation = self.next_source_generation()?;
         ensure!(
             self.native_display.is_none(),
@@ -406,6 +418,7 @@ impl crate::Renderer {
             &atmosphere.token,
             stone,
             mask,
+            packed,
             initial,
             self.car_environment
                 .as_ref()

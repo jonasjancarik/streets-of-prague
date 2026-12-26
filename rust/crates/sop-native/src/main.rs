@@ -7451,10 +7451,16 @@ impl App {
                                     if shop_signs_source.is_none(){
                                         shop_signs_source=Some(tokio::task::spawn_blocking(||sop_render::shop_signs::PreparedShopSigns::embedded().map(Arc::new)).await??);
                                     }
-                                    renderer.prepare_native_displays_mask(
+                                    let packed = if renderer.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+                                        native_materials::early::shop_textures().await
+                                    } else {
+                                        None
+                                    };
+                                    renderer.prepare_shop_displays(
                                         display_source.as_deref().context("canonical displays absent")?,
                                         packet.native_display_frame().context("initial display frame absent")?,
                                         shop_signs_source.as_deref().context("shop print source absent")?,
+                                        packed.as_ref(),
                                     ).await
                                 }.await;
                                 if let Err(error) = displays {

@@ -19,7 +19,16 @@ pub const GPU_BYTES: u64 = {
     }
     bytes
 };
-static SHEET: &[u8] = include_bytes!("../../../../assets/shop-art-v1.webp");
+pub(super) static SHEET: &[u8] = include_bytes!("../../../../assets/shop-art-v1.webp");
+// Only the drawn part is static. The slots below it belong to live map names.
+pub(super) const PACKED_BYTES: usize = {
+    let (mut bytes, mut i) = (0, 0);
+    while i < BLOCK_LEVELS {
+        bytes += (WIDTH >> i) * (DRAWN >> i);
+        i += 1;
+    }
+    bytes as usize
+};
 
 pub(super) fn halve(source: &[u8], width: usize, light: &[f32; 256]) -> Vec<u8> {
     let half = width / 2;
@@ -42,7 +51,7 @@ pub(super) fn light() -> [f32; 256] {
         if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
     })
 }
-pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
+pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue, packed: Option<&[u8]>) -> wgpu::Texture {
     let blocks = d.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
     let levels = if blocks { BLOCK_LEVELS } else { LEVELS };
     let t = d.create_texture(&wgpu::TextureDescriptor {
@@ -55,6 +64,28 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    mips(blocks, packed, |mip_level, width, height, bytes| {
+        q.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &t, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytes,
+            // A row of blocks is as long as one plain line.
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+    });
+    t
+}
+
+pub(super) fn mips(blocks: bool, packed: Option<&[u8]>, mut emit: impl FnMut(u32, u32, u32, &[u8])) {
+    if blocks && let Some(mut bytes) = packed {
+        for level in 0..BLOCK_LEVELS {
+            let (w, h) = (WIDTH >> level, DRAWN >> level);
+            emit(level, w, h, bytes.split_off(..(w * h) as usize).expect("verified shop art"));
+        }
+        debug_assert!(bytes.is_empty());
+        return;
+    }
+    let levels = if blocks { BLOCK_LEVELS } else { LEVELS };
     let light = light();
     let mut pixels = image::ImageReader::with_format(Cursor::new(SHEET), image::ImageFormat::WebP)
         .decode()
@@ -67,15 +98,8 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
             pixels = halve(&pixels, width as usize * 2, &light);
         }
         let packed = blocks.then(|| crate::block_textures::bc3(&pixels, width, height, [1.; 3]));
-        q.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &t, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            packed.as_deref().unwrap_or(&pixels),
-            // A row of blocks is as long as one plain line.
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        );
+        emit(mip_level, width, height, packed.as_deref().unwrap_or(&pixels));
     }
-    t
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl crate::Renderer {

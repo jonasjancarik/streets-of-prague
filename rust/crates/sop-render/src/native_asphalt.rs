@@ -97,6 +97,11 @@ pub const PREPARATION_BYTES: u64 = 20 * 1024 * 1024;
 // Retain the browser's original zero-based draws and specialized entries.
 const COMBINED: bool = !cfg!(target_arch = "wasm32");
 const PIPELINES: usize = if COMBINED { 16 } else { 30 };
+// Compile each of the nine native shader combinations before its
+// depth-only or culling variant. The browser has separate paint entries.
+pub(crate) const COMPILE_ORDER: [usize; 16] = [
+    0, 1, 6, 8, 10, 4, 5, 14, 12, 2, 3, 7, 9, 11, 15, 13,
+];
 fn material_slot(family: sop_world::MaterialFamily) -> (usize,u32) {
     use sop_world::MaterialFamily::*;
     let paint = |original, instance| if COMBINED { (6,instance) } else { (original,0) };
@@ -355,7 +360,7 @@ impl crate::Renderer {
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let court_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         use crate::antialiasing::street_variants;
-        let (pipeline, worker) = street_variants::prepare(self, |slot| {
+        let (pipeline, worker) = street_variants::prepare_ordered(self, &COMPILE_ORDER, |slot| {
             let i = if COMBINED {
                 match slot { 0..=7 => slot, 8..=11 => slot+2, _ => slot+8 }
             } else { slot };

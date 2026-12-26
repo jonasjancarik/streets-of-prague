@@ -2,9 +2,7 @@
 //! simple overhead kit. No file IO, animation transitions or first-use resources.
 use crate::pipeline_builds::PipelineBuild as _;
 use crate::{Renderer, actors::Actor, diagnostics::DrawStats};
-use anyhow::{Result, ensure};
-#[cfg(not(target_arch="wasm32"))]
-use anyhow::Context as _;
+use anyhow::{Context as _, Result, ensure};
 use sop_world::models::{
     ActorVertex, ModelIdentity,
     avatar::{

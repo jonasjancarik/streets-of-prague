@@ -167,8 +167,9 @@ impl Renderer {
                 label: Some("Source smoke fire water"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },self.shadow_quality());
-        // All blends use vs_puff/fs_puff. Reuse the compiled stages.
-        let pipelines = std::array::from_fn(|kind| {
+        // All four blends use vs_puff/fs_puff.
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare_blends(self, 4, |kind| {
             let additive = wgpu::BlendState {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::One,
@@ -224,7 +225,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -232,6 +233,9 @@ impl Renderer {
             submission_index: Some(submit),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(error) = validation.await.or(oom.await) {
             anyhow::bail!("Source fire puff GPU preparation: {error}");
         }

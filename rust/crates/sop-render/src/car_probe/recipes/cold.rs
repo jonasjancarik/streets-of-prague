@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 
 const COUNT: usize = 31;
 type Slots<T> = [Option<T>; COUNT];
-// Up to four descriptor builds, shared work slots, index tables, transient
+// Concurrent descriptor builds, shared work slots, index tables, transient
 // result arrays, and the worker error-scope futures. Refunded at GPU ACK.
 pub(super) const SCRATCH: usize = street_variants::LANES
     * crate::antialiasing::probe_scratch_bytes()

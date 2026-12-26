@@ -23,11 +23,18 @@ export function verifyScene(set, main, options) {
   return sceneStamp(set, { ...options, departures: set.departures });
 }
 
+// Match native play unless a comparison needs a specific driver path.
+export function gpuBackend(value = 'auto') {
+  if (!['auto', 'dx12', 'vulkan'].includes(value)) throw Error('Expected --gpu-backend auto, dx12 or vulkan');
+  return value;
+}
+
 const freePort = () => new Promise((done, reject) => {
   const s = createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
 export async function sceneLaunch({ save, place, hour, quality, set, options: o, width, height, metrics }) {
+  const backend = gpuBackend(o['gpu-backend']);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
   // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.
@@ -53,7 +60,8 @@ export async function sceneLaunch({ save, place, hour, quality, set, options: o,
       ? ['--profile-population-time-ms', '1781604000000', '--profile-drive-telemetry', '--metrics-out', metrics, '--diagnostics', 'gpu']
       : ['--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250', '--diagnostics', 'basic']),
     '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
-    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', process.platform === 'darwin' ? 'auto' : 'dx12', '--present', 'immediate'];
+    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', backend,
+    '--present', ...(metrics && o.startupFrames ? ['fifo', '--frames', String(o.startupFrames)] : ['immediate'])];
   return { port, args };
 }
 

@@ -159,11 +159,25 @@ pub(super) fn takes_over(kind: Kind, x: f64, y: f64) -> Option<Model> {
     })
 }
 
+fn bounds(points: &[P2]) -> [f64; 4] {
+    points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[x0, y0, x1, y1], &[x, y]| {
+        [x0.min(x), y0.min(y), x1.max(x), y1.max(y)]
+    })
+}
+
+fn overlaps([x0, y0, x1, y1]: [f64; 4], [a, b, c, d]: [f64; 4], pad: f64) -> bool {
+    x0 - pad <= c && x1 + pad >= a && y0 - pad <= d && y1 + pad >= b
+}
+
+fn paths(t: &crate::TileMetadata) -> impl Iterator<Item = (&[P2], f64)> {
+    t.walk.iter().chain(&t.drive).map(|s| (&s.pts[..], s.width.unwrap_or(2.).clamp(1., 8.) / 2.))
+}
+
 /// The state of one tile's playgrounds while they fill up.
 struct Yard<'a> {
     beds: Vec<Bed>,
-    /// With half their widths.
-    paths: &'a [(&'a [P2], f64)],
+    /// Only paths within reach of the current playground, with half their widths.
+    paths: Vec<(&'a [P2], f64)>,
     from: usize,
 }
 
@@ -221,11 +235,10 @@ impl Placer<'_> {
         if all.is_empty() {
             return Ok(());
         }
-        let paths = t.walk.iter().chain(&t.drive).map(|s| (&s.pts[..], s.width.unwrap_or(2.).clamp(1., 8.) / 2.)).collect::<Vec<_>>();
         let mut yard = Yard {
             // Pitches lie inside many a playground's outline.
             beds: courts(t).iter().map(|c| Bed { at: c.middle, facing: [-c.along[1], c.along[0]], cover: [-c.long / 2. - 1.5, c.long / 2. + 1.5, -c.short / 2. - 1.5, c.short / 2. + 1.5] }).collect(),
-            paths: &paths,
+            paths: Vec::with_capacity(t.walk.len() + t.drive.len()),
             from: self.props.len(),
         };
         yard.beds.extend(self.around.spots.iter().filter_map(|p| {
@@ -233,6 +246,16 @@ impl Placer<'_> {
         }));
         for (place, g, has) in &all {
             ensure!(!cancelled(), "playgrounds cancelled");
+            // Neighbouring grounds reserve space in keep_playgrounds_clear, but no
+            // piece or gate can pass field() wholly outside the tile.
+            let area = bounds(&g.ring);
+            if !overlaps(area, t.r#box, 0.) {
+                continue;
+            }
+            // Every sample in roomy() must be inside this ring. Keep paths that
+            // can come within its 30 cm clearance, including through crossings.
+            yard.paths.clear();
+            yard.paths.extend(paths(t).filter(|(line, half)| overlaps(area, bounds(line), half + 0.5)));
             // The way in comes first, so that nothing is put in front of it.
             if g.drawn && g.area > 60. {
                 self.surround(&mut yard, place, g);
@@ -382,8 +405,8 @@ impl Placer<'_> {
         let world = self.around.world;
         let t = &world.tiles[0].metadata;
         let fenced = !place.gym && g.area < 2600. && (place.fenced || unit(g.middle[0], g.middle[1], 0x91e0) < 0.55);
-        let paths = yard.paths;
-        let to_path = |p: P2| paths.iter().map(|(line, half)| away(line, p[0], p[1]) - half).fold(f64::MAX, f64::min);
+        // The nearest path can be well outside the playground.
+        let to_path = |p: P2| paths(t).map(|(line, half)| away(line, p[0], p[1]) - half).fold(f64::MAX, f64::min);
         // The way in: the spot of the outline nearest to a path, away from its corners.
         let mut gate: Option<(f64, usize, f64)> = None;
         for (i, w) in g.ring.windows(2).enumerate() {
@@ -391,10 +414,12 @@ impl Placer<'_> {
             for k in 0..(len - 2.2).max(0.).ceil() as usize {
                 let s = 1.1 + k as f64;
                 let p = [w[0][0] + (w[1][0] - w[0][0]) * s / len, w[0][1] + (w[1][1] - w[0][1]) * s / len];
-                // Within a metre of the nearest, chance decides.
-                let score = to_path(p).max(0.) + unit(p[0], p[1], 0x91e1);
-                if s < len - 1. && self.field(p, 0.3) && gate.is_none_or(|b| score < b.0) {
-                    gate = Some((score, i, s));
+                if s < len - 1. && self.field(p, 0.3) {
+                    // Within a metre of the nearest, chance decides.
+                    let score = to_path(p).max(0.) + unit(p[0], p[1], 0x91e1);
+                    if gate.is_none_or(|b| score < b.0) {
+                        gate = Some((score, i, s));
+                    }
                 }
             }
         }
@@ -496,6 +521,23 @@ mod tests {
         assert!(bed.points(0.).all(|p| bed.has(p, 0.01) && !bed.has([p[0] + 20., p[1]], 0.01)));
         let slide = bed.place(0., 4.8);
         assert!(bed.has(slide, 0.) && !bed.has(bed.place(0., -4.8), 0.));
+    }
+    #[test]
+    fn playground_bounds_keep_crossings_and_path_edges() {
+        let area = bounds(&[[4., 2.], [8., 2.], [8., 6.], [4., 6.]]);
+        assert!(overlaps(area, [0., 0., 5., 5.], 0.));
+        assert!(!overlaps(area, [0., 0., 3., 5.], 0.));
+        // Neither endpoint has to lie inside. The path edge, not its
+        // centreline, must be clear of the equipment.
+        let half = 1.5;
+        for line in [
+            [[0., 5.], [20., 5.]],
+            [[1., 7.79], [15., 7.79]],
+            [[2.21, 0.], [2.21, 8.]],
+        ] {
+            assert!(overlaps(area, bounds(&line), half + 0.5));
+        }
+        assert!(!overlaps(area, bounds(&[[0., 10.], [12., 10.]]), half + 0.5));
     }
     #[test]
     fn larger_grounds_hold_more() {

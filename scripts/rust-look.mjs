@@ -14,6 +14,7 @@
 //                     --life and --trams there
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, storm, snow or mist
+//   --gpu-backend auto   match native play, or pin dx12 or vulkan
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
@@ -58,6 +59,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
 const main = dirname(common);
 const { values: o } = parseArgs({ options: {
+  'gpu-backend': { type: 'string' },
   out: { type: 'string' }, spots: { type: 'string' }, at: { type: 'string' }, name: { type: 'string', default: 'spot' },
   views: { type: 'string', default: 'eye,third,overhead' }, hours: { type: 'string', default: '13' },
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },

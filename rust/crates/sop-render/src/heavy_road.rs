@@ -543,8 +543,9 @@ impl Renderer {
             Beacon(crate::antialiasing::Pipeline),
         }
         let body_depth = std::sync::OnceLock::new();
-        let (passes, workers) = street_variants::body_first(
+        let (passes, workers) = street_variants::prepare_blends(
             self,
+            2,
             |slot| if slot == 2 {
                 Pass::Beacon(amber_pipeline(self, &module, &pipeline_layout, scene.sample_count()))
             } else {

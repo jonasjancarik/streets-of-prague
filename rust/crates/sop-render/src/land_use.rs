@@ -640,6 +640,12 @@ impl crate::Renderer {
             .map(|p| p.land.len())
             .sum()
     }
+    // Start the full land, wear and cut shaders first. Base, depth and
+    // culling variants that share stages can reuse earlier compilation.
+    pub(crate) const LAND_COMPILE_ORDER: [usize; 20] = [
+        1, 0, 2, 3, 16, 17, 19, 7, 4, 6, 13, 14, 18, 11, 12, 8, 10, 5, 9, 15,
+    ];
+
     pub async fn prepare_land_use(&mut self, samples: u32) -> Result<()> {
         ensure!(self.land_use.is_none(), "land bank already prepared");
         ensure!(self.device.limits().max_inter_stage_shader_variables>=7,"land actual World/fog/wear/lay varying layout");
@@ -921,9 +927,8 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        // The slowest to compile come first, so the last lane does not start on one.
         let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel, asphalt, earth, earth_road, edge, court], workers) =
-            street_variants::prepare(self, |slot| match slot {
+            street_variants::prepare_ordered(self, &Self::LAND_COMPILE_ORDER, |slot| match slot {
                 0 => build(false,false, true, false, false, None, None),
                 1 => build(false,false, true, false, false, None, Some("fs_wear")),
                 2 => build(false,false, true, false, false, None, Some("fs_wear_mend")),

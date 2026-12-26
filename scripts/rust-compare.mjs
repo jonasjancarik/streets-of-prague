@@ -1,9 +1,10 @@
 // Live street comparison with a private save and one game at a time.
 // node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
+// node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --startup-only --trams --river
 // node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough --hours 14,22
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,9 +12,9 @@ import { parseArgs } from 'node:util';
 import { checkIn } from './game-lock.mjs';
 import { command } from './rust-control.mjs';
 import { confirmsPort } from './rust-portable-smoke.mjs';
-import { defaultBank, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
+import { defaultBank, gpuBackend, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
 import { fileHash } from './rust-test-assets.mjs';
-import { measure, pairs, report } from './rust-compare-report.mjs';
+import { measure, pairs, report, startup } from './rust-compare-report.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -25,7 +26,7 @@ export function plan(args) {
     baseline: string, candidate: string, control: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
     quality: string, map: string, assets: string, weather: string, reflections: string, ao: string,
-    trams: { type: 'boolean' },
+    trams: { type: 'boolean' }, river: { type: 'boolean' }, 'gpu-backend': string, 'startup-only': { type: 'boolean' },
   } });
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
   const mode = o.mode ?? 'quick', spot = o.spot ?? 'borivojova', quality = o.quality ?? 'high';
@@ -43,7 +44,10 @@ export function plan(args) {
   assert(['clear','cloudy','rain','storm','mist','snow'].includes(weather), 'Invalid weather');
   assert(o.reflections === undefined || ['none','lights','mirror'].includes(o.reflections), 'Invalid reflections');
   assert(o.ao === undefined || ['off','on','1','2','3'].includes(o.ao), 'Invalid ambient shading');
-  const settings = { mode, spot, quality, size, views, hours, laps: mode === 'quick' ? 1 : 4,
+  const startupFrames = o['startup-only'] ? 900 : 0;
+  const settings = { mode, spot, quality, size, hours, startupFrames, river: Boolean(o.river),
+    views: startupFrames ? [] : views, laps: startupFrames ? 0 : mode === 'quick' ? 1 : 4,
+    'gpu-backend': gpuBackend(o['gpu-backend']),
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   return { o, settings, place: places[spot], runs };
 }
@@ -137,9 +141,14 @@ async function driveViews(call, ctx) {
   return windows;
 }
 
+export function buildStamp(path) {
+  const shop = join(dirname(realpathSync(path)), 'shop-textures-v1.bc3');
+  return { path: resolve(path), hash: fileHash(path), shopTextures: existsSync(shop) ? fileHash(shop) : null };
+}
+
 async function run(ctx) {
   const { name, out, build, settings, place, hour, set } = ctx;
-  assert.equal(fileHash(build.path), build.hash, 'Binary changed before launch');
+  assert.deepEqual(buildStamp(build.path), build, 'Binary or shop textures changed before launch');
   const save = join(out, name + '-save'), metrics = join(out, name + '-metrics.json');
   const [width,height] = settings.size.split('x');
   const { port, args } = await sceneLaunch({ save, metrics, place, hour, set, options: settings, width, height, quality: settings.quality });
@@ -156,15 +165,17 @@ async function run(ctx) {
   const deadline = AbortSignal.timeout(420_000);
   deadline.addEventListener('abort', stop, { once: true });
   const call = request => command(request, port, { signal: deadline });
-  let windows;
+  let windows = [];
   try {
-    while (!confirmsPort(log, port)) {
-      if (ended) throw failure ?? Error('Game exited during startup: ' + log.slice(-500));
-      await delay(100, undefined, { signal: deadline });
+    if (!settings.startupFrames) {
+      while (!confirmsPort(log, port)) {
+        if (ended) throw failure ?? Error('Game exited during startup: ' + log.slice(-500));
+        await delay(100, undefined, { signal: deadline });
+      }
+      windows = await driveViews(call, ctx);
+      await call({ op: 'shutdown' });
     }
-    windows = await driveViews(call, ctx);
-    await call({ op: 'shutdown' });
-    assert.equal(await done, 0, 'Game did not exit cleanly');
+    assert.equal(await done, 0, failure?.message ?? 'Game did not exit cleanly: ' + log.slice(-500));
   } finally {
     stop();
     await done;
@@ -172,10 +183,11 @@ async function run(ctx) {
     deadline.removeEventListener('abort', stop);
     writeFileSync(join(out, name + '.log'), log);
   }
-  assert.equal(fileHash(build.path), build.hash, 'Binary changed during run');
+  assert.deepEqual(buildStamp(build.path), build, 'Binary or shop textures changed during run');
   const trace = read(metrics);
   assert.equal(trace.metadata.data_built, ctx.inputs.map.built, 'Unexpected map edition');
-  return { name, role: ctx.role, hour, adapter: trace.metadata.adapter, present: trace.metadata.present,
+  return { name, role: ctx.role, hour, adapter: trace.metadata.adapter, present: trace.metadata.present, startup: startup(trace, settings),
+    usedShopTextures: log.includes('using prebuilt shop textures'),
     windows: windows.map(w => measure(trace, w, settings)) };
 }
 
@@ -185,9 +197,8 @@ async function main() {
   const bank = resolve(o.map ?? defaultBank(shared));
   const set = { bank, data: join(bank, 'praha_now'), assets: resolve(o.assets ?? join(root, 'public')), ao: settings.ao };
   const inputs = verifyScene(set, shared, settings);
-  const build = path => ({ path: resolve(path), hash: fileHash(path) });
-  const baseline = build(o.baseline);
-  const builds = { baseline, candidate: o.control ? baseline : build(o.candidate) };
+  const baseline = buildStamp(o.baseline);
+  const builds = { baseline, candidate: o.control ? baseline : buildStamp(o.candidate) };
   const result = { settings, builds, set, inputs, place, started: new Date().toISOString(), runs: [], comparisons: [], complete: false };
   if (o['dry-run']) { console.log(JSON.stringify({ ...result, plan: runs }, null, 2)); return; }
   const out = resolve(o.out ?? join(root, 'docs/evidence', 'rust-compare-' + Date.now()));

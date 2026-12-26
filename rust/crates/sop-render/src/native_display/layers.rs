@@ -8,7 +8,7 @@ const LAYERS: u32 = 25;
 /// As many as leave whole blocks.
 const LEVELS: u32 = 9;
 const ACROSS: usize = 4;
-static SHEET: &[u8] = include_bytes!("../../../../assets/shop-layers-v1.webp");
+pub(super) static SHEET: &[u8] = include_bytes!("../../../../assets/shop-layers-v1.webp");
 
 /// One byte a texel in blocks. Four bytes a texel at half the size come to no more.
 pub const GPU_BYTES: u64 = {
@@ -19,7 +19,7 @@ pub const GPU_BYTES: u64 = {
     }
     bytes
 };
-pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
+pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue, packed: Option<&[u8]>) -> wgpu::Texture {
     let blocks = d.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
     let first = u32::from(!blocks);
     let t = d.create_texture(&wgpu::TextureDescriptor {
@@ -32,6 +32,35 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    mips(blocks, packed, |layer, mip_level, size, bytes| {
+        q.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &t,
+                mip_level,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            // A row of blocks holds four lines at a byte a texel, the same as one line plain.
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 4), rows_per_image: None },
+            wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        );
+    });
+    t
+}
+
+pub(super) fn mips(blocks: bool, packed: Option<&[u8]>, mut emit: impl FnMut(u32, u32, u32, &[u8])) {
+    if blocks && let Some(mut bytes) = packed {
+        for layer in 0..LAYERS {
+            for level in 0..LEVELS {
+                let size = SIDE >> level;
+                emit(layer, level, size, bytes.split_off(..(size * size) as usize).expect("verified shop layers"));
+            }
+        }
+        debug_assert!(bytes.is_empty());
+        return;
+    }
+    let first = u32::from(!blocks);
     let sheet = image::ImageReader::with_format(Cursor::new(SHEET), image::ImageFormat::WebP)
         .decode()
         .expect("embedded shopfront layers")
@@ -56,21 +85,9 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
                 continue;
             }
             let packed = blocks.then(|| crate::block_textures::bc3(&pixels, size, size, weight));
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &t,
-                    mip_level: level - first,
-                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                packed.as_deref().unwrap_or(&pixels),
-                // A row of blocks holds four lines at a byte a texel, the same as one line plain.
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 4), rows_per_image: None },
-                wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-            );
+            emit(layer, level - first, size, packed.as_deref().unwrap_or(&pixels));
         }
     }
-    t
 }
 pub(super) fn view(t: &wgpu::Texture) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor {

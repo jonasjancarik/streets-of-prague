@@ -1,6 +1,6 @@
 //! Optional offline source pages, read once on the loader worker. The immutable
 //! owner is reused when the GPU is recreated; ordinary frames do no cache IO.
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use sop_world::{
     AssetSource,
     models::{
@@ -9,7 +9,7 @@ use sop_world::{
     },
 };
 use std::{path::Path, sync::Arc};
-use tokio::io::AsyncReadExt;
+use crate::assets::cache_bytes;
 pub struct Prepared {
     pub bodies: Arc<PreparedNearTraffic>,
     pub drivers: Result<Arc<PreparedTrafficDrivers>, String>,
@@ -17,26 +17,6 @@ pub struct Prepared {
     /// cold GPU preparation and recovery. No resource work on ordinary frames.
     pub formed_sedan_cpu: Result<Arc<PreparedFormedSedan>, String>,
     pub formed_coupe_cpu: Result<Arc<PreparedFormedCoupe>, String>,
-}
-async fn cache_bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .with_context(|| format!("read optional source cache {}", path.display()))?;
-    let metadata = file.metadata().await?;
-    ensure!(
-        metadata.is_file() && metadata.len() <= limit as u64,
-        "source cache file budget"
-    );
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(metadata.len() as usize)?;
-    bytes.resize(metadata.len() as usize, 0);
-    file.read_exact(&mut bytes).await?;
-    let mut trailing = [0];
-    ensure!(
-        file.read(&mut trailing).await? == 0,
-        "source cache grew during bounded read"
-    );
-    Ok(bytes)
 }
 pub async fn prepare(path: &Path, assets: &impl AssetSource) -> Result<Box<Prepared>> {
     const LIMIT: usize = 16 * 1024 * 1024;
