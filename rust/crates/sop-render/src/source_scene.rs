@@ -3393,7 +3393,7 @@ impl Renderer {
   // Zero is still the cleared fallback. Publish the filter with the same
   // matrix, bias and texel radius for main, mirror and car probe receivers.
   #[cfg(not(target_arch="wasm32"))]
-  { input.uniform.control[3]=crate::sun_shadows::filter_mode(self.shadow_quality.soft); }
+  { input.uniform.control[3]=crate::sun_shadows::filter_mode(self.shadow_quality.soft,self.world_view.0); }
   // Source PEOPLE_SHADOWS.street follows model detail even when figures
   // are enlarged for an overhead camera (Custom above or tilted Photo).
   input.people_simple=packet.people_simple&&!self.world_view.0;
