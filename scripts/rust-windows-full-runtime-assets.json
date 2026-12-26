@@ -853,12 +853,12 @@
       "sha256": "9698a7a6f7038f04ee9648038177656223a90027d4a9ea5bb85f4a46c817f6ff"
     },
     "hradcany-horizon.glb": {
-      "bytes": 1035516,
-      "sha256": "ea8f3bbf2212da887752c45771eebfd875a274576ffe5b1a188d62d828bbcb0a"
+      "bytes": 1040756,
+      "sha256": "af98d5a6900313d05cdb64df846df1158fb529c33bf13380c46efd120fb1204e"
     },
     "hradcany-lights.webp": {
-      "bytes": 68786,
-      "sha256": "917f13ea0210333693a51d659779cd5c11e1796bfd8bfbafa34d6ca59d758e9f"
+      "bytes": 68978,
+      "sha256": "e75eb2bcaa7df7168f2ad5bfc23bfb6213e5053fc45c59fdb2b665783d9cbf15"
     },
     "ironwork-normal.webp": {
       "bytes": 83962,

@@ -100,7 +100,7 @@ pub(super) async fn prepare(
         let glb = assets
             .read_bounded("hradcany-horizon.glb", sop_world::castle_horizon::GLB_BYTES)
             .await?;
-        let lights = assets.read_bounded("hradcany-lights.webp", 68_786).await?;
+        let lights = assets.read_bounded("hradcany-lights.webp", 68_978).await?;
         let tower = assets.read_bounded("city-landmarks/zizkov.glb", render::TOWER_BYTES).await?;
         let data = render::assets::Prepared::decode(&glb, &lights, &tower)?;
         drop(tower);

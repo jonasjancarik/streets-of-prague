@@ -22,7 +22,7 @@ pub const GPU_RETAINED: usize = source::GEOMETRY_BYTES + assets::GPU_BYTES as us
 pub const QUEUE_COLD: usize = source::GEOMETRY_BYTES + assets::BASE_BYTES + tower::GEOMETRY + tower::PIXELS;
 pub const GPU_ALLOWANCE: usize = 2 * GPU_RETAINED + FRAME_BYTES + QUEUE_COLD + MIP_TEMPORARY_BYTES;
 const _: () = assert!(
-    source::GEOMETRY_BYTES == 466420 && GPU_RETAINED == 14447580 + tower::GPU + FRAME_BYTES - 144 && GPU_ALLOWANCE == 39847516 + 2*tower::GPU + 3*(FRAME_BYTES-144) + tower::GEOMETRY + tower::PIXELS + 96
+    source::GEOMETRY_BYTES == 468164 && GPU_RETAINED == 14449324 + tower::GPU + FRAME_BYTES - 144 && GPU_ALLOWANCE == 39852748 + 2*tower::GPU + 3*(FRAME_BYTES-144) + tower::GEOMETRY + tower::PIXELS + 96
 );
 pub const CPU_RETAINED: usize = size_of::<Ready>();
 pub const CPU_COLD: usize = CPU_RETAINED + 3 * include_str!("castle.wgsl").len() + 64 * 1024;

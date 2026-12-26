@@ -4,9 +4,9 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{borrow::Cow, mem::size_of};
 pub const VIEWS: usize = 8;
-pub const VERTICES: usize = 19693;
-pub const INDICES: usize = 75666;
-pub const GLB_BYTES: usize = 1_035_516;
+pub const VERTICES: usize = 19760;
+pub const INDICES: usize = 76002;
+pub const GLB_BYTES: usize = 1_040_756;
 pub const BEARINGS: [f64; 8] = [0., 45., 90., 123.6, 165., 215., 265., 315.];
 pub const ORIGIN: [f64; 2] = [14.40052, 50.09077];
 #[repr(C)]
@@ -98,7 +98,7 @@ impl Geometry {
             bytes.len() == GLB_BYTES
                 && asset_hash::sha256(bytes)
                     == asset_hash::digest(
-                        b"ea8f3bbf2212da887752c45771eebfd875a274576ffe5b1a188d62d828bbcb0a"
+                        b"af98d5a6900313d05cdb64df846df1158fb529c33bf13380c46efd120fb1204e"
                     ),
             "authentic Hradcany GLB length/SHA"
         );
@@ -281,8 +281,8 @@ mod tests {
             g.views.iter().map(|v| v.count as usize).sum::<usize>(),
             INDICES
         );
-        assert_eq!(image.len(), 641946);
-        assert_eq!(GEOMETRY_BYTES, 466420);
+        assert_eq!(image.len(), 645712);
+        assert_eq!(GEOMETRY_BYTES, 468164);
         for (i, v) in g.views.iter().enumerate() {
             assert!(v.radius.is_finite() && v.radius > 0.);
             let end = if i + 1 < VIEWS {
