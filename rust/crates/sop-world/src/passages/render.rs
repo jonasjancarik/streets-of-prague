@@ -1,5 +1,24 @@
 use super::*;
 use crate::{MaterialFamily, MaterialRange, Mesh, Vertex, Visibility, VisibilityRange};
+impl Edit {
+    // Use the survey coordinates verbatim and the same f64 interpolation
+    // for the plain mesh and its textured replacement.
+    pub(crate) fn cut_value(v: &[f64; 5], a: f32, b: f32, c: f32) -> f32 {
+        (f64::from(a)
+            + v[3] * (f64::from(b) - f64::from(a))
+            + v[4] * (f64::from(c) - f64::from(a))) as f32
+    }
+    pub(crate) fn cut_vertex(old: &[Vertex], v: &[f64; 5]) -> Vertex {
+        let mix = |a, b, c| Self::cut_value(v, a, b, c);
+        Vertex {
+            position: [v[0] as f32, v[2] as f32, -v[1] as f32],
+            normal: std::array::from_fn(|k| mix(old[0].normal[k], old[1].normal[k], old[2].normal[k])),
+            color: std::array::from_fn(|k| mix(old[0].color[k], old[1].color[k], old[2].color[k])),
+            uv: std::array::from_fn(|k| mix(old[0].uv[k], old[1].uv[k], old[2].uv[k])),
+        }
+    }
+}
+
 impl Prepared {
     fn vertex_count(&self) -> usize {
         self.edits.iter().map(|e| e.vertices.len()).sum::<usize>() + self.lining_counts().0 * 3
@@ -25,12 +44,9 @@ impl Prepared {
         &self,
         mesh: &mut Mesh,
         start: usize,
-        roof_owner: Option<&crate::building_shell::Receipt>,
+        shell: Option<&crate::building_shell::Receipt>,
     ) -> Result<()> {
-        let roof_parents = roof_owner
-            .map(|o| o.passage_roof_parents(self))
-            .transpose()?
-            .unwrap_or(&[]);
+        let owners = shell.map(|s| s.passage_owners(self)).transpose()?;
         ensure!(
             start + self.ipr_triangles * 3 <= mesh.vertices.len(),
             "passage original parent range"
@@ -60,30 +76,14 @@ impl Prepared {
             });
             let beginning = mesh.vertices.len();
             for v in &e.vertices {
-                let mix = |a: f32, b: f32, c: f32| {
-                    (f64::from(a)
-                        + v[3] * (f64::from(b) - f64::from(a))
-                        + v[4] * (f64::from(c) - f64::from(a))) as f32
-                };
-                mesh.vertices.push(Vertex {
-                    position: [v[0] as f32, v[2] as f32, -v[1] as f32],
-                    normal: std::array::from_fn(|k| {
-                        mix(old[0].normal[k], old[1].normal[k], old[2].normal[k])
-                    }),
-                    color: std::array::from_fn(|k| {
-                        mix(old[0].color[k], old[1].color[k], old[2].color[k])
-                    }),
-                    uv: std::array::from_fn(|k| mix(old[0].uv[k], old[1].uv[k], old[2].uv[k])),
-                });
+                mesh.vertices.push(Edit::cut_vertex(&old, v));
             }
-            if roof_parents.binary_search(&e.parent).is_ok() && mesh.vertices.len() > beginning {
+            if mesh.vertices.len() > beginning
+                && let Some(policy) = owners.and_then(|o| o.fallback(e.parent))
+            {
                 mesh.visibility.push(VisibilityRange {
                     vertices: beginning..mesh.vertices.len(),
-                    policy: Visibility {
-                        above_only: true,
-                        street_only: true,
-                        ..Default::default()
-                    },
+                    policy,
                 });
             }
         }

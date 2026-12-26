@@ -88,14 +88,15 @@ fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
     let files=Files(public.join("data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());let id=TileId(51,62);
-    let build=|clutter|{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap();ready(bytes.fetch_shell(&files,&index,Request::Requested));bytes.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49).with_worker_budget(WorkerBudget::Generated).with_roof_clutter(clutter).build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap()};
+    let build=|clutter|{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap();ready(bytes.fetch_shell(&files,&index,Request::Requested));bytes.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49).with_worker_budget(WorkerBudget::Generated).with_roof_clutter(clutter).with_overhead_windows(clutter).build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap()};
     let mut cache=Cache::<crate::tile_job::PreparedTile>::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();
     cache.reconcile([crate::streaming::Demand{tile:id,priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();let ticket=cache.requests().into_iter().next().unwrap();
     {let _permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let on=build(true);let bytes=on.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((on,bytes))));}
     let before=cache.counts().cpu_bytes;let candidate_permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let off=build(false);assert!(off.cpu_budget_bytes<=candidate_permit.bytes());
     let on=cache.resident(id).unwrap().payload.as_ref().unwrap();
     let receipt=off.shell.as_ref().unwrap().as_ref().unwrap();let passages=off.world.passages.prepared.as_ref().unwrap();
-    let owners=receipt.passage_roof_parents(passages).unwrap();
+    let cuts=receipt.passage_owners(passages).unwrap();
+    let owners=&cuts.roofs;
     assert_eq!(owners.len(),8);assert_eq!(receipt.stats.unprepared_roof_parents,0);assert_eq!(on.shell.as_ref().unwrap().as_ref().unwrap().stats.unprepared_roof_parents,0);
     assert!(on.physics.as_ref().unwrap().as_ref().unwrap().same_geometry(off.physics.as_ref().unwrap().as_ref().unwrap()));
     assert_eq!(on.world.passages.prepared.as_ref().unwrap().artifact(),passages.artifact());
@@ -121,10 +122,65 @@ fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
         let coarse=off.chunks.iter().filter(|c|c.indices.chunks_exact(3).any(|t|key([c.vertices[t[0]as usize],c.vertices[t[1]as usize],c.vertices[t[2]as usize]])==key(*triangle))).collect::<Vec<_>>();
         assert!(!coarse.is_empty());assert!(coarse.iter().all(|c|c.visibility.above_only&&c.visibility.street_only),"completed typed roof must hide only its actual coarse cut");
     }
+    // At Újezd the two original triangles span a whole street frontage.
+    // The opening must stay open in every view. Check against the survey
+    // coordinates and interpolated wall grid, independently of cut_vertex.
+    assert!(!cuts.walls.is_empty());
+    assert!(cuts.walls.iter().any(|id| {
+        let i = parents.partition_point(|p| p < id) * 3;
+        faces[i..i+3].iter().any(|v| {
+            (v.position[0] + 4386.53).abs() < 0.1 && (v.position[2] + 2571.33).abs() < 0.1
+        })
+    }), "no surviving material on the wall across from the Újezd passage");
+    let mut expected_walls = BTreeMap::new();
+    for edit in &passages.edits {
+        if cuts.walls.binary_search(&edit.parent).is_err() { continue; }
+        let i = parents.partition_point(|p| *p < edit.parent) * 3;
+        assert_eq!(parents[i/3], edit.parent);
+        let source = &attrs[i..i+3];
+        for v in edit.vertices.chunks_exact(3) {
+            let at = [0,1,2].map(|j| [v[j][0] as f32, v[j][2] as f32, -v[j][1] as f32].map(f32::to_bits));
+            let grid = [0,1,2].map(|j| [0,1,2,3].map(|k| {
+                let w = [1. - v[j][3] - v[j][4], v[j][3], v[j][4]];
+                (0..3).map(|p| w[p] * f64::from(source[p][k])).sum::<f64>() as f32
+            }));
+            assert!(expected_walls.insert(at, grid).is_none());
+        }
+    }
+    assert!(expected_walls.len() > cuts.walls.len());
+    for (tile, overhead) in [(&off, false), (on, true)] {
+        let mut textured = 0;
+        let mut plain = 0;
+        for chunk in &tile.facade_chunks {
+            if !matches!(chunk.family,crate::facade_route::FacadeFamily::Shell) { continue; }
+            let g = &chunk.geometry;
+            for tri in g.indices.chunks_exact(3) {
+                let ids = [0,1,2].map(|i| tri[i] as usize);
+                let Some(grid) = expected_walls.get(&key(ids.map(|i|g.vertices[i]))) else { continue };
+                for (id, expected) in ids.into_iter().zip(grid) {
+                    let actual = g.attributes[id].facade;
+                    assert!(actual.into_iter().zip(expected).all(|(a,b)| (a - b).abs() < 0.001));
+                }
+                assert!(g.visibility.visible(true, false));
+                assert_eq!(g.visibility.visible(false, false), overhead);
+                textured += 1;
+            }
+        }
+        for g in tile.chunks.iter() {
+            for tri in g.indices.chunks_exact(3) {
+                if !expected_walls.contains_key(&key([0,1,2].map(|i|g.vertices[tri[i] as usize]))) { continue; }
+                assert!(!g.visibility.visible(true, false));
+                assert_eq!(g.visibility.visible(false, false), !overhead);
+                plain += 1;
+            }
+        }
+        assert_eq!((textured, plain), (expected_walls.len(), expected_walls.len()));
+    }
+    eprintln!("IPR passage walls {} parents, {} surviving triangles", cuts.walls.len(), expected_walls.len());
     let foreign=crate::passages::Prepared::decode(&ready(files.read("tiles/49_62.passages.json.gz")).unwrap(),&index,TileId(49,62)).unwrap();
-    assert!(receipt.passage_roof_parents(&foreign).is_err());
+    assert!(receipt.passage_owners(&foreign).is_err());
     let mut denied=Stats{preparation_limit:0,..Default::default()};let excluded=passages.edits.iter().map(|e|e.parent).collect::<Vec<_>>();
-    assert!(passage_roofs::Cuts::prepare(&off.world,&faces,&attrs,&parents,&excluded,&mut denied).is_err());
+    assert!(passage_roofs::Cuts::prepare(&off.world,&faces,&attrs,&parents,&excluded,&[],&mut denied).is_err());
     eprintln!("actual51_62 passage roofs parents={} triangles={} retained={} phase={} work={} physics={}",owners.len(),expected.len(),receipt.stats.bytes,receipt.stats.worker_phase_bound,receipt.stats.work,off.physics.as_ref().unwrap().as_ref().unwrap().retained_bytes());
     drop(off);drop(candidate_permit);assert_eq!(cache.counts().cpu_bytes,before,"candidate cancellation retains current and refunds complete overlap");
     {let _permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();assert!(ready(TileBytes::fetch(&files,&index,id)).unwrap().build_r1(index.clone(),Some(sources),None,||true).is_err());}
@@ -500,8 +556,7 @@ fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<
         Ok((
             Receipt {
                 yards: Vec::new(),
-                passage_roof_parents: Vec::new(),
-                passage_artifact: None,
+                passage: Default::default(),
                 source_digest: source.digest,
                 close: Ok(source),
                 stats,
