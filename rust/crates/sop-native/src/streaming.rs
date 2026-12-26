@@ -4165,7 +4165,7 @@ mod tests {
             rows.extend((0..CPU_WORLDS-count).map(row));
             let original=rows.len();
             assert!(add(&mut rows,49).is_err());
-            // A 66th home or a second row requesting an image for a
+            // One home beyond the CPU budget or a second image request for a
             // support-only ticket must refuse before any mutation.
             for extra in [row(original),Demand{cpu_required:false,gpu_requested:true,..row(original-1)}] {
                 rows.push(extra);
@@ -4175,7 +4175,8 @@ mod tests {
             }
             add(&mut rows,CPU_WORLDS).unwrap();
             assert_eq!(rows.iter().filter(|d| d.required).count(),49);
-            assert_eq!(rows.iter().filter(|d| d.cpu_required && !d.gpu_requested).count(),16);
+            // The extra CPU slots cover both the constructor and the tram query.
+            assert_eq!(rows.iter().filter(|d| d.cpu_required && !d.gpu_requested).count(), CPU_WORLDS - 49);
             let mut cache=Cache::<()>::new(Budget{tiles:CPU_WORLDS,..Default::default()}).unwrap();
             let pictures=rows.iter().filter(|d|d.required).map(|d|d.tile).collect::<Vec<_>>();
             cache.reconcile_render_union(rows,&pictures).unwrap();
