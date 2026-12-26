@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { gradeReference, SourceDeadline, boundedSourceSession, gradeSourceHdr, decodeHalf, finalizeReferenceReport } from '../lib/source-reference-session.mjs';
 import { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture } from '../lib/source-reference-device.mjs';
-const compare = process.env.SOP_MAP_TOOLS ? test : test.skip;
-const { sourceOutput, prepareSourceOutput } = process.env.SOP_MAP_TOOLS ? await gradeReference() : {};
+const legacy = existsSync(new URL('../../src/grade.ts', import.meta.url));
+const compare = legacy ? test : test.skip;
+const { sourceOutput, prepareSourceOutput } = legacy ? await gradeReference() : {};
 const old = JSON.parse(gunzipSync(readFileSync(new URL('../../rust/tests/fixtures/grade.json.gz', import.meta.url)), { maxOutputLength: 32 * 1024 * 1024 }));
 const words = [0, 0x8000, 1, 0x03ff, 0x0400, 0x31c3, 0x3800, 0x3c00, 0x4200, 0x7bff];
 const colors = words.map((x, i) => [decodeHalf(x), decodeHalf(words[(i + 3) % words.length]), decodeHalf(words[(i + 5) % words.length]), [0, .5, 1, -.1, 1.2][i % 5]]);

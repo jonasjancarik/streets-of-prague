@@ -19,10 +19,10 @@ pub(crate) struct Section {
     spring: f64,
     rise: f64,
     top: f64,
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
+    pub(super) min_x: f64,
+    pub(super) min_y: f64,
+    pub(super) max_x: f64,
+    pub(super) max_y: f64,
 }
 type V = [f64; 5];
 type Polygon = Vec<V>;
@@ -87,7 +87,7 @@ impl Section {
             }
         }
     }
-    fn subtract(&self, poly: Polygon, out: &mut Vec<Polygon>, work: &mut Work<'_>) -> Result<()> {
+    pub(super) fn subtract(&self, poly: Polygon, out: &mut Vec<Polygon>, work: &mut Work<'_>) -> Result<()> {
         let mark = out.len();
         let mut inside = poly.clone();
         let planes = if self.rise == 0. { 6 } else { 16 };

@@ -31,18 +31,13 @@ class BuildMapTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_map_producers_require_a_separate_source_checkout(self):
-        with patch.dict("os.environ", SOP_MAP_TOOLS=str(self.tmp_path)):
-            script = self.tmp_path / "scripts" / "rust-survey-lanes.mjs"
-            script.parent.mkdir()
-            script.touch()
-            with self.assertRaisesRegex(RuntimeError, "SOP_MAP_TOOLS"):
-                build_map.map_tool(script.name)
-            (self.tmp_path / "src").mkdir()
-            (self.tmp_path / "src" / "terrain.ts").touch()
-            self.assertEqual(build_map.map_tool(script.name), script.resolve())
-            with self.assertRaisesRegex(RuntimeError, "rust-technical-parking"):
-                build_map.map_tool("rust-technical-parking.mjs")
+    def test_map_workers_share_the_compiled_tool(self):
+        binary = self.tmp_path / "sop-map"
+        binary.touch()
+        build_map.map_tool.cache_clear()
+        self.addCleanup(build_map.map_tool.cache_clear)
+        with patch.dict("os.environ", SOP_MAP_BIN=str(binary)):
+            self.assertEqual(build_map.map_tool(), binary.resolve())
 
     def test_every_map_step_is_built(self):
         """A new build_* script or layer step goes into build_map.steps (or NOT_MAP_STEPS)."""

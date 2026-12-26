@@ -67,6 +67,11 @@ def apply_profiles(folder, index, profiles):
         tile.pop("roadGrades", None)
         if key in profiles:
             tile["roadGrades"] = profiles[key]
+        fit = tile.get("nativeTerrain", {}).get("fit")
+        if fit is not None:
+            fit.pop("roadGrades", None)
+            if key in profiles:
+                fit["roadGrades"] = profiles[key]
         count += write(path, dumps(tile))
     print(f"Road profiles updated in {count} tiles")
 
@@ -80,8 +85,7 @@ def build(area, data):
         proposal = Path(work)/"profiles.json"
         def measure(mode):
             report = Path(work)/f"{mode}.json"
-            subprocess.run(["node", str(map_tool("check-road-flatness.mjs")), area, "--data", str(data), "--scan", "off",
-                            "--save", str(report), "--worst", "1", mode, str(proposal)], check=True)
+            subprocess.run([str(map_tool()), "grades", str(folder), str(report), str(proposal), mode], check=True)
             return json.loads(report.read_text(encoding="utf-8"))
         before = measure("--fit-grades")
         after = measure("--grades")

@@ -17,7 +17,7 @@ the meshes take two hours to find out otherwise.
   with both terrain layers (pipeline/.cache/layers/<area>/terrain.json, December 2026 on),
   the tunnel ways left on the ground by id, and the ways whose level changed sides.
 
-`targets` (after tin-target.mjs): the targets' heights where two of them share an edge, but
+`targets` (after sop-map terrain): the targets' heights where two of them share an edge, but
 not within TARGET_WALL of a wall's line in either target: a wall crossing the edge at a slant
 falls in neighbouring cells of the two targets' grids, and the gap there is the wall's whole
 height though the meshes, which follow the line itself, meet (51_44 / 52_44, 4.75 m, December

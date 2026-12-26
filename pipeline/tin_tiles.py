@@ -11,7 +11,7 @@ by default), each taking blocks of BLOCK tiles.
 Run it on a built map whose terrain came from `ipr_terrain.py --tin` (the city pass: the
 walls' outlines with straight tops, which the mesh keeps as breaklines). Per tile:
 
-1. scripts/tin-target.mjs reads the built tile through the game's own sampler, so the
+1. sop-map terrain reads the built tile through the game's own sampler, so the
    city pass comes as the game draws it: every 0.5 m the height on its own side of each
    step, the side, whether it is paved, and the steps' outlines with each side's height.
 2. The surface (`surface`):
@@ -145,7 +145,7 @@ BLEND = 2.0  # m over which each gives way to what is further out
 SMOOTH = 1.5  # m: the Gaussian over the LiDAR on unpaved ground
 PUSH = (2.0, 3.0, 4.0, 5.0, 6.0)  # m out from a wall's outline, either side: where its top's and its foot's heights are read, the top's highest and the foot's lowest (`wall_sides`)
 FILL_RUN = 2.0  # m along an outline: its wall's heights are a median over this, and gaps this long are filled (`wall_sides`)
-OUTLINE_EVERY = 0.25  # m between an outline's points (tin-target.mjs's LINE)
+OUTLINE_EVERY = 0.25  # m between an outline's points (sop-map terrain's LINE)
 LEVEL = 0.5  # m between a side's two outer reads, at most: further out the ground is level, a wall's top or foot, not a bank's slope (`wall_sides`)
 STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as a share of its step, whichever is more, is wrong (`wall_sides`)
 SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
@@ -1859,7 +1859,7 @@ def main():
     ap.add_argument("--tol", type=float, default=TOL)
     ap.add_argument("--loose", type=float, default=LOOSE)
     ap.add_argument("--compact", action="store_true", help="compress target grids and keep surfaces only while fitting each tile")
-    ap.add_argument("--keep-target", action="store_true", help="reuse the last tin-target.mjs output")
+    ap.add_argument("--keep-target", action="store_true", help="reuse the last sop-map terrain output")
     ap.add_argument("--road-model", action="store_true",
                     help="car streets' carriageways solved as one surface over the scans (road_model.py)")
     ap.add_argument("--deck-joins", action="store_true",
@@ -1916,7 +1916,7 @@ def main():
                 want |= {f"{i + di}_{j + dj}" for di in (-1, 0, 1) for dj in (-1, 0, 1)}
             have &= want
         order = sorted(have, key=lambda kk: tuple(map(int, kk.split("_"))))
-        cmd = ["node", str(map_tool("tin-target.mjs")), a.map, "--data", str(a.data.resolve()), "--out", str(work)]
+        cmd = [str(map_tool()), "terrain", a.map, "--data", str(a.data.resolve()), "--out", str(work)]
         if a.compact:
             cmd += ["--compress-grid", "yes"]
         # (Runs of TARGET_RUN tiles, each in a process of its own, `jobs` at a time: a
@@ -1926,7 +1926,7 @@ def main():
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             codes = list(pool.map(lambda r: subprocess.run(cmd + ["--tiles", ",".join(r)], stdout=subprocess.DEVNULL).returncode, runs))
         if any(codes):
-            raise SystemExit("tin-target.mjs failed")
+            raise SystemExit("sop-map terrain failed")
         (work / a.map).rename(target)
     print(f"target: {time.time() - t0:.1f} s", flush=True)
 

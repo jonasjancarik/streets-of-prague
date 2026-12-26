@@ -160,11 +160,8 @@ class ChunkBuildTests(unittest.TestCase):
         self.stack.enter_context(patch.object(dtm, "covered", side_effect=lambda lon, lat: dtm.np.zeros_like(lon, dtype=bool)))
         self.stack.enter_context(patch.object(dtm_walls, "survey", return_value=[]))
 
-        # Cache tests compare assembly and resume on synthetic tiles. Keep the
-        # external map producers out of this fixture just like the DTM inputs.
-        self.stack.enter_context(patch.object(layers, "survey_lanes", return_value=None))
-        self.stack.enter_context(patch.object(layers, "technical_parking",
-                                              return_value=lambda tile: tile.update(technicalLots=[])))
+        # Resolve Cargo before the fixture replaces subprocess.run for osmium.
+        layers.map_tool()
 
         # The subprocess module is shared: assembly also asks Git for provenance.
         def osmium(cmd, check, *, cwd=None, capture_output=False, text=False, encoding=None):

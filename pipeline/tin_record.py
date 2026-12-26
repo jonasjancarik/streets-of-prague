@@ -6,7 +6,7 @@ every rebuild: the game then drew the whole map from the lattice until tin_tiles
 again, all of it. Now tin_tiles.py records each mesh's inputs here, and assembly lists a
 mesh only while they are the same; `tin_tiles.py <area> --stale` makes the rest again.
 
-A mesh's inputs are what scripts/tin-target.mjs and tin_tiles.py read of the tile and
+A mesh's inputs are what sop-map terrain and tin_tiles.py read of the tile and
 its eight neighbours (the target reads 20 m past the tile, the held patches look at the
 neighbours' bridges and streets): the heights, the terraces and step lines, the water,
 the paved ground, the bridges and tunnels and where the streets run. Not the trees, the
@@ -23,7 +23,7 @@ from pathlib import Path
 import build_cache
 
 HERE = Path(__file__).resolve().parent
-# As in scripts/tin-target.mjs: what it counts as paved.
+# As in sop-map terrain: what it counts as paved.
 PAVED_ROADS = ("road", "sett", "pavement", "pavement_asphalt", "path", "dirt")
 PAVED_AREAS = ("parking",)
 

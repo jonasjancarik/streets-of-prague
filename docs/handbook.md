@@ -16,24 +16,21 @@ The [Rust workflow](../.github/workflows/rust.yml) lists the platform checks.
 
 ## Offline map tools
 
-The game uses prepared maps. Rebuilding the maps still uses six producers
-from the last combined checkout for shops, lanes, parking, terrain, road
-grades and passages. Keep that checkout separate. From the repository root
-with Node 24, run the following once.
+The Python pipeline builds the host tool `sop-map` from the locked Rust
+workspace on first use. It generates shop signs, surveyed lanes and road
+paint, parking polygons, terrain targets, road profiles and passage banks.
+These steps use the current checkout and require Cargo. Windows users can
+also use the repository's portable Rust installation.
 
-```sh
-git worktree add --detach ../sop-map-tools 32e40fd7de2fe3eda7ff8ee084fcf21ffe812388
-npm ci --prefix ../sop-map-tools
-```
+To reuse a prebuilt tool, run `cargo build --locked --release -p sop-map` in
+`rust/` and set `SOP_MAP_BIN` to the absolute path of the resulting executable.
+Leave it unset during development so Cargo picks up source changes.
 
-Before running the Python pipeline, set `SOP_MAP_TOOLS` to the absolute path
-of that checkout. In PowerShell use
-`$env:SOP_MAP_TOOLS = (Resolve-Path ../sop-map-tools).Path`. In Bash use
-`export SOP_MAP_TOOLS="$(cd ../sop-map-tools && pwd)"`. The pipeline passes
-the current map paths to the producers. Run historical reference generators
-that import the old game in that checkout too. Review generated assets before
-copying them back. Native builds, the browser host and normal gameplay need
-none of these steps.
+Run `cargo test --locked -p sop-map` in `rust/` for the producer tests.
+When rebuilding an existing city, stage it separately and review the result
+before replacing the shipped data. The Rust sign printer uses a bundled font.
+Street markings, bridge approaches and passage linings can differ from older
+maps. Regenerate passage banks last because they bind the final tile bytes.
 
 ### Rust native MVP
 

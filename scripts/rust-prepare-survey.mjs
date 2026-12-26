@@ -56,7 +56,9 @@ for(const name of pending){
   const old=decode(fs.readFileSync(join(source,name))),current=decode(bytes);
   if(current.format==='source_passages_v5'){
     const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/streamed.rs'),'utf8');
-    assert(descriptor.includes('const UPSTREAM_DIGEST: &str = "'+current.source_digest+'";'));
+    const native=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages.rs'),'utf8');
+    assert(descriptor.includes('const UPSTREAM_DIGEST: &str = "'+current.source_digest+'";') ||
+      native.includes('const RUST_PRODUCER: &str = "'+current.source_digest+'";'));
     const sources=Object.entries(current.source_hashes).sort(([a],[b])=>a.localeCompare(b));
     assert.equal(sha(JSON.stringify(sources)),current.source_digest);
     for(const [key,digest] of sources){
