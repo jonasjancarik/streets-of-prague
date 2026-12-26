@@ -465,10 +465,10 @@ impl Streaming {
                     )
                 };
                 let retry = match retry {
+                    // A receiver can be the first CPU-only request. It is
+                    // discovered inside the plan, after demand was assembled.
                     Err(error) if overlay_ground::capacity_error(&error)
-                        && self.cache.tile_limit()>49
-                        && (demand.iter().any(|d| d.cpu_required && !d.required && !d.gpu_requested)
-                            || self.constructor_tickets[0].is_some() || self.constructor_source_bounds().is_some()) => {
+                        && self.cache.tile_limit() > 49 => {
                         overlay_ground::Plan::with_support(
                             &self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice(),
                         )

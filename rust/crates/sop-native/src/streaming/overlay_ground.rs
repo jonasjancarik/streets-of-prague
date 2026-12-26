@@ -83,16 +83,24 @@ impl Tiles {
                 complete.add(tile)?;
             }
         }
-        complete.finish_support(demand,limit)?;
+        complete.finish_support(demand, &[], limit)?;
         Ok(())
     }
-    fn finish_support(mut self,demand:&[Demand],support_limit:usize)->Result<usize>{
+    fn finish_support(mut self, demand: &[Demand], ground: &[TileId], support_limit: usize) -> Result<usize> {
         if support_limit > 49 {
-            for d in demand.iter().filter(|d| d.required || d.gpu_requested &&
-                (d.cpu_required || demand.iter().any(|other| other.tile==d.tile && other.cpu_required))) {
-                self.add(d.tile)?;
+            // Prove the 49-image limit first, including any receiver which
+            // will gain cpu_required when this plan is applied.
+            for d in demand {
+                if d.required || d.gpu_requested && (d.cpu_required || ground.contains(&d.tile)
+                    || demand.iter().any(|other| other.tile == d.tile && other.cpu_required))
+                {
+                    self.add(d.tile)?;
+                }
             }
-            self.limit=support_limit.min(super::CPU_WORLDS);
+            self.limit = support_limit.min(super::CPU_WORLDS);
+        }
+        for &tile in ground {
+            self.add(tile)?;
         }
         for d in demand.iter().filter(|d| d.cpu_required || d.required) {
             self.add(d.tile)?;
@@ -143,9 +151,11 @@ impl Plan {
             .project(cache,rails,bed,demand,render,None)
     }
     pub(super) fn protected_count(&self,demand:&[Demand],render:&[TileId])->Result<usize>{
-        let mut complete=self.cpu;
+        // Rail images and their ground receivers have different budgets.
+        // A terrain-only donor cannot use up the last image slot.
+        let mut complete = self.sources;
         for &id in render { complete.add(id)?; }
-        complete.finish_support(demand,self.support_limit)
+        complete.finish_support(demand, self.cpu.slice(), self.support_limit)
     }
     // A speculative retirement must prove the whole union before the first
     // mutation. In particular keep the exact CPU opening that led us to
@@ -186,6 +196,14 @@ impl Plan {
         }
         Ok(None)
     }
+    fn set_ground_limit(&mut self) {
+        if self.support_limit > 49 {
+            let limit = self.support_limit.min(super::CPU_WORLDS);
+            self.cpu.limit = limit;
+            self.additions.limit = limit;
+            self.donor_only.limit = limit;
+        }
+    }
     fn project(
         mut self,
         cache: &Cache<PreparedTile>,
@@ -195,7 +213,7 @@ impl Plan {
         render: &[TileId],
         retire: Option<Ticket>,
     ) -> Result<Self> {
-        if self.support_limit>49 { self.donor_only.limit=self.support_limit.min(super::CPU_WORLDS); }
+        self.set_ground_limit();
         let mut out=self;
         // Freeze actual draw consumers BEFORE adding any receivers. A World
         // queried by Crowd/physics is not itself a rail image: promoting a
@@ -472,6 +490,43 @@ mod tests {
         // Charging these as pictures must still refuse even at 50.
         let pictures=(0..50).map(|x|TileId(x,0)).collect::<Vec<_>>();
         assert!(Plan{support_limit:super::super::CPU_WORLDS,..Plan::default()}.protected_count(&[],&pictures).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn full_view_keeps_cpu_only_rail_ground_and_car_sweep_without_a_fiftieth_image() -> Result<()> {
+        // Looking up Újezd from Kinských, one estate car's swept bounds
+        // crossed from 51_60 to 50_60 by 37 mm while the camera was still.
+        let home = TileId(51, 60);
+        let sweep = TileId(50, 60);
+        let receiver = TileId(54, 65);
+        let mut pictures = (0..48).map(|i| TileId(i, 0)).collect::<Vec<_>>();
+        pictures.push(home);
+        let mut plan = Plan::default();
+        plan.sources.add(home)?;
+        plan.cpu.add(home)?;
+        plan.cpu.add(receiver)?;
+        let mut actor = [demand(sweep)];
+        assert!(capacity_error(&plan.protected_count(&actor, &pictures).unwrap_err()));
+        plan.support_limit = super::super::CPU_WORLDS;
+        plan.set_ground_limit();
+        let full = plan.expand(&actor, &pictures, |id, ground| {
+            assert_eq!(id, home);
+            ground.add(receiver)
+        })?;
+        assert_eq!(full.additions.slice().len(), 50);
+        assert!(full.donor_only.contains(receiver));
+        assert_eq!(full.protected_count(&actor, &pictures)?, 51);
+        actor[0].gpu_requested = true;
+        assert!(capacity_error(&plan.protected_count(&actor, &pictures).unwrap_err()));
+        let mut promoted = demand(receiver);
+        promoted.cpu_required = false;
+        promoted.gpu_requested = true;
+        assert!(capacity_error(&plan.protected_count(&[promoted], &pictures).unwrap_err()));
+        // The reused image no longer takes an extra slot.
+        pictures.pop();
+        pictures[0] = home;
+        assert_eq!(plan.protected_count(&[promoted], &pictures)?, 49);
         Ok(())
     }
 
