@@ -22,6 +22,19 @@ use std::sync::{
 };
 mod passage_neighbors;
 
+// The first landmark replaces surveyed walls and changes their colliders.
+// A spacing or roof update must reproduce all existing collision geometry.
+// Keep the first model pending for the normal landmark pass on the new ticket.
+fn defer_first_landmark(
+    tile: &PreparedTile,
+    spacing: Option<sop_world::ground_quality::Spacing>,
+    roof_clutter: bool,
+) -> bool {
+    matches!(&tile.physics, Ok(Some(_)))
+        && !tile.world.landmarks.attempted
+        && (tile.world.render_spacing != spacing || tile.world.render_roof_clutter != roof_clutter)
+}
+
 fn unfinished_opening(tile:&PreparedTile)->bool {
     tile.world.source_ground && !tile.world.passages.pending_ground_neighbors().is_empty()
 }
@@ -1240,6 +1253,7 @@ impl Streaming {
         };
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
+        let defer_landmark = cold_landmark && defer_first_landmark(selected_tile, self.ground_spacing, self.roof_clutter);
         let Some((pins, neighbors)) = ground_neighbors(
             &self.cache, selected_tile,
             !world_only && renderer.native_landmarks_ready() && self.landmark_assets.is_some(),world_only,
@@ -1464,7 +1478,8 @@ impl Streaming {
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
         let facades = self.facades.clone();let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;
-        let landmark_assets=self.landmark_assets.clone().filter(|_|!world_only&&renderer.native_landmarks_ready());
+        let landmark_assets = self.landmark_assets.clone()
+            .filter(|_| !world_only && !defer_landmark && renderer.native_landmarks_ready());
         let proxy = proxy.clone();
         let scratch = source.inner.country_scratch(&self.cache, old.tile);
         runtime.spawn(async move {
