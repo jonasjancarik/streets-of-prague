@@ -15065,6 +15065,32 @@ impl ApplicationHandler<Event> for App {
         if self.gpu.is_some() {
             self.observe_visibility();
         }
+        // AppKit can stop delivering redraws as soon as the window is covered.
+        // After GPU binding those redraws are also the only map upload and
+        // restore pump. The restored player can still need ground and
+        // collision jobs after commit, before the first playable frame.
+        // Keep occluded set: fixed_frame_held pauses play and the paint gate
+        // prevents swapchain acquisition. Never wake a suspended application.
+        #[cfg(target_os = "macos")]
+        if self.occluded && !self.suspended && !self.exit_requested
+            && self.gpu.is_some() && !self.start.holds()
+            && (self.startup_pending() || (self.frames == 0 && self.options.stream
+                && (!self.physics.ready() || self.streaming.as_ref().is_some_and(|s|
+                    !s.can_tick_with_options(&self.game, self.play_options())))))
+            && let Some(id) = self.window.as_ref().map(|w| w.id())
+        {
+            let interval = Duration::from_millis(32);
+            if self.last_frame.elapsed() >= interval {
+                self.window_event(event_loop, id, WindowEvent::RedrawRequested);
+            }
+            let due = self.last_frame + interval;
+            event_loop.set_control_flow(ControlFlow::WaitUntil(if due > Instant::now() {
+                due
+            } else {
+                Instant::now() + interval
+            }));
+            return;
+        }
         let rendering = !self.visibility.hidden() && self.gpu.is_some() && self.window.is_some();
         if rendering {
             // Before the first actor exists no swapchain present can pace

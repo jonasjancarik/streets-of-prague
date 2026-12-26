@@ -68,7 +68,10 @@ impl Plan {
                 // even at normal pressure. Give unified Metal one shared floor,
                 // not an extra allowance per device or a new credit per sample.
                 // The Metal working-set limit and user caps still apply below.
-                let pool = if mac_normal_pressure && local.is_some_and(|l| l.dedicated == 0) {
+                // Crowd decoding reserves CPU memory before the adapter exists.
+                // Keep the normal-pressure floor there as well, still subject
+                // to the smaller pre-adapter caps below.
+                let pool = if mac_normal_pressure && local.is_none_or(|l| l.dedicated == 0) {
                     pool.max((r.total / 4).min(8192 * MIB))
                 } else {
                     pool
@@ -365,6 +368,15 @@ mod tests {
         assert_eq!(darwin_ram(total, 4096, 1024, 0, 2048).unwrap().available, 4*MIB);
         assert!(darwin_ram(total, 0, 0, 0, 0).is_none());
         assert!(darwin_ram(total, 16384, u32::MAX, 1, 1).is_none());
+    }
+    #[test]
+    fn mac_cold_crowd_reservation_keeps_pre_adapter_caps() {
+        let gib = 1024 * MIB;
+        let ram = Ram { total: 32 * gib, available: 4 * gib };
+        let cold = Plan::budget(Some(ram), None, false, [0, 0], true);
+        assert_eq!((cold.cpu >> 20, cold.gpu >> 20), (2048, 1280));
+        let pressure = Plan::budget(Some(ram), None, false, [0, 0], false);
+        assert_eq!((pressure.cpu, pressure.gpu), (0, 0));
     }
     #[test]
     fn unified_mac_floor_tracks_pressure_without_stacking_or_overriding_metal() {
