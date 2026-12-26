@@ -207,14 +207,20 @@ impl State {
                 self.hold = Some("street_search");
                 return Ok(false);
             }
-            self.search = None;
         }
         let selection = self.selected.as_ref().unwrap();
-        let p = match self.kind {
+        let mut p = match self.kind {
             Kind::FreshFoot => sop_app::road_startup::resolve_fresh_foot(selection, world)?,
             Kind::SavedFoot => sop_app::road_startup::resolve(selection, world, None)?,
             Kind::Owned => sop_app::road_startup::resolve(selection, world, Some(target))?,
         };
+        if p.ready && let Some(search) = self.search.take()
+            && self.kind != Kind::Owned && (p.omitted.is_some() || p.bike_omitted.is_some())
+            && let Some((alternate, placement)) = search.nearby_parking(world, self.kind == Kind::FreshFoot)?
+        {
+            self.selected = Some(alternate);
+            p = placement;
+        }
         self.foot=p.foot;self.bike=p.bike;self.bike_omitted=p.bike_omitted;self.needed=p.needed;
         self.foot_queries=p.foot_queries;self.hold=p.hold;self.omitted=p.omitted;
         if p.ready && let Some((_,search))=&mut self.spot {

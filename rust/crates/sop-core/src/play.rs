@@ -54,6 +54,8 @@ pub trait Ground {
     fn road_at(&self, _x: f64, _y: f64) -> Option<bool> {
         None
     }
+    /// Alternate starter bays require known clearance from rails and crossings.
+    fn starter_bay_clear(&self, _x: f64, _y: f64) -> bool { false }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         self.height(x, y)
     }
@@ -125,6 +127,7 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         (**self).road_at(x, y)
     }
+    fn starter_bay_clear(&self, x: f64, y: f64) -> bool { (**self).starter_bay_clear(x, y) }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         (**self).terrain_height(x, y)
     }
