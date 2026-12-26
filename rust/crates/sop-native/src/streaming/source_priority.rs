@@ -21,9 +21,13 @@ pub(crate) fn start_catalogue<T>(
     })
 }
 
-/// Preserve passage priority and keep resident order at equal distances.
-pub(crate) fn prefer_upgrade((passage, distance): (bool, f64), (old_passage, old_distance): (bool, f64)) -> bool {
+/// Keep resident order on ties. The caller handles required work first.
+pub(crate) fn prefer_upgrade(
+    (passage, visible, distance): (bool, bool, f64),
+    (old_passage, old_visible, old_distance): (bool, bool, f64),
+) -> bool {
     if passage != old_passage { return passage; }
+    if visible != old_visible { return visible; }
     distance < old_distance
 }
 
@@ -124,14 +128,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passage_then_distance_with_stable_ties() {
-        let refresh = (false, 800.);
-        let passage = (true, 250_000.);
+    fn passage_then_visible_landmark_then_distance_with_stable_ties() {
+        let refresh = (false, false, 800.);
+        let landmark = (false, true, 600_000.);
+        let passage = (true, false, 250_000.);
         assert!(prefer_upgrade(passage, refresh));
         assert!(!prefer_upgrade(refresh, passage));
-        assert!(prefer_upgrade((false, 500.), refresh));
+        assert!(prefer_upgrade(passage, landmark));
+        assert!(!prefer_upgrade(landmark, passage));
+        assert!(prefer_upgrade(landmark, refresh));
+        assert!(!prefer_upgrade(refresh, landmark));
+        assert!(prefer_upgrade((false, false, 500.), refresh));
+        assert!(prefer_upgrade((false, true, 500.), landmark));
+        assert!(!prefer_upgrade(landmark, landmark));
         assert!(!prefer_upgrade(refresh, refresh));
-        assert!(!prefer_upgrade((true, 300_000.), passage));
+        assert!(!prefer_upgrade((true, false, 300_000.), passage));
     }
 
     #[test]

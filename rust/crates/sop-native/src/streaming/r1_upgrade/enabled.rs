@@ -1232,7 +1232,14 @@ impl Streaming {
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
             let passage = !required_phase && pending;
-            let rank = (passage, distance(r.ticket.tile));
+            // The cache keeps old views and shadow casters around. Among
+            // optional jobs, draw a missing landmark in the current street
+            // view before refreshing the surrounding blocks. Never reorder
+            // a required phase, an unfinished passage or a job in flight.
+            let visible = !required_phase && !passage && landmark_needed
+                && !p.world.landmarks.attempted
+                && self.view_distance.current.is_some_and(|view| view.drawn(r.ticket.tile, false));
+            let rank = (passage, visible, distance(r.ticket.tile));
             if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
                 selected_rank = Some(rank);
                 world_only = ground_only;
