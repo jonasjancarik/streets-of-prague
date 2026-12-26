@@ -11,6 +11,19 @@ import { sceneStamp } from './rust-test-assets.mjs';
 
 export const defaultBank = main => join(main, '.codex-attachments/native-beta-1fc762a18d6a');
 
+// Earlier native builds also report rail work on idle worlds kept for
+// possible CPU reuse. No image or neighbouring ground is requested for
+// those tickets. Unknown owners and different generations must still wait.
+export function pendingRailPictures(s) {
+  const idle = s.physics?.io?.cpu_admission?.coarse_pending ?? [];
+  const rails = s.static_tram?.projection?.rails?.tiles ?? [];
+  return rails.filter(r => !r.ready && !r.error && !idle.some(t =>
+    t.required === false && t.cpu_required === false && t.gpu_requested === false &&
+    t.gpu_reserved_bytes === 0 && t.upload_part == null &&
+    t.ticket?.generation != null && t.ticket.tile && isDeepStrictEqual(t.ticket, r.ticket)
+  )).length;
+}
+
 // The private server announces its assigned port at INFO. Keep that one
 // message even when the desktop has RUST_LOG=warn or off.
 export function pictureLog(filter = process.env.RUST_LOG) {

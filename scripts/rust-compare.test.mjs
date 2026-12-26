@@ -5,8 +5,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plan } from './rust-compare.mjs';
 import { measure, pairs, report } from './rust-compare-report.mjs';
-import { compareStreetGi, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
+import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
+
+test('idle world reuse cannot hold a picture for unrequested tram rails', () => {
+  const ticket = { tile: [53, 65], generation: 43 };
+  const spare = { ticket, required: false, cpu_required: false, gpu_requested: false, gpu_reserved_bytes: 0 };
+  const s = { static_tram: { projection: { rails: { tiles: [
+    { ticket, ready: false }, { ready: true }, { error: 'unavailable' },
+  ] } } } };
+  assert.equal(pendingRailPictures(s), 1);
+  const check = changes => pendingRailPictures({ ...s,
+    physics: { io: { cpu_admission: { coarse_pending: [{ ...spare, ...changes }] } } },
+  });
+  assert.equal(check({ ticket: structuredClone(ticket) }), 0);
+  for (const change of [{ ticket: { ...ticket, generation: 44 } }, { ticket: null }, { required: true },
+    { cpu_required: true }, { gpu_requested: true }, { gpu_requested: undefined }, { gpu_reserved_bytes: 1 },
+    { upload_part: 0 }]) assert.equal(check(change), 1);
+});
 
 test('picture runs can confirm the private port with quiet inherited logging', () => {
   assert.equal(pictureLog('warn'), 'warn,sop_native::test_server=info');

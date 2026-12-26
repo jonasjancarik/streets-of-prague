@@ -48,7 +48,7 @@
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { compareStreetGi, defaultBank, sceneBackend, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
+import { compareStreetGi, defaultBank, sceneBackend, pendingRailPictures, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -199,9 +199,7 @@ async function look(place, hour, slot, set, tour, again = false) {
     let last = '', since = Date.now(), calm = 0, idle = since;
     const start = since;
     for (;;) {
-      const t = s.streaming, rails = s.static_tram?.projection?.rails?.tiles ?? [], now = Date.now();
-      const left = rails.filter((r) => !r.ready && !r.error).length;
-      // Tiles kept for collisions alone never become fine, so wait for the work and not the count.
+      const t = s.streaming, left = pendingRailPictures(s), now = Date.now();
       calm = t?.pending_jobs || left ? 0 : calm + 1;
       if (!t || calm > 3) return;
       // After a move the last rails may never come; the ground alone is worth the long wait.
