@@ -1,5 +1,29 @@
 import assert from 'node:assert/strict';
 
+// All three timestamps share the native trace origin. A presented city
+// frame can still be waiting on the first police or traffic update.
+export function startup(trace, settings) {
+  const first = trace.frames.find(f => f.phase === 'interactive');
+  const moving = trace.frames.find((f, index, frames) => {
+    const previous = frames[index - 1];
+    const steps = previous?.scene_epoch === f.scene_epoch ? previous?.completed_world_steps ?? 0 : 0;
+    return f.phase === 'interactive' && !f.fixed_step_held && f.completed_world_steps > steps &&
+      f.required_tiles_missing === 0 && f.ground_valid && f.draw.world_draws > 0;
+  });
+  if (settings?.startupFrames) {
+    assert(!trace.metadata.failure && !trace.dropped_frames && !trace.dropped_inputs &&
+      trace.frames.length === settings.startupFrames, 'failed or incomplete startup trace');
+    assert(trace.metadata.present === 'fifo' && trace.frames.every(f =>
+      f.graphics_tier === settings.quality && f.size.join('x') === settings.size), 'unexpected startup graphics settings');
+    assert(moving?.at_ms > 0 && trace.frames.at(-1).required_tiles_missing === 0, 'world did not finish starting');
+  }
+  return {
+    gpuMs: trace.events?.find(e => e.name === 'gpu_ready')?.at_ms ?? null,
+    frameMs: first?.at_ms ?? null,
+    readyMs: moving?.at_ms ?? null,
+  };
+}
+
 function stats(values) {
   if (!values.length) return null;
   assert(values.every(Number.isFinite), 'nonfinite measurement');
@@ -47,6 +71,11 @@ export function pairs(runs) {
     const [a,b] = runs[i].role === 'baseline' ? [runs[i], runs[i+1]] : [runs[i+1], runs[i]];
     assert(a.role === 'baseline' && b.role === 'candidate' && a.hour === b.hour, 'unpaired runs');
     assert(a.adapter === b.adapter && a.present === b.present, 'changed device or presentation mode');
+    if (!a.windows.length && !b.windows.length) {
+      assert(a.startup?.readyMs > 0 && b.startup?.readyMs > 0, 'missing startup timing');
+      rows.push({ baseline: a.name, candidate: b.name, hour: a.hour,
+        startupPercent: (b.startup.readyMs / a.startup.readyMs - 1) * 100 });
+    }
     for (const x of a.windows) {
       const y = b.windows.find(w => w.view === x.view);
       assert(y, 'missing comparison view');
@@ -63,25 +92,40 @@ export function pairs(runs) {
 }
 
 export function report({ settings, builds, runs, comparisons, complete }) {
-  const control = builds.baseline.hash === builds.candidate.hash;
+  const control = builds.baseline.hash === builds.candidate.hash &&
+    builds.baseline.shopTextures === builds.candidate.shopTextures;
   const lines = [
-    '# Native walking comparison',
+    settings.startupFrames ? '# Native startup comparison' : '# Native walking comparison',
     '',
     [settings.weather, settings.reflections && 'wet surfaces ' + settings.reflections,
-      settings.ao && 'ambient shading ' + settings.ao, settings.trams && 'trams on'].filter(Boolean).join(' · '),
+      settings.ao && 'ambient shading ' + settings.ao, settings.trams && 'trams on', settings.river && 'river services on'].filter(Boolean).join(' · '),
     '',
     `${settings.spot}, ${settings.quality}, ${settings.size}, ${settings.mode} mode. ${control ? 'A/A control with identical binaries.' : 'A/B comparison.'}`,
     !complete ? '**Incomplete run.**' : settings.mode === 'quick' ? 'Preliminary results from a single pair per hour.' : 'Pairs alternate order. Check the spread and an unchanged build before interpreting small differences.',
-    '',
-    '| Run | Hour | View | Metres | FPS | Frame p50 / p95 / p99 / max (ms) | CPU mean (ms) | GPU encoder mean (ms) | Held / longest (ms) |',
-    '|---|---:|---|---:|---:|---|---:|---:|---:|',
   ];
+  if (!settings.startupFrames) lines.push('',
+    '| Run | Hour | View | Metres | FPS | Frame p50 / p95 / p99 / max (ms) | CPU mean (ms) | GPU encoder mean (ms) | Held / longest (ms) |',
+    '|---|---:|---|---:|---:|---|---:|---:|---:|');
   const ms = n => n.toFixed(2);
   for (const run of runs) for (const w of run.windows) {
     lines.push(`| ${run.name} | ${run.hour} | [${w.view}](${w.shot}) | ${ms(w.distance)} | ${w.fps.toFixed(1)} | ${[w.ms.p50,w.ms.p95,w.ms.p99,w.ms.max].map(ms).join(' / ')} | ${ms(w.cpu.mean)} | ${w.gpu ? ms(w.gpu.mean) : 'unavailable'} | ${ms(w.heldMs)} / ${ms(w.longestHoldMs)} |`);
   }
+  if (runs.some(r => r.startup)) {
+    const seconds = value => Number.isFinite(value) ? (value / 1000).toFixed(2) : 'unavailable';
+    lines.push('', '## Fresh process startup', '',
+      'Seconds from trace start. World running requires a completed world step, valid ground, world draws and all required tiles. Driver caches may persist across launches.',
+      '', '| Run | Backend | GPU ready | First interactive frame | World running | Prebuilt shop textures |', '|---|---|---:|---:|---:|---|');
+    for (const r of runs) {
+      const backend = r.adapter?.match(/backend: (\w+)/)?.[1] ?? 'unknown';
+      lines.push(`| ${r.name} | ${backend} | ${seconds(r.startup?.gpuMs)} | ${seconds(r.startup?.frameMs)} | ${seconds(r.startup?.readyMs)} | ${r.usedShopTextures ? 'yes' : 'no'} |`);
+    }
+  }
   lines.push('', '## Candidate relative to baseline', '');
   for (const p of comparisons) {
+    if (p.startupPercent != null) {
+      lines.push(`- ${p.hour}h (${p.baseline}, ${p.candidate}) — ${ms(p.startupPercent)}% change in time to a running world`);
+      continue;
+    }
     const delta = p.reason ? 'Inconclusive, ' + p.reason : `${ms(p.fpsPercent)}% FPS change, ${ms(p.p95DeltaMs)} ms change in p95 frame time`;
     lines.push(`- ${p.hour}h ${p.view} (${p.baseline}, ${p.candidate}) — ${delta}`);
   }

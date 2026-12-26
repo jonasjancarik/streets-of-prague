@@ -192,6 +192,21 @@ test('full Native catalogue includes all admitted body portraits, roles and inst
   assert.throws(()=>launcherText(full.launchers[0],'ujezd_now',[],null,{departures:'../private'}),/relative path/);
 });
 
+test('only the pinned optional shop textures can accompany a portable build', {skip: !windows}, () => {
+  const f = fixture(), out = join(f.out, 'shop preview');
+  const name = 'shop-textures-v1.bc3', path = join(f.root, name);
+  put(path, 'unrelated upload bytes');
+  assert.throws(() => build({...f.opts, out, shopTextures: path}), /shop texture revision mismatch/);
+  assert(!existsSync(out));
+  build({...f.opts, out});
+  const file = join(out, 'package-manifest.json'), manifest = JSON.parse(readFileSync(file));
+  assert(!manifest.files.some(row => row.path === name));
+  copyFileSync(path, join(out, name));
+  manifest.files.push({path: name, role: 'asset', ...fileIdentity(path)});
+  put(file, JSON.stringify(manifest));
+  assert.throws(() => verify(out), /shop texture revision mismatch/);
+});
+
 test('dry package plan hashes complete inputs but creates no package or archive',{skip:!windows},()=>{
   const f=fixture(),out=join(f.out,'Dry planned preview');
   // The sparse test checkout may omit licence sources; use the explicit real

@@ -614,8 +614,9 @@ impl Renderer {
         use crate::antialiasing::street_variants;
         let body_depth = std::sync::OnceLock::new();
         use crate::sun_shadows::ResponderPass::{Body, Light};
-        let (passes, workers) = street_variants::body_first(
+        let (passes, workers) = street_variants::prepare_blends(
             self,
+            2,
             |slot| pipeline(self, &shader, &layout, scene.sample_count(), slot as u8, &body_depth),
             street_variants::pop,
         );
@@ -749,12 +750,17 @@ mod tests {
     #[test]
     fn actual_source_fire_prepaid_buffers_include_both_index_pages() {
         let source = PreparedFire::prepare().unwrap();
-        assert_eq!((source.indices(false).len(), source.indices(true).len()), (36_864, 330_552));
-        let meshes = [false, true].map(|street| source.vertices(street).len() + source.indices(street).len());
-        let invoice = meshes.into_iter().sum::<usize>() + CAPACITY * 2 * size_of::<Packed>() + size_of::<Mounts>();
-        assert_eq!(invoice, 5_544_696, "actual R217 retained engine buffer status");
+        // The authenticated model pins both page counts. Check the actual
+        // uploads against those counts independently of the slice lengths.
+        let mut invoice = CAPACITY * 2 * POSE_BYTES + size_of::<Mounts>();
+        for page in &source.metadata.pages {
+            let vertices = page.part.vertices * page.part.vertex_stride;
+            let indices = page.part.indices * size_of::<u32>();
+            assert_eq!(source.vertices(page.street).len(), vertices);
+            assert_eq!(source.indices(page.street).len(), indices);
+            invoice += vertices + indices;
+        }
         assert_eq!(buffer_bytes(&source), invoice as u64);
-        assert_eq!(source.indices(false).len() + source.indices(true).len(), 367_416, "previously omitted retained index ownership");
         assert!(buffer_bytes(&source) < GPU_BYTES);
     }
 }

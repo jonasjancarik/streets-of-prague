@@ -39,7 +39,7 @@ export function walkingLens(value) {
   return fov;
 }
 
-export function sceneBackend(value = process.platform === 'darwin' ? 'auto' : 'dx12') {
+export function sceneBackend(value = 'auto') {
   if (!['dx12', 'vulkan', 'auto'].includes(value)) throw Error('Use --gpu-backend dx12, vulkan or auto');
   return value;
 }
@@ -111,6 +111,7 @@ const freePort = () => new Promise((done, reject) => {
 });
 
 export async function sceneLaunch({ save, place, hour, quality, set, options: o, width, height, metrics }) {
+  const backend = sceneBackend(o['gpu-backend']);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
   // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.
@@ -136,7 +137,8 @@ export async function sceneLaunch({ save, place, hour, quality, set, options: o,
       ? ['--profile-population-time-ms', '1781604000000', '--profile-drive-telemetry', '--metrics-out', metrics, '--diagnostics', 'gpu']
       : ['--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250', '--diagnostics', 'basic']),
     '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
-    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', sceneBackend(o['gpu-backend']), '--present', 'immediate'];
+    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', backend,
+    '--present', ...(metrics && o.startupFrames ? ['fifo', '--frames', String(o.startupFrames)] : ['immediate'])];
   return { port, args };
 }
 

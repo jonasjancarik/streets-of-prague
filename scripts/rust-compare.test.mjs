@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { plan } from './rust-compare.mjs';
-import { measure, pairs, report } from './rust-compare-report.mjs';
+import { buildStamp, plan } from './rust-compare.mjs';
+import { measure, pairs, report, startup } from './rust-compare-report.mjs';
 import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
 
@@ -91,6 +91,7 @@ test('scripted and live sessions share the scene, only live collects timings', a
     return args;
   };
   const still = await make(), live = await make(join(dir, 'metrics.json'));
+  for (const cmd of [still, live]) assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'auto');
   assert(still.includes('--scripted') && !still.includes('--metrics-out'));
   assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
 });
@@ -129,6 +130,84 @@ test('GI comparisons stay on the same tick, restore the requested field and dete
     assert.equal(light.active, true);
     if (!trial) await assert.rejects(compareStreetGi(call, assert.fail, 'solari'), /fell back/);
   }
+});
+
+test('pictures and comparisons can pin the graphics backend', async t => {
+  const dir = temporary(t);
+  const set = { bank: dir, data: dir, assets: dir, departures: dir };
+  const launch = backend => sceneLaunch({ save: dir, place, hour: 14, quality: 'high', set,
+    options: plan([...args, '--gpu-backend', backend]).settings, width: '1600', height: '900' });
+  for (const backend of ['vulkan', 'dx12']) {
+    const { args: cmd } = await launch(backend);
+    assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], backend);
+  }
+  assert.throws(() => plan([...args, '--gpu-backend', 'unknown']), /gpu-backend/);
+});
+
+test('a different shop texture file makes identical binaries an A/B comparison', t => {
+  const dir = temporary(t), exe = join(dir, 'game'), art = join(dir, 'shop-textures-v1.bc3');
+  writeFileSync(exe, 'same game');
+  const baseline = buildStamp(exe);
+  writeFileSync(art, 'optional artwork');
+  const candidate = buildStamp(exe);
+  assert.equal(baseline.hash, candidate.hash);
+  assert.equal(baseline.shopTextures, null);
+  assert.equal(candidate.shopTextures, fileHash(art));
+  assert.match(report({ settings, runs: [], builds: { baseline, candidate }, comparisons: [], complete: true }), /A\/B comparison/);
+});
+
+test('startup separates GPU, presentation and a populated, advancing world', () => {
+  const m = trace();
+  m.events = [{ name: 'gpu_ready', at_ms: 10 }];
+  for (const f of m.frames) f.at_ms = 20 + f.frame * 10;
+  m.frames[0].phase = 'loading';
+  m.frames[2].required_tiles_missing = 1;
+  m.frames[3].ground_valid = false;
+  m.frames[4].draw.world_draws = 0;
+  // Frame 5 still has the previous step count and frame 6 is held.
+  m.frames[6].fixed_step_held = true;
+  assert.deepEqual(startup(m), { gpuMs: 10, frameMs: 30, readyMs: 100 });
+  m.frames.length = 8;
+  assert.equal(startup(m).readyMs, null);
+  const runs = [{ name: 'first', windows: [], adapter: 'AdapterInfo { backend: Vulkan }', startup: startup(m) }];
+  const builds = { baseline: { hash: 'one' }, candidate: { hash: 'two' } };
+  assert.match(report({ settings, runs, builds, comparisons: [], complete: false }),
+    /first \| Vulkan \| 0\.01 \| 0\.03 \| unavailable/);
+});
+
+test('startup-only comparisons stop after a fixed recording without any walking input', async t => {
+  const dir = temporary(t), set = { bank: dir, data: dir, assets: dir, departures: dir };
+  const { settings: options, runs } = plan([...args, '--startup-only', '--trams', '--river', '--mode', 'thorough']);
+  const { args: cmd } = await sceneLaunch({ save: dir, metrics: join(dir, 'metrics.json'), place, hour: 14,
+    set, options, quality: 'high', width: '1600', height: '900' });
+  assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'auto');
+  assert.equal(cmd[cmd.indexOf('--frames') + 1], '900');
+  assert.equal(cmd[cmd.indexOf('--present') + 1], 'fifo');
+  assert(cmd.includes('--trams') && cmd.includes('--boats') && !cmd.includes('--scripted'));
+  assert.deepEqual(options.views, []);
+  const records = runs.map(({ role, hour }, i) => ({ name: String(i), role, hour, windows: [],
+    adapter: 'same', present: 'fifo', startup: { readyMs: role === 'baseline' ? 1000 : 500 } }));
+  const comparisons = pairs(records);
+  assert.deepEqual(comparisons.map(p => p.startupPercent), [-50, -50]);
+  const builds = { baseline: { hash: 'old' }, candidate: { hash: 'new' } };
+  const output = report({ settings: options, runs: records, builds, comparisons, complete: true });
+  assert.match(output, /-50\.00% change in time to a running world/);
+  assert.doesNotMatch(output, /Metres|FPS change/);
+});
+
+test('startup-only results require complete, correctly sized recordings and a running world', () => {
+  const m = trace(), options = { ...settings, startupFrames: m.frames.length };
+  for (const f of m.frames) f.at_ms = 200 + f.frame * 10;
+  m.metadata.present = 'fifo';
+  assert.equal(startup(m, options).readyMs, 220);
+  assert.throws(() => startup(m, { ...options, size: '1920x1080' }), /graphics settings/);
+  assert.throws(() => startup({ ...m, dropped_frames: 1 }, options), /incomplete/);
+  assert.throws(() => startup({ ...m, frames: m.frames.slice(1) }, options), /incomplete/);
+  m.frames.at(-1).required_tiles_missing = 1;
+  assert.throws(() => startup(m, options), /did not finish/);
+  m.frames.at(-1).required_tiles_missing = 0;
+  for (const f of m.frames) f.fixed_step_held = true;
+  assert.throws(() => startup(m, options), /did not finish/);
 });
 
 test('night comparisons pass the same weather, reflection, AO and tram choices to both builds', async t => {

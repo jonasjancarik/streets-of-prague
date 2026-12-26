@@ -291,7 +291,10 @@ pub(super) fn shader() -> Result<String> {
     ));
     Ok(code)
 }
-pub(super) fn prepare(r: &crate::Renderer, samples: u32) -> Result<Ready> {
+pub(super) fn variants(
+    r: &crate::Renderer,
+    samples: u32,
+) -> Result<(wgpu::BindGroupLayout, impl Fn(usize) -> crate::antialiasing::Pipeline + '_)> {
     ensure!(
         r.device.limits().max_inter_stage_shader_variables >= 12,
         "native tram clipping varying capability"
@@ -346,7 +349,8 @@ pub(super) fn prepare(r: &crate::Renderer, samples: u32) -> Result<Ready> {
         },
         r.shadow_quality(),
     );
-    let pipelines = ["fs_tram_projected_rail", "fs_tram_projected_gravel"].map(|entry| {
+    let build = move |slot: usize| {
+        let entry = ["fs_tram_projected_rail", "fs_tram_projected_gravel"][slot];
         crate::antialiasing::create(
             &r.device,
             &wgpu::RenderPipelineDescriptor {
@@ -391,11 +395,8 @@ pub(super) fn prepare(r: &crate::Renderer, samples: u32) -> Result<Ready> {
                 cache: None,
             },
         )
-    });
-    Ok(Ready {
-        layout,
-        pipeline: pipelines,
-    })
+    };
+    Ok((layout, build))
 }
 
 #[cfg(test)]

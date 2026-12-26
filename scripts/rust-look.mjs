@@ -14,12 +14,12 @@
 //                     --life and --trams there
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, storm, snow or mist
+//   --gpu-backend auto   match native play, or pin dx12 or vulkan
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
 //   --no-hud          omit interface overlays from the PNG without changing live settings
 //   --compare-gi      capture off and on at eye height, plus original probes on a trial build
-//   --gpu-backend     dx12, vulkan or auto
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one

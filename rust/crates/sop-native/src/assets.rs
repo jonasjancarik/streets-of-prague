@@ -9,6 +9,27 @@ mod countryside;
 #[path="assets/dynamic_country.rs"]
 pub(crate) mod dynamic_country;
 
+pub(crate) async fn cache_bytes(path: &std::path::Path, limit: usize) -> Result<Vec<u8>> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .with_context(|| format!("read optional source cache {}", path.display()))?;
+    let metadata = file.metadata().await?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= limit as u64,
+        "source cache file budget"
+    );
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(metadata.len() as usize)?;
+    bytes.resize(metadata.len() as usize, 0);
+    file.read_exact(&mut bytes).await?;
+    let mut trailing = [0];
+    ensure!(
+        file.read(&mut trailing).await? == 0,
+        "source cache grew during bounded read"
+    );
+    Ok(bytes)
+}
+
 // An HTTP failure can contain a nested NotFound from the resolver.
 // Only a response from the server establishes a missing remote asset.
 pub(crate) fn missing(error: &anyhow::Error, forbidden_is_absent: bool) -> bool {

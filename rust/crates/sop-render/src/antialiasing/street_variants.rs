@@ -4,11 +4,12 @@
 use anyhow::Result;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const LANES: usize = 4;
+pub(crate) const LANES: usize = if cfg!(windows) { 8 } else { 4 };
 #[cfg(not(target_arch = "wasm32"))]
 fn split<const N: usize, T: Send + Sync, E: Send>(
     lanes: usize,
     first_group: usize,
+    order: Option<&[usize; N]>,
     build: impl Fn(usize) -> T + Sync,
     worker: impl Fn(&mut dyn FnMut()) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
@@ -30,8 +31,9 @@ fn split<const N: usize, T: Send + Sync, E: Send>(
         }
         let end = job + grouped;
         let start = if job == 0 { 0 } else { end };
-        for (offset, slot) in slots[start..=end].iter().enumerate() {
-            assert!(slot.set(build(start + offset)).is_ok());
+        for job in start..=end {
+            let slot = order.map_or(job, |order| order[job]);
+            assert!(slots[slot].set(build(slot)).is_ok());
         }
     };
     let checks = std::thread::scope(|scope| {
@@ -70,8 +72,19 @@ pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn lanes(adapter: &wgpu::Adapter) -> usize {
-    if adapter.get_info().backend == wgpu::Backend::Dx12 {
-        std::thread::available_parallelism().map_or(1, |n| n.get() / 2).min(LANES)
+    let backend = adapter.get_info().backend;
+    compiler_lanes(backend, std::thread::available_parallelism().map_or(1, usize::from))
+}
+
+// Windows Auto can select Vulkan. Keep half of smaller CPUs free. On
+// larger machines leave room for both of the tile preparation workers.
+#[cfg(not(target_arch = "wasm32"))]
+fn compiler_lanes(backend: wgpu::Backend, cpus: usize) -> usize {
+    if cfg!(windows) && backend == wgpu::Backend::Vulkan {
+        let available = if cpus >= 10 { cpus - 2 } else { cpus / 2 };
+        available.clamp(1, LANES)
+    } else if backend == wgpu::Backend::Dx12 {
+        (cpus / 2).clamp(1, 4)
     } else {
         1
     }
@@ -97,33 +110,68 @@ pub(crate) fn prepare_on<const N: usize, T: Send + Sync, E: Send>(
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    grouped_on(adapter, device, 1, build, pop)
+    grouped_on(adapter, device, 1, None, build, pop)
 }
 
-// DX12 looks up compiled stages before compiling outside the cache lock.
-// Finish the opaque variant before glass requests the same VS and FS.
-// Lights have independent entries and can still compile alongside them.
+// On Windows Vulkan, requests for the same shader stages with different
+// raster/depth state can block each other inside the driver. Start distinct
+// stages first. Only the work queue changes, never the material slot IDs.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn body_first<const N: usize, T: Send + Sync, E: Send>(
+pub(crate) fn prepare_ordered<const N: usize, T: Send + Sync, E: Send>(
     renderer: &crate::Renderer,
+    order: &[usize; N],
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    grouped_on(&renderer.adapter, &renderer.device, 2, build, pop)
+    let reorder = cfg!(windows) && renderer.adapter.get_info().backend == wgpu::Backend::Vulkan;
+    grouped_on(&renderer.adapter, &renderer.device, 1, reorder.then_some(order), build, pop)
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use prepare as body_first;
+pub(crate) fn prepare_ordered<const N: usize, T, E>(
+    renderer: &crate::Renderer,
+    _: &[usize],
+    build: impl Fn(usize) -> T,
+    pop: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E,
+) -> ([T; N], Vec<E>) {
+    prepare(renderer, build, pop)
+}
+
+// DX12 looks up compiled stages before compiling outside the cache lock.
+// Keep variants with the same VS and FS on one lane there. Vulkan can
+// compile different blend states independently. Separate entries such as
+// the vehicle lights can run alongside the body on either backend.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn prepare_blends<const N: usize, T: Send + Sync, E: Send>(
+    renderer: &crate::Renderer,
+    shared_stages: usize,
+    build: impl Fn(usize) -> T + Sync,
+    pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    let group = if renderer.adapter.get_info().backend == wgpu::Backend::Dx12 { shared_stages } else { 1 };
+    grouped_on(&renderer.adapter, &renderer.device, group, None, build, pop)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn prepare_blends<const N: usize, T, E>(
+    renderer: &crate::Renderer,
+    _: usize,
+    build: impl Fn(usize) -> T,
+    pop: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E,
+) -> ([T; N], Vec<E>) {
+    prepare(renderer, build, pop)
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn grouped_on<const N: usize, T: Send + Sync, E: Send>(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     first_group: usize,
+    order: Option<&[usize; N]>,
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    split(lanes(adapter), first_group, build, |run| {
+    split(lanes(adapter), first_group, order, build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
         run();
@@ -170,6 +218,29 @@ pub(crate) fn pop(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     #[test]
+    fn compiler_budget_keeps_room_for_streaming() {
+        use super::compiler_lanes;
+        use wgpu::Backend;
+        for (cpus, dx12, vk) in [(1, 1, 1), (3, 1, 1), (4, 2, 2), (7, 3, 3), (8, 4, 4), (9, 4, 4), (10, 4, 8), (64, 4, 8)] {
+            assert_eq!(compiler_lanes(Backend::Dx12, cpus), dx12);
+            assert_eq!(compiler_lanes(Backend::Vulkan, cpus), if cfg!(windows) { vk } else { 1 });
+            assert_eq!(compiler_lanes(Backend::Metal, cpus), 1);
+        }
+    }
+
+    #[test]
+    fn material_queues_preserve_every_draw_slot() {
+        fn check<const N: usize>(order: &[usize; N]) {
+            for lanes in [1, 2, 4, 6, 8] {
+                let (slots, _) = super::split(lanes, 1, Some(order), |i| i, |work| work());
+                assert_eq!(slots, std::array::from_fn(|i| i));
+            }
+        }
+        check(&crate::native_asphalt::COMPILE_ORDER);
+        check(&crate::Renderer::LAND_COMPILE_ORDER);
+    }
+
+    #[test]
     fn paired_materials_preserve_independent_results_and_order() {
         for failed in [0,1,2,3] {
             let run=|bit|if failed&bit==0 {Ok(bit)} else {Err(bit)};
@@ -185,6 +256,7 @@ mod tests {
             let (passes, workers): ([usize; 4], _) = super::split(
                 lanes,
                 2,
+                None,
                 |slot| {
                     let thread = std::thread::current().id();
                     match slot {
@@ -209,6 +281,7 @@ mod tests {
             let (out, check): ([usize; 23], _) = super::split(
                 lanes,
                 1,
+                None,
                 |i| {
                     counts[i].fetch_add(1, Ordering::Relaxed);
                     i
@@ -220,7 +293,7 @@ mod tests {
             );
             assert_eq!(out, std::array::from_fn(|i| i));
             assert!(counts.into_iter().all(|n| n.into_inner() == 1));
-            assert!(check.len() <= lanes.min(4usize).saturating_sub(1));
+            assert!(check.len() <= lanes.min(super::LANES).saturating_sub(1));
             for value in check {
                 assert!(lanes >= 2);
                 assert_eq!(value, 19);

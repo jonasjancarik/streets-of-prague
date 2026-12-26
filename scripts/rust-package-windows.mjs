@@ -6,6 +6,7 @@
 //
 //   node scripts/rust-package-windows.mjs build --binary <exe> --public <dir> --data <map dir> --out <new dir>
 //        [--source-commit <sha>] [--zip] [--start=EAST,NORTH]
+//        [--shop-textures <shop-textures-v1.bc3>]
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
 //        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
 //        [--formed-coupe-cache <formed-coupe-v1.bin>] (requires near traffic; auto-discovered sibling)
@@ -41,6 +42,11 @@ const preparedSchema = schema => schema !== 'sop-windows-portable-preview/1' && 
 const MANIFEST = 'package-manifest.json';
 const RUNTIME_ASSETS = 'runtime-assets.json';
 const BINARY = 'sop-native.exe';
+// An optional companion to the binary. The same upload bytes serve every map.
+const SHOP_TEXTURES = {
+  path: 'shop-textures-v1.bc3', bytes: 47_523_024,
+  sha256: '41e2983da5578119357a4d2f3012b4e10a93db04fdda1d9c550eb713f16c4875',
+};
 const PROFILE = 'profile';
 const LIMITS = {
   // Surveyed Praha alone contains 64,849 files. The 165 public files,
@@ -1224,6 +1230,7 @@ export function build(opts) {
   if (opts.sourceCommit != null && !/^[0-9a-f]{40}$/i.test(opts.sourceCommit)) fail('--source-commit must be a full40-digit git hash');
   const repo = realInput(opts.repo ?? resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'repository');
   const binary = realInput(opts.binary ?? fail('--binary <sop-native.exe> is required'), 'binary');
+  const shop = opts.shopTextures == null ? null : realInput(opts.shopTextures, 'shop textures');
   const pub = realInput(opts.public ?? fail('--public <public dir> is required'), 'public directory');
   const data = realInput(opts.data ?? fail('--data <map dir> is required'), 'map data directory');
   const specPath = realInput(opts.spec ?? join(repo, 'scripts', selectedProfile==='preview'?'rust-windows-runtime-assets.json':'rust-windows-full-runtime-assets.json'), 'runtime asset manifest');
@@ -1258,6 +1265,7 @@ export function build(opts) {
   // Disjointness: the fresh output must not sit inside, or contain, any input.
   const sources = [['binary', binary], ['public', pub], ['data', data], ['spec', specPath], ...licenceFiles.map((l) => ['licence', l.from]),
     ...supplied.map((p) => [p.name, p.path]), ...(dependency ? [['dependency notices',dependency.directory],['notice lock',join(repo,'rust/Cargo.lock')]] : [])];
+  if (shop) sources.push(['shop textures', shop]);
   for (const [kind, path] of sources) {
     if (inside(out, path) || inside(path, out)) fail(`output ${out} overlaps ${kind} input ${path}`);
   }
@@ -1371,6 +1379,11 @@ export function build(opts) {
     plan.push({rel,role,path,bytes,source});
   };
   add(BINARY,'binary',null,exe);
+  if (shop) {
+    const bytes = readRegular(shop, SHOP_TEXTURES.bytes);
+    if (bytes.length !== SHOP_TEXTURES.bytes || sha256(bytes) !== SHOP_TEXTURES.sha256) fail('shop texture revision mismatch');
+    add(SHOP_TEXTURES.path, 'asset', null, bytes);
+  }
   for (const rel of publicList) add(`public/${rel}`,'asset',publicInput(pub,rel),null,`public/${rel}`);
   for (const f of dataFiles) add(`public/data/${area}/${f.rel}`,'data',f.path,null,`data/${f.rel}`);
   if(departures&&!same(departures,data))for(const f of departuresFiles)add(`public/data/${departuresArea}/${f.rel}`,'asset',f.path,null,`departures/${f.rel}`);
@@ -1544,6 +1557,11 @@ export function verify(dir) {
   }
 
   const has = (rel) => listed.has(rel.toLowerCase()) && presentSet.has(rel.toLowerCase());
+  const shop = listed.get(SHOP_TEXTURES.path);
+  if (shop && (shop.role !== 'asset' || shop.path !== SHOP_TEXTURES.path ||
+      shop.bytes !== SHOP_TEXTURES.bytes || shop.sha256 !== SHOP_TEXTURES.sha256)) {
+    problems.push('shop texture revision mismatch');
+  }
   const read = (rel) => readRegular(join(root, ...rel.split('/')), 64 << 20);
   const noticeRows=[...listed.values()].filter(f=>f.role==='dependency-notice'||f.path.startsWith(`${NOTICES}/`));
   if (manifest.dependencyNotices != null) {
@@ -1713,6 +1731,7 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
+    '--shop-textures': 'shopTextures',
     '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--boat-model-cache':'boatModelCache', '--bus-model-cache':'busModelCache', '--dependency-notices':'dependencyNotices',
     '--target':'target','--profile':'profile','--departures':'departures','--countryside-archive':'countrysideArchive','--countryside-elevation':'countrysideElevation','--stop-bank-cache':'stopBankCache' };
   for (let i = 0; i < rest.length; i++) {

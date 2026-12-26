@@ -103,6 +103,12 @@ models and maps untouched. The fixture names correspond to these loaders.
 
 `node scripts/rust-look.mjs --out docs/evidence/street --spots ujezd-vitezna@14 --views eye,overhead --quality high --life`
 takes both pictures in one load. Specify `--bin PATH` for a particular build.
+Pictures and comparisons use the game's `--gpu-backend auto` selection.
+Use `--gpu-backend dx12` to reproduce older Windows runs or
+`--gpu-backend vulkan` to pin Vulkan. The comparison report separates GPU
+readiness, the first interactive frame and the first completed world step
+with all required tiles. Each run starts a new process. Driver shader caches
+may persist between launches, so record the first run separately.
 The shared queue prioritizes benchmarks. There is no fixed delay between runs.
 Memory checks, reserved quiet periods and the four-load limit still apply.
 
@@ -112,6 +118,7 @@ settings for each launch. It captures each view before the timed walk.
 
 ```sh
 node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
+node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --startup-only --trams --river --size 1920x1080
 node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode thorough --hours 14,22
 node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --hours 22 --weather rain --reflections mirror --ao 1
 node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough
@@ -127,12 +134,35 @@ public folder. `--dry-run` verifies inputs and displays the plan without launchi
 Both picture and comparison runs accept `--weather`, `--reflections none|lights|mirror`,
 `--ao off|1|2|3|street` and `--trams`. Both sides of a comparison use the same options.
 
+`--startup-only` skips the walk and pictures. It records 900 frames per
+launch at FIFO presentation, with the same quick or thorough ordering.
+The comparison reports the percentage change in time to a running world.
+Use `--river` to include boats, ferries, funiculars and player helicopters.
+The clock starts in the game and excludes the menu and process creation.
+Launching a new process leaves the driver's shader cache intact.
+
 Each comparison writes a new folder under `docs/evidence/` or a fresh `--out`
 path. Open `report.md` for paired results and pictures. `results.json` retains
 input hashes, frame ranges and simulation progress. The runner keeps slow and
 held frames, flags mismatched routes and parking counts, and reports unavailable
 GPU timing when sample coverage is insufficient. Live traffic can still differ.
 Use repeated pairs for conclusions and scripted pictures for visual parity.
+
+#### Prebuilt shop textures for native releases
+
+Prepare the static shop artwork once for all maps. From `rust/`, run
+`cargo run --release --locked -p sop-render --example bake_shop_textures -- GAME_DIRECTORY`.
+The builder creates `shop-textures-v1.bc3` (47,523,024 bytes) in an existing
+directory and leaves any existing file alone. Place it beside the game
+executable. For a portable package, pass `--shop-textures PATH_TO_BC3` to
+`node scripts/rust-package.mjs build` to include it in the verified manifest.
+
+On cards with BC3 support the game checks the file against both embedded
+sheets and the expected upload bytes. Missing or invalid files and other
+cards use the embedded artwork. Shop names still come from the map. To time
+the difference, compare identical executables in separate folders with the
+file in just one folder. The comparison records the file hash and reports
+whether the game used it.
 
 #### Browser checks
 

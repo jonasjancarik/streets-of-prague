@@ -133,15 +133,17 @@ pub(crate) fn layout_entries()->[wgpu::BindGroupLayoutEntry;8]{
     [entries[0],entries[1],entries[2],entries[3],entries[4],far,relief,sampler]
 }
 impl crate::Renderer {
-    // Each family has two independent variants. On DX12 we can fill the
-    // existing four compiler lanes without overlapping two texture uploads.
+    // These families can compile together without overlapping two texture uploads.
     // Landmarks own only a layout, a 16-byte uniform and a sampler here.
     #[cfg(not(target_arch="wasm32"))]
     pub async fn prepare_pavement_and_landmarks(
         &mut self, source:&assets::Prepared,samples:u32,
     )->(Result<()>,Result<()>) {
         use crate::antialiasing::street_variants;
-        if street_variants::lanes(&self.adapter)<4 {
+        // The two pavement and four landmark variants each start their
+        // own workers. Keep the existing DX12 pairing policy.
+        let overlap = if self.adapter.get_info().backend == wgpu::Backend::Dx12 { 4 } else { 6 };
+        if street_variants::lanes(&self.adapter) < overlap {
             return (self.prepare_native_pavement(source,samples).await,
                 self.prepare_native_landmarks(samples).await);
         }
