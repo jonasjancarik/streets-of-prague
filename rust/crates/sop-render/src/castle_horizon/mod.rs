@@ -515,7 +515,12 @@ impl Renderer {
         } else {
             f.visible = [false; 8];
         }
-        bytes[4] = [picture.tint[0], picture.tint[1], picture.tint[2], 0.];
+        let correction = if picture.visible && crate::atmosphere::skyline::enabled() {
+            policy::telephoto_relief(input.camera.fov)
+        } else {
+            0.
+        };
+        bytes[4] = [picture.tint[0], picture.tint[1], picture.tint[2], correction];
         bytes[5..7].copy_from_slice(picture.day.as_chunks::<4>().0);
         bytes[7..9].copy_from_slice(picture.lights.as_chunks::<4>().0);
         if let Some(matrix)=f.binding.tower {tower::stage(&mut bytes,&input,matrix,&bank.lamps);}

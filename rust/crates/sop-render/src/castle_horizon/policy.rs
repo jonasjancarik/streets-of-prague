@@ -22,6 +22,12 @@ fn step(x: f64, lo: f64, hi: f64) -> f64 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
+// The remaining 45% of the measured depth keeps all eight adjusted
+// views inside the bounds used by the existing sphere test.
+pub(super) fn telephoto_relief(fov: f64) -> f32 {
+    (0.55 * (1. - step(fov, 20., 42.))) as f32
+}
+
 pub fn picture(at: Option<Placement>, input: Input) -> Result<Picture> {
     let Input {
         camera,
@@ -112,6 +118,16 @@ pub fn picture(at: Option<Placement>, input: Input) -> Result<Picture> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_long_lens_reduces_the_ridge_depth() {
+        assert_eq!(super::telephoto_relief(8.), 0.55);
+        assert_eq!(super::telephoto_relief(19.2), 0.55);
+        assert!((super::telephoto_relief(31.) - 0.275).abs() < 1e-6);
+        for fov in [42., 55., 62., 80.] {
+            assert_eq!(super::telephoto_relief(fov), 0.);
+        }
+    }
+
     #[test]
     fn flood_factor_keeps_existing_source_native_lamp_bits() -> anyhow::Result<()> {
         for seconds in [

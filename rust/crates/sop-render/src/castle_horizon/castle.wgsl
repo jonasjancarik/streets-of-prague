@@ -8,7 +8,36 @@ struct Frame{model:mat4x4<f32>,tint:vec4<f32>,day:array<vec4<f32>,2>,lights:arra
 @group(1) @binding(1) var photograph:texture_2d<f32>;
 @group(1) @binding(2) var picture_sampler:sampler;
 struct Out{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>,@location(1) @interpolate(flat) view:u32};
-@vertex fn vs_main(@location(0) q:vec4<i32>,@location(1) uv:vec2<f32>,@location(2) view:u32)->Out{var o:Out;o.clip=camera.view_projection*frame.model*vec4(vec3<f32>(q.xyz),1.);o.uv=uv;o.view=view;return o;}
+// Bake cameras in metres, in the same order as the eight views in
+// pipeline/castle_horizon_bake.py. A long lens magnifies depth jumps
+// between adjacent rooflines. Reduce the relief along the original rays
+// so the photograph stays registered when seen from its survey position.
+const SURVEY_EYE = array<vec3<f32>, 8>(
+    vec3(0.00, 78.00, -1500.00),
+    vec3(968.74, 56.00, -968.74),
+    vec3(1130.00, 27.00, -0.00),
+    vec3(693.82, 19.50, 460.98),
+    vec3(351.99, 24.00, 1313.66),
+    vec3(-774.33, 66.00, 1105.86),
+    vec3(-1295.05, 89.00, 113.30),
+    vec3(-1004.09, 91.00, -1004.09)
+);
+@vertex fn vs_main(@location(0) q:vec4<i32>,@location(1) uv:vec2<f32>,@location(2) view:u32)->Out{
+ var p = vec3<f32>(q.xyz);
+ if frame.tint.w > 0. {
+  // The mesh stores five-centimetre coordinates. All views aim at 71 m.
+  let eye = 20. * SURVEY_EYE[view];
+  let centre = vec3(0., 1420., 0.) - eye;
+  let ray = p - eye;
+  let scale = dot(centre, centre) / max(1., dot(ray, centre));
+  p += ray * ((scale - 1.) * frame.tint.w);
+ }
+ var o:Out;
+ o.clip=camera.view_projection*frame.model*vec4(p,1.);
+ o.uv=uv;
+ o.view=view;
+ return o;
+}
 @fragment fn fs_day(i:Out)->@location(0) vec4<f32>{let rgba=textureSample(photograph,picture_sampler,i.uv);return vec4(rgba.rgb*frame.tint.rgb,rgba.a*frame.day[i.view/4u][i.view%4u]);}
 @fragment fn fs_lights(i:Out)->@location(0) vec4<f32>{let rgba=textureSample(photograph,picture_sampler,i.uv);return vec4(rgba.rgb,rgba.a*frame.lights[i.view/4u][i.view%4u]);}
 
