@@ -3311,6 +3311,9 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn starter_bay_clear(&self, x: f64, y: f64) -> bool {
+        self.boat_world(x, y).is_some_and(|world| world.starter_bay_clear(x, y))
+    }
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{match self{Self::Stream(w)=>w.tram_level(x,y),Self::Bounded(w)=>w.tram_level(x,y)}}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{match self{Self::Stream(w)=>w.tram_stop_lanes(x,y),Self::Bounded(w)=>w.tram_stop_lanes(x,y)}}
     fn placement_region_ready(&self, bounds:[[f64;2];2])->bool { self.source_crowd_region_ready(bounds) }

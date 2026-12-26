@@ -150,6 +150,58 @@ impl StreetSearch {
         Ok(Self { edges, cursor: Cursor::default(), revision, target, _memory: memory })
     }
     pub fn revision(&self) -> u64 { self.revision }
+    /// Only after the preferred pair fails. Keep the same resident graph
+    /// and never request distant tiles or draw another vehicle profile.
+    pub fn nearby_parking(&self, world: &impl Ground, fresh: bool) -> Result<Option<(Selection, Placement)>> {
+        let mut best = None;
+        let mut distance = 90.;
+        for edge in &self.edges {
+            sop_world::parking_inputs::offers::starter_bays(edge, &mut |slot, station| {
+                let [x, y] = slot.point;
+                let score = (x - self.target[0]).hypot(y - self.target[1]);
+                if score >= distance || world.road_at(x, y) != Some(true) {
+                    return;
+                }
+                let h = slot.heading;
+                if [-2., 0., 2.].into_iter().any(|d| {
+                    !world.starter_bay_clear(x + d * h.cos(), y + d * h.sin())
+                }) {
+                    return;
+                }
+                for offset in [3.3, 4.3, 2.3] {
+                    // The bike starts 3 m ahead of the foot target. Keep it
+                    // beside the hatch, within the length of the checked bay.
+                    let foot_target = [x + h.sin() * offset - 3. * h.cos(), y - h.cos() * offset - 3. * h.sin()];
+                    // A parallel tag can extend across a curved junction mouth.
+                    // Require a continuous kerb beside the car and past the bike.
+                    if [0., 2., 3., 5.].into_iter().any(|d| {
+                        world.road_at(foot_target[0] + d * h.cos(), foot_target[1] + d * h.sin()) != Some(false)
+                    }) {
+                        continue;
+                    }
+                    if sop_core::support::untracked_cell(world, foot_target[0], foot_target[1]) != Some(0) {
+                        continue;
+                    }
+                    let candidate = Selection {
+                        edge: edge.clone(), revision: self.revision, station, score,
+                        pose: [x, y, h], foot_target, samples: self.cursor.samples,
+                    };
+                    let Ok(p) = resolve_stock(&candidate, world, None, fresh) else { continue };
+                    if p.ready && p.omitted.is_none() && p.bike_omitted.is_none() && p.foot == Some(foot_target) {
+                        let Some([bx, by, _]) = p.bike else { continue };
+                        // Keep the parked bike off kerb ramps above a 2% grade.
+                        let dx = world.height(bx + 0.75, by) - world.height(bx - 0.75, by);
+                        let dy = world.height(bx, by + 0.75) - world.height(bx, by - 0.75);
+                        if !(0.0..=0.03).contains(&dx.hypot(dy)) { continue; }
+                        best = Some((candidate, p));
+                        distance = score;
+                        break;
+                    }
+                }
+            })?;
+        }
+        Ok(best)
+    }
     pub fn advance(&mut self, graph: &DriveGraph, revision: u64) -> Result<Option<Selection>> {
         const MAX_TOTAL: usize = 64 * 1024 * 1024;
         ensure!(revision == self.revision && graph.owns_edge(&self.edges[0]), "stale startup graph");

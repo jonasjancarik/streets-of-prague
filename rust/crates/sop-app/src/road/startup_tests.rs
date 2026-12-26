@@ -97,6 +97,37 @@ fn actual_legii_bridge_start_keeps_source_foot_original_and_starter_on_prepared_
 }
 
 #[test]
+#[ignore = "requires SOP_NATIVE_DATA=December 23 Prague"]
+fn ujezd_memorial_starters_use_a_stable_kerb() -> Result<()> {
+    let files = Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let mut input = ready(TileBytes::fetch(&files, &index, TileId(51, 61)))?;
+    ready(input.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+    let world = input.build_source_support_world(index, sources, || false)?.world;
+    let mut graph = DriveGraph::default();
+    let batch = graph.add_batch(world.tiles[0].metadata.drive.iter()
+        .map(sop_world::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?)?;
+    let target = [-4381.498510442221, 2394.194652973886];
+    let mut search = StreetSearch::new(&graph, batch.edges().iter(), 1, target)?;
+    let stairs = search.advance(&graph, 1)?.context("missing street")?;
+    let first = resolve(&stairs, &world, None)?;
+    assert!(first.ready && first.omitted.is_some() && first.bike_omitted.is_some(),
+        "stairs {:?}, bike {:?}, omissions {:?} {:?}", stairs.pose, first.bike, first.omitted, first.bike_omitted);
+    let (bay, parked) = search.nearby_parking(&world, false)?.context("missing stable parking")?;
+    assert!(parked.ready && parked.omitted.is_none() && parked.bike_omitted.is_none());
+    assert_eq!(world.road_at(bay.pose[0], bay.pose[1]), Some(true));
+    let bike = parked.bike.unwrap();
+    assert!((bike[0] - bay.pose[0]).hypot(bike[1] - bay.pose[1]) <= 4.31);
+    assert_eq!(world.road_at(bike[0], bike[1]), Some(false));
+    // The first nominal bay on Vítězná is still in the tram turn.
+    assert!((bay.pose[0] + 4362.45).hypot(bay.pose[1] - 2390.67) > 5.);
+    assert!((bay.pose[0] + 4350.13).hypot(bay.pose[1] - 2390.4) > 5.);
+    println!("Újezd parking {:?} {:?} on {}", bay.pose, parked.bike, bay.edge.raw().id);
+    Ok(())
+}
+
+#[test]
 fn sliced_street_search_resumes_exact_samples_and_breaks_ties_by_serial() -> Result<()> {
     let edge = |id: &str| serde_json::from_value::<sop_core::network::RawStreetEdge>(
         serde_json::json!({"id":id,"u":"a","v":"b","hw":"primary","width":6.,

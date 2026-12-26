@@ -2634,6 +2634,11 @@ impl sop_core::play::Ground for World {
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.road_at(x, y)
     }
+    fn starter_bay_clear(&self, x: f64, y: f64) -> bool {
+        self.tiles.iter().all(|tile| {
+            crate::parking_inputs::offers::clear_of_crossings_and_rails(&tile.metadata, [x, y])
+        })
+    }
     fn rooftop_at(&self, x: f64, y: f64) -> f64 {
         self.rooftop_owned(x, y)
     }

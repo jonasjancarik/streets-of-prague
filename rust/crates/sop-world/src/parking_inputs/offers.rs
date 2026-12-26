@@ -343,11 +343,34 @@ pub(super) fn line_at(points: &[[f64; 2]], station: f64) -> [f64; 3] {
     }
     unreachable!("qualified DriveEdge has two points")
 }
+pub(crate) fn clear_of_crossings_and_rails(tile: &crate::TileMetadata, point: [f64; 2]) -> bool {
+    let near = |line: &[[f64; 2]], radius| {
+        line.windows(2).any(|p| segment_distance(point, p[0], p[1]) < radius)
+    };
+    // Sampled at both bumpers and the centre. Allow for the width of
+    // the car plus the crossing or a passing tram on a parallel track.
+    !tile.crossings.iter().any(|line| near(line, 3.))
+        && !tile.rails.iter().flatten().any(|rail| near(&rail.pts, 2.6))
+}
+
+/// Visit mapped parallel bays without constructing parked actors. Reuse the
+/// centreline offsets, lane clearance and junction margins of ordinary parking.
+pub fn starter_bays(edge: &Arc<DriveEdge>, visit: &mut impl FnMut(Slot, f64)) -> Result<()> {
+    if edge.raw().park.and_then(|p| p[0]) != Some(ParkingOrientation::Parallel) {
+        return Ok(());
+    }
+    let mut work = 0;
+    kerb_slots(std::slice::from_ref(edge), &[], &mut work, &mut |slot, side, station| {
+        if side > 0. { visit(slot, station); }
+        Ok(())
+    })
+}
+
 fn kerb_slots(
     edges: &[Arc<DriveEdge>],
     lots: &[Slot],
     work: &mut usize,
-    each: &mut impl FnMut(Slot) -> Result<()>,
+    each: &mut impl FnMut(Slot, f64, f64) -> Result<()>,
 ) -> Result<()> {
     for edge in edges {
         let raw = edge.raw();
@@ -433,7 +456,7 @@ fn kerb_slots(
                         with_traffic: orientation == ParkingOrientation::Parallel,
                         perpendicular: orientation == ParkingOrientation::Perpendicular,
                         forward: false,
-                    })?;
+                    }, side, station)?;
                 }
                 station += step;
             }
@@ -482,7 +505,7 @@ pub fn prepare(input: &Inputs, edges: &[Arc<DriveEdge>], available: usize) -> Re
         Ok(())
     })?;
     let mut kerb_count = 0usize;
-    kerb_slots(edges, &slots, &mut work, &mut |_| {
+    kerb_slots(edges, &slots, &mut work, &mut |_, _, _| {
         kerb_count = kerb_count
             .checked_add(1)
             .context("parking kerb count overflow")?;
@@ -518,7 +541,7 @@ pub fn prepare(input: &Inputs, edges: &[Arc<DriveEdge>], available: usize) -> Re
             <= available,
         "parking actual output capacities"
     );
-    kerb_slots(edges, &slots[..lot_count], &mut work, &mut |slot| {
+    kerb_slots(edges, &slots[..lot_count], &mut work, &mut |slot, _, _| {
         ensure!(next.len() < next.capacity(), "parking exact kerb capacity");
         next.push(slot);
         Ok(())

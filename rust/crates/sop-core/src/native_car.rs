@@ -122,6 +122,22 @@ pub fn starter(car:&Car, world:&impl Ground)->Result<Starter,Error> {
             }
         }
     }
+    // Walkable stairs and verges are not necessarily stable parking.
+    // Follow the same deck as the vehicle, including on bridges.
+    let mut support = crate::support::Support::default();
+    support.track(world, car.x, car.y);
+    let surface = support.view(world);
+    let center = surface.height(car.x, car.y);
+    let (sin, cos) = car.h.sin_cos();
+    for [x, y] in car.world_samples() {
+        let along = ((x - car.x) * cos + (y - car.y) * sin).abs();
+        let across = ((y - car.y) * cos - (x - car.x) * sin).abs();
+        // Allow road grade and camber, but not a full riser across an axle.
+        let rise = (surface.height(x, y) - center).abs();
+        if !rise.is_finite() || rise > 0.025 + 0.12 * along + 0.07 * across {
+            return Ok(Starter::Blocked);
+        }
+    }
     Ok(Starter::Clear)
 }
 pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
@@ -616,6 +632,22 @@ mod tests {
             let mut restored: crate::play::Game = serde_json::from_value(encoded).unwrap();
             assert!(restored.take_native_impacts().is_empty());
         }
+    }
+}
+
+#[test]
+fn starters_reject_walkable_steps_and_steep_banks_but_allow_road_camber() {
+    struct Surface(fn(f64, f64) -> f64);
+    impl Ground for Surface {
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn height(&self, x: f64, y: f64) -> f64 { self.0(x, y) }
+    }
+    let hatch = Car::new(0., 0., 0.);
+    let bike = Car::from_two_wheel(crate::two_wheel::Kind::Bike, 0., 0., 0.).unwrap();
+    for car in [&hatch, &bike] {
+        assert_eq!(starter(car, &Surface(|_, y| if y > 0.1 { 0.16 } else { 0. })), Ok(Starter::Blocked));
+        assert_eq!(starter(car, &Surface(|x, _| 0.25 * x)), Ok(Starter::Blocked));
+        assert_eq!(starter(car, &Surface(|x, y| 0.08 * x + 0.03 * y)), Ok(Starter::Clear));
     }
 }
 
