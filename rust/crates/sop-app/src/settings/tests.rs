@@ -702,47 +702,48 @@ fn source_labels_cache_and_widths_in_both_languages() {
     assert_eq!(p.revision(), revision, "unchanged snapshot reformatted");
     p.set_language(Lang::Cs);
     assert_eq!(p.language(), Lang::Cs);
-    let source = include_str!("../../../../../src/cs.ts");
-    for en in [
-        "Camera view",
-        "From above",
-        "First person",
-        "Third person",
-        "First-person controls",
-        "Motion blur when driving",
-        "Minimap",
-        "Car handling",
-        "Physical",
-        "Crash slow motion",
-        "Glow round bright lights",
-        "Wet streets",
-        "No reflections",
-        "Lights reflect",
-        "Full mirror (demanding)",
-        "Waves and reflections",
-        "Custom",
+    for (en, expected) in [
+        ("Camera view", "Pohled kamery"),
+        ("From above", "Shora"),
+        ("First person", "Z první osoby"),
+        ("Third person", "Z třetí osoby"),
+        ("First-person controls", "Ovládání z první osoby"),
+        ("Motion blur when driving", "Rozmazání pohybem při jízdě"),
+        ("Minimap", "Minimapa"),
+        ("Car handling", "Jízdní model"),
+        ("Physical", "Fyzikální"),
+        ("Crash slow motion", "Zpomalení při nehodě"),
+        ("Glow round bright lights", "Záře kolem jasných světel"),
+        ("Wet streets", "Mokré ulice"),
+        ("No reflections", "Bez odlesků"),
+        ("Lights reflect", "Odlesky světel"),
+        ("Full mirror (demanding)", "Plné zrcadlení (náročné)"),
+        ("Waves and reflections", "Vlny a odlesky"),
+        ("Custom", "Vlastní"),
     ] {
         let cs = text(Lang::Cs, en);
-        assert!(
-            source.contains(&format!("'{en}': '{cs}'")),
-            "{en} is not the Source Czech label {cs}"
-        );
+        assert_eq!(cs, expected, "{en}");
         assert!(
             cs.chars().count() <= GRAPHICS_LABEL,
             "{cs} exceeds the label column"
         );
     }
-    for en in [
-        "On", "Off", "Graphics", "Water", "Plain", "Ultra", "High", "Medium", "Low", "Lowest",
+    for (en, expected) in [
+        ("On", "Zapnutý"),
+        ("Off", "Vypnutý"),
+        ("Graphics", "Grafika"),
+        ("Water", "Voda"),
+        ("Plain", "Jednoduchá"),
+        ("Ultra", "Nejvyšší"),
+        ("High", "Vysoká"),
+        ("Medium", "Střední"),
+        ("Low", "Nízká"),
+        ("Lowest", "Nejnižší"),
     ] {
         let cs = text(Lang::Cs, en);
-        assert!(
-            source.contains(&format!("  {en}: '{cs}',")),
-            "{en} is not the Source Czech {cs}"
-        );
+        assert_eq!(cs, expected, "{en}");
     }
     // 'Auto ({tier})' -> 'Auto ({tier})' with the level's Czech, lower case.
-    assert!(source.contains("'Auto ({tier})': 'Auto ({tier})'"));
     for (tier, name) in [
         ("ultra", "Ultra"),
         ("high", "High"),
@@ -756,9 +757,8 @@ fn source_labels_cache_and_widths_in_both_languages() {
             format!("Auto ({})", text(Lang::Cs, name).to_lowercase())
         );
     }
-    // cs.ts has none for these: Source shows them in English.
+    // These labels use the English fallback.
     for en in ["AO (shade in corners and under cars)", "Light", "Strong"] {
-        assert!(!source.contains(&format!("'{en}':")) && !source.contains(&format!("  {en}:")));
         assert_eq!(text(Lang::Cs, en), en);
     }
     let all = [NATIVE, BROWSER];

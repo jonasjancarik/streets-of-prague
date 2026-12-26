@@ -17,7 +17,7 @@ test('a project source companion must match clean embedded and checkout identiti
 });
 
 test('Git source catalogue preserves executable mode and refuses aliases and oversized blobs', () => {
-  const names = sourceRoots.map(r => ['rust','src','scripts','pipeline','assets','public','licences','scenarios','worker'].includes(r) ? r+'/file' : r);
+  const names = sourceRoots.map(r => ['rust','src','scripts','pipeline','assets','public','licences','worker'].includes(r) ? r+'/file' : r);
   names.push('rust/Cargo.lock','rust/Cargo.toml','rust/crates/sop-native/build.rs',
     'rust/rust-toolchain.toml','rust/vendor/naga/Cargo.toml','scripts/rust.ps1');
   const row = (name,mode='100644',bytes=12) => mode+' blob '+'a'.repeat(40)+'  '+bytes+'\t'+name+'\0';

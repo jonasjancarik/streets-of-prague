@@ -1,6 +1,13 @@
 // Cold reference-tool control only. No browser or GPU imports or global caches.
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { prepareSourceOutput } from '../rust-reference-grade.mjs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Only offline grade comparisons need the original renderer.
+export function gradeReference() {
+    if (!process.env.SOP_MAP_TOOLS) throw Error('Set SOP_MAP_TOOLS to the original map tools checkout');
+    return import(pathToFileURL(resolve(process.env.SOP_MAP_TOOLS, 'scripts/rust-reference-grade.mjs')).href);
+}
 export class SourceDeadline {
     constructor(milliseconds, { now = () => performance.now(), yieldTurn = nextTurn } = {}) {
         if (!Number.isFinite(milliseconds) || milliseconds <= 0)
@@ -76,6 +83,7 @@ export async function gradeSourceHdr(bytes, input, { width = 128, height = 128, 
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 128 || height > 128 || bytes.length !== width * height * 8)
         throw Error('source HDR dimensions/byte cap');
     await checkpoint('host grade preparation');
+    const { prepareSourceOutput } = await gradeReference();
     const output = prepareSourceOutput(input), rgba = Buffer.alloc(width * height * 4);
     for (let i = 0; i < width * height; i++) {
         // Yield between bounded pixel batches: timer callbacks and elapsed-time

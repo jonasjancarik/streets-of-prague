@@ -623,7 +623,6 @@ mod localized_tests {
             );
         }
         assert_eq!(menu.rows(ready)[9], "   Nastavení");
-        assert!(include_str!("../../../../src/cs.ts").contains("Settings: 'Nastavení'"));
         menu.input(Key::Down, ready);
         assert_eq!(menu.input(Key::Activate, ready), Action::SaveManual);
         menu.set_language(Lang::En);

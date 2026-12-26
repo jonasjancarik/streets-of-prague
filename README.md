@@ -2,9 +2,7 @@
 
 A top-down driving sandbox set in today's Prague, in the spirit of the early GTA games.
 Every street, building, tram line, parked car and hill comes from open data and is
-drawn in the browser with three.js. Nothing is modelled by hand: the only pictures are
-a small kit of windows, doors and shopfronts that every wall in the city is put
-together from.
+rendered with wgpu. This branch builds the native and WebAssembly games from Rust.
 
 **Play it at [play.streetsofprague.com](https://play.streetsofprague.com)**, in a recent
 browser on a computer, a tablet or a phone.
@@ -25,48 +23,18 @@ browser on a computer, a tablet or a phone.
 
 ## Running it yourself
 
-You need [Node.js](https://nodejs.org/) 20.19 or newer.
+Install Rust 1.100.1 and Node.js 24. From the repository root, download the
+Újezd map once and start the native game.
 
-```bash
-git clone https://github.com/jonasjancarik/streets-of-prague.git
-cd streets-of-prague
-npm install
-VITE_DATA_URL=https://data.streetsofprague.com/$(cat deploy/data-version)/ npm run dev
+```sh
+node scripts/download-map.mjs ujezd
+cd rust
+cargo run --locked --release -p sop-native
 ```
 
-Then open <http://localhost:5191>. The map isn't part of the repository: this command
-borrows the one the public game uses, over the internet. To have a copy of it on your
-computer instead (to work offline, or for the checks in `scripts/` that read the map
-from disk), download an area and run plain `npm run dev`:
-
-```bash
-node scripts/download-map.mjs centrum   # the historic centre, about 55 MB (or ujezd, or praha: 1 GB)
-npm run dev                             # then http://localhost:5191/?area=centrum
-```
-
-To build your own map from OpenStreetMap and
-IPR Praha's data (needed to change how the map is made), install
-[uv](https://docs.astral.sh/uv/) and [osmium](https://osmcode.org/osmium-tool/), then:
-
-```bash
-uv run pipeline/build_map.py ujezd --quick   # a few streets under Petřín, about half an hour
-npm run dev                                  # then http://localhost:5191/?area=ujezd
-```
-
-[Your first build](docs/handbook.md#your-first-build) in the handbook says what that
-downloads, how long the bigger areas take and what `--quick` leaves out.
-
-`npm run build` type-checks the code and makes a production build in `dist/`.
-
-## How it works
-
-The [handbook](docs/handbook.md) covers the rest: the controls and URL options, how
-each part of the game works, the tests (`scenarios/`, run in headless Chrome), the
-map pipeline (`pipeline/`, Python with [uv](https://docs.astral.sh/uv/)) and
-deployment. Topics that need more room have their own pages in [`docs/`](docs/), and
-larger changes were planned in [`plans/`](plans/). The few places where the data is
-wrong and the map is corrected by hand are listed in
-[Places fixed by hand](docs/hand-fixes.md).
+On Windows you can also run `./scripts/rust.ps1 run --locked --release -p sop-native`
+from the repository root. See the [handbook](docs/handbook.md) for the browser
+host, tests and offline map pipeline.
 
 A few links in `docs/` and `plans/` point into `docs/evidence/`: test captures and
 logs that are kept locally and aren't published.

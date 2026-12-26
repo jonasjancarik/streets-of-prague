@@ -34,14 +34,12 @@ fn actual_finish_shader_uses_existing_windows_resources_and_source_materials() {
     );
     assert!(m.entry_points.iter().any(|e| e.name == "fs_finish"));
     assert!(!m.entry_points.iter().any(|e| e.name == "fs_windows"));
-    let source = include_str!("../../../../src/webgpu/buildings.ts").replace(' ', "");
     for colour in [
         ".022,.032,.040",
         ".66,.65,.60",
         ".046,.070,.083",
         ".16,.21,.24",
     ] {
-        assert!(source.contains(colour));
         assert!(code.contains(colour));
     }
     assert!(code.contains("kind==10."));

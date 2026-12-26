@@ -12,9 +12,7 @@ fn actual_opaque_source_shader_and_layout_are_qualified_without_device() {
     .unwrap();
     assert!(module.entry_points.iter().any(|e| e.name == "fs_metals"));
     assert!(!module.entry_points.iter().any(|e| e.name == "fs_windows"));
-    let source = include_str!("../../../../src/webgpu/buildings.ts");
     for colour in [".131, .102, .064", ".031, .034, .033", ".66,.69,.68"] {
-        assert!(source.contains(colour));
         assert!(code.replace(' ', "").contains(&colour.replace(' ', "")));
     }
     assert!(code.contains("frame.parameters.y*.16"));

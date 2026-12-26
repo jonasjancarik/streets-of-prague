@@ -1,33 +1,39 @@
 # How Streets of Prague works
 
-The developer's handbook: how to run and test the game, what each part of it does, how
-the map is built from open data and how the game is deployed. For what the game is and
-how to start, see the [README](../README.md); the credits and licences are there too.
+## Rust builds
 
-The game started as the driving prototype inside `prague-game` (a Prague 1945
-experiment) and was split out with its history at `prague-game@c271397`.
+See the [README](../README.md#running-it-yourself) for native setup. With Cargo
+on PATH, `npm run build` builds the native release and `npm run dev` runs it.
+Both run in `rust/`. Use `npm run dev -- --data ../public/data/praha_now` for a
+prepared full map. The [native packaging guide](rust-native-full-package.md)
+covers the full city asset requirements.
 
-```bash
-npm install
-npm run dev          # http://localhost:5191
-npm run typecheck    # check browser source with strict TypeScript
-npm run build        # typecheck, then make a production build
-node scripts/bench.mjs   # frame times in Chrome at a few places (options in the script)
-node scripts/scene.mjs run all   # test scenarios in headless Chrome (see Testing below)
+For the secondary browser host install the wasm32-unknown-unknown target and
+wasm-bindgen-cli 0.2.130. On Windows run `./scripts/rust-browser-build.ps1`,
+then `npm run dev:browser` and open <http://127.0.0.1:8175/>.
+Run `node --test rust/browser/*.test.mjs` to test the host helpers.
+The [Rust workflow](../.github/workflows/rust.yml) lists the platform checks.
+
+## Offline map tools
+
+The game uses prepared maps. Rebuilding the maps still uses six producers
+from the last combined checkout for shops, lanes, parking, terrain, road
+grades and passages. Keep that checkout separate. From the repository root
+with Node 24, run the following once.
+
+```sh
+git worktree add --detach ../sop-map-tools 32e40fd7de2fe3eda7ff8ee084fcf21ffe812388
+npm ci --prefix ../sop-map-tools
 ```
 
-For an in-page performance comparison, `bench.mjs --ab-order abba` balances gradual
-drift across four timing windows; `baab` reverses that order. Use a duration containing
-complete four-window blocks. The JSON includes each window's FPS, draw calls and triangles.
-`abba-baab` alternates both orders in one page and requires complete eight-window blocks.
-
-On Windows, the same development command works in Command Prompt or PowerShell.
-Use `npm.cmd` if PowerShell blocks `npm.ps1`. The default port is 5191; set the
-`PORT` environment variable or pass `npm run dev -- --port 5192` to change it. A git
-worktree's dev server has a port of its own (see "Scenes in a busy checkout" below).
-Vite watches browser source, leaving `pipeline/`, `trailer/`, `rust/`, `.local-rust/`, `public/data/` and
-other checkouts under `.claude/worktrees/` unwatched. Rebuild map data as usual;
-reload the page to see it. Dependency discovery starts from the game's `index.html`.
+Before running the Python pipeline, set `SOP_MAP_TOOLS` to the absolute path
+of that checkout. In PowerShell use
+`$env:SOP_MAP_TOOLS = (Resolve-Path ../sop-map-tools).Path`. In Bash use
+`export SOP_MAP_TOOLS="$(cd ../sop-map-tools && pwd)"`. The pipeline passes
+the current map paths to the producers. Run historical reference generators
+that import the old game in that checkout too. Review generated assets before
+copying them back. Native builds, the browser host and normal gameplay need
+none of these steps.
 
 ### Rust native MVP
 
@@ -60,6 +66,13 @@ night and daylight reflected from nearby sunlit façades by day. Overhead and
 photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
+
+## Historical implementation notes
+
+The sections below describe the original web game and the map pipeline.
+References to Vite, TypeScript modules, scenarios and web deployment apply
+to the historical checkout. For current Rust behavior see the
+[engine documentation](./) and the crate tests.
 
 ### Testing
 

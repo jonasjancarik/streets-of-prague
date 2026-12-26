@@ -2,21 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { sourceOutput, prepareSourceOutput } from '../rust-reference-grade.mjs';
-import { SourceDeadline, boundedSourceSession, gradeSourceHdr, decodeHalf, finalizeReferenceReport } from '../lib/source-reference-session.mjs';
+import { gradeReference, SourceDeadline, boundedSourceSession, gradeSourceHdr, decodeHalf, finalizeReferenceReport } from '../lib/source-reference-session.mjs';
 import { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture } from '../lib/source-reference-device.mjs';
+const compare = process.env.SOP_MAP_TOOLS ? test : test.skip;
+const { sourceOutput, prepareSourceOutput } = process.env.SOP_MAP_TOOLS ? await gradeReference() : {};
 const old = JSON.parse(gunzipSync(readFileSync(new URL('../../rust/tests/fixtures/grade.json.gz', import.meta.url)), { maxOutputLength: 32 * 1024 * 1024 }));
 const words = [0, 0x8000, 1, 0x03ff, 0x0400, 0x31c3, 0x3800, 0x3c00, 0x4200, 0x7bff];
 const colors = words.map((x, i) => [decodeHalf(x), decodeHalf(words[(i + 3) % words.length]), decodeHalf(words[(i + 5) % words.length]), [0, .5, 1, -.1, 1.2][i % 5]]);
 const states = Array.from({ length: 12 }, (_, i) => structuredClone(old.cases[Math.floor(i * (old.cases.length - 1) / 11)].input));
-test('prepared actual source callback is bit-exact to unchanged legacy API on source states and half HDR/alpha', () => {
+compare('prepared actual source callback is bit-exact to unchanged legacy API on source states and half HDR/alpha', () => {
     for (const input of states) {
         const prepared = prepareSourceOutput(input);
         for (const c of colors)
             assert.deepStrictEqual(prepared(c), sourceOutput(input, c));
     }
 });
-test('prepared snapshots stay immutable and independent under reordered/interleaved calls', () => {
+compare('prepared snapshots stay immutable and independent under reordered/interleaved calls', () => {
     const a = structuredClone(states[1]), saved = structuredClone(a), b = structuredClone(states[9]), pa = prepareSourceOutput(a), pb = prepareSourceOutput(b);
     a.exposure = 900;
     a.look_enabled = !a.look_enabled;
@@ -29,7 +30,7 @@ test('prepared snapshots stay immutable and independent under reordered/interlea
         assert.deepStrictEqual(pb(c), sourceOutput(b, c));
     }
 });
-test('bounded HDR grading uses the same source arithmetic and alpha encoding', async () => {
+compare('bounded HDR grading uses the same source arithmetic and alpha encoding', async () => {
     const bytes = Buffer.alloc(words.length * 8);
     for (let i = 0; i < words.length; i++)
         for (let k = 0; k < 4; k++)
@@ -46,7 +47,7 @@ test('bounded HDR grading uses the same source arithmetic and alpha encoding', a
     nan.writeUInt16LE(0x7e00);
     await assert.rejects(gradeSourceHdr(nan, input, { width: 1, height: 1 }), /nonfinite/);
 });
-test('elapsed CPU deadline is checked on awaited batch turns, without browser callbacks', async () => {
+compare('elapsed CPU deadline is checked on awaited batch turns, without browser callbacks', async () => {
     let now = 0;
     const deadline = new SourceDeadline(4, { now: () => now, yieldTurn: async () => { now += 1; } }), bytes = Buffer.alloc(128 * 128 * 8);
     await assert.rejects(gradeSourceHdr(bytes, states[0], { checkpoint: s => deadline.checkpoint(s) }), /deadline exceeded/);

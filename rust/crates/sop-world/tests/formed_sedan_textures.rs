@@ -1,7 +1,4 @@
-use sop_world::{
-    asset_hash::sha256,
-    models::formed_sedan::textures::{self, InstrumentTexture},
-};
+use sop_world::models::formed_sedan::textures::{self, InstrumentTexture};
 use std::io::Read;
 fn raw_cache() -> Vec<u8> {
     let mut raw = Vec::new();
@@ -27,13 +24,14 @@ fn actual_source_canvas_has_authored_labels_color_sampler_and_owned_pixels() {
             .all(|p| p[3] == 255)
     );
     assert!(t.retained_bytes() < textures::MAX_RETAINED_BYTES);
-    assert_eq!(InstrumentTexture::embedded_bytes(), 21751);
-    let source = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/sedanFinish.ts"),
-    )
-    .unwrap();
-    let raw_hex: String = sha256(&source).iter().map(|b| format!("{b:02x}")).collect();
-    assert!(t.matches_source(&raw_hex));
+    assert_eq!(InstrumentTexture::embedded_bytes(), 21757);
+    // Both line-ending variants recorded when this instrument bank was baked.
+    for hash in [
+        "ac17933b1b4c88900d16e696ba9c2ea229923c29a8a128c3a2d081be43147db6",
+        "5b92be79c7d6040ed3a735f393351d34f988b5009c076da35be6ef01cbb4ce02",
+    ] {
+        assert!(t.matches_source(hash));
+    }
     assert!(!t.matches_source(&"0".repeat(64)));
     assert_eq!(
         t.provenance()["labels"]
@@ -46,7 +44,7 @@ fn actual_source_canvas_has_authored_labels_color_sampler_and_owned_pixels() {
             "0", "30", "60", "90", "120", "150", "180", "210", "240", "km/h"
         ]
     );
-    assert_eq!(t.provenance()["browser"]["product"], "Chrome/158.0.8127.89");
+    assert_eq!(t.provenance()["browser"]["product"], "Chrome/159.0.8154.59");
     let c = t.contract();
     assert!(c.srgb && c.clamp_s_and_t && c.linear_min_mag_and_mips && c.flip_y && !c.premultiplied);
     assert_eq!(c.anisotropy, 4);

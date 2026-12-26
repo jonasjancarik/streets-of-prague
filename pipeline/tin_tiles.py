@@ -110,6 +110,8 @@ from types import SimpleNamespace
 
 import warnings
 
+from build_map import map_tool
+
 import numpy as np
 import shapely
 import shapely.ops
@@ -1914,7 +1916,7 @@ def main():
                 want |= {f"{i + di}_{j + dj}" for di in (-1, 0, 1) for dj in (-1, 0, 1)}
             have &= want
         order = sorted(have, key=lambda kk: tuple(map(int, kk.split("_"))))
-        cmd = ["node", str(ROOT / "scripts" / "tin-target.mjs"), a.map, "--data", str(a.data.resolve()), "--out", str(work)]
+        cmd = ["node", str(map_tool("tin-target.mjs")), a.map, "--data", str(a.data.resolve()), "--out", str(work)]
         if a.compact:
             cmd += ["--compress-grid", "yes"]
         # (Runs of TARGET_RUN tiles, each in a process of its own, `jobs` at a time: a

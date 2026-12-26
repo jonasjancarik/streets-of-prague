@@ -11,9 +11,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from build_map import map_tool
 from layers import OUT, dumps, write
-
-CHECK = Path(__file__).resolve().parents[1] / "scripts/check-road-flatness.mjs"
 
 
 def screen(index, proposals, before, after):
@@ -81,7 +80,7 @@ def build(area, data):
         proposal = Path(work)/"profiles.json"
         def measure(mode):
             report = Path(work)/f"{mode}.json"
-            subprocess.run(["node", str(CHECK), area, "--data", str(data), "--scan", "off",
+            subprocess.run(["node", str(map_tool("check-road-flatness.mjs")), area, "--data", str(data), "--scan", "off",
                             "--save", str(report), "--worst", "1", mode, str(proposal)], check=True)
             return json.loads(report.read_text(encoding="utf-8"))
         before = measure("--fit-grades")

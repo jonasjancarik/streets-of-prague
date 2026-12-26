@@ -620,10 +620,6 @@ mod tests {
         p.set_language(Lang::En);
         assert_eq!(p.selection(), 9);
         assert_eq!(p.close(), Some(true));
-        let cs = include_str!("../../../../src/cs.ts");
-        assert!(cs.contains("'Noise cancelling': 'Potlačení hluku'"));
-        let source = include_str!("../../../../src/settings.ts");
-        assert!(source.contains("slider.max = '200'; slider.step = '5'"));
     }
     #[test]
     fn actual_radio_capability_adds_working_scroll_rows_and_keeps_engine_first() {

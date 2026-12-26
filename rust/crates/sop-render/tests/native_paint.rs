@@ -18,8 +18,6 @@ fn actual_paint_shader_and_missing_inputs_have_no_fabricated_season() {
     .validate(&m)
     .unwrap();
     assert!(m.entry_points.iter().any(|e| e.name == "fs_paint"));
-    let source = include_str!("../../../../src/webgpu/buildings.ts");
-    assert!(source.contains("vec3(.20, .15, .11), uBareBox"));
     assert!(code.contains("vec3(.20,.15,.11),frame.parameters.w"));
     fn send(r: &mut sop_render::Renderer) {
         fn is_send(_: impl Send) {}

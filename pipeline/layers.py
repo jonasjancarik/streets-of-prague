@@ -47,7 +47,7 @@ from contextlib import ExitStack
 from osm_area import OUT
 import barrier_levels
 import build_cache
-from build_map import refresh_passages
+from build_map import map_tool, refresh_passages
 import tin_record
 
 CACHE = Path(__file__).parent / ".cache" / "layers"
@@ -630,7 +630,7 @@ def survey_directory(out):
 
 def survey_lanes(out, keys):
     """Measure finished streets only after every neighbour has its final survey."""
-    script = Path(__file__).resolve().parents[1] / "scripts" / "rust-survey-lanes.mjs"
+    script = map_tool("rust-survey-lanes.mjs")
     with subprocess.Popen(["node", str(script), str(out)], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8") as worker:
         for key in sorted(keys):
@@ -675,8 +675,13 @@ def technical_parking(stack):
         sections = tile.get("sections", [])
         if not any("bays" in s for s in sections):
             return
+        # An empty survey still supersedes any previous technical lots.
+        if (not tile.get("lots") and not tile.get("areas", {}).get("parking")
+                and not any(s.get("bays") for s in sections)):
+            tile["technicalLots"] = []
+            return
         if worker is None:
-            script = Path(__file__).resolve().parents[1] / "scripts" / "rust-technical-parking.mjs"
+            script = map_tool("rust-technical-parking.mjs")
             worker = stack.enter_context(subprocess.Popen(
                 ["node", str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 text=True, encoding="utf-8"))

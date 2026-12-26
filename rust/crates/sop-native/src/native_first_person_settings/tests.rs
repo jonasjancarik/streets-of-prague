@@ -105,17 +105,6 @@ fn first_person_czech_glyphs_status_and_dirty_cached_rows_fit_without_hot_alloca
     let mut panel = Panel::default();
     let prefs = FirstPersonPrefs::default();
     panel.toggle(false);
-    let source = include_str!("../../../../../src/cs.ts");
-    for (en, cs) in [
-        ("Field of view", "Zorné pole"),
-        ("Look sensitivity", "Citlivost rozhlížení"),
-        ("Walking camera", "Kamera při chůzi"),
-        ("Use device setting", "Podle nastavení zařízení"),
-        ("Gentle movement", "Mírné pohupování"),
-        ("Keep steady", "Bez pohupování"),
-    ] {
-        assert!(source.contains(&format!("'{en}': '{cs}'")));
-    }
     audio::traffic_test_support::audit_allocations(|| {
         for lang in [Lang::En, Lang::Cs] {
             panel.set_language(lang);

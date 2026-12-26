@@ -151,15 +151,7 @@ mod tests {
         ] {
             assert_eq!(read(&Read(raw)), expected);
         }
-        let source = include_str!("../../../../src/cs.ts");
-        for (en, cs) in [
-            ("Saved games", "Uložené hry"),
-            ("Save game", "Uložit hru"),
-            ("on foot", "pěšky"),
-        ] {
-            assert!(source.contains(&format!("'{en}': '{cs}'")));
-        }
-        assert!(source.contains("Continue: 'Pokračovat'"));
+        assert_eq!(text(Lang::Cs, "SAVE GAME"), "Uložit hru");
         assert_eq!(text(Lang::Cs, "RESUME"), "Pokračovat");
         assert_eq!(text(Lang::Cs, "SAVED GAMES"), "Uložené hry");
     }

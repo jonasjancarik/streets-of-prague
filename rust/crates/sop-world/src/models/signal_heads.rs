@@ -251,26 +251,32 @@ impl PreparedSignalHeads {
                 && metadata.atlases.len() == 2,
             "signal schema/part count"
         );
+        // LF-normalized input fingerprints of the embedded signal bank.
         let sources = [
             (
                 "src/signals.ts",
-                include_str!("../../../../../src/signals.ts"),
+                "bf5f36e4a13f3add4ec1d42cc83ab7b82ca0ab693774af2444827c28af98409a",
             ),
             (
                 "src/signalOptics.ts",
-                include_str!("../../../../../src/signalOptics.ts"),
+                "fbce1a72ea20e49a18d222d41ccdc7fb5f39742404ea6e08edd74394dad16690",
             ),
-            ("src/wear.ts", include_str!("../../../../../src/wear.ts")),
-            ("src/lamps.ts", include_str!("../../../../../src/lamps.ts")),
+            (
+                "src/wear.ts",
+                "97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d",
+            ),
+            (
+                "src/lamps.ts",
+                "296f806064d59a4e608b489902a34fdd9fd16a4437890df2bf7996b9fce2e580",
+            ),
         ];
         ensure!(
             metadata.source_hashes.len() == sources.len(),
             "signal source pin count"
         );
-        for (name, text) in sources {
+        for (name, expected) in sources {
             ensure!(
-                metadata.source_hashes.get(name)
-                    == Some(&hex(sha256(text.replace("\r\n", "\n").as_bytes()))),
+                metadata.source_hashes.get(name).map(String::as_str) == Some(expected),
                 "signal source changed: {name}"
             );
         }

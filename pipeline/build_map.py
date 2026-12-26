@@ -124,9 +124,21 @@ def steps(area, quick, fetch=True, options=None):
     return out
 
 
+def map_tool(name):
+    """Locate the original offline map producers outside the game checkout."""
+    folder = os.environ.get("SOP_MAP_TOOLS")
+    if folder:
+        root = Path(folder).expanduser().resolve()
+        script = root / "scripts" / name
+        if script.is_file() and (root / "src" / "terrain.ts").is_file():
+            return script
+    raise RuntimeError(f"{name} requires SOP_MAP_TOOLS pointing to the map tools checkout "
+                       "(see docs/handbook.md#offline-map-tools)")
+
+
 def prepare_passages(out):
     """Bind the final Prague tile and index bytes to the surveyed entrances."""
-    script = HERE.parent / "scripts" / "rust-prepare-passages.mjs"
+    script = map_tool("rust-prepare-passages.mjs")
     subprocess.run(["node", str(script), "--data", str(out), "--out", str(out), "--all"], check=True)
 
 
@@ -159,6 +171,10 @@ def main():
     args = ap.parse_args()
 
     problems = missing_tools(args.quick)
+    try:
+        map_tool("rust-survey-lanes.mjs")
+    except RuntimeError as error:
+        problems.append(str(error))
     if problems:
         print("Can't build yet:", *problems, sep="\n  ", file=sys.stderr)
         sys.exit(2)
@@ -188,7 +204,7 @@ def main():
         prepare_passages(HERE.parent / data)
     print(f"\nBuilt {args.area} in {(time.monotonic() - started) / 60:.0f} min: {data}")
     print("Check it:  node scripts/check-data-format.mjs public/data")
-    print(f"Play it:   npm run dev, then http://localhost:5191/?area={args.area}")
+    print(f"Play it:   npm run dev -- --data ../public/data/{args.area}_now")
 
 
 if __name__ == "__main__":
