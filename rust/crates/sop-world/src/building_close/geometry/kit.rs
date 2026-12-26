@@ -879,22 +879,9 @@ pub(super) fn foot(
     let hi = ends[0].max(ends[1]);
     // Window light on the pavement shares this stream above one half: three
     // bands for how late the shop stays lit, read by native_foot_shade.wgsl.
-    for &([l, r], late) in &fronts.lights {
-        let (l, r) = (l.max(lo), r.min(hi));
-        if r - l < 0.4 {
-            continue;
-        }
+    for &(span, late) in &fronts.lights {
         let dark = 0.52 + 0.16 * f32::from(late);
-        let (a, z) = (at(l), at(r));
-        let along = (z - a).normalize() * 0.7;
-        let (c, d) = (z + outward * 2.4, a + outward * 2.4);
-        let mut lit = vec![(a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.)];
-        for [l, r] in super::slope::even(l, r, foot) {
-            let (a, z) = (at(l), at(r));
-            let (c, d) = (z + outward * 2.4, a + outward * 2.4);
-            lit.extend([(a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.)]);
-        }
-        for (p, glow) in lit {
+        for (p, glow) in window_spill(span, [lo, hi], outward, at, foot) {
             out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, dark + glow])?;
         }
     }
@@ -964,4 +951,74 @@ pub(super) fn foot(
         }
     }
     Ok(())
+}
+
+// The bright edge follows the glass. A dimmer strip widens out from each jamb.
+// At a cut through the middle of one window, leave both sides at full strength.
+fn window_spill(
+    [left, right]: [f64; 2],
+    [lo, hi]: [f64; 2],
+    outward: DVec3,
+    at: impl Fn(f64) -> DVec3,
+    foot: impl Fn(f64) -> f64,
+) -> Vec<(DVec3, f32)> {
+    let (a, b) = (left.max(lo), right.min(hi));
+    if right - left < 0.4 || b - a <= 0.001 {
+        return Vec::new();
+    }
+    let pad = 0.32_f64.min(0.22 * (b - a));
+    let l = if a == left { a + pad } else { a };
+    let r = if b == right { b - pad } else { b };
+    let along = (at(b) - at(a)).normalize();
+    let across = outward * 2.4;
+    let mut lit = Vec::new();
+    if l > a {
+        let inner = at(l);
+        let edge = at(a) + across - along * 0.7;
+        lit.extend([
+            (inner, 0.14), (inner + across, 0.), (edge, 0.),
+            (inner, 0.14), (edge, 0.), (at(a), 0.),
+        ]);
+    }
+    if r < b {
+        let inner = at(r);
+        let edge = at(b) + across + along * 0.7;
+        lit.extend([
+            (inner, 0.14), (edge, 0.), (inner + across, 0.),
+            (inner, 0.14), (at(b), 0.), (edge, 0.),
+        ]);
+    }
+    for [l, r] in super::slope::even(l, r, foot) {
+        let (p, q) = (at(l), at(r));
+        lit.extend([
+            (p, 0.14), (q, 0.14), (q + across, 0.),
+            (p, 0.14), (q + across, 0.), (p + across, 0.),
+        ]);
+    }
+    lit
+}
+
+#[test]
+fn window_spill_fades_at_the_jambs_but_not_across_a_split_wall() {
+    let at = |x| DVec3::new(x, x * 0.05, 0.);
+    let wet = |clip| window_spill([0., 4.], clip, DVec3::Z, at, |x| at(x).y);
+    for clip in [[0., 4.], [0., 2.], [2., 4.]] {
+        let points = wet(clip);
+        assert!(points.len() >= 12);
+        for &(p, glow) in &points {
+            if p.z > 0. || p.x <= 0. || p.x >= 4. {
+                assert_eq!(glow, 0.);
+            } else {
+                assert_eq!(glow, 0.14);
+            }
+            assert!((p.y - p.x * 0.05).abs() < 1e-8);
+        }
+        if clip != [0., 4.] {
+            assert!(points.contains(&(at(2.), 0.14)));
+        }
+        for t in points.chunks_exact(3) {
+            assert!((t[1].0 - t[0].0).cross(t[2].0 - t[0].0).y < 0.);
+        }
+    }
+    assert!(wet([5., 8.]).is_empty());
 }
