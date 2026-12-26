@@ -121,6 +121,8 @@ mod native_wires;
 mod signal_head_wiring;
 pub mod signal_heads;
 pub mod simple_people;
+mod sphere_frustum;
+pub use sphere_frustum::SphereFrustum;
 pub mod stop_signs;
 pub mod road_signs;
 mod metro_prepare;

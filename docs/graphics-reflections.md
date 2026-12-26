@@ -15,6 +15,7 @@ Start on the west pavement of **Újezd × Vítězná** below Petřín. Look east
 | `SOP_LAMP_DISTRICTS=1` | Groups the existing arm-lamp colours in 200 m blocks. Warm street lamps get a round amber halo that changes size gradually with distance. Bulb colours are inferred. Pole positions come from the survey. |
 | `SOP_OVERHEAD_WINDOWS=1` | Reuses the window atlas on the walls visible between roofs and streets at normal overhead zoom. Independent of the optional detailed models above. |
 | `SOP_SKYLINE_HAZE=1` | Retains contrast on distant towers above the street fog in long views. In rain at night the lit clouds brighten upper storeys. |
+| `SOP_STREET_CARS=1` | Keeps ordinary vehicles in view through long lenses. A 1.8 m wide car gets about 14 pixels of width at the cutoff, up to 250 m. The existing nearby cars, model detail rules and lamp map stay in place. |
 | `SOP_SHADOW_PLANE=1` | Tests a softer sun-shadow edge on angled walls with Ultra soft shadows at street level on Windows and Linux. The normal overhead filter stays in place. |
 | `SOP_FRONT_RANGE=tier` | On Ultra, allows hand-modelled façades out to 56 m. The existing limit is 42 m. |
 | `SOP_FRONT_RANGE=max` | Lets Ultra use the existing maximum of 54 fronts within 84 m. Other model budgets stay the same. |

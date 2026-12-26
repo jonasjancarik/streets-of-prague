@@ -1,7 +1,10 @@
 //! A FigureKit actor can contribute to the main picture, directional map
 //! or posed lamp map. The reflection and probe passes do not draw this bank.
 use super::*;
-use glam::{Mat4, Vec3, Vec4};
+use crate::SphereFrustum as Frustum;
+use glam::{Vec3, Vec4};
+#[cfg(test)]
+use glam::Mat4;
 
 /// All VAT vertex blends are convex combinations of these actual positions.
 /// Include the directional stand-in and the largest allowed figure scale.
@@ -16,25 +19,6 @@ pub(super) fn radius(
     // Rigid-frame validation allows 0.001 dot product error. Leave extra
     // room for the float32 clip matrix and map-coordinate rounding as well.
     largest.sqrt() * 1.36 + 0.1
-}
-
-#[derive(Clone, Copy)]
-struct Frustum([Vec4; 4]);
-impl Frustum {
-    fn new(matrix: [[f32; 4]; 4], radius: f32) -> Self {
-        let m = Mat4::from_cols_array_2d(&matrix);
-        let (x, y, w) = (m.row(0), m.row(1), m.row(3));
-        // Only reject if wholly outside a side plane. Ignore near/far and
-        // keep intersections, including figures straddling the eye plane.
-        Self([w + x, w - x, w + y, w - y].map(|mut p| {
-            p.w += radius * p.truncate().length();
-            p
-        }))
-    }
-
-    fn intersects(&self, root: Vec4) -> bool {
-        !self.0.iter().any(|plane| plane.dot(root) < 0.)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

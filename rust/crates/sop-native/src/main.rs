@@ -164,6 +164,7 @@ mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
+mod native_street_cars;
 
 impl native_vehicle_lights::PeerView {
     fn pose(self,p:&crate::native_traffic::Pose)->bool {
@@ -7941,6 +7942,7 @@ impl App {
             "city presentation owners disagree"
         );
         let camera = view.camera.context("city render camera absent")?;
+        let cars = native_street_cars::CarView::new(view.peers, camera, view.width, view.height, view.street);
         let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
         if !view.held {
             let _gather = native_cpu_phase("city_car_instances");
@@ -7950,7 +7952,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
             {
-                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
+                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !cars.pose(p) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
@@ -7982,7 +7984,7 @@ impl App {
                     wheel_picture: p.wheel_picture.map(Into::into),
                 });
             }
-            for p in parking.into_iter().flat_map(|r| r.parked_instances(view.peers)) {
+            for p in parking.into_iter().flat_map(|r| r.parked_instances(&cars)) {
                 if source_id == Some(p.id) || !p.class.ordinary()
                     || view.player.is_some_and(|player| player.id() == p.id)
                 {
@@ -8027,7 +8029,7 @@ impl App {
             if gpu.renderer.near_city_drivers_ready() {
                 if !view.held{driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {
-                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
+                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !cars.pose(p) {
                         continue;
                     }
                     anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");

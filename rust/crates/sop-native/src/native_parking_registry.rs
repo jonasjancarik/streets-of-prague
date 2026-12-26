@@ -31,7 +31,7 @@ impl Entry {
     // Paid by header_bytes. Only the canonical logical owner can supply a
     // picture. Even a settled handback with the same ID has a new readback.
     // Area, weather, camera LOD and player masks are still evaluated live.
-    fn drawn_instance(&self, peers:crate::native_vehicle_lights::PeerView)->Option<&sop_render::near_city_cars::Instance>{
+    fn drawn_instance(&self, peers:&crate::native_street_cars::CarView)->Option<&sop_render::near_city_cars::Instance>{
         let p=self.owner.as_ref()?;
         let car=p.car();
         if !peers.includes([car.x,car.y],p.support().height?){return None;}
@@ -95,18 +95,19 @@ mod picture_tests {
         };
         use crate::native_vehicle_lights::PeerView;
         let view=Some(sop_render::source_viewpoint::View{point:[0.,0.],radius:21.,height:100.,box_xy:None});
+        let local = crate::native_street_cars::CarView::local;
         let edge=PeerView{view,cut:None};
-        assert!(row.drawn_instance(edge).is_none());
+        assert!(row.drawn_instance(&local(edge)).is_none());
         assert!(row.picture.get().is_none(),"no offscreen instance work");
         let view=Some(sop_render::source_viewpoint::View{point:[-11.,1.],..view.unwrap()});
         let bridge=PeerView{view,cut:Some([11.,-1.,-23.,5.])};
-        assert!(row.drawn_instance(bridge).is_none());
+        assert!(row.drawn_instance(&local(bridge)).is_none());
         assert_eq!(row.owner.as_ref().unwrap().id(),id);
         let same_floor=PeerView{view,cut:Some([11.,0.,-23.,5.])};
-        let first = row.drawn_instance(same_floor).unwrap();
-        assert!(row.drawn_instance(edge).is_none(),"cached car outside current view");
-        assert!(row.drawn_instance(bridge).is_none(),"cached car above the tunnel");
-        assert!(std::ptr::eq(first,row.drawn_instance(PeerView::default()).unwrap()));
+        let first = row.drawn_instance(&local(same_floor)).unwrap();
+        assert!(row.drawn_instance(&local(edge)).is_none(),"cached car outside current view");
+        assert!(row.drawn_instance(&local(bridge)).is_none(),"cached car above the tunnel");
+        assert!(std::ptr::eq(first,row.drawn_instance(&local(PeerView::default())).unwrap()));
         assert_eq!(first.id, id);
         assert_eq!(first.model, pose.render_matrix());
         assert_eq!(first.paint, row.paint);
@@ -425,8 +426,8 @@ impl Registry {
         self.homes.iter().filter(move |h| view.is_none_or(|v| h.in_view(v)))
             .flat_map(|h| &h.cars)
     }
-    pub fn parked_instances(&self, peers:crate::native_vehicle_lights::PeerView) -> impl Iterator<Item = &sop_render::near_city_cars::Instance> {
-        self.picture_entries(peers.view).filter_map(move |e| e.drawn_instance(peers))
+    pub fn parked_instances<'a>(&'a self, peers:&'a crate::native_street_cars::CarView) -> impl Iterator<Item = &'a sop_render::near_city_cars::Instance> {
+        self.picture_entries(peers.bounds()).filter_map(move |e| e.drawn_instance(peers))
     }
     pub fn cycle_poses(&self)->impl Iterator<Item=crate::native_traffic::CyclePose>+'_ {
         self.homes.iter().flat_map(|h|h.cycle_rows.iter().map(|&i| &h.cars[i])).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
