@@ -372,6 +372,30 @@ impl Receipt {
     /// Other mapped kinds share the same source, exclusion and matrix pass.
     /// This describes placement, independent of GPU or physics admission.
     pub fn mapped(&self)->&[MappedInstance]{&self.mapped}
+    /// Use the same oriented rectangles and vertical spans as fixed_furniture.
+    /// Include a small margin for the leaning bike and its handlebars.
+    pub fn starter_clear(&self, car: &sop_core::driving::Car, ground: f64) -> bool {
+        let dims = car.dimensions();
+        let a = dims.length * 0.5 + 0.2;
+        let b = dims.width * 0.5 + 0.2;
+        let (s, c) = car.h.sin_cos();
+        self.mapped().iter().all(|item| {
+            let Some([bottom, top]) = item.fixed_span() else { return true };
+            let [x, y, z, angle] = item.spot;
+            if z - 0.04 + top < ground || z - 0.04 + bottom > ground + dims.height.max(1.6) { return true; }
+            let (dx, dy) = (x - car.x, y - car.y);
+            let [u, v] = item.size;
+            if dx.abs().max(dy.abs()) > a + b + u + v { return true; }
+            // A gap along any axis of either rectangle separates them.
+            let (t, r) = angle.sin_cos();
+            let cos = (c * r + s * t).abs();
+            let sin = (s * r - c * t).abs();
+            (dx * c + dy * s).abs() > a + u * cos + v * sin
+                || (dy * c - dx * s).abs() > b + u * sin + v * cos
+                || (dx * r + dy * t).abs() > u + a * cos + b * sin
+                || (dy * r - dx * t).abs() > v + a * sin + b * cos
+        })
+    }
     pub fn grates(&self)->&[[f32;16]] {&self.grates}
     /// Whether a tree grate covers this point: nothing grows through the iron.
     pub fn grate_at(&self,x:f64,y:f64)->bool {

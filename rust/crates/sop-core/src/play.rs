@@ -56,6 +56,8 @@ pub trait Ground {
     }
     /// Alternate starter bays require known clearance from rails and crossings.
     fn starter_bay_clear(&self, _x: f64, _y: f64) -> bool { false }
+    /// Permanent props can be present before the pedestrian overlay is published.
+    fn starter_furniture_clear(&self, _car: &crate::driving::Car, _z: f64) -> bool { true }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         self.height(x, y)
     }
@@ -128,6 +130,9 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
         (**self).road_at(x, y)
     }
     fn starter_bay_clear(&self, x: f64, y: f64) -> bool { (**self).starter_bay_clear(x, y) }
+    fn starter_furniture_clear(&self, car: &crate::driving::Car, z: f64) -> bool {
+        (**self).starter_furniture_clear(car, z)
+    }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         (**self).terrain_height(x, y)
     }
