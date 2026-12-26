@@ -238,10 +238,12 @@ fn palette_key(row: Row, districts: bool) -> &'static str {
     }
 }
 
-fn colour(source: &Prepared, row: Row) -> [f32; 3] {
+fn lamp_districts() -> bool {
     static DISTRICTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let districts = *DISTRICTS.get_or_init(|| std::env::var("SOP_LAMP_DISTRICTS").as_deref() == Ok("1"));
-    source.metadata().palette[palette_key(row, districts)].map(|n| n as f32)
+    *DISTRICTS.get_or_init(|| std::env::var("SOP_LAMP_DISTRICTS").as_deref() == Ok("1"))
+}
+fn colour(source: &Prepared, row: Row) -> [f32; 3] {
+    source.metadata().palette[palette_key(row, lamp_districts())].map(|n| n as f32)
 }
 fn model(row: Row) -> Option<u8> {
     match row.kind {
@@ -900,6 +902,18 @@ impl State {
                     if scale==1.&&m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
                     let (si, co) = placed.angle.sin_cos();
+                    // The spare glow component selects camera-facing optics on electric
+                    // arm lamps only. The halo changes size continuously across the LOD.
+                    let (diameter, gain, optics) = if street && m == 0 && lamp_districts() {
+                        let distance = (row.point[0] - view.point[0]).hypot(row.point[1] - view.point[1]);
+                        let t = ((distance as f32 - 10.) / 65.).clamp(0., 1.);
+                        let sodium = c == source.models.metadata().palette["SODIUM"].map(|v| v as f32);
+                        (1.85 + 1.2 * t, 1.05 + 0.3 * t, if sodium { 2. } else { 1. })
+                    } else if detailed {
+                        (4. * 0.56, 1.05, 0.)
+                    } else {
+                        (4., 2., 0.)
+                    };
                     let info = &source.models.mesh(m, false).unwrap().info;
                     for g in &info.glows {
                         ensure!(self.glows.len() < 8000, "lamp Source halo cap");
@@ -908,13 +922,13 @@ impl State {
                                 (row.point[0] + g[0] * co + g[2] * si) as f32,
                                 (placed.z + g[1]*scale) as f32,
                                 (-row.point[1] - g[0] * si + g[2] * co) as f32,
-                                if detailed { 4. * 0.56 } else { 4. },
+                                diameter,
                             ],
                             colour: [
-                                c[0] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                c[1] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                c[2] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                0.,
+                                c[0] * k.glow as f32 * gain,
+                                c[1] * k.glow as f32 * gain,
+                                c[2] * k.glow as f32 * gain,
+                                optics,
                             ],
                         });
                     }
