@@ -56,7 +56,9 @@ mod tests {
         assert!(landmark.contains("smoothstep(10.,62.,dy)"));
         let haze = include_str!("../../../../shaders/native_skyline.wgsl");
         assert!(landmark.contains(haze));
-        assert!(crate::native_windows::shell_shader().contains(haze));
+        // The shared sun assembler normalizes CRLF before inserting lights.
+        let assembled = haze.replace("\r\n", "\n");
+        assert!(crate::native_windows::shell_shader().contains(assembled.as_str()));
         assert!(landmark.contains("input.view_depth,landmark_cut.parameters.z,"));
         assert!(landmark.contains("input.color.r)")); // per-model opacity
         assert!(landmark.contains("dot(c,vec3(.3,.59,.11))/1.1"));
