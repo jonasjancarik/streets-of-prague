@@ -451,29 +451,19 @@ impl Streaming {
             &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
         ) {
             Ok(plan) => plan,
-            // A speculative image can have its own rail receivers. Defer
-            // only unallocated, unprotected images and recompute the entire
-            // union. Retained pages still require their original receivers.
+            // The camera ring may request an image for a CPU-only receiver.
+            // Keep every draw owner, physics prerequisite and paid image.
             Err(error) if overlay_ground::capacity_error(&error) => {
                 let deferred = overlay_ground::defer_unallocated(
                     &self.cache, demand, tiles.slice(),
+                    |id| physics.is_some_and(|p| p.capture_required(id))
+                        || self.cache.resident(id).is_some_and(|r| self.required_gpu.protected(r.ticket)),
                 );
                 self.view_distance.deferred += deferred;
                 let retry = if deferred == 0 { Err(error) } else {
                     overlay_ground::Plan::prepare(
                         &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
                     )
-                };
-                let retry = match retry {
-                    // A receiver can be the first CPU-only request. It is
-                    // discovered inside the plan, after demand was assembled.
-                    Err(error) if overlay_ground::capacity_error(&error)
-                        && self.cache.tile_limit() > 49 => {
-                        overlay_ground::Plan::with_support(
-                            &self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice(),
-                        )
-                    }
-                    other => other,
                 };
                 match retry {
                     Ok(plan) => plan,

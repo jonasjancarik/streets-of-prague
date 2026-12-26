@@ -8,10 +8,14 @@ use sop_world::{
 };
 
 #[derive(Debug)]
-struct Capacity;
+struct Capacity {
+    limit: usize,
+    tile: TileId,
+}
 impl std::fmt::Display for Capacity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("complete overlay ground dependency union exceeds funded owners")
+        write!(f, "complete overlay ground dependency union exceeds {} funded owners at {}_{}",
+            self.limit, self.tile.0, self.tile.1)
     }
 }
 impl std::error::Error for Capacity {}
@@ -34,19 +38,22 @@ fn projected(p: &PreparedTile) -> bool {
             })
         })
 }
-pub(super) fn defer_unallocated(
-    cache: &Cache<PreparedTile>,
+// An optional image can spend a slot even on a tile with no rails:
+// another tile may need its ground and promote that row to cpu_required.
+// Keep that ground, defer the optional picture and recheck the union.
+pub(super) fn defer_unallocated<T>(
+    cache: &Cache<T>,
     demand: &mut [Demand],
     render: &[TileId],
+    pinned: impl Fn(TileId) -> bool,
 ) -> usize {
     let mut count = 0;
     for d in demand {
         if d.gpu_requested
             && !d.required
             && !render.contains(&d.tile)
-            && cache
-                .resident(d.tile)
-                .is_some_and(|r| r.payload.as_ref().is_some_and(projected) && r.gpu_bytes == 0)
+            && cache.resident(d.tile).is_none_or(|r| r.gpu_bytes == 0)
+            && !pinned(d.tile)
         {
             d.gpu_requested = false;
             count += 1;
@@ -110,7 +117,7 @@ impl Tiles {
 
     pub fn add(&mut self, id: TileId) -> Result<()> {
         if !self.contains(id) {
-            ensure!(self.len < self.limit, Capacity);
+            ensure!(self.len < self.limit, Capacity { limit: self.limit, tile: id });
             self.rows[self.len] = id;
             self.len += 1;
         }
@@ -139,16 +146,9 @@ impl Plan {
         demand: &[Demand],
         render: &[TileId],
     ) -> Result<Self> {
-        Self::default().project(cache, rails, bed, demand, render, None)
-    }
-    // Only CPU support can borrow World slots. First prove
-    // all image and projection requirements under the original bound.
-    pub(super) fn with_support(
-        cache:&Cache<PreparedTile>, rails:&native_static_tram_jobs::State,
-        bed:&native_static_tram_jobs::State,demand:&[Demand],render:&[TileId],
-    ) -> Result<Self> {
-        Self{support_limit:cache.tile_limit(),..Self::default()}
-            .project(cache,rails,bed,demand,render,None)
+        // Keep the 49-image proof even when ground can use extra CPU slots.
+        Self { support_limit: cache.tile_limit(), ..Self::default() }
+            .project(cache, rails, bed, demand, render, None)
     }
     pub(super) fn protected_count(&self,demand:&[Demand],render:&[TileId])->Result<usize>{
         // Rail images and their ground receivers have different budgets.
@@ -393,11 +393,11 @@ mod tests {
         let mut render=Vec::new();for i in 50..=54{for j in 56..=63{if (i,j)!=(53,56){render.push(TileId(i,j));}}}
         assert_eq!(render.len(),39);
         let mut optional=[Demand{tile:home,gpu_requested:true,required:false,cpu_required:true,priority:99}];
-        assert_eq!(defer_unallocated(&cache,&mut optional,&[home]),0);
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[home], |_| false),0);
         optional[0].required=true;
-        assert_eq!(defer_unallocated(&cache,&mut optional,&[]),0);
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[], |_| false),0);
         optional[0].required=false;
-        assert_eq!(defer_unallocated(&cache,&mut optional,&[]),1);
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[], |_| false),1);
         assert!(optional[0].cpu_required&&!optional[0].gpu_requested);
         let floors=[TileId(49,57),TileId(51,55),TileId(51,64),TileId(52,55),TileId(54,55),TileId(54,64),TileId(55,58),home,TileId(55,62)];
         let mut rows:Vec<_>=render.iter().map(|&tile|Demand{tile,gpu_requested:true,..demand(tile)}).collect();
@@ -489,7 +489,10 @@ mod tests {
         assert!(plan.protected_count(&rows,&pictures).is_err());
         // Charging these as pictures must still refuse even at 50.
         let pictures=(0..50).map(|x|TileId(x,0)).collect::<Vec<_>>();
-        assert!(Plan{support_limit:super::super::CPU_WORLDS,..Plan::default()}.protected_count(&[],&pictures).is_err());
+        let error = Plan { support_limit: super::super::CPU_WORLDS, ..Plan::default() }
+            .protected_count(&[], &pictures).unwrap_err();
+        assert!(capacity_error(&error));
+        assert!(error.to_string().contains("49 funded owners at 49_0"));
         Ok(())
     }
 
@@ -527,6 +530,40 @@ mod tests {
         pictures.pop();
         pictures[0] = home;
         assert_eq!(plan.protected_count(&[promoted], &pictures)?, 49);
+        Ok(())
+    }
+
+    #[test]
+    fn turning_from_the_square_keeps_unseen_rail_receivers_off_the_image_budget() -> Result<()> {
+        // Looking north from Kinských adds nine images to forty paid ones.
+        // Ground for the rails extends outside that set. A prefetch in the
+        // new circle also asks for a picture of that ground.
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: super::super::CPU_WORLDS, jobs: 2, cpu_bytes: 2048, gpu_bytes: 1280,
+        })?;
+        let (home, ground, cold) = (TileId(51, 57), TileId(50, 57), TileId(51, 56));
+        let image = |tile| Demand { gpu_requested: true, ..demand(tile) };
+        cache.reconcile([image(home), demand(ground)])?;
+        for t in cache.requests() {
+            assert!(cache.finish(t, Ok(((), 1))));
+            if t.tile == home { assert!(cache.coarse_ready(t, 12)); }
+        }
+        let mut plan = Plan { support_limit: cache.tile_limit(), ..Plan::default() };
+        plan.sources.add(home)?;
+        plan.cpu.add(ground)?;
+        plan.cpu.add(cold)?;
+        let pictures = (0..48).map(|i| TileId(i, 0)).collect::<Vec<_>>();
+        let mut rows = [image(home), image(ground), Demand { cpu_required: false, ..image(cold) }];
+        assert!(capacity_error(&plan.protected_count(&rows, &pictures).unwrap_err()));
+        assert_eq!(defer_unallocated(&cache, &mut rows, &pictures, |id| id == ground), 1);
+        assert!(rows[0].gpu_requested && rows[1].gpu_requested);
+        assert!(plan.protected_count(&rows, &pictures).is_err());
+        assert_eq!(defer_unallocated(&cache, &mut rows, &pictures, |_| false), 1);
+        assert_eq!(plan.protected_count(&rows, &pictures)?, 51);
+        plan.apply_existing(&mut rows);
+        assert!(rows[1..].iter().all(|d| d.cpu_required && !d.gpu_requested));
+        assert!(rows[0].gpu_requested);
+        assert_eq!(cache.resident(home).unwrap().gpu_bytes, 12);
         Ok(())
     }
 
