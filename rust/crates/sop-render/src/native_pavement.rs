@@ -7,6 +7,9 @@ use std::{sync::Arc, time::Duration};
 pub const GPU_BYTES: u64 = assets::GPU_BYTES;
 pub const PREPARATION_BYTES: u64 = 24 * 1024 * 1024;
 pub fn shader() -> Result<String> {
+    pavement_shader(crate::source_mirror::wet_gloss())
+}
+fn pavement_shader(gloss: bool) -> Result<String> {
     let full = crate::native_asphalt::shader()?;
     let at = full
         .find("fn road_surface")
@@ -34,11 +37,27 @@ pub fn shader() -> Result<String> {
         "out.lay=lay.x;out.view_depth=out.clip.w;return out;",
     );
     Ok(format!(
-        "{}\n{}",
-        s,
+        "{s}\nconst wet_mosaic = {gloss};\n{}\n{}",
+        include_str!("car_probe/lamps.wgsl"),
         include_str!("../../../shaders/native_pavement.wgsl")
     ))
 }
+#[test]
+fn wet_stone_optics_use_the_existing_shadow_atlas_in_both_pavement_pipelines() {
+    for gloss in [false, true] {
+        let base = pavement_shader(gloss).unwrap();
+        let code = crate::source_mirror::ground_shader_variant(&base, gloss).unwrap();
+        assert_eq!(code.matches("fn probe_lamps(").count(), 1);
+        assert!(code.contains(&format!("const wet_mosaic = {gloss};")));
+        let module = wgpu::naga::front::wgsl::parse_str(&code)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        ).validate(&module).unwrap();
+    }
+}
+
 pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,

@@ -30,6 +30,19 @@ fn pavement_cube(q:vec2<f32>,foot:mat2x2<f32>)->Cube{
  let gone=step(.996,own.z);
  return Cube(mix(max(gone*whole,filled),.16,blur),mix(1.-smoothstep(.0005-across*.5,.009+across*.5,inside),.3,blur),out*(1.-smoothstep(.004,.03,across)),at*(1.-blur),own,middle,whole);
 }
+// Reuse the car paint's finite, shadow-tested lamp heads on the tiny
+// polished faces within each stone. Fade to the original broad lobe
+// when a pixel covers several grains. Pools still use the level mirror.
+fn mosaic_shimmer(world:vec3<f32>,n:vec3<f32>,jitter:vec2<f32>,resolved:f32,base:vec3<f32>,shine:f32)->vec3<f32>{
+ if resolved<=.001 || shine<=.001 || lamp_frame.control.y<=.005 {return base;}
+ let view=normalize(asphalt_frame.eye.xyz-world);
+ let facet=normalize(mix(vec3(0.,1.,0.),n,.70)+vec3(jitter.x,0.,jitter.y));
+ let sharp=probe_lamps(reflect(-view,facet),world,.064)*shine;
+ // Concentrate the same light in a smaller angle. The projected lobe
+ // widens at grazing angles, so it needs less peak intensity there.
+ let gain=3.+6.*clamp(view.y,0.,1.);
+ return mix(base,sharp*gain,.82*resolved*smoothstep(.35,.8,n.y));
+}
 fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  let axes=vec2(cos(input.lay),-sin(input.lay));let q0=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
@@ -85,14 +98,31 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  shine=(wet_pool*.4+gloss*.1)*wet;wet_film*=gloss;}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
  var rough=mix(.72,mix(.48+.2*cube.own.z+.25*cube.shoulder,.96,joint),fine);if(wet>.01){rough=mix(rough,.26+.3*joint,ground_soak(wet,1.-joint,fine));}
+ var jitter=vec2(0.);
+ var resolved=0.;
  var n=n0;if(asphalt_frame.control.y>.5&&mend.x<1.5){
-  let bump=(vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5))*close;
+  let noise=vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5);
+  let bump=noise*close;
+  if wet_mosaic && shine>.001 && lamp_frame.control.y>.005 && wet_pool<.99 {
+   resolved=(1.-smoothstep(.004,.023,pixel))*fine;
+   var grain=noise*.66;
+   if pixel<.009 {
+    let extra=vec2(road_noise(q*123.),road_noise(q*123.+vec2(27.)))-vec2(.5);
+    grain+=extra*(.42*(1.-smoothstep(.002,.009,pixel)));
+   }
+   jitter=vec2(grain.x*axes.x+grain.y*axes.y,grain.y*axes.x-grain.x*axes.y);
+  }
   let v=(((cube.own.zx-vec2(.5))*.13-cube.out*cube.shoulder*cube.shoulder*.9-cube.at*.9)*(1.-cube.joint)+bump*mix(.16,.5,cube.joint))*fine;
   n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
  }
  c=source_dig_colour(c,input.world,dig);
- var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine*(1.-wet_pool),.018);
- lit=wet_light(lit,n,input.world);
+ let film=shine*(1.-wet_pool);
+ let wide=road_lamp_glints(input.world,n,film,.018);
+ var light=wide;
+ if wet_mosaic {
+  light=mosaic_shimmer(input.world,n,jitter,resolved,wide,film);
+ }
+ let lit=wet_light(ground_finish(c,n,n0,input.world,rough,shine)+light,n,input.world);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 @fragment fn fs_pavement(input:Output)->@location(0) vec4<f32>{return pavement_surface(input,normalize(input.normal),true);}
