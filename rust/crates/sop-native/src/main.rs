@@ -10437,6 +10437,7 @@ impl App {
             let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
             if let Some(traffic) = &mut self.city_traffic {
                 let revision = self.streaming.as_ref().map(|s| (self.scene_epoch, s.joined()));
+                traffic.picture_paused(bodies.game().paused);
                 match traffic.with_picture_ground(revision, |traffic|
                     bridge.stage_picture(motion, traffic, &bodies, &world)) {
                     Ok(Some(ready)) => staged_picture = Some(ready),

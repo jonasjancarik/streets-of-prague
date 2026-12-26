@@ -848,25 +848,46 @@ impl GroundFitKey {
 }
 type GroundFit = Option<(GroundFitKey, Transform)>;
 
+/// What the live host knows about the ground under this picture.
+#[derive(Clone, Copy, Default)]
+struct PictureGround {
+    revision: Option<(u32, u64)>,
+    /// The game is paused, so nothing will drive off a street that has left.
+    paused: bool,
+}
+
 // Only the terrain survey is reusable. The actual rider, wheels, doors,
 // service roles and draw eligibility are sampled at their usual clocks.
 fn picture_transform(
-    fit: &mut GroundFit, revision: Option<(u32, u64)>, hits: &mut u64,
+    fit: &mut GroundFit, ground: PictureGround, hits: &mut u64,
     v: &CityVehicle, world: &impl Ground,
 ) -> Result<Transform, presentation::ExtractError> {
-    let key = GroundFitKey::new(v, revision);
+    let key = GroundFitKey::new(v, ground.revision);
     if let Some((old, transform)) = *fit && Some(old) == key {
         *hits += 1;
         return Ok(transform);
     }
-    let transform = presentation::car_transform(&v.car, &v.support, world)?;
+    let transform = match presentation::car_transform(&v.car, &v.support, world) {
+        // A graphics level change can unload the street under a distant car.
+        // While paused no solve will retire the car, so waiting for its ground
+        // would stop the menu too. An unmoved car keeps the pose it was drawn in.
+        // Its old key stays, so it is fitted again once the street is back.
+        Err(presentation::ExtractError::Unready) if ground.paused => {
+            return match (*fit, key) {
+                (Some((old, transform)), Some(key)) if old.revision.0 == key.revision.0
+                    && old == (GroundFitKey { revision: old.revision, ..key }) => Ok(transform),
+                _ => Err(presentation::ExtractError::Unready),
+            };
+        }
+        result => result?,
+    };
     *fit = key.map(|k| (k, transform));
     Ok(transform)
 }
 
 pub struct NativeTraffic {
     ground_fits: Vec<GroundFit>,
-    picture_revision: Option<(u32, u64)>,
+    picture: PictureGround,
     pub(crate) reused_ground_fits: u64,
     parking_sources:Vec<std::sync::Arc<parked_queries::Bank>>,
     parking_frozen:Vec<parked_queries::Frame>,
@@ -1030,7 +1051,7 @@ impl NativeTraffic {
         )?;
         Ok(Self {
             ground_fits: vec![None; limits.agents],
-            picture_revision: None,
+            picture: PictureGround::default(),
             reused_ground_fits: 0,
             parking_sources,parking_frozen,_parking_frame_memory:parking_frame_memory,
             refuse_birth: None,
@@ -2450,7 +2471,7 @@ impl NativeTraffic {
             } else if staged {
                 // Four-wheelers used the staged packet above. Lean may have
                 // changed since preflight for a two-wheeler, so recheck its key.
-                picture_transform(&mut self.ground_fits[index], self.picture_revision,
+                picture_transform(&mut self.ground_fits[index], self.picture,
                     &mut self.reused_ground_fits, v, world)
                     .map_err(|_| NetworkError::Invalid("native traffic body transform"))?
             } else {
@@ -2483,15 +2504,17 @@ impl NativeTraffic {
     // callers (including staging worlds) always use the supplied Ground.
     pub(crate) fn with_picture_ground<T>(&mut self, revision: Option<(u32, u64)>,
         f: impl FnOnce(&mut Self) -> T) -> T {
-        let prior = std::mem::replace(&mut self.picture_revision, revision);
+        let prior = std::mem::replace(&mut self.picture.revision, revision);
         let result = f(self);
-        self.picture_revision = prior;
+        self.picture.revision = prior;
         result
     }
+    /// Set by the live host before each picture; see `PictureGround::paused`.
+    pub(crate) fn picture_paused(&mut self, paused: bool) { self.picture.paused = paused; }
 
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn picture_ground(&self) -> Option<(u32, u64)> {
-        self.picture_revision
+        self.picture.revision
     }
 
     // Traffic fills the front of the prepaid fit bank. Loose bodies use
@@ -2504,7 +2527,7 @@ impl NativeTraffic {
         let Some(fit) = spare.iter_mut().rev().nth(index) else {
             return presentation::car_transform(&v.car, &v.support, world);
         };
-        picture_transform(fit, self.picture_revision, &mut self.reused_ground_fits, v, world)
+        picture_transform(fit, self.picture, &mut self.reused_ground_fits, v, world)
     }
 
     /// Presentation-only preflight. False means precisely an unavailable
@@ -2531,7 +2554,7 @@ impl NativeTraffic {
                 let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
                     cached.ok_or(NetworkError::Invalid("held traffic transform unavailable"))?.2
                 } else {
-                    match picture_transform(fit, self.picture_revision, &mut self.reused_ground_fits, v, world) {
+                    match picture_transform(fit, self.picture, &mut self.reused_ground_fits, v, world) {
                         Ok(t) => t,
                         Err(presentation::ExtractError::Unready) => { ready=false; continue; }
                         Err(_) => return Err(NetworkError::Invalid("native traffic body transform")),
@@ -3139,6 +3162,25 @@ mod presentation_tests {
                 t.loose_picture_transform(0, &second, &missing)),
                 Err(presentation::ExtractError::Unready)));
         }
+        // Paused, the unmoved bike keeps its drawn pose. A moved one, another
+        // one or another scene still has to wait for real ground.
+        traffic.picture_paused(true);
+        let other = bike();
+        for (revision, vehicle, kept) in [(Some((4, 2)), &second, true), (Some((4, 3)), &second, true),
+            (Some((5, 1)), &second, false), (None, &second, false), (Some((4, 2)), &other, false)] {
+            assert_eq!(traffic.with_picture_ground(revision, |t|
+                t.loose_picture_transform(0, vehicle, &missing)).is_ok(), kept, "{revision:?}");
+        }
+        let mut second = second;
+        second.car.x += 0.01;
+        assert!(traffic.with_picture_ground(Some((4, 2)), |t| t.loose_picture_transform(0, &second, &missing)).is_err());
+        second.car.x = 20.;
+        // The returned street is surveyed again instead of trusting the old pose.
+        let samples = world.samples.get();
+        traffic.with_picture_ground(Some((4, 4)), |t| t.loose_picture_transform(0, &second, &world)).unwrap();
+        assert!(world.samples.get() > samples);
+        traffic.picture_paused(false);
+        assert!(traffic.with_picture_ground(Some((4, 5)), |t| t.loose_picture_transform(0, &second, &missing)).is_err());
         assert_eq!(traffic.scratch_bytes(), bytes);
     }
 
@@ -3198,6 +3240,14 @@ mod presentation_tests {
             }
             assert_eq!(traffic.reused_ground_fits, 1);
             assert!(!traffic.with_picture_ground(Some((5, 2)), |t| t.presentation_ready(&missing)).unwrap());
+            assert_eq!(picture, serde_json::to_value(traffic.poses()).unwrap());
+            // A paused menu still gets a complete picture without the street.
+            traffic.picture_paused(true);
+            assert!(traffic.with_picture_ground(Some((4, 3)), |t| {
+                let ready = t.presentation_ready(&missing).unwrap();
+                t.publish_ready_poses(&missing).unwrap();
+                ready
+            }));
             assert_eq!(picture, serde_json::to_value(traffic.poses()).unwrap());
         }
     }
