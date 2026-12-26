@@ -300,8 +300,13 @@ mod tests {
     }
     #[test]
     fn actual_line15_source_population_far_steps_and_rider_readiness_are_preserved() {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        // Replay the same timetable as the catalogue test when a fixture
+        // is supplied. Newer service dates can have a different fleet.
+        let root = std::env::var_os("SOP_NATIVE_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")
+            });
         let index =
             Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
         let bytes = std::fs::read(root.join("lines.json")).unwrap();
@@ -322,7 +327,11 @@ mod tests {
             0.5
         };
         let mut service = Service::new(ready.line.clone(), &budget, &clock, &mut random).unwrap();
-        assert_eq!(service.actors().len(), 9);
+        assert_eq!(
+            service.actors().len(), 9,
+            "line 15 replay requires the 7a03cd48 timetable via SOP_NATIVE_DATA (loaded {})",
+            root.display()
+        );
         for _ in 0..600 {
             clock.advance(1. / 60.);
             service
