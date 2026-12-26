@@ -328,15 +328,16 @@ impl State {
         let old_len = self.len;
         self.len = 0;
         let mut changed = false;
-        for &id in plan.donor_only.slice() {
-            if let Some(r) = cache
-                .resident(id)
-                .filter(|r| r.cpu_required() && !r.gpu_requested() && r.gpu_bytes == 0)
-            {
-                changed |= self.tickets[self.len] != r.ticket;
-                self.tickets[self.len] = r.ticket;
-                self.len += 1;
-            }
+        // Reuse may keep an idle CPU world after the receiver plan. It
+        // has no active ground claims, so starting a rail projection for
+        // it would wait on neighbours that nobody is going to load.
+        for r in cache.residents().filter(|r| {
+            !r.gpu_requested() && r.gpu_bytes == 0
+                && (!r.cpu_required() || plan.donor_only.contains(r.ticket.tile))
+        }) {
+            changed |= self.tickets[self.len] != r.ticket;
+            self.tickets[self.len] = r.ticket;
+            self.len += 1;
         }
         changed || old_len != self.len
     }
@@ -348,7 +349,7 @@ impl State {
     pub fn current<T>(&self, cache: &Cache<T>) -> bool {
         self.tickets().iter().all(|&ticket| {
             cache.resident(ticket.tile).is_some_and(|r| {
-                r.ticket == ticket && r.cpu_required() && !r.gpu_requested() && r.gpu_bytes == 0
+                r.ticket == ticket && !r.gpu_requested() && r.gpu_bytes == 0
             })
         })
     }
@@ -415,12 +416,27 @@ mod tests {
         assert!(world.ptr_eq(&Arc::downgrade(&p.world)));assert_eq!(p.source_digest,source_digest);
         assert_eq!(p.static_tram.as_ref().unwrap().as_ref().unwrap().identity(),ir);
         assert_eq!(cache.counts().cpu_bytes,bytes,"no World or IR refund");
+        // An idle reuse row is added after planning. Its ticket still
+        // owns the world, but no one requested it as a rail source.
+        let idle = Demand { cpu_required: false, priority: u64::MAX - 1, ..demand(home) };
+        cache.reconcile([idle])?;
+        let mut reused = State::default();
+        assert!(reused.accept(&cache, &Plan::default()));
+        assert!(reused.current(&cache));
+        assert!(reused.status(&cache).is_empty(), "idle spare is not a mandatory donor");
+        rails.reconcile_receivers(&mut cache, None, reused.tickets()).unwrap();
+        assert_eq!(rails.status()["source_tiles"], 0);
+        assert!(world.ptr_eq(&Arc::downgrade(&cache.resident(home).unwrap().payload.as_ref().unwrap().world)));
+        assert_eq!(cache.counts().cpu_bytes, bytes);
         // A genuine requested image restores ALL exact receiver dependencies.
         let mut image=demand(home);image.gpu_requested=true;
         let image_plan=Plan::prepare(&cache,&rails,&bed,&[image],&[])?;
         assert!(image_plan.sources.contains(home));assert!(!image_plan.donor_only.contains(home));
         assert!(needed.iter().all(|id|image_plan.cpu.contains(*id)));
         cache.reconcile([image])?;
+        assert!(!reused.current(&cache));
+        assert!(reused.accept(&cache, &image_plan));
+        assert!(reused.tickets().is_empty());
         roles.accept(&cache,&image_plan);assert!(roles.tickets().is_empty());
         rails.reconcile_receivers(&mut cache,None,roles.tickets()).unwrap();
         assert_eq!(rails.status()["source_tiles"],1);
