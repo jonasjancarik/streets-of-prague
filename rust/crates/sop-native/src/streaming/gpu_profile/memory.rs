@@ -37,7 +37,14 @@ impl Plan {
     fn choose(ram: Option<Ram>, local: Option<Local>, discrete: bool) -> Self {
         Self::refresh(ram, local, discrete, [0, 0])
     }
+    #[cfg(test)]
     fn refresh(ram: Option<Ram>, local: Option<Local>, discrete: bool, charged: [u64; 2]) -> Self {
+        Self::budget(ram, local, discrete, charged, false)
+    }
+    fn budget(
+        ram: Option<Ram>, local: Option<Local>, discrete: bool,
+        charged: [u64; 2], mac_normal_pressure: bool,
+    ) -> Self {
         // Never add advertised shared GPU memory to physical RAM. Even
         // unidentified adapters share one pool until proven discrete.
         let shared = !discrete || local.is_none_or(|l| l.dedicated == 0);
@@ -57,6 +64,15 @@ impl Plan {
                 .min(r.total.saturating_sub(r.available));
             let pool = (r.total / 3).min(r.available.saturating_add(own).saturating_sub(reserve));
             if shared {
+                // Free and file-backed pages can fall during shader compilation
+                // even at normal pressure. Give unified Metal one shared floor,
+                // not an extra allowance per device or a new credit per sample.
+                // The Metal working-set limit and user caps still apply below.
+                let pool = if mac_normal_pressure && local.is_some_and(|l| l.dedicated == 0) {
+                    pool.max((r.total / 4).min(8192 * MIB))
+                } else {
+                    pool
+                };
                 cpu = pool * 3 / 5;
                 gpu = pool - cpu;
             } else {
@@ -88,7 +104,7 @@ impl Plan {
     }
     pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2]) -> Self {
         let info = adapter.map(wgpu::Adapter::get_info);
-        let mut plan = Self::refresh(
+        let mut plan = Self::budget(
             ram(),
             #[cfg(target_os = "macos")]
             adapter.and_then(metal_local),
@@ -97,6 +113,10 @@ impl Plan {
             info.as_ref()
                 .is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
             charged,
+            #[cfg(target_os = "macos")]
+            mac_normal_pressure(),
+            #[cfg(not(target_os = "macos"))]
+            false,
         );
         use sop_world::streaming::capped_bytes;
         plan.cpu = capped_bytes(plan.cpu, std::env::var("SOP_CITY_CPU_MIB").ok().as_deref());
@@ -238,6 +258,22 @@ fn local(info: &wgpu::AdapterInfo) -> Option<Local> {
 // Apple Silicon shares the system pool. Without a verified local budget
 // keep even a discrete Mac in the conservative shared path in Plan::refresh.
 #[cfg(target_os = "macos")]
+fn mac_normal_pressure() -> bool {
+    // Sample alongside the existing VM counters. Only an explicit normal
+    // reading enables the floor. Unknown, warning and critical stay conservative.
+    let mut level: libc::c_int = 0;
+    let mut bytes = size_of_val(&level);
+    // SAFETY: provide writable storage for one integer and no new value.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(), &mut bytes, std::ptr::null_mut(), 0,
+        )
+    };
+    result == 0 && bytes == size_of_val(&level) && level == 1
+}
+
+#[cfg(target_os = "macos")]
 fn ram() -> Option<Ram> {
     use mach2::{kern_return::KERN_SUCCESS, mach_init::mach_host_self,
         mach_port::mach_port_deallocate, traps::mach_task_self};
@@ -329,6 +365,25 @@ mod tests {
         assert_eq!(darwin_ram(total, 4096, 1024, 0, 2048).unwrap().available, 4*MIB);
         assert!(darwin_ram(total, 0, 0, 0, 0).is_none());
         assert!(darwin_ram(total, 16384, u32::MAX, 1, 1).is_none());
+    }
+    #[test]
+    fn unified_mac_floor_tracks_pressure_without_stacking_or_overriding_metal() {
+        let gib = 1024 * MIB;
+        let ram = Ram { total: 32 * gib, available: 5 * gib };
+        let metal = metal_budget(24 * gib, 0, true);
+        let normal = Plan::budget(Some(ram), metal, false, [0, 0], true);
+        assert_eq!((normal.cpu >> 20, normal.gpu >> 20), (4915, 3276));
+        let live = Plan::budget(Some(ram), metal, false, [3 * gib, gib], true);
+        assert_eq!((live.cpu, live.gpu), (normal.cpu, normal.gpu));
+        let pressure = Plan::budget(Some(ram), metal, false, [0, 0], false);
+        assert!(pressure.cpu + pressure.gpu <= gib as usize);
+        let busy = metal_budget(8 * gib, 5 * gib, true);
+        assert_eq!(Plan::budget(Some(ram), busy, false, [0, 0], true).gpu, gib as usize);
+        for size in [8, 16] {
+            let small = Ram { total: size * gib, available: gib };
+            let plan = Plan::budget(Some(small), metal, false, [0, 0], true);
+            assert!((plan.cpu + plan.gpu) as u64 <= small.total / 4);
+        }
     }
     #[test]
     fn linux_commit_and_parent_limits_do_not_add_memory() {
