@@ -1030,8 +1030,8 @@ impl Streaming {
             .is_ok_and(|mut tiles|tiles.any(|t|(self.placement.target!=Some(b)||!self.placement.ready(t)) && self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
     }
     fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
-        // Fresh requests below never apply a render-spacing override. Country
-        // generation retains its existing full worker/scope recipe.
+        // Constructor support uses ordinary ground. A later funded IR
+        // lookahead may also prepare the requested visual spacing.
         let source_ground=self.shell_request==sop_world::building_shell::Request::Requested
             ||self.signs_requested&&self.sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some());
         worker_pool::source_budget(source_ground,false,false,self.facades.is_some(),self.source.inner.dynamic_country().is_some())
@@ -1443,6 +1443,17 @@ impl Streaming {
                             }) && home
                         }))
             }).cloned();
+            // A funded lookahead already runs the full generated builder.
+            // Prepare requested ground detail once, alongside the unmodified
+            // collision input. Never change mandatory captures, private
+            // donors or the ordinary, smaller fallback job.
+            let initial_spacing = if warm && donor.is_none()
+                && self.cache.resident(ticket.tile).is_some_and(|r| r.gpu_requested())
+            {
+                self.ground_spacing
+            } else {
+                None
+            };
             let staged=if !cold && !capture && !warm && retry_permit.is_none(){
                 permit.as_ref().and_then(|loan| self.donors.take(ticket.tile, ground_work, &index, loan))
             }else{None};
@@ -1509,6 +1520,9 @@ impl Streaming {
                     if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.
                     if let Some(scope)=&country{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index).await;}else if source_worker{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::Capped(&source)),&index).await;}else{bytes.fetch_ground_relief(&attempts.input(&*source),&index).await;}
+                    if capture && let Some(spacing) = initial_spacing {
+                        bytes = bytes.with_ground_spacing(spacing)?;
+                    }
                     if capture && let (Some(assets), Some(context)) = (initial_models, &sources) {
                         let overlap = sop_world::streaming::checked_bytes([
                             bytes.landmark_input_bytes()?, 16 * 1024 * 1024,
