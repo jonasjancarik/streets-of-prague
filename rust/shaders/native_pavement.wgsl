@@ -37,10 +37,14 @@ fn mosaic_shimmer(world:vec3<f32>,n:vec3<f32>,jitter:vec2<f32>,resolved:f32,base
  if resolved<=.001 || shine<=.001 || lamp_frame.control.y<=.005 {return base;}
  let view=normalize(asphalt_frame.eye.xyz-world);
  let facet=normalize(mix(vec3(0.,1.,0.),n,.70)+vec3(jitter.x,0.,jitter.y));
- let sharp=probe_lamps(reflect(-view,facet),world,.064)*shine;
+ // If the pixel only resolves part of a stone, integrate a wider
+ // reflection. Use a typical 10 m lamp distance for the solid angle.
+ let spread=.064+.038*(1.-resolved);
+ let relative=.082/(spread+.018);
+ let sharp=probe_lamps(reflect(-view,facet),world,spread)*shine;
  // Concentrate the same light in a smaller angle. The projected lobe
  // widens at grazing angles, so it needs less peak intensity there.
- let gain=3.+6.*clamp(view.y,0.,1.);
+ let gain=(3.+6.*clamp(view.y,0.,1.))*relative*relative;
  return mix(base,sharp*gain,.82*resolved*smoothstep(.35,.8,n.y));
 }
 fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
