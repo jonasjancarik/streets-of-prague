@@ -101,11 +101,23 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  var jitter=vec2(0.);
  var resolved=0.;
  var n=n0;if(asphalt_frame.control.y>.5&&mend.x<1.5){
-  let noise=vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5);
+  var noise=vec2(0.);
+  if pixel<.023 {
+   noise=vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5);
+  }
   let bump=noise*close;
   if wet_mosaic && shine>.001 && lamp_frame.control.y>.005 && wet_pool<.99 {
-   resolved=(1.-smoothstep(.004,.023,pixel))*fine;
-   var grain=noise*.66;
+   // A footprint can span several grains along the sightline and still
+   // resolve one face across it. Filter the grain and the 6 cm stone
+   // separately. Anchor both bands to the pavement as the camera moves.
+   let grains=1.-smoothstep(.004,.023,pixel);
+   let stones=(1.-smoothstep(.012,.036,min(one,two)))*(1.-smoothstep(.023,.078,max(one,two)));
+   resolved=fine*mix(.82*stones,1.,grains);
+   var grain=noise*(.66*grains);
+   if grains<1. && resolved>.001 {
+    let stone=vec2(road_noise(q*16.),road_noise(q*16.+vec2(33.)))-vec2(.5);
+    grain+=stone*(.54*(1.-grains));
+   }
    if pixel<.009 {
     let extra=vec2(road_noise(q*123.),road_noise(q*123.+vec2(27.)))-vec2(.5);
     grain+=extra*(.42*(1.-smoothstep(.002,.009,pixel)));
@@ -119,10 +131,17 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let film=shine*(1.-wet_pool);
  let wide=road_lamp_glints(input.world,n,film,.018);
  var light=wide;
+ var coat=n;
  if wet_mosaic {
   light=mosaic_shimmer(input.world,n,jitter,resolved,wide,film);
+  // The thin film reflects windows and traffic off the same facets.
+  // Leave the diffuse normal, exposed stone and deeper water alone.
+  if resolved>.001 && wet_film>.001 {
+   let scale=.58*resolved*(1.-wet_pool)*smoothstep(.35,.8,n.y);
+   coat=normalize(n+vec3(jitter.x,0.,jitter.y)*scale);
+  }
  }
- let lit=wet_light(ground_finish(c,n,n0,input.world,rough,shine)+light,n,input.world);
+ let lit=wet_light(ground_finish(c,n,n0,input.world,rough,shine)+light,coat,input.world);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 @fragment fn fs_pavement(input:Output)->@location(0) vec4<f32>{return pavement_surface(input,normalize(input.normal),true);}
