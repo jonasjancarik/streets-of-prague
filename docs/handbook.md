@@ -1026,6 +1026,14 @@ The metro ride uses its overhead cutaway camera.
   560 m round you: the streets you can drive (as far as they've loaded), the way the
   directions give, where it leads, the job's spot and the police. A click opens the big
   map; Settings, Minimap, turns it off.
+- **Náměstí Míru in native Rust.** Press E at any of the four M signs to enter
+  the station on foot. Use WASD to walk, Shift to run, the mouse or arrows to
+  look around and V to switch between eye height and the overhead cutaway.
+  The northern escalator goes up. The other two go down. Press E on either
+  side platform to choose a journey, or at the top of an exit staircase to
+  return to that street entrance. Escape returns to the original entrance.
+  The city simulation waits while the interior is open. Arriving by train
+  still takes you straight to the street.
 - **Metro**: the M signs are the real entrances. Press E at one to go down, pick a
   station on any line (W/S, A/D for the line, E to go, or tap), and the ride plays out
   on the line's map: the wait for a train, the stations going by, a change of line
@@ -4058,6 +4066,17 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   one-way streets, give way and the main road, crossings, zones, speed and vehicle limits,
   turn bans, the lanes' arrows, and the direction plates and boards where OSM names where a
   street leads (`docs/traffic-signs.md`). About 25 seconds for the whole city.
+- **Native station geometry.** `sop-native/src/miru/layout.rs` holds a hand
+  transcription of OSM footways, stairs, escalators and platform outline.
+  The four street endpoints and step counts come from PID GTFS U476
+  (`stops.txt`, `pathways.txt`, November 2026). The December prototype
+  uses the measured spacing of the DTM DI track axes as a cross-check.
+  The three 75 m runs fall 43.3 m at an assumed 30 degrees. The 5 m
+  vestibule depth, corridor widths, finishes and vault profiles are estimates.
+  The layout is static. Updating the timetable does not regenerate it.
+  Run `cargo test --release -p sop-native --example miru` in `rust/` for the
+  round trips, or `cargo run --release -p sop-native --example miru` to
+  render the interior to `screenshots/miru/`.
 - **Metro.** `build_metro.py` takes the metro from the same timetables: each line's
   stations in order with the typical minutes between them, how often it runs,
   every station's entrances (PID's feed has them all, 331), and the track from the

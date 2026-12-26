@@ -26,6 +26,7 @@
 | [044 · Pedestrians during train journeys](044-train-pedestrians.md) | Avoid train stalls while gradually populating visible streets and upcoming stations | PROPOSAL (20 December 2026) |
 | [045 · Keep driving while background work finishes](045-rust-simulation-waits.md) | Windows simulation waits after the ambient pedestrian fix | QUEUED |
 | [049 · One city for every camera](049-one-city-for-every-camera.md) | Choose detail by projected size, share façade layouts across views and preserve overhead readability | PROPOSED (23 December 2026) |
+| [051 · Walkable Prague metro](051-walkable-metro.md) | Native station interiors, transfers and through journeys · [Research wiki](../docs/metro/README.md) | PROPOSED (26 December 2026) · Náměstí Míru prototype in codex/metro-3d |
 
 ### Overnight status, 3 October 2026
 

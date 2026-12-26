@@ -170,6 +170,10 @@ impl App {
             self.metro_trip.hold = Some("The metro is preparing");
             return Ok(true);
         }
+        if self.enter_miru(station) { return Ok(true); }
+        self.open_metro_trip(station)
+    }
+    pub(super) fn open_metro_trip(&mut self, station: usize) -> Result<bool> {
         let p = self.metro_trip.prepared.as_ref().unwrap();
         let gpu = self.gpu.as_ref().unwrap();
         let ready = gpu.renderer.metro_ride_admission(&p.geometry)?;
@@ -447,6 +451,7 @@ impl App {
     }
     pub(super) fn metro_trip_status(&self) -> serde_json::Value {
         let mut status = self.metro_trip.status();
+        if let Some(m)=&self.miru { status["interior"]=m.status(); }
         status["transit_random"] = self.transit_random.status();
         status["fares"] = self.metro_trip.fare_status(&self.progress.wallet);
         status["requested"] = self.streaming.is_some().into();

@@ -1438,3 +1438,5 @@ mod tests {
     }
 
 }
+
+pub(super) fn sign_glyph(c: char) -> [u8; 9] { glyph(c).rows() }

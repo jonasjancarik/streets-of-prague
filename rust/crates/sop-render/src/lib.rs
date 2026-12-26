@@ -1985,3 +1985,6 @@ impl Renderer {
         ).await
     }
 }
+
+/// Five-column lettering shared with in-world station signs.
+pub fn sign_glyph(c: char) -> [u8; 9] { hud::sign_glyph(c) }

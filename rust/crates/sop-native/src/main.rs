@@ -187,6 +187,7 @@ mod native_close_facades;
 mod native_foot_shade_main;
 mod native_paint_main;
 mod native_shop_signs_main;
+mod miru;
 mod native_metro;
 mod native_footfall;
 mod native_metro_network;
@@ -1350,6 +1351,7 @@ struct App {
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
     metro: Option<native_metro::State>,
     metro_error: Option<String>,
+    miru: Option<miru::Station>,
     metro_trip: native_metro_trip::State,
     lane_assist: native_lane_assist::State,
     satnav:native_satnav::State,
@@ -1764,6 +1766,7 @@ impl App {
     }
 
     fn interact_native(&mut self) -> Result<bool> {
+        if self.miru.is_some() { return self.miru_action(); }
         // Once a fixed frame has sampled its driver, do not release that
         // seat while a contact, transit or city continuation still owns it.
         // Repeated presses during the same wait request the same exit.
@@ -3133,6 +3136,7 @@ impl App {
             self.overhead_zoom.rebind_player(epoch, previous_lamp_point, player_point);
         }
         if held.is_none(){self.source_crowd.publish_support(epoch)?;}
+        self.miru=None;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);if self.ticket_notice.arrival.is_some(){self.ticket_notice=Default::default();}}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
@@ -12470,7 +12474,7 @@ impl App {
             status["drive_route"] = route;
             return status;
         }
-        if self.metro_trip.active() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
+        if (self.miru.is_some() || self.metro_trip.active()) && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
             return serde_json::json!({"error":"Finish the Metro ride or return to the street first","metro_trip":self.metro_trip_status()});
         }
         if let Command::Boat{key}=command{let error=self.boat_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;}
@@ -12753,6 +12757,10 @@ impl App {
                 } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
                     error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
+                    if let Some(station)=&mut self.miru {
+                        for _ in 0..count { station.scripted(dt as f32,&input); }
+                        return self.execute_command(Command::Status,event_loop);
+                    }
                     if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),false) {
                         return self.scripted_steps(dt,input,Some(count),event_loop,None,None);
                     }
@@ -13851,6 +13859,13 @@ impl ApplicationHandler<Event> for App {
             )
         {
             return;
+        }
+        if self.miru.is_some() {
+            match self.miru_event(&event) {
+                Ok(true) => return,
+                Err(e) => { self.fail(event_loop, format!("station: {e:#}")); return; }
+                Ok(false) => {}
+            }
         }
         if self.exit_after_source.is_some() {
             match &event {
@@ -14953,7 +14968,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
-        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
+        if let winit::event::DeviceEvent::MouseMotion{delta}=event && !self.miru_look(delta) {self.relative_look(delta);}
     }
     fn exiting(&mut self,_:&ActiveEventLoop){
         self.statistics.collect(&mut self.progress.wallet);
@@ -15801,6 +15816,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         signal_head_source: None,
         metro: None,
         metro_error: None,
+        miru: None,
         metro_trip: Default::default(),
         lane_assist: Default::default(),
         satnav:Default::default(),
