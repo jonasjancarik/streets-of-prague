@@ -290,18 +290,6 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
  }return g;
 }
 
-// Survey towers may share a tile with the end of the street. Above the
-// street haze their contrast should fade with distance, even when the
-// building lies beyond the road fog range in front of a distant landmark.
 fn skyline_fog(rgba:vec4<f32>, world:vec3<f32>, depth:f32)->vec4<f32>{
- let fog=atmosphere.fog_control;
- if(fog.z<.5){return rgba;}
- var amount=smoothstep(fog.x,fog.y,depth);
- if((u32(frame.parameters.z)&8u)!=0u){
-  let high=smoothstep(2.,24.,world.y-camera.eye.y);
-  let clear=smoothstep(250.,470.,fog.y)*(1.-light.control.z);
-  let thin=1.-exp2(-.00058*max(depth,0.));
-  amount=mix(amount,min(amount,thin),high*clear);
- }
- return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,amount),1.);
+ return skyline_mix(rgba,world,depth,frame.parameters.z,atmosphere.fog_control,atmosphere.fog_color.rgb);
 }

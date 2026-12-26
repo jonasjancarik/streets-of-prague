@@ -1488,7 +1488,6 @@ impl Renderer {
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
-            + self.landmark_uniform_bytes()
             + self.land_use_bytes()+ self.static_tram_buffer_bytes()+self.mapped_water_buffer_bytes()
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)

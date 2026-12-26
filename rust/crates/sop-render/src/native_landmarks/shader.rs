@@ -37,6 +37,7 @@ pub fn shader() -> Result<String> {
             "out.landmark_uv=landmark_uv;out.finish=vec4<f32>(vec4<i32>(finish.xy,finish.z&28672,finish.w&31744))/32767.;out.view_depth=out.clip.w;return out;",
         );
     source.push_str(crate::native_windows::ROOF_TILES);
+    source.push_str(include_str!("../../../../shaders/native_skyline.wgsl"));
     source.push_str(include_str!("../../../../shaders/native_landmarks.wgsl"));
     Ok(source)
 }
@@ -53,6 +54,11 @@ mod tests {
         assert!(landmark.contains("source_lamp_from(low.light,low.reference"));
         assert!(landmark.contains("source_lamp_from(h,h"));
         assert!(landmark.contains("smoothstep(10.,62.,dy)"));
+        let haze = include_str!("../../../../shaders/native_skyline.wgsl");
+        assert!(landmark.contains(haze));
+        assert!(crate::native_windows::shell_shader().contains(haze));
+        assert!(landmark.contains("input.view_depth,landmark_cut.parameters.z,"));
+        assert!(landmark.contains("input.color.r)")); // per-model opacity
         assert!(landmark.contains("dot(c,vec3(.3,.59,.11))/1.1"));
     }
 }

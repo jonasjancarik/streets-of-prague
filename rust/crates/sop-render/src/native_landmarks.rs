@@ -51,7 +51,6 @@ pub(crate) struct Ready {
     double_glass: crate::antialiasing::Pipeline,
     double_pipeline: crate::antialiasing::Pipeline,
     layout: wgpu::BindGroupLayout,
-    cut: wgpu::Buffer,
     sampler: wgpu::Sampler,
     detail: wgpu::TextureView,
 }
@@ -164,13 +163,6 @@ impl Ready {
         );
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
-    }
-    pub(crate) fn upload_frame(
-        &self,
-        queue: &wgpu::Queue,
-        frame: &crate::native_windows::NativeWindowFrame,
-    ) {
-        queue.write_buffer(&self.cut, 0, &frame.uniform_bytes()[..16]);
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -307,7 +299,7 @@ impl crate::Renderer {
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
-                            min_binding_size: std::num::NonZeroU64::new(16),
+                            min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<crate::native_windows::WindowUniform>() as u64),
                         },
                         count: None,
                     },
@@ -324,12 +316,6 @@ impl crate::Renderer {
                     wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:std::num::NonZeroU64::new(16)},count:None},
                 ],
             });
-        let cut = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("landmark same Source cutaway"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("authored glTF repeat trilinear anisotropy4"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -430,7 +416,6 @@ impl crate::Renderer {
                 double_pipeline,
                 glass, double_glass,
                 layout,
-                cut,
                 sampler,
                 detail,
             })
@@ -491,13 +476,6 @@ impl crate::Renderer {
         }
     }
 
-    pub fn landmark_uniform_bytes(&self) -> u64 {
-        if self.native_landmarks.is_some() {
-            16
-        } else {
-            0
-        }
-    }
     pub fn landmark_texture_bytes(&self) -> u64 {
         let detail=if self.native_landmarks.is_some(){DETAIL_BYTES as u64}else{0};
         #[cfg(not(target_arch="wasm32"))]
@@ -722,7 +700,8 @@ impl crate::Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: kit.cut.as_entire_binding(),
+                        // The same frame owns the cut plane and the street-only haze flag.
+            resource: windows.material_frame_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,

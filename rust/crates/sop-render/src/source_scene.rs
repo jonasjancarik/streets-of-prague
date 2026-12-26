@@ -1886,7 +1886,7 @@ impl Renderer {
         let landmark_kit=if landmarks {
             let kit=self.native_landmarks.as_ref().context("authored landmark pipeline missing")?;
             kit.check(self)?;
-            packet.native_windows.as_ref().context("authored landmark requires actual Source cutaway frame")?.check(&camera,&packet.lighting)?;
+            windows.context("authored landmark requires the shared window frame")?;
             for model in self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks){model.check()?;}
             Some(kit)
         }else{None};
@@ -1975,7 +1975,6 @@ impl Renderer {
                 model.update_dial(&self.queue,packet.lighting.dial_minute(),&mut stats);
             }
         }
-        if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,&mut stats);}
