@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { sceneStamp } from './rust-test-assets.mjs';
 
 export const defaultBank = main => join(main, '.codex-attachments/native-beta-1fc762a18d6a');
@@ -23,6 +24,51 @@ export function walkingLens(value) {
   const fov = Number(value);
   if (!(fov >= 8 && fov <= 80)) throw Error('Expected a walking lens from 8 to 80 degrees');
   return fov;
+}
+
+export function sceneBackend(value = process.platform === 'darwin' ? 'auto' : 'dx12') {
+  if (!['dx12', 'vulkan', 'auto'].includes(value)) throw Error('Use --gpu-backend dx12, vulkan or auto');
+  return value;
+}
+
+// Scripted pictures only. A light switch takes effect on a redraw. Never step
+// to force a new picture because doing that advances the traffic as well.
+export async function compareStreetGi(call, capture, trial) {
+  const status = () => call({ op: 'status' });
+  const start = await status();
+  const first = start.indirect_light;
+  if (!first?.active || !first.requested) throw Error('No active street GI to compare');
+  const field = first.solari ?? first.ddgi;
+  if (trial && ![6, 7, 8, 9].includes(first[trial]?.mode)) throw Error(`${trial} fell back to the original lighting`);
+  if (field && first.reference !== false) throw Error('The trial needs support for the original probe reference');
+  const check = s => {
+    if (s.game.elapsed !== start.game.elapsed || !isDeepStrictEqual(s.camera, start.camera)
+        || s.streaming?.required_missing || s.close_facades?.visible_walls !== start.close_facades?.visible_walls
+        || s.parking?.live?.accepted !== start.parking?.live?.accepted) {
+      throw Error('The scene changed during the GI comparison');
+    }
+  };
+  const labels = field ? ['off', 'reference', 'on'] : ['off', 'on'];
+  try {
+    for (const label of labels) {
+      const enabled = label !== 'off', reference = label === 'reference';
+      await call({ op: 'probe_gi', enabled, reference });
+      for (const begin = Date.now(); ; ) {
+        const s = await status(), light = s.indirect_light;
+        check(s);
+        const mode = (light.solari ?? light.ddgi)?.mode;
+        if (light.requested === enabled && light.active === enabled && Boolean(light.reference) === reference
+            && (!enabled || !field || mode === (reference ? (field.mode >= 8 ? field.mode - 4 : 3) : field.mode))) break;
+        if (Date.now() - begin > 10000) throw Error('GI switch did not reach ' + label);
+        await delay(80);
+      }
+      await capture(label);
+      check(await status());
+    }
+  } catch (error) {
+    await call({ op: 'probe_gi', enabled: true }).catch(() => {});
+    throw error;
+  }
 }
 
 export function verifyScene(set, main, options) {
@@ -61,7 +107,7 @@ export async function sceneLaunch({ save, place, hour, quality, set, options: o,
       ? ['--profile-population-time-ms', '1781604000000', '--profile-drive-telemetry', '--metrics-out', metrics, '--diagnostics', 'gpu']
       : ['--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250', '--diagnostics', 'basic']),
     '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
-    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', process.platform === 'darwin' ? 'auto' : 'dx12', '--present', 'immediate'];
+    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', sceneBackend(o['gpu-backend']), '--present', 'immediate'];
   return { port, args };
 }
 

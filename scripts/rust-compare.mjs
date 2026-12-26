@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { checkIn } from './game-lock.mjs';
 import { command } from './rust-control.mjs';
 import { confirmsPort } from './rust-portable-smoke.mjs';
-import { defaultBank, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
+import { defaultBank, sceneBackend, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { fileHash } from './rust-test-assets.mjs';
 import { measure, pairs, report } from './rust-compare-report.mjs';
 
@@ -24,7 +24,7 @@ export function plan(args) {
   const { values: o } = parseArgs({ args, options: {
     baseline: string, candidate: string, control: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
-    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string, fov: string,
+    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string, fov: string, 'gpu-backend': string,
     trams: { type: 'boolean' },
   } });
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
@@ -44,6 +44,7 @@ export function plan(args) {
   assert(o.reflections === undefined || ['none','lights','mirror'].includes(o.reflections), 'Invalid reflections');
   assert(o.ao === undefined || ['off','on','1','2','3','street'].includes(o.ao), 'Invalid ambient shading');
   const settings = { mode, spot, quality, size, views, hours, laps: mode === 'quick' ? 1 : 4,
+    'gpu-backend': sceneBackend(o['gpu-backend']),
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   const fov = walkingLens(o.fov ?? places[spot].fov);
   if (fov !== undefined) settings.fov = fov;
@@ -52,7 +53,7 @@ export function plan(args) {
 
 function snapshot(s) {
   return { frame: s.frames, view: s.game.view, x: s.game.walker.x, y: s.game.walker.y,
-    walls: s.close_facades?.visible_walls, cars: s.parking?.live?.accepted, clock: s.progress?.clock };
+    light: s.indirect_light, walls: s.close_facades?.visible_walls, cars: s.parking?.live?.accepted, clock: s.progress?.clock };
 }
 
 async function waitFor(call, condition, label, timeout = 120_000) {

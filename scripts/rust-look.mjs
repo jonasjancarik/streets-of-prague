@@ -18,6 +18,8 @@
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
 //   --no-hud          omit interface overlays from the PNG without changing live settings
+//   --compare-gi      capture off and on at eye height, plus original probes on a trial build
+//   --gpu-backend     dx12, vulkan or auto
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one
@@ -46,7 +48,7 @@
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { defaultBank, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
+import { compareStreetGi, defaultBank, sceneBackend, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -68,8 +70,15 @@ const { values: o } = parseArgs({ options: {
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
   map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' }, 'no-hud': { type: 'boolean' },
+  'compare-gi': { type: 'boolean' }, 'gpu-backend': { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
+
+o['gpu-backend'] = sceneBackend(o['gpu-backend']);
+if (o['compare-gi']) {
+  if (!o.tour && !o.views.split(',').includes('eye')) throw Error('--compare-gi needs the eye view');
+  o['no-hud'] = true;
+}
 
 const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json'), 'utf8'));
 const places = o.at
@@ -117,6 +126,7 @@ async function look(place, hour, slot, set, tour, again = false) {
   const { port, args } = await sceneLaunch({ save, place, hour, quality, set, options: o, width, height });
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
+    ...(o['compare-gi'] ? { SOP_PROBE_GI: '1' } : {}),
     RUST_LOG: pictureLog() } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
@@ -267,17 +277,24 @@ async function look(place, hour, slot, set, tour, again = false) {
           throw Error('This build did not apply the requested walking lens');
         }
       }
+      const capture = async (label) => {
+        await call({ op: 'capture', path: join(out, `${label}.png`), hide_hud: o['no-hud'] });
+        if (o['no-hud'] && !JSON.parse(readFileSync(join(out, `${label}.json`), 'utf8')).hud_omitted) {
+          throw Error('This build did not omit the HUD');
+        }
+      };
       for (const begun = Date.now(); ; s = await step(6)) {
         try {
-          await call({ op: 'capture', path: join(out, `${name}-${view}.png`), hide_hud: o['no-hud'] });
-          if (o['no-hud'] && !JSON.parse(readFileSync(join(out, `${name}-${view}.json`), 'utf8')).hud_omitted) {
-            throw Error('This build did not omit the HUD');
-          }
+          await capture(`${name}-${view}`);
           break;
         } catch (e) {
           if (!/preparing/.test(e.message) || Date.now() - begun > 40_000) throw e;
         }
         await delay(250);
+      }
+      if (view === 'eye' && o['compare-gi']) {
+        const trial = process.env.SOP_SOLARI === '1' ? 'solari' : process.env.SOP_DDGI === '1' ? 'ddgi' : undefined;
+        await compareStreetGi(call, mode => capture(`${name}-eye-gi-${mode}`), trial);
       }
     }
     } catch (e) {

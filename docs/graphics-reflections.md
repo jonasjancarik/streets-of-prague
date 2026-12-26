@@ -34,6 +34,18 @@ node scripts/rust-look.mjs --out docs/evidence/day --spots ujezd-vitezna@14,ujez
 
 Set `--bin` to the preview executable and `--assets` to the public directory if the worktree has no local game or assets. The scripted test command `{"op":"probe_gi","enabled":true}` uses the session switch. Check `indirect_light.active`, `settings.graphics.car_probe.gpu.projected_walls`, `wires.gpu.glint_beams` and `shared_lighting.post.ambient.drawn` in the status reply. Allow two complete cubemaps to warm up.
 
+### Matched GI captures
+
+Run the screenshot tool with `--compare-gi` for one load per viewpoint. It enables the field, hides the interface and checks that the camera and simulation time stay fixed during the switch. It saves the original eye picture plus `-eye-gi-off.png` and `-eye-gi-on.png`. On a trial that supports the reference control it also writes `-eye-gi-reference.png`, using the original street probes in the same process. A requested trial that falls back to those probes fails the comparison.
+
+```powershell
+node scripts/rust-look.mjs --out docs/evidence/ujezd-gi --spots ujezd-vitezna@14,ujezd-vitezna@20.5 --views eye --compare-gi --gpu-backend vulkan --quality ultra --size 1600x900 --weather clear --ao street --reflections mirror --life --trams
+```
+
+For rain use a different output directory with `--spots ujezd-vitezna@22 --weather rain`. To test the separate ray-query build use its path with `--bin` and set `SOP_SOLARI=1`. The DDGI build uses `SOP_DDGI=1` instead. For each trial set only its own flag. Both builds accept `{"op":"probe_gi","enabled":true,"reference":true}` on the test port. Omitting `reference` restores the trial.
+
+Measure a separate live walk using `scripts/rust-compare.mjs`. Its `--gpu-backend` option applies the same backend to both executables. Both scripts accept `auto`, `dx12` and `vulkan`. The usual default is unchanged. Check the first and last light snapshots in the results before attributing a timing to either implementation.
+
 ### Two views along Újezd
 
 For the portrait comparisons, stand on the east side at Mělnická in rain and look north from náměstí Kinských in the morning. The saved views include the camera pitch and vertical angle of view. Override the latter with `--fov` on a walking shot. The game also accepts `--eye-fov` at launch. Both leave the player's saved lens alone. `--no-hud` hides the interface only for scripted PNGs.

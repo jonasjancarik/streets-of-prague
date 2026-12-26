@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plan } from './rust-compare.mjs';
 import { measure, pairs, report } from './rust-compare-report.mjs';
-import { pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
+import { compareStreetGi, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
 
 test('picture runs can confirm the private port with quiet inherited logging', () => {
@@ -79,10 +79,32 @@ test('scripted and live sessions share the scene, only live collects timings', a
   assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
 });
 
+test('GI comparisons stay on the same tick, restore the requested field and detect fallback', async () => {
+  for (const [trial, mode] of [[undefined, 3], ['solari', 6], ['ddgi', 7], ['solari', 9], ['ddgi', 8]]) {
+    let light = { active: true, requested: true, ...(trial ? { reference: false, [trial]: { mode } } : {}) };
+    let elapsed = 2;
+    const call = async ({ op, enabled, reference = false }) => {
+      if (op === 'status') return { game: { elapsed }, camera: { eye: [3, 5, 6] }, indirect_light: light };
+      assert.equal(op, 'probe_gi');
+      const current = !enabled ? 1 : !reference ? mode : mode >= 8 ? mode - 4 : 3;
+      light = { active: enabled, requested: enabled, ...(trial ? { reference, [trial]: { mode: current } } : {}) };
+    };
+    const seen = [];
+    await compareStreetGi(call, label => seen.push(label), trial);
+    assert.deepEqual(seen, trial ? ['off', 'reference', 'on'] : ['off', 'on']);
+    assert.equal(light.active, true);
+    assert(!light.reference);
+    await assert.rejects(compareStreetGi(call, () => { elapsed++; }, trial), /scene changed/);
+    assert.equal(light.active, true);
+    if (!trial) await assert.rejects(compareStreetGi(call, assert.fail, 'solari'), /fell back/);
+  }
+});
+
 test('night comparisons pass the same weather, reflection, AO and tram choices to both builds', async t => {
   const dir = temporary(t);
   const { settings: options, runs } = plan([...args, '--weather','rain', '--hours','22',
-    '--reflections','mirror', '--ao','1', '--trams']);
+    '--reflections','mirror', '--ao','1', '--trams', '--gpu-backend', 'vulkan']);
+  assert.throws(() => plan([...args, '--gpu-backend','fake']), /gpu-backend/);
   assert.throws(() => plan([...args, '--reflections','oops']));
   assert.throws(() => plan([...args, '--ao','0']));
   assert.throws(() => plan([...args, '--weather','fog']));
@@ -95,6 +117,7 @@ test('night comparisons pass the same weather, reflection, AO and tram choices t
     assert.equal(data.weather.kind, 'rain');
     assert.equal(data.clock, 86400 + 22*3600);
     assert.equal(cmd[cmd.indexOf('--reflections') + 1], 'mirror');
+    assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'vulkan');
     assert.equal(cmd[cmd.indexOf('--ao') + 1], '1');
     assert(cmd.includes('--trams'));
   }
