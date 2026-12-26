@@ -121,7 +121,8 @@ fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f3
   let back=dot(textureSampleLevel(lamp_open,lamp_sampler,at-offset,0.).rgb,weights);
   c*=1.+.65*(front-back)/(front+back+.04);
  }
- if lamp_frame.selected.w>=4 && has_normal && !roofs {c+=pavement_bounce(w,n,at);}
+ // Façades share the roof rolloff for ledges. Keep their vertical faces lit.
+ if lamp_frame.selected.w>=4 && has_normal && (!roofs || abs(n.y)<.34) {c+=pavement_bounce(w,n,at);}
  return c*lamp_frame.control.y;
 }
 fn source_lamp_particle(w:vec3<f32>)->vec3<f32>{return source_lamp_base(w,vec3(0.,-1.,0.),false,false);}
