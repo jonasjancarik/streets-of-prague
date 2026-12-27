@@ -141,8 +141,8 @@
      "accent": "#b91c22"
     },
     "pillar": {
-     "finish": "metal_panel",
-     "colour": "#a3a09a"
+     "finish": "polished_steel",
+     "colour": "#c9c9c8"
     },
     "ceiling": {
      "finish": "metal_panel",
@@ -150,7 +150,7 @@
     },
     "floor": {
      "finish": "granite",
-     "colour": "#afa495"
+     "colour": "#a29e97"
     },
     "daylight": false,
     "note": "Mírně zakřivené nástupiště se středovou řadou nerezových sloupů, červený pruh a modrý přechod na bílé stěně.",
@@ -163,6 +163,7 @@
      "=#4a64b0:0.4",
      "p#dcdde2:1.2"
     ],
+    "tray": "#c22a1e",
     "letters": "#e6e6e6"
    }
   }
@@ -2115,8 +2116,8 @@
      "accent": "#4d6a6e"
     },
     "pillar": {
-     "finish": "metal_panel",
-     "colour": "#9b9995"
+     "finish": "polished_steel",
+     "colour": "#c9c9c8"
     },
     "ceiling": {
      "finish": "metal_panel",
