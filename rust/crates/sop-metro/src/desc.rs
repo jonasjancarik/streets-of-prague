@@ -40,6 +40,20 @@ pub struct Node {
     pub hall: String,
     #[serde(default)]
     pub side: i8,
+    #[serde(default)]
+    pub leads: Leads,
+    /// The pavement in front of the house, for an exit through its door.
+    #[serde(default)]
+    pub out: Option<[f32; 2]>,
+}
+/// What lies behind an exit: open sky, the door of a house on a street, or only a shop or a station hall.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Leads {
+    #[default]
+    Street,
+    Door,
+    Shop,
 }
 /// GTFS pathway modes.
 pub const STAIRS: u8 = 2;

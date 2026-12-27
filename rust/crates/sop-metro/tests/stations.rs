@@ -123,7 +123,7 @@ fn walls_are_closed() {
                 assert!(far < 399., "{} open at {o} towards {r}", d.name);
             }
         }
-        let faces: usize = s.solids.iter().enumerate().map(|(i, x)| x.faces.iter().map(|f| solid::exposed(&s.solids, i, f).len()).sum::<usize>()).sum();
+        let faces: usize = s.solids.iter().enumerate().map(|(i, x)| x.faces.iter().map(|f| solid::exposed(&s.solids, i, f, |_| false).len()).sum::<usize>()).sum();
         assert!(faces > 50 && faces < 20_000, "{} {faces}", d.name);
     }
 }

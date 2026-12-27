@@ -177,6 +177,7 @@ pub struct Exit {
     pub node: usize,
     pub name: String,
     pub street: String,
+    pub leads: Leads,
     pub at: Vec3,
     /// Out into the street.
     pub dir: Vec2,
@@ -806,7 +807,7 @@ impl Station {
         let mut desc = desc.clone();
         for n in &mut desc.nodes {
             if n.kind == Kind::Exit
-                && !n.name.starts_with('(')
+                && n.leads != Leads::Shop
                 && let Some(z) = ground(n)
                 && (z - n.z).abs() < 6.
             {
@@ -1410,15 +1411,22 @@ fn links(m: &mut Make, desc: &Desc) {
             rect(half, height, none, w, t)
         };
         let room = m.room(Space::Shaft);
-        let mut air = Solid::sweep(foot, head, &section, [w, w], room);
+        // Stairs inside a house end at its doors.
+        let indoors = is_exit && desc.nodes[high].leads != Leads::Street;
+        let end = if indoors { paint(mat::DOOR, 0xffffff) } else { w };
+        let mut air = Solid::sweep(foot, head, &section, [w, end], room);
         let mut exit = None;
         if is_exit {
-            air = air.below(b.z, paint(mat::OPENING, 0));
+            if !indoors {
+                air = air.below(b.z, paint(mat::OPENING, 0));
+            }
             let opening = air.faces.iter().find(|f| f.skin.mat == mat::OPENING).map_or(vec![], |f| f.p.clone());
             exit = Some(m.s.exits.len());
             let node = &desc.nodes[high];
-            parapet(&mut m.s, &opening, b, u);
-            m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), at: b, dir: u, opening, lift: None });
+            if !indoors {
+                parapet(&mut m.s, &opening, b, u);
+            }
+            m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: b, dir: u, opening, lift: None });
         }
         m.s.solids.push(air);
         for lane in &lanes {
@@ -1544,7 +1552,7 @@ fn links(m: &mut Make, desc: &Desc) {
                 if is_exit {
                     exit = Some(m.s.exits.len());
                     let node = &desc.nodes[high];
-                    m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), at: c.extend(at[high].z), dir: face_high, opening: vec![], lift: Some(m.s.lifts.len()) });
+                    m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: c.extend(at[high].z), dir: face_high, opening: vec![], lift: Some(m.s.lifts.len()) });
                 } else {
                     m.passage((c + face_high * 0.9).extend(at[high].z), at[high], 1.0, Space::Corridor, [none, m.corridor[1]]);
                 }
@@ -1598,7 +1606,7 @@ fn links(m: &mut Make, desc: &Desc) {
         if node.kind == Kind::Exit && !m.s.exits.iter().any(|e| e.node == i) && desc.links.iter().any(|l| desc.node(&l.a) == i || desc.node(&l.b) == i) {
             let to = m.s.ways[i].first().map(|w| at[w.to]).or_else(|| m.s.halls.iter().find_map(|h| h.mouths.iter().find(|m| m.0 == i).map(|m| h.point(m.1.x, m.1.y, h.z[0])))).unwrap_or(at[i] + Vec3::X);
             let dir = (at[i] - to).truncate().normalize_or(Vec2::X);
-            m.s.exits.push(Exit { node: i, name: node.name.clone(), street: node.street.clone(), at: at[i], dir, opening: vec![], lift: None });
+            m.s.exits.push(Exit { node: i, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: at[i], dir, opening: vec![], lift: None });
         }
         // A room where passages meet, unless it stands on a platform.
         let on_platform = m.s.halls.iter().any(|h| {

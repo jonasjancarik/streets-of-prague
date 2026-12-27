@@ -236,8 +236,8 @@ pub fn split(p: &[Vec3], plane: &Plane) -> (Option<Poly>, Option<Poly>) {
 pub fn area(p: &[Vec3]) -> f32 {
     (1..p.len() - 1).map(|i| (p[i] - p[0]).cross(p[i + 1] - p[0])).sum::<Vec3>().length() * 0.5
 }
-/// The parts of a face that border on rock.
-pub fn exposed(all: &[Solid], owner: usize, face: &Face) -> Vec<Poly> {
+/// The parts of a face that border on rock, or on a room that `apart` says has walls of its own.
+pub fn exposed(all: &[Solid], owner: usize, face: &Face, apart: impl Fn(usize) -> bool) -> Vec<Poly> {
     let mut lo = Vec3::splat(f32::MAX);
     let mut hi = Vec3::splat(f32::MIN);
     for p in &face.p {
@@ -246,7 +246,7 @@ pub fn exposed(all: &[Solid], owner: usize, face: &Face) -> Vec<Poly> {
     }
     let mut parts = vec![face.p.clone()];
     for (i, s) in all.iter().enumerate() {
-        if i == owner || s.lo.cmpgt(hi + EPS).any() || s.hi.cmplt(lo - EPS).any() {
+        if i == owner || s.lo.cmpgt(hi + EPS).any() || s.hi.cmplt(lo - EPS).any() || apart(i) {
             continue;
         }
         // Two pieces share a surface: the first one keeps it.
@@ -323,7 +323,7 @@ mod tests {
         Solid::prism(&[vec2(x[0], y[0]), vec2(x[1], y[0]), vec2(x[1], y[1]), vec2(x[0], y[1])], z, [P; 3], 0)
     }
     fn walls(all: &[Solid]) -> f32 {
-        all.iter().enumerate().flat_map(|(i, s)| s.faces.iter().flat_map(move |f| exposed(all, i, f))).map(|p| area(&p)).sum()
+        all.iter().enumerate().flat_map(|(i, s)| s.faces.iter().flat_map(move |f| exposed(all, i, f, |_| false))).map(|p| area(&p)).sum()
     }
     #[test]
     fn a_union_keeps_only_its_outer_surface() {

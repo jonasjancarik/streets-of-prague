@@ -138,11 +138,16 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
     let ids: Vec<(usize, usize)> = s.solids.iter().enumerate().flat_map(|(i, x)| (0..x.faces.len()).map(move |j| (i, j))).collect();
     let parts = crate::bake::share(&ids, |&(i, j)| {
         let f = &s.solids[i].faces[j];
-        let polys = exposed(&s.solids, i, f);
+        let tunnel = s.rooms[s.solids[i].room as usize] == Space::Tunnel;
+        // Drawn from rough places, an escalator may cut into a running tunnel. Nobody walks
+        // from one to the other, so each keeps its walls, seen from its own side only.
+        let polys = exposed(&s.solids, i, f, |k| match (tunnel, s.rooms[s.solids[k].room as usize]) {
+            (true, k) => !matches!(k, Space::Hall | Space::Tunnel),
+            (false, k) => k == Space::Tunnel && s.rooms[s.solids[i].room as usize] != Space::Hall,
+        });
         if polys.is_empty() {
             return polys;
         }
-        let tunnel = s.rooms[s.solids[i].room as usize] == Space::Tunnel;
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for p in polys.iter().flatten() {
             let q = vec2((*p - f.skin.o).dot(f.skin.u), (*p - f.skin.o).dot(f.skin.v));
@@ -372,8 +377,8 @@ fn write_sign(sign: &Sign, atlas: &Atlas, mesh: &mut Mesh) {
     let r = sign.right;
     let corner = sign.at - r * sign.size.x * 0.5;
     quad(corner, r * sign.size.x, up * sign.size.y, [0.; 4], sign.back, mat::SIGN);
-    // Its back is plain metal.
-    quad(corner + r * sign.size.x - n * 0.03, -r * sign.size.x, up * sign.size.y, [0.; 4], 0x2a2d30, mat::PAINT);
+    // Its back is the same plate without letters.
+    quad(corner + r * sign.size.x - n * 0.03, -r * sign.size.x, up * sign.size.y, [0.; 4], sign.back, mat::SIGN);
     let light = (sign.back >> 8 & 255) > 128;
     let ink = if light { 0x15181c } else { 0xf6f5ef };
     let high: f32 = sign.rows.iter().map(|r| r.scale * 1.5).sum();

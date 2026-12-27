@@ -12,6 +12,8 @@
 //   {"ops":[{"op":"pause","value":true}]}   any other commands of the game, one after another
 //   {"tell":true}  prints where the player is and what the trains do
 //   {"measure":8,"input":{"throttle":1}}   with --measure: seconds of real play whose frames are timed
+// --map FOLDER takes another built map with its models and timetables, such as .codex-attachments/native-dec23.
+// --exits needs no plan: it walks out of every exit that has stairs or a door and photographs the street there.
 // A step without a name takes no picture. --measure plays in real time with sound and writes frame times
 // (median, p95, p99) and memory instead of pictures. --save DIR keeps the save there and --resume goes on from it.
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
@@ -32,11 +34,11 @@ const main = dirname(common);
 const { values: o } = parseArgs({ options: {
   out: { type: 'string' }, at: { type: 'string' }, plan: { type: 'string' }, hour: { type: 'string', default: '13' }, season: { type: 'string', default: '175' },
   weather: { type: 'string', default: 'clear' }, bin: { type: 'string' }, size: { type: 'string', default: '1600x1000' }, quality: { type: 'string', default: 'ultra' },
-  'gpu-backend': { type: 'string' }, life: { type: 'boolean', default: true }, trams: { type: 'boolean', default: false }, save: { type: 'string' }, resume: { type: 'boolean' }, measure: { type: 'boolean' },
+  'gpu-backend': { type: 'string' }, life: { type: 'boolean', default: true }, trams: { type: 'boolean', default: false }, save: { type: 'string' }, map: { type: 'string' }, resume: { type: 'boolean' }, measure: { type: 'boolean' }, exits: { type: 'boolean' },
 } });
-const bank = defaultBank(main), out = resolve(o.out), save = o.save ? resolve(o.save) : join(out, `.save-${process.pid}`);
+const bank = o.map ? resolve(o.map) : defaultBank(main), out = resolve(o.out), save = o.save ? resolve(o.save) : join(out, `.save-${process.pid}`);
 const set = { game: resolve(o.bin ?? join(root, 'rust/target/release', `sop-native${process.platform === 'win32' ? '.exe' : ''}`)), bank, assets: join(root, 'public'), data: join(bank, 'praha_now') };
-const plan = JSON.parse(readFileSync(o.plan, 'utf8'));
+const plan = o.exits ? [{ view: 'eye' }] : JSON.parse(readFileSync(o.plan, 'utf8'));
 mkdirSync(out, { recursive: true });
 verifyScene(set, main, o);
 const [width, height] = o.size.split('x');
@@ -113,6 +115,13 @@ try {
     await delay(100);
   }
   console.log(`${at()} station ready ${JSON.stringify(s.metro_trip.interior)}`);
+  if (o.exits) {
+    const { exits, leads } = s.metro_trip.interior;
+    exits.forEach((name, i) => {
+      if (['shop', 'lift'].includes(leads[i])) return;
+      plan.push({ enter: i }, { wait: 1 }, { spot: 'exit' }, { until: '!live', limit: 15, soft: true, input: { throttle: 1 }, name: `${String(i).padStart(2, '0')}-${leads[i]}-${name.replace(/[^\p{L}\d]+/gu, '_')}` });
+    });
+  }
   for (const p of plan) {
     if (p.view) await call({ op: 'view', view: p.view });
     if (p.orbit) await call({ op: 'orbit', yaw: p.orbit[0], pitch: p.orbit[1] });
@@ -130,6 +139,7 @@ try {
       await step(1);
       const met = () => field === 'live' ? !!live() : field === 'open' ? !!live()?.trains?.some((t) => /Standing\(1\d.*doors 1/.test(t)) : live()?.[field] != null && live()[field] !== false;
       while (met() === no) {
+        if (p.soft && Date.now() - from > p.limit * 1000) { console.log(`${at()} FAILED ${p.name}: ${JSON.stringify(live())}`); break; }
         if (Date.now() - from > (p.limit ?? 90) * 1000) throw Error(`waited for ${p.until}: ${JSON.stringify(live())}`);
         await step(6, p.input ?? {});
       }

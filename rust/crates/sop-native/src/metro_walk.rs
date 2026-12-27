@@ -534,7 +534,7 @@ impl App {
         let Some(place) = self.metro_walk.near.clone().filter(|p| p.s.desc.name == name && self.metro_walk.painter.is_some() && self.metro_trip.prepared.is_some()) else { return Ok(false) };
         let site = Site::of(&place.s.desc, self.metro_reference());
         let p = site.local([self.game.walker.x, site.height, -self.game.walker.y]).as_vec3().truncate();
-        let exit = (0..place.s.exits.len()).min_by(|&a, &b| {
+        let exit = (0..place.s.exits.len()).filter(|&i| place.s.exits[i].leads != desc::Leads::Shop).min_by(|&a, &b| {
             let far = |i: usize| place.s.exits[i].at.truncate().distance(p);
             far(a).total_cmp(&far(b))
         }).context("a station without exits")?;
@@ -738,20 +738,23 @@ impl App {
         let (id, exit, d, node) = if let Some(r) = &w.ride {
             let Some(d) = desc::by_name(&w.lines[r.way.line].stops[r.to].0) else { return Ok(()) };
             let hall = Vec2::from(d.halls[0].at);
-            let Some((i, node)) = d.nodes.iter().enumerate().filter(|(_, n)| n.kind == Kind::Exit && !n.name.starts_with('(')).min_by(|a, b| {
+            let Some((i, node)) = d.nodes.iter().enumerate().filter(|(_, n)| n.kind == Kind::Exit && n.leads != desc::Leads::Shop).min_by(|a, b| {
                 Vec2::from(a.1.at).distance(hall).total_cmp(&Vec2::from(b.1.at).distance(hall))
             }) else { return Ok(()) };
             // Whichever exit it is, the player sees none of this street yet.
             if l.at.as_ref().is_some_and(|a| a.0 == d.id) { return Ok(()); }
-            (d.id.clone(), usize::MAX, d, (Vec2::from(node.at), Vec2::ZERO, i))
+            (d.id.clone(), usize::MAX, d, (Vec2::from(node.out.unwrap_or(node.at)), Vec2::ZERO, i))
         } else {
             let s = &w.place.s;
             let far = |i: usize| (s.exits[i].at - w.p).length();
-            let Some(best) = (0..s.exits.len()).filter(|&i| !s.exits[i].name.starts_with('(')).min_by(|&a, &b| far(a).total_cmp(&far(b))) else { return Ok(()) };
+            let Some(best) = (0..s.exits.len()).filter(|&i| s.exits[i].leads != desc::Leads::Shop).min_by(|&a, &b| far(a).total_cmp(&far(b))) else { return Ok(()) };
             if let Some((id, i)) = &l.at && *id == s.desc.id && (*i == best || s.exits.get(*i).is_some_and(|_| far(*i) < far(best) + 4.)) { return Ok(()); }
             // Moving the city about for somebody deep below would only cost time.
             if l.at.as_ref().is_some_and(|a| a.0 == s.desc.id) && far(best) > 60. { return Ok(()); }
-            (s.desc.id.clone(), best, desc::by_id(&s.desc.id).expect("a known station"), (s.exits[best].at.truncate(), s.exits[best].dir, best))
+            (s.desc.id.clone(), best, desc::by_id(&s.desc.id).expect("a known station"), {
+                let e = &s.exits[best];
+                match s.desc.nodes[e.node].out { Some(out) => (Vec2::from(out), Vec2::ZERO, best), None => (e.at.truncate(), e.dir, best) }
+            })
         };
         if !self.metro_trip_ready() {
             return Ok(());
@@ -772,7 +775,8 @@ impl App {
     fn place_metro_walker(&mut self, target: [f64; 2]) -> Result<bool> {
         let Some(mvp) = &self.mvp else { return Ok(false) };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        for r in [0., 0.5, 1., 1.6, 2.4, 3.4, 5.] {
+        // The door of a house can be some way from the stairs inside it.
+        for r in [0., 0.5, 1., 1.6, 2.4, 3.4, 5., 7., 9., 12., 15., 19., 24., 30.] {
             for j in 0..if r > 0. { 12 } else { 1 } {
                 let (dy, dx) = (j as f64 * std::f64::consts::FRAC_PI_6).sin_cos();
                 let (x, y) = (target[0] + dx * r, target[1] + dy * r);
@@ -853,7 +857,7 @@ impl App {
         let Some(l) = &mut self.metro_walk.live else { return Ok(()) };
         let Some(exit) = l.world.exit() else { l.waiting = 0.; return Ok(()) };
         l.waiting += dt;
-        if l.world.walked > 0.6 && l.world.place.s.exits[exit].name.starts_with('(') {
+        if l.world.walked > 0.6 && l.world.place.s.exits[exit].leads == desc::Leads::Shop {
             l.say(if cs { "Tudy se jde jen do budovy. Na ulici vede jiný výstup." } else { "This way only leads into a building. Take another exit to the street." }, 1.);
             return Ok(());
         }
@@ -863,17 +867,25 @@ impl App {
         if l.world.walked < 0.6 { return Ok(()); }
         let here = l.at.as_ref().is_some_and(|a| a.0 == s.desc.id);
         let site = Site::of(&s.desc, reference);
+        let door = e.leads == desc::Leads::Door;
         let across = (l.world.p - e.at).truncate().dot(e.dir.perp()).clamp(-1.2, 1.2);
-        let c = site.city(e.at + (e.dir * 1.1 + e.dir.perp() * across).extend(0.));
+        let c = match s.desc.nodes[e.node].out {
+            Some(out) => site.city(Vec2::from(out).extend(e.at.z)),
+            None => site.city(e.at + (e.dir * 1.1 + e.dir.perp() * across).extend(0.)),
+        };
+        let threshold = site.city(e.at);
         let (look, pitch, dodging, travelled) = (l.look, l.pitch, l.dodging, l.travelled);
         if !here || l.arrival.is_some() || self.profile_frame_pending() || !self.place_metro_walker([c[0], -c[2]])? {
             if let Some(l) = self.metro_walk.live.as_mut().filter(|l| l.waiting > 0.5) { l.say(if cs { "Ulice nad schody se ještě načítá…" } else { "The street above is still loading…" }, 1.); }
             return Ok(());
         }
         let near = l_place(&self.metro_walk);
-        self.game.walker.h = f64::from(look);
+        // Out of a house its wall lies behind, whichever way the stairs inside turned.
+        let (x, y) = (self.game.walker.x - threshold[0], self.game.walker.y + threshold[2]);
+        let (look, pitch) = if door && x.hypot(y) > 1. { (y.atan2(x), 0.) } else { (f64::from(look), f64::from(pitch)) };
+        self.game.walker.h = look;
         self.game.orbit_yaw = 0.;
-        self.game.orbit_pitch = f64::from(pitch);
+        self.game.orbit_pitch = pitch;
         self.metro_walk.live = None;
         self.metro_walk.near = near;
         self.metro_walk.armed = false;
@@ -948,7 +960,11 @@ impl App {
         let sees = w.ride.is_none() && l.arrival.is_none() && l.at.as_ref().is_some_and(|a| a.0 == s.desc.id) && w.exit_near(26.).is_some_and(|e| {
             let e = &s.exits[e];
             let eye = Site::of(&s.desc, reference).local(camera.eye).as_vec3();
-            !e.opening.is_empty() && (view == View::Overhead && w.p.z > e.at.z - 3.5 || eye.z > e.at.z - 0.3 || {
+            if view == View::Overhead {
+                // The eye hangs over the ground here; what counts is where the player stands.
+                return !e.opening.is_empty() && w.p.z > e.at.z - 3.5;
+            }
+            !e.opening.is_empty() && (eye.z > e.at.z - 0.3 || {
                 let mid = e.opening.iter().copied().sum::<Vec3>() / e.opening.len() as f32;
                 e.opening.iter().map(|p| mid + (*p - mid) * 0.8).chain([mid]).any(|p| s.sight(eye, (p - eye).normalize_or_zero(), p.distance(eye) + 1.) > p.distance(eye) - 0.4)
             })
@@ -1198,7 +1214,8 @@ impl App {
         let mut v = serde_json::json!({
             "near": s.near.as_ref().map(|p| p.s.desc.name.clone()), "loading": s.loading.as_ref().map(|l| l.0.clone()), "painter": s.painter.is_some(),
             "ready": s.near.is_some() && s.painter.is_some() && self.metro_trip.prepared.is_some(),
-            "exits": s.near.as_ref().map(|p| p.s.exits.iter().map(|e| e.name.clone()).collect::<Vec<_>>()), "error": s.error, "entered": s.entered, "surfaced": s.surfaced, "drawn_bytes": s.drawn.values().map(|d| d.0.bytes).sum::<u64>() + s.models.values().map(|d| d.bytes).sum::<u64>(),
+            "exits": s.near.as_ref().map(|p| p.s.exits.iter().map(|e| e.name.clone()).collect::<Vec<_>>()),
+            "leads": s.near.as_ref().map(|p| p.s.exits.iter().map(|e| if e.lift.is_some() { "lift".into() } else { format!("{:?}", e.leads).to_lowercase() }).collect::<Vec<_>>()), "error": s.error, "entered": s.entered, "surfaced": s.surfaced, "drawn_bytes": s.drawn.values().map(|d| d.0.bytes).sum::<u64>() + s.models.values().map(|d| d.bytes).sum::<u64>(),
             "echo": s.near.as_ref().and_then(|p| s.drawn.get(&p.s.desc.id)).map(|d| d.1.ready()),
         });
         // What of the street above is unfinished; only a whole step of it can be left for another street.
@@ -1228,7 +1245,11 @@ impl App {
     /// For checks and pictures.
     pub(super) fn metro_walk_command(&mut self, enter: Option<usize>, stand: Option<[f32; 3]>, look: Option<f32>, pitch: Option<f32>, act: bool, spot: Option<&str>) -> Result<()> {
         if let Some(e) = enter {
-            ensure!(!self.metro_walk.below(), "already underground");
+            if let Some(place) = l_place(&self.metro_walk) {
+                self.metro_walk.near = Some(place);
+                self.metro_walk.live = None;
+                self.street_camera();
+            }
             ensure!(self.metro_walk.near.as_ref().is_some_and(|p| e < p.s.exits.len()), "no such exit here");
             self.enter_metro_walk(Some((e, false)), None)?;
         }
@@ -1249,9 +1270,11 @@ impl App {
                     (i.a - (i.dir() * 4.).extend(0.), i.dir().y.atan2(i.dir().x))
                 }
                 "exit" => {
-                    let e = (0..s.exits.len()).filter(|&e| s.exits[e].opening.len() > 2).min_by(|&a, &b| s.exits[a].at.distance(w.p).total_cmp(&s.exits[b].at.distance(w.p))).context("no open exit")?;
-                    let i = s.inclines.iter().find(|i| i.exit == Some(e)).context("no stairs to the street")?;
-                    (i.point(i.run() * 0.45, 0.), i.dir().y.atan2(i.dir().x))
+                    let e = (0..s.exits.len()).filter(|&e| s.exits[e].leads != desc::Leads::Shop).min_by(|&a, &b| s.exits[a].at.distance(w.p).total_cmp(&s.exits[b].at.distance(w.p))).context("no way to the street")?;
+                    match s.inclines.iter().find(|i| i.exit == Some(e)) {
+                        Some(i) => (i.point(i.run() * 0.45, 0.), i.dir().y.atan2(i.dir().x)),
+                        None => { let e = &s.exits[e]; (s.settle(e.at - (e.dir * 2.5).extend(0.)), e.dir.y.atan2(e.dir.x)) }
+                    }
                 }
                 "lift" => {
                     let i = s.lifts.iter().min_by(|a, b| a.at.distance(w.p.truncate()).total_cmp(&b.at.distance(w.p.truncate()))).context("no lift here")?;

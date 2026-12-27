@@ -107,6 +107,7 @@ class Ground:
         self.dir = folder
         self.meta = json.loads((folder / "index.json").read_text(encoding="utf-8"))
         self.tiles = {}
+        self.houses = {}
 
     def __call__(self, x, y):
         m, t = self.meta, self.meta["terrain"]
@@ -121,6 +122,45 @@ class Ground:
         a, b = min(int(u), n - 2), min(int(v), n - 2)
         u, v = u - a, v - b
         return float((h[b, a] * (1 - u) + h[b, a + 1] * u) * (1 - v) + (h[b + 1, a] * (1 - u) + h[b + 1, a + 1] * u) * v)
+
+    def indoors(self, x, y):
+        """Whether the point lies in a house, which is more than a roof or a small pavilion over stairs."""
+        ox, oy = self.meta["origin"]
+        size = self.meta["tile"]
+        i, j = int((x + ox) // size), int((y + oy) // size)
+        for a in range(i - 1, i + 2):
+            for b in range(j - 1, j + 2):
+                if (a, b) not in self.houses:
+                    raw = (self.dir / "tiles" / f"{a}_{b}.json").read_bytes()
+                    tile = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+                    self.houses[a, b] = [h["rings"] for h in tile["buildings"] if h["h"] > 5.5 and h["minh"] < 2.5 and h["kind"] not in ("roof", "tent")]
+                if any(sum(within(ring, x, y) for ring in rings) % 2 for rings in self.houses[a, b]):
+                    return True
+        return False
+
+    def pavement(self, x, y):
+        """The nearest place in the open, a step away from every house."""
+        ring = [(math.cos(i * math.pi / 8), math.sin(i * math.pi / 8)) for i in range(16)]
+        for r in np.arange(1.0, 80.0, 0.5):
+            for c, s in ring:
+                p, q = x + c * r, y + s * r
+                if not self.indoors(p, q) and not any(self.indoors(p + a * 1.4, q + b * 1.4) for a, b in ring[::2]):
+                    return np.array([p, q])
+        return np.array([x, y])
+
+
+def within(ring, x, y):
+    odd = False
+    for (a, b), (c, d) in zip(ring, ring[1:] + ring[:1]):
+        if (b > y) != (d > y) and x < (c - a) * (y - b) / (d - b) + a:
+            odd = not odd
+    return odd
+
+
+def closed(st, z):
+    """Exits that only lead into a shop or a station hall: PID gives them no number, only a name in brackets."""
+    return {n for n, v in st["nodes"].items() if v["kind"] == "exit" and v["name"].startswith("(") and (
+        re.search(r"Obchodní centrum|Odbavovací hala|Lidl|P\+R", v["name"]) or z[n] < v["ground"] - 2.5 and not re.search(r"\bul\.|Park", v["name"]))}
 
 
 def feet(p, segs):
@@ -245,8 +285,8 @@ def signs(links):
     return out
 
 
-def solve_heights(st, report):
-    """One height per connected flat floor. Returns {node: z a.s.l.}."""
+def solve_heights(st, report, shut):
+    """One height per connected flat floor. Returns {node: z a.s.l.}. The exits in `shut` need not meet the street."""
     parent = {n: n for n in st["nodes"]}
 
     def root(n):
@@ -291,7 +331,7 @@ def solve_heights(st, report):
     base = np.mean([v["ground"] for v in nodes.values() if v["kind"] == "exit"])
     for n, v in sorted(nodes.items()):
         add([(n, 1)], base + 5.0 * v["index"], 30, None)
-        if v["kind"] == "exit" and not v["name"].startswith("("):  # ("(Obchodní centrum)": a door inside a building)
+        if v["kind"] == "exit" and n not in shut:
             add([(n, 1)], v["ground"], 0.03, f"{n} ground")
     for name, h in st["halls"].items():
         for t in h["tracks"]:
@@ -477,7 +517,14 @@ def station(uid, members, ways, levels, tracks, platforms, ground, lines, fix, r
     for l in st["links"]:
         l.update({k: v for k, v in fix.get("links", {}).get(l["id"], {}).items() if k not in ("why", "source")})
     street = signs(ways)
-    for n, z in solve_heights(st, report).items():
+    # First with every unnumbered exit free, to see which of them end far below the street.
+    shut = closed(st, solve_heights(st, [], {n for n, v in st["nodes"].items() if v.get("name", "").startswith("(")}))
+    for n, v in st["nodes"].items():
+        if v["kind"] == "exit":
+            v["leads"] = "shop" if n in shut else "door" if ground.indoors(*v["at"]) else "street"
+            if v["leads"] == "door":
+                v["out"] = ground.pavement(*v["at"])
+    for n, z in solve_heights(st, report, shut).items():
         st["nodes"][n]["z"] = fix.get("nodes", {}).get(n, {}).get("z", z)
     for ref, h in st["halls"].items():
         for t in h["tracks"]:
@@ -570,6 +617,9 @@ def pack(st, street):
         if v["kind"] == "exit":
             o["name"] = v["name"]
             o["street"] = street.get(v["name"], "")
+            o["leads"] = v["leads"]
+            if "out" in v:
+                o["out"] = at(v["out"])
         if v["kind"] == "edge":
             o["hall"], o["side"] = v["hall"], v["side"]
         nodes.append(o)
