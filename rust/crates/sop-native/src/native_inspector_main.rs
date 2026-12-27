@@ -105,7 +105,7 @@ impl App {
             &mut || self.random.draw(),
             &mut self.progress.wallet,
             pay,
-            native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.taxi.riding()||self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},
+            native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active()||self.metro_walk.below(),suppress_foot:self.metro_walk.below()||self.taxi.riding()||self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},
             run_now,
         )?;
         self.ticket_notice.inspection(&mut inspector.notice,self.pause_menu.status().language);

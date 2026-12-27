@@ -170,7 +170,8 @@ impl App {
             self.metro_trip.hold = Some("The metro is preparing");
             return Ok(true);
         }
-        if self.enter_miru(station) { return Ok(true); }
+        let name = self.metro_trip.prepared.as_ref().map(|p| p.network.stations()[station].name.clone());
+        if let Some(name) = name && self.try_metro_walk(&name)? { return Ok(true); }
         self.open_metro_trip(station)
     }
     pub(super) fn open_metro_trip(&mut self, station: usize) -> Result<bool> {
@@ -277,6 +278,7 @@ impl App {
         if let Some(fault) = &self.metro_trip.fault {
             anyhow::bail!("Metro: {fault}");
         }
+        self.leave_metro_for_trip();
         let dt = if self.game.paused || self.suspended || self.occluded {
             0.
         } else {
@@ -451,7 +453,7 @@ impl App {
     }
     pub(super) fn metro_trip_status(&self) -> serde_json::Value {
         let mut status = self.metro_trip.status();
-        if let Some(m)=&self.miru { status["interior"]=m.status(); }
+        status["interior"] = self.metro_walk_status();
         status["transit_random"] = self.transit_random.status();
         status["fares"] = self.metro_trip.fare_status(&self.progress.wallet);
         status["requested"] = self.streaming.is_some().into();

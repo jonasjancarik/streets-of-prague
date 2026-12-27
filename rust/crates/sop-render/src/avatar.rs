@@ -348,6 +348,42 @@ pub struct ReadyAvatar {
     /// Original pixel ownership stays in PreparedAvatar until the host releases it.
     pub preparation_chain_bytes: u64,
 }
+/// The player's figure for a picture drawn elsewhere, sharing its geometry and clothes.
+#[cfg(not(target_arch="wasm32"))]
+pub struct FigureParts {
+    pub pose_layout: wgpu::BindGroupLayout,
+    pub material_layout: wgpu::BindGroupLayout,
+    pub vertices: [wgpu::Buffer; 2],
+    pub indices: wgpu::Buffer,
+    pub draws: Vec<(wgpu::BindGroup, Range<u32>)>,
+}
+#[cfg(not(target_arch="wasm32"))]
+impl Renderer {
+    pub fn figure_parts(&self) -> Option<FigureParts> {
+        self.detailed_avatar.as_ref().map(|a| FigureParts {
+            pose_layout: a.pose_layout.clone(),
+            material_layout: a.material_layout.clone(),
+            vertices: [a.body.vertices.clone(), a.body.surface.clone()],
+            indices: a.body.indices.clone(),
+            draws: a.materials[..a.materials.len() - 1].iter().map(|m| (m.bind.clone(), m.indices.clone())).collect(),
+        })
+    }
+    /// The same for one of the street's fourteen people, once they are loaded.
+    pub fn donor_parts(&self, source: &AvatarSource) -> Option<FigureParts> {
+        let own = self.detailed_avatar.as_ref()?;
+        let (body, materials) = self.city_avatars.as_ref()?.donor_streams(source)?;
+        Some(FigureParts {
+            pose_layout: own.pose_layout.clone(),
+            material_layout: own.material_layout.clone(),
+            vertices: [body.vertices.clone(), body.surface.clone()],
+            indices: body.indices.clone(),
+            draws: materials[..materials.len() - 1].iter().map(|m| (m.bind.clone(), m.indices.clone())).collect(),
+        })
+    }
+    pub fn figure_indices(&self) -> Option<&wgpu::Buffer> {
+        self.detailed_avatar.as_ref().map(|a| &a.body.indices)
+    }
+}
 struct AvatarAssets {
     body: Streams,
     phone: Streams,

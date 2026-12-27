@@ -64,6 +64,7 @@ impl Session {
             progress: progress.clone(),
             mission: None,
             police_heat:None,
+            metro:None,
             car: Some(NativeCar {
                 returning_source: None,
                 source_owned_hatch:false,

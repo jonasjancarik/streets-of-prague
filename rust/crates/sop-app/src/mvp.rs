@@ -306,6 +306,16 @@ pub enum Command {
     StreetTouch { id: u64, phase: TouchPhase, x: f64, y: f64 },
     /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.
     Metro { key:sop_core::metro_trip::Key, #[serde(default)] repeat:bool },
+    /// Checks and pictures inside a metro station: place, look, or press the action key there.
+    MetroWalk {
+        #[serde(default)] enter: Option<usize>,
+        #[serde(default)] stand: Option<[f32; 3]>,
+        #[serde(default)] look: Option<f32>,
+        #[serde(default)] pitch: Option<f32>,
+        #[serde(default)] act: bool,
+        /// platform, stairs, machine, or door and car once a train stands with open doors.
+        #[serde(default)] spot: Option<String>,
+    },
     /// Same ordinary tram E/B/W/S/number-key handler; no remote travel.
     Tram { key:TramKey },
     /// Same ordinary Source bus E/B/W/S/number-key handler, no actor injection.

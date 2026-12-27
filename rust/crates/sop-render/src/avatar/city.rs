@@ -518,6 +518,10 @@ pub struct ReadyCityAvatars {
 impl ReadyCityAvatars {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn borrows_figure_kit(&self)->bool{self.coarse.is_some()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(super) fn donor_streams(&self, source: &AvatarSource) -> Option<(&Streams, &[MaterialDraw])> {
+        std::iter::once(self).chain(&self.donors).find(|d| d.owns(source)).map(|d| (&d.body, &d.materials[..]))
+    }
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub fn queue_bytes(&self)->u64{self.pose.buffer_bytes()+self.pose.texture_bytes()}
     pub fn owns(&self, source: &AvatarSource) -> bool {

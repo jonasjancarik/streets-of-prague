@@ -1,0 +1,227 @@
+{
+  "U1007": {
+    "nodes": {
+      "U1007S1E2": {
+        "shift": [
+          -3.3,
+          3.4
+        ],
+        "why": "the two flights leave to the sides"
+      },
+      "U1007S1E3": {
+        "shift": [
+          3.3,
+          3.2
+        ],
+        "why": "the two flights leave to the sides"
+      }
+    }
+  },
+  "U106": {
+    "nodes": {
+      "U106S1E5": {
+        "shift": [
+          1.4,
+          -12.6
+        ],
+        "why": "the passage would run over the flight from the platform"
+      }
+    }
+  },
+  "U1072": {
+    "nodes": {
+      "U1072N22": {
+        "shift": [
+          -9,
+          0
+        ],
+        "why": "the stairs of E8 would cross"
+      }
+    }
+  },
+  "U142": {
+    "nodes": {
+      "U142S1E211": {
+        "shift": [
+          -8.1,
+          -10.6
+        ],
+        "why": "the passage would run over the escalator that comes up beside it"
+      },
+      "U142S1E321": {
+        "shift": [
+          8.3,
+          -10.5
+        ],
+        "why": "the passage would run over the escalator that comes up beside it"
+      }
+    }
+  },
+  "U476": {
+    "nodes": {
+      "U476N1": {
+        "lonlat": [
+          14.439653,
+          50.075306
+        ],
+        "pin": true,
+        "source": "https://encyklopedie.praha2.cz/stavba/3692-stanice-metra-namesti-miru",
+        "why": "OSM draws the three escalators from the vestibule to the central hall; PID puts both ends at the top"
+      },
+      "U476N5": {
+        "lonlat": [
+          14.438603,
+          50.075306
+        ],
+        "pin": true,
+        "source": "https://encyklopedie.praha2.cz/stavba/3692-stanice-metra-namesti-miru",
+        "why": "OSM draws the three escalators from the vestibule to the central hall; PID puts both ends at the top"
+      }
+    }
+  },
+  "U52": {
+    "halls": {
+      "C": {
+        "island": true,
+        "source": "https://www.openstreetmap.org/way/264440109",
+        "why": "OSM tracks 8.8 m apart, one platform outline between them"
+      }
+    }
+  },
+  "U527": {
+    "nodes": {
+      "U527N1": {
+        "shift": [
+          0,
+          -4.6
+        ],
+        "why": "the underpass stairs lie behind the platforms, not in them"
+      },
+      "U527N2": {
+        "shift": [
+          0,
+          4.6
+        ],
+        "why": "the underpass stairs lie behind the platforms, not in them"
+      },
+      "U527N3": {
+        "shift": [
+          0,
+          -4.6
+        ],
+        "why": "the underpass stairs lie behind the platforms, not in them"
+      },
+      "U527N4": {
+        "shift": [
+          0,
+          4.6
+        ],
+        "why": "the underpass stairs lie behind the platforms, not in them"
+      }
+    }
+  },
+  "U539": {
+    "nodes": {
+      "U539N2": {
+        "shift": [
+          7.1,
+          3.8
+        ],
+        "why": "the passages lie beside the escalators, not over them"
+      },
+      "U539N8": {
+        "shift": [
+          9.5,
+          3.4
+        ],
+        "why": "the passages lie beside the escalators, not over them"
+      },
+      "U539S1E3": {
+        "shift": [
+          7.3,
+          -4.0
+        ],
+        "why": "the passages lie beside the escalators, not over them"
+      }
+    }
+  },
+  "U78": {
+    "nodes": {
+      "U78N30": {
+        "shift": [
+          0,
+          -2.0
+        ],
+        "why": "both flights come up in the middle of the platform"
+      },
+      "U78N6": {
+        "shift": [
+          0,
+          -2.4
+        ],
+        "why": "both flights come up in the middle of the platform"
+      }
+    }
+  },
+  "U818": {
+    "nodes": {
+      "U818N3": {
+        "shift": [
+          0,
+          -3
+        ],
+        "why": "apart from the flight down to the lower platform"
+      },
+      "U818N8": {
+        "shift": [
+          0,
+          7.1
+        ],
+        "why": "the upper platform lies over the lower track; the passage ends on it"
+      },
+      "U818N9": {
+        "shift": [
+          0,
+          7.1
+        ],
+        "why": "the upper platform lies over the lower track; the passage ends on it"
+      }
+    }
+  },
+  "U897": {
+    "nodes": {
+      "U897N3": {
+        "shift": [
+          3,
+          -9
+        ],
+        "why": "clear of the stairs to the upper walkway"
+      },
+      "U897S1E21": {
+        "shift": [
+          7.6,
+          -8.5
+        ],
+        "why": "clear of the stairs to the upper walkway"
+      }
+    }
+  },
+  "U953": {
+    "nodes": {
+      "U953N8": {
+        "shift": [
+          -6.8,
+          -8
+        ],
+        "why": "the lift stands behind the end of the platform, between the tracks"
+      },
+      "U953S1E5": {
+        "shift": [
+          -6.8,
+          -8
+        ],
+        "why": "the lift stands behind the end of the platform, between the tracks"
+      }
+    }
+  }
+}

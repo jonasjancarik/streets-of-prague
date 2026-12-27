@@ -1,5 +1,7 @@
 //! Native source voices and explicit events through one shared source mixer.
 mod boom;
+#[path = "audio/metro.rs"]
+pub mod metro;
 mod gun;
 #[allow(
     dead_code,
@@ -489,6 +491,7 @@ pub struct Sound {
     rotors: rotor::Control,
     crashes: crash::transport::Control,
     boom:boom::Control,
+    pub metro:metro::Control,
     gun:gun::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
@@ -653,6 +656,7 @@ impl Sound {
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         let (boom,boom_dsp)=boom::Control::new(foreground.noise());
         let (gun,gun_dsp)=gun::Control::new(foreground.noise())?;
+        let (metro,metro_dsp)=metro::Control::new();
         events.attach_mix(mix.shared.clone());
         // Heap once before installing optional retained DSP. Consuming Voice
         // builders would copy this ~56 KiB callback through several temporaries.
@@ -672,6 +676,7 @@ impl Sound {
         voice.rotors = Some(rotor_dsp);
         voice.toots = Some(toot_dsp);
         voice.boom=Some(boom_dsp);
+        voice.metro=Some(metro_dsp);
         voice.gun=Some(gun_dsp);
         let (radio_link, radio_retained, radio_owner) = if let Some(r) = radio {
             assert!(
@@ -699,6 +704,7 @@ impl Sound {
                 rotors,
                 crashes,
                 boom,
+                metro,
                 gun,
                 mix,
                 _clips: clips,
@@ -759,6 +765,7 @@ impl Sound {
         self.rotors.set_state(gate);
         self.crashes.set_state(gate);
         self.boom.set_state(gate);
+        self.metro.set_state(gate);
         self.gun.set_state(gate);
         self.parameters
             .allowed
@@ -794,6 +801,7 @@ impl Sound {
         self.rotors.begin_epoch(epoch);
         self.crashes.begin_epoch(epoch);
         self.boom.begin_epoch(epoch);
+        self.metro.begin_epoch(epoch);
         self.gun.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
@@ -1027,6 +1035,7 @@ pub struct Voice {
     clips: Arc<Vec<Clip>>,
     shots: oneshot::Mixer,
     boom:Option<boom::Dsp>,
+    metro:Option<metro::Dsp>,
     gun:Option<gun::Dsp>,
     foreground: foreground::Mixer,
     horn: horn::Dsp,
@@ -1085,6 +1094,7 @@ impl Voice {
             clips,
             shots: oneshot::Mixer::new(shared),
             boom:None,
+            metro:None,
             gun:None,
             foreground,
             horn,
@@ -1210,6 +1220,12 @@ impl Iterator for Voice {
             buses[Bus::Traffic as usize][ch] += rotors[1][ch];
         }
         buses[Bus::Radio as usize] = self.radio.as_mut().map_or([0.; 2], radio::Callback::frame);
+        if let Some(metro) = &mut self.metro {
+            let own = metro.frame();
+            let street = metro.street();
+            if street < 1. { for (i, bus) in buses.iter_mut().enumerate() { if i != Bus::Radio as usize { for x in bus { *x *= street; } } } }
+            for ch in 0..2 { buses[Bus::City as usize][ch] += own[ch]; }
+        }
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

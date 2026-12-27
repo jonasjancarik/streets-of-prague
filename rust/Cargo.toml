@@ -14,6 +14,7 @@ sop-core = { path = "crates/sop-core" }
 sop-world = { path = "crates/sop-world" }
 sop-render = { path = "crates/sop-render" }
 sop-app = { path = "crates/sop-app" }
+sop-metro = { path = "crates/sop-metro" }
 anyhow = "=1.0.100"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145", features = ["raw_value", "float_roundtrip"] }

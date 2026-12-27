@@ -1026,23 +1026,27 @@ The metro ride uses its overhead cutaway camera.
   560 m round you: the streets you can drive (as far as they've loaded), the way the
   directions give, where it leads, the job's spot and the police. A click opens the big
   map; Settings, Minimap, turns it off.
-- **Náměstí Míru in native Rust.** Press E at any of the four M signs to enter
-  the station on foot. Use WASD to walk, Shift to run, the mouse or arrows to
-  look around and V to switch between eye height and the overhead cutaway.
-  The northern escalator goes up. The other two go down. Press E on either
-  side platform to choose a journey, or at the top of an exit staircase to
-  return to that street entrance. Escape returns to the original entrance.
-  The city simulation waits while the interior is open. Arriving by train
-  still takes you straight to the street.
-- **Metro**: the M signs are the real entrances. Press E at one to go down, pick a
+- **Metro on foot.** All 58 stations can be walked. Where stairs reach the street there is a
+  real hole in the pavement with a low wall and the station's M sign beside it: walk down
+  and you are inside, walk up any other exit and you come out in that street. Entrances
+  inside buildings, and lifts, open with E at the sign. WASD walks, Shift runs, V changes
+  between the three cameras. The city above keeps running and one clock drives both.
+  Trains come to PID's timetable. They wait with their doors open, you walk in, stand in the
+  moving car and walk out at any stop; the panel names the next one. Escalators carry you,
+  lifts leave a moment after you step in. Ticket machines stand before the red line of the
+  paid area (E for 30 minutes, 2 to 4 for the longer tickets); without a ticket the next
+  street inspector may stop you. A save keeps the station, the floor and the car you ride in.
+- **Metro by the map.** M underground, or E on a platform, opens the quick way: pick a
   station on any line (W/S, A/D for the line, E to go, or tap), and the ride plays out
   on the line's map: the wait for a train, the stations going by, a change of line
-  where you need one, with the clock moving on by the real times (`src/metro.ts`).
+  where you need one, with the clock moving on by the real times.
   Meanwhile the view follows your train along the real track, deep under the streets
-  and seen through a hole in the ground as in a road tunnel (`src/underground.ts`):
+  and seen through a hole in the ground as in a road tunnel:
   the line's two tunnels, a platform at each station with the line's colour on its
   walls, the train pulling in and stopping, the station's name as it stands there.
-  It slows down while the map ahead loads; E skips to the end. You come up at an entrance of that station, and the police have
+  It slows down while the map ahead loads; E skips to the end. E during a ride you stand in
+  skips to the next stop; the time and the price are the same as when you wait. You come up
+  at an entrance of that station, and the police have
   lost you: completing the ride clears all wanted stars, including when skipped. After midnight the metro is shut until about five.
 - **Funiculars**: the Petřín funicular's two cars run on one cable from Újezd up to
   Petřín, one going up as the other comes down, and pass each other at Nebozízek,
@@ -4082,6 +4086,20 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   every station's entrances (PID's feed has them all, 331), and the track from the
   feed's shapes, with how far along it each station is. It follows the current
   timetable, so a station closed for works (Flora, as of autumn 2026) isn't there.
+- **Walkable metro stations.** `uv run --with osmium build_metro_stations.py --map <praha_now>`
+  writes `rust/crates/sop-metro/data/stations.json`, one description per station complex under
+  PID's node id (U476): levels, exits, passages, stairs with their counts, escalators, lifts and
+  tracks. PID gives the network, OSM the tracks in plan, DTM the rail heights and the game map
+  the ground at the entrances. `metro_overrides.json` holds corrections by id and is applied
+  last, `metro_styles.json` the finishes taken from photographs. A station missing from a new
+  timetable keeps its geometry. Two runs give the same file; `--report` lists conflicts by
+  station and passage. The crate `sop-metro` builds everything else from that description when a
+  station comes near: walls, baked light and reflections, collision, the walking network, signs
+  with their arrows, train stops and the size of each room for the sound.
+  `cargo test --release -p sop-metro` walks every entrance to every platform and back in all
+  stations. `cargo run --release -p sop-metro --example plan` draws a floor plan and a section,
+  `--example shot` photographs a station without the game, and `node scripts/rust-metro.mjs`
+  walks and rides in the real game by a list of steps and photographs it.
 - **Parts of town.** `build_districts.py` needs the local OSM extract: it takes the
   cadastral areas (`boundary=cadastral`, the katastrální území, which is what people
   call the parts of town) once into `pipeline/.cache/osm/cadastral.osm.pbf` and keeps

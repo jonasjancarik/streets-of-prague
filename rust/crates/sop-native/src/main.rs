@@ -187,7 +187,7 @@ mod native_close_facades;
 mod native_foot_shade_main;
 mod native_paint_main;
 mod native_shop_signs_main;
-mod miru;
+mod metro_walk;
 mod native_metro;
 mod native_footfall;
 mod native_metro_network;
@@ -1351,7 +1351,7 @@ struct App {
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
     metro: Option<native_metro::State>,
     metro_error: Option<String>,
-    miru: Option<miru::Station>,
+    metro_walk: metro_walk::State,
     metro_trip: native_metro_trip::State,
     lane_assist: native_lane_assist::State,
     satnav:native_satnav::State,
@@ -1666,7 +1666,7 @@ impl App {
         let weather = self.progress.weather.conditions();
         let mut options = sop_core::play::PlayOptions {
             player_air:self.player_air.current(),
-            external_walker_motion:(self.options.rapier_r2&&self.game.walker.flight.is_some())||self.player_air.active()||self.police.scripted()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||(self.funicular.active()||self.ferries.active()||self.boats.active()),
+            external_walker_motion:(self.options.rapier_r2&&self.game.walker.flight.is_some())||self.player_air.active()||self.police.scripted()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||(self.funicular.active()||self.ferries.active()||self.boats.active())||self.metro_walk.below(),
             canopy_ready: self
                 .gpu
                 .as_ref()
@@ -1766,7 +1766,7 @@ impl App {
     }
 
     fn interact_native(&mut self) -> Result<bool> {
-        if self.miru.is_some() { return self.miru_action(); }
+        if self.metro_walk.below() && !self.metro_trip.active() { return self.metro_walk_action(); }
         // Once a fixed frame has sampled its driver, do not release that
         // seat while a contact, transit or city continuation still owns it.
         // Repeated presses during the same wait request the same exit.
@@ -2174,7 +2174,7 @@ impl App {
         // seat/rider picture is separate from the walking avatar.
         if self.tram_service.active() || self.bus_service.active() || self.taxi.riding()
             || self.funicular.active() || self.ferries.active() || self.boats.active()
-            || self.player_air.active() || self.police.arrest.as_ref().is_some_and(|a| !a.visible)
+            || self.player_air.active() || self.police.arrest.as_ref().is_some_and(|a| !a.visible) || self.metro_walk.below()
         {
             body.frame.actors[0].visible = false;
         }
@@ -2208,7 +2208,7 @@ impl App {
     // continuation. A paused frame cannot finish any of them until resume.
     fn profile_frame_pending(&self) -> bool {
         self.retained_r2_frame() || self.city_continuation.is_some()
-            || self.metro_trip.arrival.is_some()
+            || self.metro_trip.arrival.is_some() || self.metro_walk.arriving()
             || self.player_air.pending() || self.medical.pending()
             || self.fire.pending() || self.refuse.pending()
     }
@@ -3096,6 +3096,7 @@ impl App {
         if let Some(people) = &mut self.people_visuals {
             people.reset();
         }
+        let metro_resume = radio.as_ref().and_then(|(data,_)|metro_walk::saved(data));
         self.radio_remembered = radio.and_then(|(data,station)|car_key.zip(station.source_value()).map(|(key,station)|(key,station,data)));
         if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
         self.police.reset_scene(police_heat);self.player_air=Default::default();
@@ -3136,7 +3137,8 @@ impl App {
             self.overhead_zoom.rebind_player(epoch, previous_lamp_point, player_point);
         }
         if held.is_none(){self.source_crowd.publish_support(epoch)?;}
-        self.miru=None;
+        self.metro_walk.reset();
+        self.metro_walk.resume = metro_resume;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);if self.ticket_notice.arrival.is_some(){self.ticket_notice=Default::default();}}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
@@ -3925,6 +3927,7 @@ impl App {
             self.poll_radio_media();
             return;
         };
+        self.hear_metro(dt as f32);
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let aircraft_audio=self.player_air.current().map(|(_,air)|{
             let mvp=self.mvp.as_ref()?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
@@ -4070,7 +4073,7 @@ impl App {
     // notices. A redraw or an unfinished city prefix earns no extra time.
     fn step_district(&mut self, dt: f64) {
         let place_point = self.place_point();
-        let underground = matches!(self.metro_trip.phase(),Some(native_metro_trip::Phase::Ride | native_metro_trip::Phase::Arriving));
+        let underground = self.metro_walk.below() || matches!(self.metro_trip.phase(),Some(native_metro_trip::Phase::Ride | native_metro_trip::Phase::Arriving));
         self.car_areas.update_title(dt, place_point, self.ticket_notice.message().is_some(), underground,
             || self.streaming.as_ref().and_then(|s| s.country_place(place_point)));
     }
@@ -4088,6 +4091,12 @@ impl App {
         Ok(())
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if self.metro_walk.arriving() {
+            // Another part of the city is being made ready over the player's head.
+            let dt = if self.game.paused || self.suspended || self.occluded { 0. } else { dt.min(0.05) };
+            self.tick_metro_walk_arrival(dt)?;
+            return Ok(true);
+        }
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 && !self.options.scripted {
             self.physics.sample_tree_frame(u64::from(self.scene_epoch), self.launched.elapsed().as_secs_f64())?;
@@ -5003,7 +5012,7 @@ impl App {
         );
         let pistol_blocked=self.pistol.armed&&(self.police.active()||self.recovery.state.wasted_t>0.||self.recovery.state.frozen>0.
             ||self.player_air.active()||self.tram_service.active()||self.boats.active()||self.funicular.active()
-            ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active());
+            ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active()||self.metro_walk.below());
         let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
@@ -5151,7 +5160,7 @@ impl App {
                     sop_core::police::Target { armed: self.pistol.armed, ..target }
                 } else {
                     sop_core::police::Target{armed:self.pistol.armed,..native_police_main::target(&base_bodies, &world, self.tram_service.active(),
-                        self.bus_service.active(), self.taxi.riding())?}
+                        self.bus_service.active(), self.taxi.riding()||self.metro_walk.below())?}
                 };
                 let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
@@ -5300,7 +5309,7 @@ impl App {
         let subphase = crate::native_cpu_phase("city_responders");
         if (!city_resume||police_air_resume||player_air_resume)&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
-            inspector.update_with_context(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.visibility_loss,wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||base_bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},false)?;
+            inspector.update_with_context(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.visibility_loss,wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active()||self.metro_walk.below(),suppress_foot:self.metro_walk.below()||self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||base_bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},false)?;
             self.ticket_notice.inspection(&mut inspector.notice,self.pause_menu.status().language);
             self.police.inspector_updated=true;
         }
@@ -6140,7 +6149,7 @@ impl App {
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let fire_environment=native_fire_main::Environment{ground:None,world:&world,stream,assets:self.fire.assets.as_deref(),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
-            let fire_passenger=self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active();
+            let fire_passenger=self.metro_walk.below()||self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active();
             let mut complete=if fires_resume&&fires.finished(stamp){true}else{loop{
                 let mut events=native_fire_callbacks::Events{statistics:&mut self.statistics,notice:&mut self.ticket_notice,lang:self.pause_menu.status().language,missions:self.missions.as_ref(),parked:self.parking.live.as_deref_mut(),player_air:self.player_air.owner.as_deref_mut(),epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.visibility_loss,physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
                 if fires.update(self.scene_epoch,stamp,dt,centre,radius+40.,&mut events,&mut random)? { break true; }
@@ -6409,6 +6418,7 @@ impl App {
             snapshot = snapshot.with_mission_progress(capture)?;
         }
         if self.options.police {snapshot=snapshot.with_police_heat(self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()))?;}
+        let snapshot = snapshot.with_metro(self.metro_walk.save());
         let job = self.saves.begin(mvp.world.index.clone(), snapshot, slot)?;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
@@ -8090,6 +8100,7 @@ impl App {
 
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>, all_street_chunks:bool) -> Result<()> {
         anyhow::ensure!(!self.manual_quality_pending(),"manual Quality transaction retains accepted canvas; capture after publication or rollback");
+        if self.metro_walk.hides_city() && self.metro_station_shown() { return self.capture_metro_walk(path, clean, feedback); }
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         let render_detail=self.render_models();
@@ -8162,6 +8173,9 @@ impl App {
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view)?;
         let overhead = self.source_overhead_history()?;
         if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view_with_overhead(page_view, overhead);}
+        let metro_joins = self.metro_joins();
+        let overlays = if clean {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()};
+        let metro_look = (self.metro_reference(), self.metro_dark(), self.game.view, overlays);
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -8217,7 +8231,7 @@ impl App {
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
-            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 target,
                 OutputAttachment {
@@ -8228,6 +8242,9 @@ impl App {
                 self.camera.context("no camera")?,
                 &packet,
             )?;
+            if metro_joins {
+                self.metro_walk.join(r, target, (&view, OutputFormat::Rgba8Unorm), [width, height], self.camera.context("no camera")?, metro_look)?;
+            }
             tracing::debug!(
                 temporary_hdr_bytes = 0,
                 reused_world_target_bytes=target.resource_bytes(),
@@ -9323,6 +9340,9 @@ impl App {
             self.window.as_ref().unwrap().request_redraw();
             return;
         }
+        if !self.game.paused && !self.pause_menu.is_open() && self.metro_walk_key(key, state == ElementState::Pressed, repeat) {
+            return;
+        }
         // Keep the existing ordinary save and native pause-menu dispatch reachable.
         // Escape remains Metro Back, while P opens the normal pause/menu.
         if self.metro_trip.active() && !self.pause_menu.is_open() && !matches!(key,KeyCode::F5|KeyCode::KeyP) {
@@ -10073,6 +10093,7 @@ impl App {
                 }
             }};
         }
+        let metro_alone=self.metro_walk_alone(if self.game.paused||self.suspended||self.occluded {0.}else{dt as f32});
         let tram_detail=self.render_models();
         let Some(mvp) = &self.mvp else {
             return;
@@ -10116,6 +10137,43 @@ impl App {
                 }
             }
             if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source Metro cutaway proof held");}
+            return;
+        }
+        if metro_alone {
+            // Street furniture joins the solid city with its picture. The city
+            // over a station has none, and its steps would wait for it for ever.
+            if !self.physics.ready() {
+                self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+            }
+            let panel=self.pointer_panel();
+            let lang=self.pause_menu.status().language;
+            let mut layout=None;
+            if modal {
+                let gpu=self.gpu.as_mut().unwrap();
+                paint_modal!(gpu,layout);
+            } else if self.metro_trip.active() {
+                let gpu=self.gpu.as_mut().unwrap();
+                match self.metro_trip.rows_with_status(lang,&self.progress.wallet,self.pad.using_pad(),
+                    (gpu.config.height.saturating_sub(16)/20) as usize,metro_footer) {
+                    Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
+                    Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
+                }
+            } else {
+                let gpu=self.gpu.as_mut().unwrap();
+                gpu.renderer.gameplay_hud("",self.metro_walk.rows(),gpu.config.width,gpu.config.height);
+            }
+            self.pointer.publish(panel,layout);
+            self.pointer.publish_corners(None);
+            self.pointer.job=None;
+            self.pointer.controls=None;
+            self.transit_card=None;
+            self.live_status.language(lang);
+            if self.live_status.begin(self.input_focused && !self.options.scripted
+                && !self.suspended && !self.occluded && !self.exit_requested) && modal {
+                let visible=self.gpu.as_ref().and_then(|g|g.renderer.hud_lines()).unwrap_or_default();
+                self.live_status.panel(panel,false,visible);
+            }
+            self.presentation_frame_ready=true;
             return;
         }
         let door_dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
@@ -10408,6 +10466,7 @@ impl App {
         {
             self.presentation_motion.set_picture_camera(&mut self.camera, camera);
         }
+        if self.metro_station_shown() && let Some(camera) = self.metro_camera() { self.camera = Some(camera); }
         let extract_phase = native_cpu_phase("extract_bodies");
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         let Some(mvp) = &self.mvp else { return; };
@@ -11012,6 +11071,8 @@ impl App {
                 Ok((rows,_))=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
             }
+        } else if self.metro_walk.below() {
+            gpu.renderer.gameplay_hud(heading,self.metro_walk.rows(),gpu.config.width,gpu.config.height);
         } else if self.police.active() {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet,touch_hints){
@@ -12474,7 +12535,7 @@ impl App {
             status["drive_route"] = route;
             return status;
         }
-        if (self.miru.is_some() || self.metro_trip.active()) && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
+        if (self.metro_walk.below() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..})) || self.metro_trip.active() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
             return serde_json::json!({"error":"Finish the Metro ride or return to the street first","metro_trip":self.metro_trip_status()});
         }
         if let Command::Boat{key}=command{let error=self.boat_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;}
@@ -12485,6 +12546,10 @@ impl App {
         }
         if let Command::Tram{key}=command {
             let error=self.tram_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
+        }
+        if let Command::MetroWalk {enter,stand,look,pitch,act,spot} = command {
+            let error=self.metro_walk_command(enter,stand,look,pitch,act,spot.as_deref()).err().map(|e|format!("{e:#}"));
+            let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
         }
         if let Command::Metro {key,repeat} = command {
             let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
@@ -12642,6 +12707,7 @@ impl App {
                 if valid_controls(&input) {
                     self.input = if self.photo.active(){Controls::default()}else{input};
                     self.presentation_motion.note_input(self.input.throttle, self.input.steer);
+                    self.metro_walk.sent = (!self.options.scripted && self.metro_walk.below()).then_some(self.input);
                     if self.options.profile_population_time_ms.is_some() {
                         self.profile_axes = ((self.game.driving || control_telemetry) && self.input_focused
                             && !self.game.paused && !self.photo.active())
@@ -12757,9 +12823,18 @@ impl App {
                 } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
                     error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
-                    if let Some(station)=&mut self.miru {
-                        for _ in 0..count { station.scripted(dt as f32,&input); }
-                        return self.execute_command(Command::Status,event_loop);
+                    if self.metro_walk.below() && !self.metro_trip.active() {
+                        // The station keeps its own time; the city above follows when it can.
+                        let mut value = if explicit_count { self.scripted_steps(dt,Controls::default(),Some(count),event_loop,None,None) } else { serde_json::Value::Null };
+                        if value.get("error").is_some() { return value; }
+                        for _ in 0..count {
+                            if let Err(e) = self.tick_metro_walk(dt as f32, input) { return serde_json::json!({"error":format!("metro: {e:#}")}); }
+                        }
+                        self.refresh(dt);
+                        if !explicit_count { return self.execute_command(Command::Status,event_loop); }
+                        value["batch"]["city"] = value["batch"]["completed"].take();
+                        value["batch"]["completed"] = count.into();
+                        return value;
                     }
                     if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),false) {
                         return self.scripted_steps(dt,input,Some(count),event_loop,None,None);
@@ -12783,7 +12858,7 @@ impl App {
                 }
             }
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
-            Command::Metro {..} => unreachable!("handled before ordinary commands"),
+            Command::Metro {..} | Command::MetroWalk {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..}|Command::MapSearch{..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..}|Command::StreetTouch{..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
@@ -13173,6 +13248,7 @@ impl ApplicationHandler<Event> for App {
                     } else {
                         None
                     };
+                    self.metro_walk.resume = metro_walk::saved(&data);
                     self.saves
                         .install_restored(data, had_car.then(|| self.car_key()))?;
                     self.install_mission_seed(mission_seed,u64::from(self.scene_epoch))?;
@@ -13860,13 +13936,6 @@ impl ApplicationHandler<Event> for App {
         {
             return;
         }
-        if self.miru.is_some() {
-            match self.miru_event(&event) {
-                Ok(true) => return,
-                Err(e) => { self.fail(event_loop, format!("station: {e:#}")); return; }
-                Ok(false) => {}
-            }
-        }
         if self.exit_after_source.is_some() {
             match &event {
                 WindowEvent::KeyboardInput { event, .. } => {
@@ -14102,6 +14171,15 @@ impl ApplicationHandler<Event> for App {
                         || !axes.apply(&mut self.input, self.game.driving))
                 {
                     self.profile_axes = None;
+                }
+                self.prepare_metro_walk();
+                if self.metro_walk.below() && !self.metro_trip.active() && !self.options.scripted {
+                    let input = self.metro_walk.sent.unwrap_or(std::mem::take(&mut self.input));
+                    if !self.game.paused && !self.suspended && !self.occluded
+                        && let Err(e) = self.tick_metro_walk(dt.min(0.05) as f32, input) {
+                        self.fail(event_loop, format!("metro: {e:#}"));
+                        return;
+                    }
                 }
                 if self.started.is_some()
                     && self.gpu.is_some()
@@ -14477,7 +14555,7 @@ impl ApplicationHandler<Event> for App {
                     }
                     if let Err(e)=self.advance_r1_frame(dt, &mut sample.simulation_wait){self.fail(event_loop,format!("R1 fixed step: {e:#}"));return;}
                     self.release_manual_save();
-                    if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() && self.metro_trip.arrival.is_none() {
+                    if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() && self.metro_trip.arrival.is_none() && !self.metro_walk.arriving() {
                         if epoch != self.scene_epoch {
                             self.cancel_source_exit();
                         } else {
@@ -14536,6 +14614,25 @@ impl ApplicationHandler<Event> for App {
                     || size.height == 0
                 {
                     return;
+                }
+                if self.metro_walk.below() && self.metro_station_shown() && self.gpu.is_some()
+                    && (self.metro_walk.hides_city() || !self.presentation_frame_ready) {
+                    match self.present_metro_walk() {
+                        Ok(true) => {
+                            sample.size = self.gpu.as_ref().map_or([0; 2], |g| [g.config.width, g.config.height]);
+                            sample.cpu_work_ms = sample.driver_ms + sample.stream_install_ms + sample.simulation_ms + sample.extraction_ms + sample.audio_ms + elapsed(paint_clock);
+                            if report_play {self.statistics.milestone(native_statistics::Milestone::Playable);}
+                            let gpu = self.gpu.as_ref().expect("a presented frame");
+                            self.profiler.frame(sample, sim_at, &gpu.renderer.queue);
+                            self.last_redraw = Some(now);
+                            self.frames += 1;
+                            self.counter_frames += 1;
+                            return;
+                        }
+                        // A lost or resized surface is dealt with by the ordinary path.
+                        Ok(false) => {}
+                        Err(e) => { self.fail(event_loop, format!("metro picture: {e:#}")); return; }
+                    }
                 }
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
@@ -14676,6 +14773,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if self.manual_quality_pending()&&!self.manual_quality_canvas_current(){return;}
                 let packets=stream_phase("paint_packets");
+                let metro_joins=self.metro_joins();
                 let source_packet = if self.options.source_lighting&&!self.manual_quality_pending() {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -14696,7 +14794,7 @@ impl ApplicationHandler<Event> for App {
                             .and_then(lighting::frame)
                     };
                     match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
-                        Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
+                        Ok(packet) => Some(packet.with_overlays(if metro_joins {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
                             return;
@@ -14706,6 +14804,7 @@ impl ApplicationHandler<Event> for App {
                     None
                 };
                 let retained_display=self.graphics_settings.manual_display();
+                let metro_look = (self.metro_reference(), self.metro_dark(), self.game.view, self.photo_overlays());
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
@@ -14739,9 +14838,13 @@ impl ApplicationHandler<Event> for App {
                                 if let Some(held)=retained_display{return gpu.renderer.draw_retained_source_display(target,held,output);}
                                 let packet =
                                     source_packet.as_ref().context("source packet absent")?;
-                                gpu.renderer.draw_source_frame_staged(
+                                let stats = gpu.renderer.draw_source_frame_staged(
                                     target, output, camera, packet, profile.then_some(self.frames), pose_loan,
-                                )
+                                )?;
+                                if metro_joins {
+                                    self.metro_walk.join(&gpu.renderer, target, (&view, gpu.output_format()?), [gpu.config.width, gpu.config.height], camera, metro_look)?;
+                                }
+                                Ok(stats)
                             } else {
                                 Ok(gpu.renderer.draw_frame(
                                     &view,
@@ -14968,7 +15071,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
-        if let winit::event::DeviceEvent::MouseMotion{delta}=event && !self.miru_look(delta) {self.relative_look(delta);}
+        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
     }
     fn exiting(&mut self,_:&ActiveEventLoop){
         self.statistics.collect(&mut self.progress.wallet);
@@ -15816,7 +15919,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         signal_head_source: None,
         metro: None,
         metro_error: None,
-        miru: None,
+        metro_walk: Default::default(),
         metro_trip: Default::default(),
         lane_assist: Default::default(),
         satnav:Default::default(),

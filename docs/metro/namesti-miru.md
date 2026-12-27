@@ -34,6 +34,25 @@ Polohy jsou lokální souřadnice [layout.rs](../../rust/crates/sop-native/src/m
 
 Původní provedení podle Prahy 2 kombinovalo žluté hliníkové desky, modrý pás, modrý strop střední lodi a tvarovanou nerez na pilířích. V letech 1998–1999 proběhla rekonstrukce a světelný objekt ve vestibulu byl odstraněn. Současné modré stěny a hnědé pilíře ve hře jsou pracovní volba.
 
+### Dohledané pohledy
+
+Snímky z Wikimedia Commons prohlédnuté 26. 12. 2026. Novější než z roku 2024 jsme odsud nenašli, vestibul je jen z roku 2012. Směr podle čísla koleje snímky nedokládají, proto rozlišujeme jen to, co je na nich vidět.
+
+| Místo a směr | Co je vidět | Datum a snímek |
+|---|---|---|
+| Vestibul | Tmavý lamelový strop, světlé obložení stěn s osvětlenými vitrínami, tmavý hranatý sloup, velkoformátová dlažba | [10. 6. 2012, IngolfBLN](https://commons.wikimedia.org/wiki/File:Praha_-_Metro_-_N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(7173363063).jpg) |
+| Eskalátory shora | Bílý kruhový tunel, svítidla po obou stranách vrcholu, reklamní rámy na stěnách | [16. 3. 2015, VitVit](https://commons.wikimedia.org/wiki/File:Metro_A_N%C3%A1m%C4%9Bst%C3%AD_m%C3%ADru_schody.jpg) |
+| Eskalátory zdola, od lodi | Světlá klenba předsálí, stěny z bílého žilkovaného mramoru, nerezové balustrády, vpravo hnědé ohrazení opravy | [20. 5. 2024, IMG 6006](https://commons.wikimedia.org/wiki/File:N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(metro_station)_2024-05-20_IMG_6006.JPG) |
+| Střední loď po ose | Modrá lesklá klenba, zlatavé náběhy, dvě řady zářivek, pilíře ze svislých tmavých nerezových profilů, světlá dlažba s tmavšími pruhy | [14. 2. 2021, (011)](https://commons.wikimedia.org/wiki/File:Stanice_N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(011).jpg), [14. 8. 2024, Pražan2024](https://commons.wikimedia.org/wiki/File:Namesti_miru_20240814_152557.jpg) |
+| Slepé čelo střední lodi | Tmavě šedé kamenné desky a dva žluté rámy s informacemi | [20. 5. 2024, IMG 6003](https://commons.wikimedia.org/wiki/File:N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(metro_station)_2024-05-20_IMG_6003.JPG) |
+| Nástupiště, kolej po pravé ruce | Zlaté pole s modrým pásem a stříbrnou řadou pod ním, vlevo nerezové pilíře, dál bílý mramor bez prostupů | [14. 2. 2021, (004)](https://commons.wikimedia.org/wiki/File:Stanice_N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(004).jpg) |
+| Nástupiště, kolej po levé ruce | Stejná skladba stěny zrcadlově, čočky se střídají s hladkými úseky | [14. 2. 2021, (022)](https://commons.wikimedia.org/wiki/File:Stanice_N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(022).jpg) |
+| Prostup ze střední lodi ke koleji | Žebrovaný nerez po stranách, nerezová trubka u podlahy, za kolejí modrý pás | [14. 2. 2021, (027)](https://commons.wikimedia.org/wiki/File:Stanice_N%C3%A1m%C4%9Bst%C3%AD_M%C3%ADru_(027).jpg) |
+
+**Závěr pro barvy.** Stěny za kolejemi jsou převážně zlaté. Modrý je jen pás ve výši názvu, v pořadí tyrkysová, tmavě modrá, tyrkysová a stříbrná řada. Modrá patří také na klenbu střední lodi. Pilíře mají být z tmavého nerezu, ne hnědé. Hnědá ohrada na snímcích z roku 2024 zakrývala opravu eskalátoru a do modelu nepatří. Hodnoty barev jsou v [metro_styles.json](../../pipeline/metro_styles.json).
+
+### Co ještě chybí
+
 | Chybějící současný snímek | Co z něj zjistit |
 |---|---|
 | Pohled zpod eskalátorů po ose střední lodi | Barva klenby, rytmus svítidel, první a poslední průchod |

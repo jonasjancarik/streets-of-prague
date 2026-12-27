@@ -433,6 +433,8 @@ impl CycleView {
         view._memory=Some(memory);Ok(view)
     }
     #[cfg(not(target_arch="wasm32"))]
+    /// The street's fourteen people, for pictures drawn elsewhere.
+    pub(crate) fn donor(&self, choice: usize) -> Option<&PreparedAvatar> { self.natural.as_ref()?.donor_source(choice) }
     pub fn new_source_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{let mut view=Self::new_bounded(assets,model,prepared,resolver,budget)?;view.natural=Some(natural::Cohort::new(budget)?);Ok(view)}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn new_population(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,

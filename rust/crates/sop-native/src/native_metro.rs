@@ -116,6 +116,8 @@ pub struct State {
     wanted: [usize; DETAIL_SLOTS],
     wanted_len: usize,
     few_reach:Option<f64>,
+    /// Stairs one can walk down, and the place beside them where their sign stands.
+    pub beside: Vec<[[f64;2];2]>,
     pending: Option<Pending>,
     serial: u64,
     epoch: u64,
@@ -156,6 +158,7 @@ impl State {
             wanted: [0; DETAIL_SLOTS],
             wanted_len: 0,
             few_reach:None,
+            beside: Vec::new(),
             pending: None,
             serial: 0,
             epoch: 0,
@@ -262,6 +265,9 @@ impl State {
                 self.wanted[self.wanted_len] = station;
                 self.wanted_len += 1;
             }
+            let far = |b: &[[f64;2];2]| (b[0][0]-row.point[0]).hypot(b[0][1]-row.point[1]);
+            let stand = self.beside.iter().filter(|b| far(b) < 9.).min_by(|a, b| far(a).total_cmp(&far(b)))
+                .filter(|_| street).map_or(row.point, |b| b[1]);
             self.instances.push(Instance {
                 key: i as u32,
                 station,
@@ -269,7 +275,7 @@ impl State {
                     [1., 0., 0., 0.],
                     [0., 1., 0., 0.],
                     [0., 0., 1., 0.],
-                    [row.point[0], row.height.unwrap(), -row.point[1], 1.],
+                    [stand[0], row.height.unwrap(), -stand[1], 1.],
                 ],
                 angle: row.facing,
                 detail: row.detail,

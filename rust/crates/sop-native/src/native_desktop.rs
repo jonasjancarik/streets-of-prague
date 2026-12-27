@@ -205,6 +205,9 @@ impl App {
         if self.game.view == View::Overhead {
             return;
         }
+        if !self.metro_trip.active() && self.metro_look(right, down) {
+            return;
+        }
         let foot = self.walking_eye();
         if self.game.look_around(
             right,

@@ -716,6 +716,22 @@ impl ReadySourceTarget {
 }
 #[cfg(not(target_arch="wasm32"))]
 impl Renderer {
+    /// The panels alone, over a picture that is already in `output`.
+    pub fn draw_hud_over(&self,output:OutputAttachment<'_>,minimap:bool)->Result<()>{
+        let source=self.source_scene().context("Source scene absent")?;
+        let index=output.format.index();
+        let mut encoder=self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("HUD over another scene")});
+        {
+            let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("HUD over another scene"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:output.view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
+            if minimap&&let Some(map)=&self.minimap{map.draw(&mut pass,output.format.format());}
+            if let Some(hud)=&self.hud{
+                hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);
+                pass.set_pipeline(&source.hud[index]);pass.set_bind_group(0,&hud.fonts,&[]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        Ok(())
+    }
     pub fn check_retained_source_display(&self,target:&ReadySourceTarget,held:&RetainedSourceDisplay)->Result<()> {
         self.device_loss.poll_and_check(&self.device,&self.lighting_owner)?;
         ensure!(Arc::ptr_eq(&held.renderer,&self.lighting_owner)&&Arc::ptr_eq(&held.renderer,&target.renderer)
@@ -760,6 +776,10 @@ impl ReadySourceTarget {
         self._color.usage().contains(wgpu::TextureUsages::COPY_SRC)
     }
     pub fn resource_bytes(&self)->u64{self.bytes+self.post_texture_bytes()+self.mirror_texture_bytes()+if self.encoded.is_some(){u64::from(self.extent.width)*u64::from(self.extent.height)*4}else{0}+if self.post.is_some(){crate::source_post::BLUR_BUFFER_BYTES}else{0}}
+    /// The finished frame's depth, where a pass may read it: another scene joins the city there.
+    pub fn depth(&self) -> Option<(&wgpu::TextureView, u32)> {
+        self._depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING).then_some((&self.depth, self.samples))
+    }
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -1482,7 +1502,7 @@ impl TargetPreparation {
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.mist.is_some()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
+            wgpu::TextureUsages::RENDER_ATTACHMENT | if !cfg!(target_arch="wasm32")||self.mist.is_some()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
             samples,
         );
         let multisampled = (samples > 1).then(|| {

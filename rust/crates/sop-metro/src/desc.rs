@@ -1,0 +1,162 @@
+//! What the pipeline knows about each station (`pipeline/build_metro_stations.py`).
+//! Local metres east/north of `origin`, heights above `asl`.
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+pub struct Network {
+    pub version: u32,
+    pub feed: [String; 2],
+    pub stations: Vec<Desc>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Desc {
+    pub id: String,
+    pub name: String,
+    pub origin: [f64; 2],
+    pub asl: f64,
+    pub nodes: Vec<Node>,
+    pub links: Vec<Link>,
+    pub halls: Vec<HallDesc>,
+}
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Exit,
+    Node,
+    Edge,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Node {
+    pub id: String,
+    pub kind: Kind,
+    pub at: [f32; 2],
+    pub z: f32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub street: String,
+    #[serde(default)]
+    pub hall: String,
+    #[serde(default)]
+    pub side: i8,
+}
+/// GTFS pathway modes.
+pub const STAIRS: u8 = 2;
+pub const MOVING: u8 = 3;
+pub const ESCALATOR: u8 = 4;
+pub const LIFT: u8 = 5;
+pub const GATE: u8 = 6;
+pub const GATE_OUT: u8 = 7;
+#[derive(Deserialize, Clone, Debug)]
+pub struct Link {
+    pub id: String,
+    pub a: String,
+    pub b: String,
+    pub mode: u8,
+    pub both: bool,
+    #[serde(default)]
+    pub steps: i32,
+    #[serde(default)]
+    pub time: f32,
+    #[serde(default)]
+    pub sign: String,
+    #[serde(default)]
+    pub back: String,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct HallDesc {
+    pub line: String,
+    pub at: [f32; 2],
+    pub dir: [f32; 2],
+    pub length: f32,
+    pub gap: f32,
+    pub island: bool,
+    pub tracks: [TrackDesc; 2],
+    #[serde(default)]
+    pub style: Style,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct TrackDesc {
+    pub id: String,
+    /// Which side of the hall's axis (+1 is left of `dir`).
+    pub side: i8,
+    /// Trains run along `dir` (+1) or against it (-1).
+    pub ahead: i8,
+    /// The direction in which the line's stations are listed.
+    pub forward: bool,
+    pub to: String,
+    pub z: f32,
+}
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Style {
+    pub form: String,
+    pub columns: Option<u32>,
+    pub column_shape: Option<String>,
+    pub column_spacing: Option<f32>,
+    pub short_hall: bool,
+    /// Metres of the middle vault where it is shorter than the platforms.
+    pub hall_length: Option<f32>,
+    /// Slim columns instead of the thick pillars between the vaults.
+    pub open_columns: bool,
+    pub ceiling_height: Option<f32>,
+    pub wall: Finish,
+    pub pillar: Finish,
+    pub ceiling: Finish,
+    pub floor: Finish,
+    pub daylight: bool,
+    /// Metres across a glass ridge in the ceiling.
+    pub skylight: Option<f32>,
+    /// Which wall the windows (`w` courses) are in, both if missing; 0 all of the wall behind a platform.
+    pub glazed: Option<i8>,
+    /// Courses of the wall behind the track from the platform up, `[!]kind#colour[:metres]`.
+    pub rows: Vec<String>,
+    /// The wall where the platforms run past the middle vault.
+    pub blind: Finish,
+    /// The sides of the passages between the vaults.
+    pub jamb: Finish,
+    /// Tubes that keep luggage off the pillars.
+    pub bumpers: bool,
+    /// Dark bars across the floor.
+    pub stripes: bool,
+    /// Colour of the raised letters of the name.
+    pub letters: Option<String>,
+    /// A plate behind them.
+    pub plate: Option<String>,
+}
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Finish {
+    pub finish: String,
+    pub colour: String,
+    pub accent: String,
+}
+impl Finish {
+    pub fn rgb(&self, or: u32) -> u32 {
+        hex(&self.colour).unwrap_or(or)
+    }
+    pub fn accent(&self, or: u32) -> u32 {
+        hex(&self.accent).unwrap_or(or)
+    }
+}
+fn hex(s: &str) -> Option<u32> {
+    u32::from_str_radix(s.strip_prefix('#')?, 16).ok()
+}
+impl Desc {
+    pub fn node(&self, id: &str) -> usize {
+        self.nodes.iter().position(|n| n.id == id).expect("link names a known node")
+    }
+}
+pub fn network() -> &'static Network {
+    static ALL: OnceLock<Network> = OnceLock::new();
+    ALL.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/stations.json")).expect("embedded station data")
+    })
+}
+pub fn by_name(name: &str) -> Option<&'static Desc> {
+    network().stations.iter().find(|s| s.name == name)
+}
+pub fn by_id(id: &str) -> Option<&'static Desc> {
+    network().stations.iter().find(|s| s.id == id)
+}
