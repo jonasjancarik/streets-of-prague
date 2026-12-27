@@ -14,7 +14,8 @@ browser on a computer, a tablet or a phone.
 - The whole city of Prague as it is today, with IPR Praha's 3D buildings, bridges,
   terrain and photographed landmarks.
 - Traffic and pedestrians, with trams, buses and the metro running to the real
-  timetables. You can ride the trams, the metro and the Petřín funicular.
+  timetables. You can ride the trams, the metro and the Petřín funicular,
+  and walk through all 58 metro stations.
 - Police who chase you when you misbehave, fire engines for burning cars, ambulances,
   taxis, dustcarts, and small jobs that pay.
 - The sun follows Prague's real time of day. There are four seasons, changing weather

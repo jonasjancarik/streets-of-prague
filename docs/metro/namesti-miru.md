@@ -2,20 +2,20 @@
 
 [Wiki](README.md) · [Plán](../../plans/051-walkable-metro.md) · [Zdrojové sady](sources.md)
 
-**Stav k 26. 12. 2026** · průchozí prototyp v nativním Rustu. Cílem je dnešní stanice A. [Projekt stanice D](https://www.dpp.cz/metro-d/stanice/stanice-namesti-miru) patří do jiné časové vrstvy.
+**Stav k 27. 12. 2026** · stanice z generátoru, průchozí v nativním Rustu. Cílem je dnešní stanice A. [Projekt stanice D](https://www.dpp.cz/metro-d/stanice/stanice-namesti-miru) patří do jiné časové vrstvy.
 
 ## Jak se v ní vyznat
 
 Čtyři pevná schodiště se sbíhají do jednoho vestibulu. Odtud vede trojice eskalátorů do zkrácené střední lodi. Sedm průchodů propojuje střed s bočními prostory u kolejí. [Encyklopedie Prahy 2](https://encyklopedie.praha2.cz/stavba/3692-stanice-metra-namesti-miru) popisuje konstrukci i starší vzhled. [Metroskop](https://metroskop.cz/stanice/namesti-miru) uvádí výstupy a odhad převýšení.
 
-| Vstup | Uzel PID | Stupně | Lokální poloha prototypu v metrech (východ, sever) |
+| Vstup | Uzel PID | Stupně | Poloha v prvním prototypu v metrech (východ, sever) |
 |---|---|---:|---:|
 | E1 | U476S1E1 | 30 | 135,3 / 18,3 |
 | E2 | U476S1E2 | 28 | 97,9 / −22,8 |
 | E3 | U476S1E3 | 34 | 119,6 / −37,3 |
 | E4 | U476S1E4 | 34 | 137,5 / −12,9 |
 
-Polohy jsou lokální souřadnice [layout.rs](../../rust/crates/sop-native/src/miru/layout.rs). Prototyp přiřazuje herní vstupy od západu v pořadí E2, E3, E1, E4. Při přechodu na generátor zachovat přímo označení PID.
+První prototyp měl vlastní rozměry a pořadí vstupů. Dnešní stanice používá polohy a označení PID ze [stations.json](../../rust/crates/sop-metro/data/stations.json).
 
 ## Co je doložené a co dopočítané
 
@@ -32,7 +32,7 @@ Polohy jsou lokální souřadnice [layout.rs](../../rust/crates/sop-native/src/m
 
 ## Výtvarná rešerše
 
-Původní provedení podle Prahy 2 kombinovalo žluté hliníkové desky, modrý pás, modrý strop střední lodi a tvarovanou nerez na pilířích. V letech 1998–1999 proběhla rekonstrukce a světelný objekt ve vestibulu byl odstraněn. Současné modré stěny a hnědé pilíře ve hře jsou pracovní volba.
+Původní provedení podle Prahy 2 kombinovalo žluté hliníkové desky, modrý pás, modrý strop střední lodi a tvarovanou nerez na pilířích. V letech 1998–1999 proběhla rekonstrukce a světelný objekt ve vestibulu byl odstraněn.
 
 ### Dohledané pohledy
 
@@ -63,6 +63,24 @@ Snímky z Wikimedia Commons prohlédnuté 26. 12. 2026. Novější než z roku 2
 
 ## Jak ověřit výsledek
 
-Z adresáře `rust/` spusť `cargo test --release --locked -p sop-native --example miru` a pro šest pohledů `cargo run --release --locked -p sop-native --example miru`. [Testy](../../rust/crates/sop-native/src/miru/tests.rs) kontrolují cesty a překážky. [Příklad](../../rust/crates/sop-native/examples/miru.rs) renderuje tentýž interiér bez města. Ovládání popisuje [příručka](../handbook.md).
+V adresáři `rust/`:
 
-Lokální integrační zkouška 26. 12. prošla z E1 do severní části nástupiště, ven přes E2, zpět přes E2 k jižní hraně a do nabídky jízdenek. Další zkouška má zahrnout plynulý přechod z chodníku, opačný směr eskalátoru, třetí osobu a příjezd vlakem. Tyto výsledky dosavadní zkouška nedokládá.
+- `cargo test --release -p sop-metro` projde cesty ve všech stanicích.
+- `cargo run --release -p sop-metro --example shot -- ../screenshots/metro U476:platform,hall,top` vyfotí stanici bez města.
+
+V kořeni repozitáře projde `node scripts/rust-metro.mjs --exits --at 50.075104,14.437344,200 --out docs/evidence/metro/miru` všechny čtyři východy přímo ve hře.
+
+Při zkoušce 26. a 27. 12. šlo sejít z ulice, nastoupit, dojet do další stanice a vyjít v její ulici. Ověřené bylo i uložení během jízdy, jízdenka a pohled ve dne, při západu slunce, v noci a v dešti.
+
+Změřeno 27. 12. v rozlišení 1600 × 1000, kvalita Ultra, Vulkan, GeForce RTX 5060 Ti:
+
+| Místo | Medián | p95 | p99 |
+|---|---:|---:|---:|
+| Ulice u schodů | 9,3 ms | 14,8 ms | 15,7 ms |
+| Schody s výhledem ven | 9,3 ms | 11,3 ms | 12,1 ms |
+| Eskalátory | 1,4 ms | 6,8 ms | 7,4 ms |
+| Nástupiště, vlastní oči | 1,3 ms | 7,2 ms | 7,7 ms |
+| Nástupiště, pohled shora | 1,7 ms | 8,0 ms | 8,6 ms |
+| Jízda | 0,7 ms | 1,6 ms | 4,5 ms |
+
+Celá hra při tom zabrala nejvýš 2,2 GiB grafické paměti. Slabší počítače změřené nejsou.

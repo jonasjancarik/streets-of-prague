@@ -53,3 +53,9 @@ Kenney released the sounds under CC0. Grass and snow use five recordings each fr
 [Kenney’s Impact Sounds](https://kenney.nl/assets/impact-sounds). The gravel footstep
 is from [TinyWorlds’ Different steps](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud), also CC0.
 `assets/audio/footsteps.py` trims the tails, matches the levels and packs the recordings into a mono bank.
+
+
+## Metro
+
+Trains, doors, escalators, steps and the echo of each room are computed while the game runs
+(`rust/crates/sop-native/src/audio/metro.rs`). There is no recording to license.

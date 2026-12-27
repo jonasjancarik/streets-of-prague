@@ -2,7 +2,7 @@
 
 <!-- read_when: building station interiors, metro transfers, passengers or through journeys in native Rust -->
 
-**Návrh · 26. 12. 2026 · Native Rust · prototyp na větvi `codex/metro-3d` z `rust-rc`**
+**Postaveno, zbývá doladění · 27. 12. 2026 · Native Rust · větev `codex/metro-3d`, sloučená s `rust-rc`**
 
 [Metro wiki](../docs/metro/README.md) · [Inventura 58 stanic](../docs/metro/network.md) · [Referenční stanice](../docs/metro/namesti-miru.md)
 
@@ -12,34 +12,39 @@ Na náměstí Míru sejdu z ulice, podle cedulí najdu směr do centra a už na 
 
 Při rozhodování o detailech má přednost správná cesta, pak silueta prostoru, světlo a materiály, nakonec jednotlivé předměty. Odhad šířky chodby je přijatelný. Vymyšlený východ, výtah nebo průchod mezi dvěma patry by změnil cestu hráče.
 
-## Výchozí stav
+## Stav k 27. 12. 2026
 
-- [x] Prototyp Náměstí Míru má čtyři vstupy, tři eskalátory, dvě hrany nástupiště, průchozí střední loď, kolize a dva pohledy.
-- [x] Lokální test hry ověřil E1 → nástupiště → E2 → ulice → E2 → opačná hrana → nabídka jízdenek. Samostatný test prošel všechny čtyři cesty tam a zpět.
-- [ ] Interiér zatím používá vlastní pohyb a vykreslování. Město čeká, hráčův stav na povrchu zůstává u vchodu. Příjezd končí na ulici. Rozložení je ručně přepsané, soupravy ani cestující v něm zatím nejsou.
+Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vychází bez střihu. Hotové kroky jsou níže odškrtnuté. Původní prototyp Náměstí Míru nahradila stanice z generátoru.
 
-Prototyp ponechat jako srovnávací scénu. Změny zavádět po jednotlivých stanicích. Dokud některá stanice nemá ověřený interiér, dál ji obslouží dnešní systém jízd.
+**Co ještě chybí**
+
+- Karty mají jen stanice z kapitol 1, 3 a 5. Ostatní stanice mají vzhled zapsaný v `pipeline/metro_styles.json`, ale bez karty.
+- Rozměry chodeb, hal a šířky schodišť jsou většinou odhad.
+- Vybavení je modelované v kódu, ne v Blenderu.
+- Výkon je změřený jen na GeForce RTX 5060 Ti. Slabší počítač ani špička na Můstku změřené nejsou.
+- Gamepad a dotykové ovládání ve stanicích nikdo nevyzkoušel.
+- Umělecká díla ve stanicích chybí, dokud se nevyřeší práva.
 
 ## 1. Náměstí Míru jako měřítko kvality
 
 **Nejbližší práce, v tomto pořadí**
 
-1. [ ] Doplnit [kartu stanice](../docs/metro/namesti-miru.md) o datované současné pohledy z vestibulu, z obou konců eskalátoru, ze středu lodi a od obou kolejí. Ke každému zapsat směr a viditelné prvky.
-2. [ ] V jednoduché šedé geometrii ověřit délku střední lodi, průhledy sedmi prostupy, tloušťku pilířů, náběhy kleneb a přechod do kolejového tunelu. Porovnat výšky s kolejemi a terénem v jednom souřadném systému.
+1. [x] Doplnit [kartu stanice](../docs/metro/namesti-miru.md) o datované současné pohledy z vestibulu, z obou konců eskalátoru, ze středu lodi a od obou kolejí. Ke každému zapsat směr a viditelné prvky.
+2. [x] V jednoduché šedé geometrii ověřit délku střední lodi, průhledy sedmi prostupy, tloušťku pilířů, náběhy kleneb a přechod do kolejového tunelu. Porovnat výšky s kolejemi a terénem v jednom souřadném systému.
 3. [ ] Dokončit jeden opakovatelný úsek od středu lodi přes pilíř po kolejovou stěnu. Zblízka modelovat reliéf hliníku, spáry, broušený kov, hranu nástupiště, kolejnice, kabely a uchycení. V dálce přejít na normálové mapy. Při chůzi sledovat odlesky a třpyt hran.
-4. [ ] Porovnat předpočítané nepřímé světlo, kontaktní stíny a lokální odrazy se současným rendererem. Oddělit stálá svítidla od pohyblivého vlaku. Ověřit expozici při výstupu za dne i v noci.
-5. [ ] Rozšířit ověřený úsek, doplnit pohyblivé stupně a madla se společnou rychlostí, čitelné směry, výstupy a vybavení. Zachovat plynulou kolizní plochu pod stupni.
-6. [ ] Zopakovat průchod z každého vstupu, změřit dobu snímku, paměť a načítání. Zapsat, co lze převzít do stavebnice a co patří jen této stanici.
+4. [x] Porovnat předpočítané nepřímé světlo, kontaktní stíny a lokální odrazy se současným rendererem. Oddělit stálá svítidla od pohyblivého vlaku. Ověřit expozici při výstupu za dne i v noci.
+5. [x] Rozšířit ověřený úsek, doplnit pohyblivé stupně a madla se společnou rychlostí, čitelné směry, výstupy a vybavení. Zachovat plynulou kolizní plochu pod stupni.
+6. [x] Zopakovat průchod z každého vstupu, změřit dobu snímku, paměť a načítání. Zapsat, co lze převzít do stavebnice a co patří jen této stanici.
 
 **Hotovo, když** hráč z běžné výšky očí pozná stanici i se zakrytým názvem, z cedulí vybere správnou kolej a cestou zpět najde určený východ. Shora zůstanou vidět všechny průchody i hráč pod klenbou. Výsledek porovnat s výchozími snímky za stejných podmínek.
 
 ## 2. Generátor a společná knihovna
 
-- [ ] Převést data podle [postupu rekonstrukce](../docs/metro/reconstruction.md) do verzovaného popisu stanice. Ruční opravy ukládat samostatně podle stabilních ID. Změna jízdního řádu nesmí smazat geometrii zavřené stanice.
-- [ ] Z téhož popisu odvodit vykreslování, kolize, pěší síť, místa nástupu, viditelnost a akustické prostory. Uložit diagnostický půdorys a podélný řez.
-- [ ] Vyrobit stavebnici kleneb, stropů, pilířů, portálů, schodišť, eskalátorů, výtahů a povrchových vstupů. Vyzkoušet ji nejprve na druhé stanici bez kopírování kódu Náměstí Míru.
+- [x] Převést data podle [postupu rekonstrukce](../docs/metro/reconstruction.md) do verzovaného popisu stanice. Ruční opravy ukládat samostatně podle stabilních ID. Změna jízdního řádu nesmí smazat geometrii zavřené stanice.
+- [x] Z téhož popisu odvodit vykreslování, kolize, pěší síť, místa nástupu, viditelnost a akustické prostory. Uložit diagnostický půdorys a podélný řez.
+- [x] Vyrobit stavebnici kleneb, stropů, pilířů, portálů, schodišť, eskalátorů, výtahů a povrchových vstupů. Vyzkoušet ji nejprve na druhé stanici bez kopírování kódu Náměstí Míru.
 - [ ] V Blenderu připravit nejprve prvky, které hráč míjí zblízka. U každého evidovat rozměry, materiálové varianty, kolizi a vzdálenost, kdy zmizí detail. Začít označovačem, zábradlím, lavičkou, svítidlem, automatem a vitrínou.
-- [ ] Generovat značení z dosažitelných cílů. Ověřit háčky, čárky, šipky z obou přístupů, názvy ulic, přestupy, výluky i oba směry linky.
+- [x] Generovat značení z dosažitelných cílů. Ověřit háčky, čárky, šipky z obou přístupů, názvy ulic, přestupy, výluky i oba směry linky.
 
 **Hotovo, když** čisté sestavení dvakrát vytvoří totožný výsledek, ruční oprava přežije aktualizaci vstupu a chybná návaznost se objeví v reportu s ID stanice i sporného úseku.
 
@@ -57,9 +62,9 @@ Pro každou vyplnit [kartu](../docs/metro/template.md). Tato šestice slouží k
 
 ## 4. Plynulé propojení s městem
 
-- [ ] Zachovat jednu postavu a čas. Provést hráče skutečným otvorem v terénu, řešit kameru na schodech, za pilíři i pod nízkým stropem a umožnit návrat jiným výstupem.
-- [ ] Rozdělit scénu na viditelné prostory spojené průchody. Za zatáčkou skrýt drahou kresbu města, zachovat chod simulace. Načítat cílovou ulici před dosažením vrcholu schodiště.
-- [ ] Uložit stanici, patro a bezpečné místo. Po změně dat obnovit hráče na nejbližší platné ploše. Ověřit načtení během sestupu i po výstupu.
+- [x] Zachovat jednu postavu a čas. Provést hráče skutečným otvorem v terénu, řešit kameru na schodech, za pilíři i pod nízkým stropem a umožnit návrat jiným výstupem.
+- [x] Rozdělit scénu na viditelné prostory spojené průchody. Za zatáčkou skrýt drahou kresbu města, zachovat chod simulace. Načítat cílovou ulici před dosažením vrcholu schodiště.
+- [x] Uložit stanici, patro a bezpečné místo. Po změně dat obnovit hráče na nejbližší platné ploše. Ověřit načtení během sestupu i po výstupu.
 
 **Hotovo, když** se lze otočit v libovolném místě vstupu bez zmizení podlahy, přepnout všechny tři kamery bez průhledu skálou a dojít zpět do stále běžícího města.
 
@@ -67,17 +72,17 @@ Pro každou vyplnit [kartu](../docs/metro/template.md). Tato šestice slouží k
 
 První úsek A navrhuji **Jiřího z Poděbrad – Náměstí Míru – Muzeum**. Vyžaduje dvě další stanice. V Muzeu začít částí A, návaznost C otevřít po ověření přestupu.
 
-- [ ] Sladit koleje, hrany, brzdění, délku soupravy a polohy dveří. Začít soupravou 81-71M, následně připravit M1 pro C. Použít stávající čas, tarif, kontroly a jízdní řády.
-- [ ] Vyřešit stojícího hráče na pohyblivé podlaze, přechod přes práh, správnou stranu dveří, zavření a odmítnutí nástupu za pohybu.
-- [ ] Načíst další stanici během jízdy. Pomalé načtení nesmí odhalit prázdný svět. Ověřit uložení ve voze a shodný čas i cenu při přeskočení.
+- [x] Sladit koleje, hrany, brzdění, délku soupravy a polohy dveří. Začít soupravou 81-71M, následně připravit M1 pro C. Použít stávající čas, tarif, kontroly a jízdní řády.
+- [x] Vyřešit stojícího hráče na pohyblivé podlaze, přechod přes práh, správnou stranu dveří, zavření a odmítnutí nástupu za pohybu.
+- [x] Načíst další stanici během jízdy. Pomalé načtení nesmí odhalit prázdný svět. Ověřit uložení ve voze a shodný čas i cenu při přeskočení.
 
 **Hotovo, když** lze ujet dvě zastávky, vystoupit, počkat na opačný spoj a vrátit se bez duplikace postavy, jízdného nebo vlaku.
 
 ## 6. Cestující a zvuk
 
 - [ ] Rozdělit poptávku podle času a dostupných průzkumů. Simulovat řady u dveří, prostor pro vystupující, čekání na další spoj a předcházení na eskalátoru. V dálce zachovat počty a cíle bez nákladné animace.
-- [ ] Navrhnout akustiku zvlášť pro ulici, vestibul, eskalátor, nástupiště, tunel a vůz. Přes průchody měnit útlum a dozvuk. Navázat motor, brzdění, výstrahu a hlášení na skutečné události.
-- [ ] Ověřit původ a podmínky použití nahrávek. Pro každou zvukovou informaci důležitou pro orientaci mít také vizuální signál.
+- [x] Navrhnout akustiku zvlášť pro ulici, vestibul, eskalátor, nástupiště, tunel a vůz. Přes průchody měnit útlum a dozvuk. Navázat motor, brzdění, výstrahu a hlášení na skutečné události.
+- [x] Ověřit původ a podmínky použití nahrávek. Pro každou zvukovou informaci důležitou pro orientaci mít také vizuální signál.
 
 **Hotovo, když** je vlak slyšet dřív, než je vidět, cestující po příjezdu uvolní dveře a ani ve špičce se přestup trvale nezablokuje.
 

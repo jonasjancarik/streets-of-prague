@@ -2,7 +2,17 @@
 
 [Wiki](README.md) · [Podklady](sources.md) · [Náměstí Míru](namesti-miru.md)
 
-Návrh pro budoucí generátor. Dnešní prototyp používá ručně zapsané rozměry.
+Stanice skládá [build_metro_stations.py](../../pipeline/build_metro_stations.py). Výsledkem je [stations.json](../../rust/crates/sop-metro/data/stations.json), ze kterého si crate `sop-metro` při přiblížení ke stanici postaví stěny, kolize, pěší síť, světlo, cedule i zvukové prostory. Příkazy jsou v [příručce](../handbook.md), níže je postup a důvody.
+
+## Jak se rozhoduje, kam vede východ
+
+PID označuje část východů jen názvem v závorce. Některé vedou do obchodního centra, jiné normálně na ulici. Smíchovské nádraží, Hradčanská a Střížkov jiné nemají. Generátor proto porovnává polohu s domy v mapě hry:
+
+| `leads` | Kdy | Co hráč uvidí |
+|---|---|---|
+| `street` | Východ neleží v domě | Otevřené schody na chodník |
+| `door` | Východ leží v domě vyšším než 5,5 m | Prosklené dveře, za nimi chodník uložený jako `out` |
+| `shop` | Název v závorce uvádí obchod nebo halu, případně východ končí hluboko pod ulicí | Zavřené dveře a upozornění |
 
 ## Co má popis stanice uchovat
 

@@ -4074,17 +4074,6 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   one-way streets, give way and the main road, crossings, zones, speed and vehicle limits,
   turn bans, the lanes' arrows, and the direction plates and boards where OSM names where a
   street leads (`docs/traffic-signs.md`). About 25 seconds for the whole city.
-- **Native station geometry.** `sop-native/src/miru/layout.rs` holds a hand
-  transcription of OSM footways, stairs, escalators and platform outline.
-  The four street endpoints and step counts come from PID GTFS U476
-  (`stops.txt`, `pathways.txt`, November 2026). The December prototype
-  uses the measured spacing of the DTM DI track axes as a cross-check.
-  The three 75 m runs fall 43.3 m at an assumed 30 degrees. The 5 m
-  vestibule depth, corridor widths, finishes and vault profiles are estimates.
-  The layout is static. Updating the timetable does not regenerate it.
-  Run `cargo test --release -p sop-native --example miru` in `rust/` for the
-  round trips, or `cargo run --release -p sop-native --example miru` to
-  render the interior to `screenshots/miru/`.
 - **Metro.** `build_metro.py` takes the metro from the same timetables: each line's
   stations in order with the typical minutes between them, how often it runs,
   every station's entrances (PID's feed has them all, 331), and the track from the
@@ -4102,8 +4091,23 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   with their arrows, train stops and the size of each room for the sound.
   `cargo test --release -p sop-metro` walks every entrance to every platform and back in all
   stations. `cargo run --release -p sop-metro --example plan` draws a floor plan and a section,
-  `--example shot` photographs a station without the game, and `node scripts/rust-metro.mjs`
-  walks and rides in the real game by a list of steps and photographs it.
+  `--example shot` photographs a station without the game (`SOP_DAY` is noon, evening, rain or
+  night), and `node scripts/rust-metro.mjs` walks and rides in the real game by a list of steps
+  and photographs it. `--exits` walks out of every exit of a station instead, and `--measure`
+  plays in real time and writes frame times and memory.
+  An exit `leads` to the `street` by open stairs, through the `door` of a house, or only into a
+  `shop` or station hall. The generator decides from the map's buildings, and for a door it also
+  stores the nearest open pavement as `out`.
+  A style in `metro_styles.json` is a `form` (`trivault`, `vault` or `box`) with finishes for
+  `wall`, `pillar`, `ceiling` and `floor`. `rows` are the courses of the wall behind the track,
+  `kind#colour:metres` from the platform up, and `bands` upright strips in front of it, repeated
+  along the platform between the heights in `band_high`. `letters` and `plate` colour the name;
+  letters that would not stand out get more contrast. `daylight`, `skylight` and `glazed` let the
+  city's own sky and sun in. `lights_across`, `hipped`, `ovals`, `diamonds`, `stripes` and
+  `bumpers` are details that a few stations share. The comments in `sop-metro/src/desc.rs`
+  describe every key.
+  Lamps are baked when a station loads; daylight, its colour and the exposure follow the city's
+  sky at the moment, so the view up the stairs matches the street.
 - **Parts of town.** `build_districts.py` needs the local OSM extract: it takes the
   cadastral areas (`boundary=cadastral`, the katastrální území, which is what people
   call the parts of town) once into `pipeline/.cache/osm/cadastral.osm.pbf` and keeps

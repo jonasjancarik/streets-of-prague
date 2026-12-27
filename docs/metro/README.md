@@ -10,11 +10,22 @@
 | Jak vypadá vyplněná karta? | [Náměstí Míru A](namesti-miru.md) |
 | Jak založit další stanici? | [Šablona karty](template.md) |
 
-## Stav k 26. 12. 2026
+## Stav k 27. 12. 2026
 
-**Průchozí prototyp má jedna stanice.** Tabulka PID popisuje dostupnost dat. Ostatní stanice v ní zatím nemají potvrzenou průchozí geometrii.
+**Všech 58 stanic je průchozích.** Vznikají z jednoho popisu, který skládá [generátor](reconstruction.md). Automatický test projde každou dostupnou cestu z každého vchodu ke každé koleji a zpět. Vzhled podle fotografií mají stanice zapsaný v [metro_styles.json](../../pipeline/metro_styles.json), nakolik ho snímky dokládají. Rozměry, které zdroje neuvádějí, jsou odhad.
 
-Pro první srovnání vybrat I. P. Pavlova (U190), Kobylisy (U675), Bořislavku (U157), Vyšehrad (U527) a Můstek (U1072). Pro jízdu přidat Jiřího z Poděbrad (U209) a Muzeum (U400). Můstek s pěti úrovněmi a 132 propojeními je vhodný zátěžový test. Na Náměstí Míru má PID pro tři fyzické eskalátory jedinou vazbu. Oba případy vysvětlují, proč samotný počet vazeb nestačí k určení geometrie.
+| Karta | Proč zrovna tahle stanice |
+|---|---|
+| [Náměstí Míru](namesti-miru.md) | Měřítko kvality |
+| [I. P. Pavlova](ip-pavlova.md) | Nízký strop a husté sloupy |
+| [Kobylisy](kobylisy.md) | Jeden velký klenutý prostor |
+| [Bořislavka](borislavka.md) | Moderní povrchy |
+| [Vyšehrad](vysehrad.md) | Denní světlo a výhled |
+| [Můstek](mustek.md) | Dvě linky a přestup |
+| [Muzeum](muzeum.md) | Dvě linky a přestup |
+| [Jiřího z Poděbrad](jiriho-z-podebrad.md) | Sousední stanice pro první jízdu |
+
+Ostatní stanice kartu zatím nemají.
 
 ## Jak přispět
 
