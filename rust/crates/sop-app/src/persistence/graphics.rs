@@ -43,8 +43,6 @@ pub const FILTERING_CHIPS:[f64;5]=[0.,0.5,1.,2.,16.];
 /// settings.ts Sharpness, stored only as canonical Custom maxRatio.
 pub const VIEW_DISTANCE_CHIPS:[u16;6]=[250,300,400,500,700,1000];
 pub fn view_distance_chip(value:f64)->Option<u8>{VIEW_DISTANCE_CHIPS.iter().position(|v|f64::from(*v)==value).map(|i|i as u8)}
-pub const SHARPNESS_CHIPS:[f64;5]=[0.75,1.,1.5,2.,3.];
-pub fn sharpness_chip(ratio:f64)->Option<u8>{SHARPNESS_CHIPS.iter().position(|v|*v==ratio).map(|i|i as u8)}
 pub fn filtering_chip(scale:f64)->Option<u8>{FILTERING_CHIPS.iter().position(|v|*v==scale).map(|i|i as u8)}
 /// graphics.ts REFLECTIONS order (the Settings chips).
 pub const REFLECTIONS: [Reflections; 3] =
@@ -224,6 +222,9 @@ struct RuntimeAuto {tier:Tier,aniso:u64,lamp_map:u32,half:bool}
 pub const AUTO_SESSION_PREF_CPU_BYTES:usize=std::mem::size_of::<Option<RuntimeAuto>>();
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphicsPrefs {
+    /// Independent of quality, including Auto. Zero retains the automatic DPR cap.
+    pub render_scale: u8,
+    pub has_preset: bool,
     /// Process-session only, admitted by the actual live resource owner. Never
     /// a Source storage key; restart still uses autoStart and captured textures.
     runtime_auto:Option<RuntimeAuto>,
@@ -242,16 +243,18 @@ pub struct GraphicsPrefs {
     /// per-frame reader never parses Custom again.
     drawn: Drawn,
     look:bool,
+    custom_tier:Option<Tier>,
     above:bool,
 }
 impl Default for GraphicsPrefs {
     fn default() -> Self {
         Self {
-            runtime_auto:None,
+            runtime_auto:None, render_scale:0, has_preset:false,
             choice: Choice::Auto,
             custom: None,
             reflections: Reflections::Lights,
             water: None,
+            custom_tier:None,
             look:true,
             above:false,
             drawn: Drawn {
@@ -418,7 +421,45 @@ fn custom_drawn(custom: &str) -> Drawn {
     }
 }
 
+/// Fractions of the physical viewport, independent of OS display scaling.
+pub const SCALES: [u8; 6] = [0, 50, 67, 75, 85, 100];
+pub fn scale_percent(chip: u8) -> Option<u8> {
+    SCALES.get(usize::from(chip)).copied().filter(|&n| n != 0)
+}
 impl GraphicsPrefs {
+    /// Seed edits from the visible settings, including the two values held by Auto.
+    fn working_copy(&self) -> String {
+        if self.choice == Choice::Custom {
+            return self.custom.clone().expect("active custom");
+        }
+        // Keep unknown extension fields, but replace every known quality field.
+        let mut o = self.custom.as_deref().and_then(object).unwrap_or_else(|| object("{}").unwrap());
+        o.spread(&object(&custom_from(self.tier())).unwrap());
+        o.set("baseTier", raw(&format!("\"{}\"", self.tier().as_str()))).unwrap();
+        if self.choice == Choice::Auto && let Some(a) = self.runtime_auto {
+            o.set("aniso", raw(&f64::from_bits(a.aniso).to_string())).unwrap();
+            o.set("lampMap", raw(&a.lamp_map.to_string())).unwrap();
+        }
+        o.encode()
+    }
+    pub fn save_preset(&mut self, store: &mut impl Storage) -> PersistenceOutcome {
+        if self.effective().is_err() || store.set_item("savedQuality", &self.working_copy()).is_err() {
+            return PersistenceOutcome::Failed;
+        }
+        self.has_preset = true;
+        PersistenceOutcome::Stored
+    }
+    /// Loading is a candidate until all rendering and simulation owners accept it.
+    pub fn preset_candidate(&self, store: &impl Storage) -> Result<Self, &'static str> {
+        let saved = read(store, "savedQuality").and_then(|v| load_custom(&v)).ok_or("Missing saved preset")?;
+        let mut next = self.clone();
+        next.custom = Some(saved);
+        next.choice = Choice::Custom;
+        next.refresh();
+        next.effective()?;
+        Ok(next)
+    }
+
     /// Preflight the exact Source tier plus Auto's two installed-value holds.
     /// This does not admit a device, start a policy or write any preference.
     pub fn admit_auto_session(&mut self,inputs:Effective,active_half:bool)->Result<(),&'static str>{
@@ -479,6 +520,9 @@ impl GraphicsPrefs {
         }
         let mut prefs = Self {
             choice,
+            render_scale: read(store, "renderScale").and_then(|v| v.parse().ok())
+                .filter(|&i| scale_percent(i).is_some()).unwrap_or_default(),
+            has_preset: read(store, "savedQuality").is_some_and(|v| load_custom(&v).is_some()),
             custom,
             reflections: read(store, "reflections")
                 .as_deref()
@@ -493,6 +537,9 @@ impl GraphicsPrefs {
         prefs
     }
     fn refresh(&mut self) {
+        self.custom_tier = self.custom.as_deref().and_then(object)
+            .and_then(|o| json::string(o.get("baseTier")?.get()))
+            .and_then(|name| Choice::parse(&name)).and_then(Choice::tier);
         self.above=self.choice==Choice::Custom && self.custom.as_deref().and_then(object).is_some_and(|o|truthy(o.get("above")));
         self.look=match (self.choice,self.custom.as_deref()){
             (Choice::Custom,Some(custom))=>object(custom).is_some_and(|o|truthy(o.get("look"))),
@@ -506,10 +553,10 @@ impl GraphicsPrefs {
             },
         };
     }
-    /// Source `tier`: Custom draws as Ultra, Auto at Auto's level.
+    /// Keep the tier that seeded an edit. Older Custom records default to Ultra.
     pub fn tier(&self) -> Tier {
         match self.choice {
-            Choice::Custom => Tier::Ultra,
+            Choice::Custom => self.custom_tier.unwrap_or(Tier::Ultra),
             Choice::Auto => self.runtime_auto.map_or(AUTO_TIER,|a|a.tier),
             fixed => fixed.tier().expect("a fixed level"),
         }
@@ -530,7 +577,7 @@ impl GraphicsPrefs {
         }
         let o=object(self.custom.as_deref().ok_or("Source Custom is absent")?).ok_or("Source Custom is not an object")?;
         let mut values=["";17];for (i,key) in SETTINGS_KEYS.iter().enumerate(){values[i]=o.get(key).ok_or("Source Custom field absent")?.get();}
-        let mut e=Effective::decode(&values,Tier::Ultra)?;
+        let mut e=Effective::decode(&values,self.tier())?;
         e.post=truthy(o.get("post"));e.ao=ao_level(o.get("ao"));e.probe=truthy(o.get("probe"));e.canopy=truthy(o.get("canopy"));e.street_detail=truthy(o.get("streetDetail"));e.close_relief=truthy(o.get("closeRelief"));e.soft_shadows=truthy(o.get("softShadows"));
         e.street=Street::from_source(&json::string(o.get("street").ok_or("Source street tier absent")?.get()).ok_or("Source street tier type")?).ok_or("Source street tier unsupported")?;
         e.ground_fine=number(o.get("ground"));
@@ -577,10 +624,7 @@ impl GraphicsPrefs {
     fn custom_memory(&mut self, change: CustomEdit) -> bool {
         let switched = self.choice != Choice::Custom;
         if switched {
-            // set('custom'): the first time, from the level being drawn.
-            if self.custom.is_none() {
-                self.custom = Some(custom_from(self.tier()));
-            }
+            self.custom = Some(self.working_copy());
             self.choice = Choice::Custom;
         }
         let mut o = object(self.custom.as_deref().expect("Custom exists"))
@@ -666,7 +710,8 @@ impl GraphicsPrefs {
     /// particular the separate ground mesh and view distance remain intact.
     pub fn with_street_models(&self, chip: u8) -> Result<Self, &'static str> {
         let key = STREETS.get(usize::from(chip)).ok_or("Source street model chip")?;
-        let mut next = self.with_manual_choice(Choice::Custom)?;
+        let mut next = self.clone();
+        next.custom_memory(CustomEdit::default());
         let mut o = object(next.custom.as_deref().ok_or("Source Custom absent")?)
             .ok_or("Source Custom object")?;
         o.set("street", raw(&format!("\"{key}\""))).map_err(|_|"Source street preference")?;
@@ -758,17 +803,15 @@ impl GraphicsPrefs {
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
-    fn sharpness_memory(&mut self,chip:u8)->Result<bool,&'static str>{
-        let ratio=*SHARPNESS_CHIPS.get(usize::from(chip)).ok_or("Source sharpness chip")?;
-        let switched=self.custom_memory(CustomEdit::default());
-        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
-        o.set("maxRatio",raw(&ratio.to_string())).expect("Source maxRatio key");self.custom=Some(o.encode());self.refresh();Ok(switched)
+    fn sharpness_memory(&mut self, chip: u8) -> Result<(), &'static str> {
+        if usize::from(chip) >= SCALES.len() { return Err("Invalid render scale"); }
+        self.render_scale = chip;
+        Ok(())
     }
-    pub fn edit_sharpness(&mut self,chip:u8,store:&mut impl Storage)->PersistenceOutcome{
-        let Ok(switched)=self.sharpness_memory(chip)else{return PersistenceOutcome::Failed;};
-        let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
-        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
-        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    pub fn edit_sharpness(&mut self, chip: u8, store: &mut impl Storage) -> PersistenceOutcome {
+        if self.sharpness_memory(chip).is_ok() && store.set_item("renderScale", &chip.to_string()).is_ok() {
+            PersistenceOutcome::Stored
+        } else { PersistenceOutcome::Failed }
     }
     pub fn with_filtering(&self,chip:u8)->Result<Self,&'static str>{let mut next=self.clone();next.filtering_memory(chip)?;Ok(next)}
     fn filtering_memory(&mut self,chip:u8)->Result<bool,&'static str>{

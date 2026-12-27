@@ -5,6 +5,7 @@ use crate::source_scene::SourceExtent;
 use anyhow::{Result, ensure};
 #[derive(Clone, Copy, Debug)]
 pub struct Resolution {
+    scale_percent: Option<u8>,
     max_ratio: f64,
     fixed_ratio: Option<f64>,
 }
@@ -20,9 +21,14 @@ impl Resolution {
             "Source dpr must be finite and positive"
         );
         Ok(Self {
+            scale_percent: None,
             max_ratio,
             fixed_ratio,
         })
+    }
+    pub fn with_scale(mut self, percent: Option<u8>) -> Self {
+        self.scale_percent = percent;
+        self
     }
     pub const fn max_ratio(self) -> f64 {
         self.max_ratio
@@ -70,6 +76,11 @@ impl Resolution {
             device_ratio.is_finite() && device_ratio > 0.,
             "actual window pixel ratio"
         );
+        if self.fixed_ratio.is_none() && let Some(percent) = self.scale_percent {
+            ensure!((1..=100).contains(&percent), "Invalid render scale");
+            let scale = |n: u32| ((u64::from(n) * u64::from(percent) / 100) as u32).max(1);
+            return Ok(SourceExtent::new(scale(display.width()), scale(display.height()))?.with_viewport(display));
+        }
         let ratio = self.fixed_ratio.unwrap_or(device_ratio.min(self.max_ratio));
         // The actual native drawing-buffer size is already canonical at device DPR.
         // Avoid a divide/multiply round-off creating an unintended one-pixel scale.
@@ -93,6 +104,20 @@ impl Resolution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn percentage_tracks_physical_pixels_across_devices_and_resizes() {
+        let display = SourceExtent::new(2560, 1600).unwrap();
+        for dpr in [1., 1.5, 2.] {
+            let r = Resolution::new(1., None).unwrap().with_scale(Some(75));
+            let size = r.extent(display, dpr).unwrap();
+            assert_eq!((size.width(), size.height()), (1920, 1200));
+            assert_eq!(size.viewport().width(), display.width());
+            let resized = r.extent(SourceExtent::new(999, 601).unwrap(), dpr).unwrap();
+            assert_eq!((resized.width(), resized.height()), (749, 450));
+        }
+        let fixed = Resolution::new(1., Some(1.)).unwrap().with_scale(Some(75));
+        assert_eq!(fixed.extent(display, 2.).unwrap().width(), 1280);
+    }
     #[test]
     fn actual_target_quote_includes_encoded_canvas_and_both_resource_phases() {
         use crate::source_scene::TargetQuote;

@@ -113,16 +113,17 @@ export async function checkPointerSettings({call, shot, feedbackPath}) {
   s = await ui.raw({kind: 'wheel', delta_y: 120});
   assert.notEqual(s.audio_settings.selection, before, 'modal wheel did not navigate audio controls');
   await ui.shortcut('audio', 'Escape');
-  await ui.settings('Levels');
+  await ui.settings('Overview', 'Levels');
   // Picking a level changes nothing until Apply.
   const level = s.settings.graphics.stored.choice;
   await ui.row(level === 'low' ? 'Level:medium' : 'Level:low'); s = await ui.ready('settings');
   assert.equal(s.settings.selected, 'Apply'); assert.equal(s.settings.graphics.stored.choice, level);
   if (shot) await shot('pointer-levels');
-  await ui.back('settings'); s = await ui.ready('settings', (_, s) => s.settings.page === 'Main');
+  await ui.back('settings'); s = await ui.ready('settings', (_, s) => s.settings.page === 'Overview');
   await ui.row('Graphics'); s = await ui.ready('settings', (_, s) => s.settings.page === 'Graphics');
   if (shot) await shot('pointer-graphics');
   await ui.shortcut('settings', 'Escape');
+  await ui.back('settings'); await ui.ready('settings', (_, s) => s.settings.page === 'Main');
   await ui.row('FirstPerson'); s = await ui.ready('camera');
   const fov = s.first_person_settings.fov;
   s = await ui.item('camera', 0, fov > 45 ? 'decrease' : 'increase');

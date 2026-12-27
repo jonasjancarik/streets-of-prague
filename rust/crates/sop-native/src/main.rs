@@ -3756,6 +3756,9 @@ impl App {
             self.statistics.edit(edit);
         }
         match action {
+            Action::ToggleFullscreen => self.toggle_fullscreen(),
+            Action::SavePreset => self.settings_receipt = Some(self.audio_preferences.save_quality_preset()),
+            Action::LoadPreset => self.apply_level(sop_app::persistence::graphics::Choice::Custom),
             Action::SaveGraphicsMode(on) => {
                 let receipt = self.audio_preferences.set_enhanced_graphics(on);
                 if receipt == native_audio_preferences::Persistence::Stored {
@@ -7176,7 +7179,7 @@ impl App {
         let device_ratio=window.scale_factor();
         let target_inputs=(||->Result<_>{
             let render_samples=if source_atmosphere{sop_render::antialiasing::Choice::from_source(self.graphics_settings.inputs().samples)?.physical_samples()}else{1};
-            let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?;
+            let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?.with_scale(self.render_percent());
             let display = SourceExtent::new(size.width.max(1),size.height.max(1))?;
             let extent = if source_lighting {
                 resolution.native_extent(display, device_ratio, render_samples)?

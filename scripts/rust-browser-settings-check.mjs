@@ -46,7 +46,7 @@ export async function observeSettings(page,out,record,options={}){
  s=await settings();
  assert(s.open&&(await status()).game.paused,'Escape did not pause into Settings');
  assert(await page.locator('#settings').isVisible());
- assert.deepEqual(names(s).slice(0,7),['Levels','Graphics','CameraView','FirstPerson','Minimap','Tunnels','CrashSlowMo']);
+ assert.deepEqual(names(s).slice(0,6),['Overview','CameraView','FirstPerson','Minimap','Tunnels','CrashSlowMo']);
  assert.equal(await page.locator('#settings-rows [role=option]').count(),s.items.row_count);
  assert.equal(await page.evaluate(()=>document.activeElement?.id),'settings-rows','Settings did not take keyboard focus');
  s=await focusRow(page,'CameraView');assert(row(s,'CameraView').editable);
@@ -63,9 +63,9 @@ export async function observeSettings(page,out,record,options={}){
  assert.equal(await page.evaluate(()=>localStorage.getItem('playerView')),'third');
  const held=(await status()).game;
  let fp=null,map=null;
- for(const name of ['Levels','Graphics','FirstPerson','Minimap','Tunnels','CrashSlowMo']){
+ for(const name of ['Overview','FirstPerson','Minimap','Tunnels','CrashSlowMo']){
   s=await focusRow(page,name);const item=row(s,name);
-  if(name==='Graphics'){assert(item.editable);continue;}
+  if(name==='Overview'){assert(item.editable);continue;}
   if(name==='FirstPerson'){fp=await firstPersonPage(page,out,settings,status,fpStored,held);continue;}
   if(name==='Minimap'&&minimap){map=await minimapRow(page,out,settings,status,before);continue;}
   assert(!item.editable,`${name} is editable without an owner`);
@@ -75,7 +75,7 @@ export async function observeSettings(page,out,record,options={}){
   assert.equal(await page.locator('#settings-message').textContent(),s.items.message);
  }
  assert(fp,'First-person controls row not visited');
- assert.equal(row(s,'Levels').value,LEVEL[before.graphics]??LEVEL.auto,'stored graphics choice not shown');
+ assert.equal(row(s,'Overview').value,LEVEL[before.graphics]??LEVEL.auto,'stored graphics choice not shown');
  // The Minimap row is left On by its own check; a gate shows the stored value.
  assert.equal(row(s,'Minimap').value,minimap||before.minimap!=='off'?'On':'Off','stored minimap not shown');
  await page.screenshot({path:join(out,'settings-gates.png')});
@@ -91,7 +91,7 @@ export async function observeSettings(page,out,record,options={}){
  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');s=await settings();assert.equal(s.view,'third');
  // Graphics page: genuine prepared Source post dependencies are editable here.
  // Every other missing owner retains its stored value and explicit gate.
- s=await openPage(page,'Graphics','Effects');
+ s=await openPage(page,'Overview','Graphics','Effects');
  assert.deepEqual(names(s).slice(0,5),['Glow','Ambient','WetStreets','Water','MotionBlur']);
  for(let i=0;i<5;i++){
   s=await settings();const row=s.items.rows[i];
@@ -110,7 +110,7 @@ export async function observeSettings(page,out,record,options={}){
   }
   if(row.row==='Ambient'&&ambient){
    assert(row.selected&&row.editable);const held=(await status()).game,clock=(await status()).progress.clock;
-   const select=async()=>{await openPage(page,'Graphics','Effects');await focusRow(page,'Ambient');};
+   const select=async()=>{await openPage(page,'Overview','Graphics','Effects');await focusRow(page,'Ambient');};
    const set=async wanted=>{
     for(let n=0;n<4;n++){let s=await settings();if(s.graphics.ambient===wanted)return;
      const next=s.graphics.ambient+(s.graphics.ambient<wanted?1:-1),key=s.graphics.ambient<wanted?'ArrowRight':'ArrowLeft';
@@ -152,10 +152,11 @@ export async function observeSettings(page,out,record,options={}){
  const shadows=st.shadows?.ready?await shadowEdges(page,out,record,settings,status):null;
  const untouched=await stored();
  for(const k of STORED.filter(k=>!['playerView','firstPersonOptions','minimap',...((glow||ambient||shadows)?['graphics','graphicsCustom']:[]),...(motion?['motionBlur']:[])].includes(k)))assert.equal(untouched[k],before[k],`graphics gate wrote ${k}`);
- // Escape goes back: Graphics -> Settings (on the Graphics row) -> play.
+ // Advanced settings -> graphics overview -> Display.
+ await page.keyboard.press('Escape');assert.equal((await settings()).items.page,'Overview');
  await page.keyboard.press('Escape');s=await settings();
- assert.equal(row(s,'Levels').value,(glow||ambient||shadows)?LEVEL.custom:LEVEL[before.graphics]??LEVEL.auto);
- assert(s.open&&s.items.page==='Main'&&s.selected==='Graphics','Escape did not go back to the Settings rows');
+ assert.equal(row(s,'Overview').value,(glow||ambient||shadows)?LEVEL.custom:LEVEL[before.graphics]??LEVEL.auto);
+ assert(s.open&&s.items.page==='Main'&&s.selected==='Overview','Escape did not go back to the Settings rows');
  assert.equal(await page.evaluate(()=>document.activeElement?.id),'settings-rows');
  await page.keyboard.press('Escape');s=await settings();
  assert(!s.open&&!(await status()).game.paused,'Escape did not close Settings and resume');
@@ -361,7 +362,7 @@ export async function observeDrivingPost(page,out,record){
  const stored=await page.evaluate(()=>localStorage.getItem('motionBlur'));
  await page.evaluate(async ()=>{__rust.pause(true);__rust.view('eye');await __rust.step(1);__rust.settings.open();});
  const select=async()=>{
-  await openPage(page,'Graphics','Effects');const s=await focusRow(page,'MotionBlur');assert(row(s,'MotionBlur').editable);return s;
+  await openPage(page,'Overview','Graphics','Effects');const s=await focusRow(page,'MotionBlur');assert(row(s,'MotionBlur').editable);return s;
  };
  let s=await select();
  const held=(await page.evaluate(()=>__rust.status())).game,clock=(await page.evaluate(()=>__rust.status())).progress.clock;
@@ -393,7 +394,7 @@ export async function observeDrivingPost(page,out,record){
 
 async function restoreAmbient(page,settings,wanted){
  await page.evaluate(()=>{__rust.settings.open();__rust.settings.page('main');});
- await openPage(page,'Graphics','Effects');let s=await focusRow(page,'Ambient');
+ await openPage(page,'Overview','Graphics','Effects');let s=await focusRow(page,'Ambient');
  for(let i=0;i<4;i++){s=await settings();if(s.graphics.ambient===wanted)break;await page.keyboard.press(s.graphics.ambient<wanted?'ArrowRight':'ArrowLeft');}
  assert.equal((await settings()).graphics.ambient,wanted);for(let i=0;i<3;i++)await page.keyboard.press('Escape');
 }
@@ -406,13 +407,13 @@ export async function observeSharpness(page,out,record){
  const settled=()=>page.waitForFunction(()=>{const c=__rust.contextStatus();return !c.resizing&&!c.draining&&!c.recovering&&__rust.settings.state().sharpness_pending==null;},null,{timeout:45000});
  let st=await status();assert(st.resolution?.live_ready,'actual Source target/credit absent');
  assert.equal(st.resolution.fixed_ratio,null,'live Sharpness needs an unfixed Source ratio');
- await page.evaluate(()=>__rust.settings.open());await openPage(page,'Graphics','ImageQuality');
+ await page.evaluate(()=>__rust.settings.open());await openPage(page,'Overview');
  await focus('Sharpness');let s=await state();assert(s.items.rows.find(r=>r.row==='Sharpness').editable);
- for(const row of s.items.rows.filter(r=>!['Sharpness','TextureResolution','Back'].includes(r.row)))assert(!row.editable,row.row+' was unlocked with Sharpness');
+ assert(!s.items.rows.some(r=>r.row==='TextureResolution'));
  const held=(await status()).game,clock=(await status()).progress.clock;
  const source=await page.evaluate(()=>__rust.exportSource(1700000000031));
  const opaque=await page.evaluate(()=>{try{return JSON.parse(localStorage.getItem('graphicsCustom'));}catch{return null;}});
- const chips=[.75,1,1.5,2,3],pictures=[];
+ const chips=[0,50,67,75,85,100],pictures=[];
  for(let wanted=0;wanted<chips.length;wanted++){
   // Existing shared chips cycle; pointer activates the same selected row.
   for(let n=0;n<6&&(await state()).graphics.sharpness!==wanted;n++){
@@ -420,22 +421,22 @@ export async function observeSharpness(page,out,record){
    await settled();
   }
   s=await state();st=await status();const r=st.resolution;
-  assert.equal(s.graphics.sharpness,wanted,'Sharpness request refused: '+JSON.stringify(r));assert.equal(r.max_ratio,chips[wanted]);
+  assert.equal(s.graphics.sharpness,wanted,'Sharpness request refused: '+JSON.stringify(r));assert(row(s,'Sharpness').value.includes(r.render_extent.join(' × ')));
   assert.deepEqual(st.game,held);assert.equal(st.progress.clock,clock);
   assert.deepEqual(r.viewport,r.display_extent);assert.deepEqual([st.width,st.height],r.display_extent);
-  assert.deepEqual(r.render_extent,r.display_extent.map(n=>Math.max(1,Math.floor(n/r.device_ratio*Math.min(r.device_ratio,chips[wanted])))));
+  assert.deepEqual(r.render_extent,r.display_extent.map(n=>Math.max(1,Math.floor(wanted?n*chips[wanted]/100:n/r.device_ratio*Math.min(r.device_ratio,r.max_ratio)))));
   assert.equal(r.current_credit[1],r.target_owned_gpu_bytes);assert.equal(r.unacknowledged_credit,null);
-  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));assert.equal(saved.maxRatio,chips[wanted]);
-  if(opaque)for(const [key,value]of Object.entries(opaque))if(key!=='maxRatio')assert.deepEqual(saved[key],value,'opaque Custom changed: '+key);
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom'))),opaque);
+  assert.equal(Number(await page.evaluate(()=>localStorage.getItem('renderScale'))),wanted);
   assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000031)),source,'Sharpness altered the Source game save');
   await page.screenshot({path:join(out,'settings-sharpness-'+wanted+'.png')});pictures.push({maxRatio:r.max_ratio,display:r.display_extent,world:r.render_extent,credit:r.current_credit});
  }
  // Leave a genuinely scaled world for the existing Settings/reload/recovery
  // continuation, while HUD and pointer coordinates keep their physical canvas.
- await page.keyboard.press('Enter');await settled();assert.equal((await status()).resolution.max_ratio,.75);
+ for(let i=0;i<4;i++){await page.keyboard.press('Enter');await settled();}assert.equal((await state()).graphics.sharpness,3);
  const resized=()=>page.waitForFunction(()=>{const s=__rust.status(),c=__rust.contextStatus();return !c.resizing&&!c.draining&&s.width===Math.min(4096,Math.round(innerWidth*devicePixelRatio))&&s.height===Math.min(4096,Math.round(innerHeight*devicePixelRatio));},null,{timeout:45000});
  const size=page.viewportSize();await page.setViewportSize({width:840,height:600});await resized();
- st=await status();assert.deepEqual(st.resolution.viewport,[st.width,st.height]);assert.equal(st.resolution.max_ratio,.75);assert.deepEqual(st.game,held);
+ st=await status();assert.deepEqual(st.resolution.viewport,[st.width,st.height]);assert.deepEqual(st.resolution.render_extent,[Math.floor(st.width*.75),Math.floor(st.height*.75)]);assert.deepEqual(st.game,held);
  await page.setViewportSize(size);await resized();
  for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');
  return record('settings-sharpness',{pictures,scaled:(await status()).resolution,sourceSaveUnchanged:true});
@@ -464,7 +465,7 @@ export async function observePopulation(page,out,record){
   await page.evaluate(()=>__rust.settings.open());let s=await state();
   assert(s.open&&(await status()).game.paused);assert(s.population.edit_gate,'held City published an open gate');
   assert(!s.supports.crowd_density&&!s.supports.traffic_density,'held City offered a population row: '+s.population.edit_gate);
-  s=await openPage(page,'Graphics','PopulationControls');
+  s=await openPage(page,'Overview','Graphics','PopulationControls');
   for(const name of ['CrowdDensity','TrafficDensity']){s=await focusRow(page,name);assert(!row(s,name).editable);assert.equal(s.items.message,WAITING);for(const key of ['ArrowLeft','ArrowRight','Enter'])await page.keyboard.press(key);assert(!(await state()).population_entry);}
   s=await state();assert.deepEqual([s.population.accepted.crowd,s.population.accepted.traffic],[heldAt.crowd,heldAt.traffic]);assert.deepEqual(await stored(),before,'held City wrote a preference');
   refusal={observed:true,gate:s.population.edit_gate};await close();await page.evaluate(()=>__rust.pause(false));
@@ -477,7 +478,7 @@ export async function observePopulation(page,out,record){
  const openPopulation=async()=>{
   await page.keyboard.press('Escape');let s=await state();assert(s.open&&(await status()).game.paused);
   assert(s.supports.crowd_density&&s.supports.traffic_density,'People/Moving cars gate: '+s.population.edit_gate);
-  s=await openPage(page,'Graphics','PopulationControls');assert.deepEqual(names(s),['CrowdDensity','TrafficDensity','Back']);
+  s=await openPage(page,'Overview','Graphics','PopulationControls');assert.deepEqual(names(s),['CrowdDensity','TrafficDensity','Back']);
   assert(s.items.rows[0].editable&&s.items.rows[1].editable,'actual People/Moving cars rows');return s;
  };
  let s=await openPopulation();
@@ -584,7 +585,7 @@ async function nextStartTextures(page,out,record,desired){
  const original_active=active.active==='Half',original_requested=active.requested_half,wanted=desired??!original_active;
  await page.evaluate(()=>__rust.settings.open());await page.locator('#settings-tab-main').click();
  const focus=async row=>{for(let n=0;n<32;n++){const s=await state();if(s.items.rows.find(r=>r.selected)?.row===row)return;await page.keyboard.press('ArrowDown');}throw Error('Settings row not reachable: '+row);};
- await openPage(page,'Graphics','ImageQuality');await focus('TextureResolution');
+ await openPage(page,'Overview','Graphics','ImageQuality');await focus('TextureResolution');
  let s=await state();assert(s.items.rows.find(r=>r.row==='TextureResolution').editable);
  st=await status();const held=st.game,source=await page.evaluate(()=>__rust.exportSource(1700000000041));
  const before=await page.evaluate(()=>{try{return JSON.parse(localStorage.getItem('graphicsCustom'));}catch{return null;}});

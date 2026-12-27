@@ -262,7 +262,7 @@ impl App {
                         Finished::Acknowledged(ready,mut loans)=>{
                             let crowd=self.preflight_manual_population(request.inputs)?;
                             let q=self.manual_quality_gpu_request(request.inputs)?;
-                            let resolution=Resolution::new(request.inputs.max_ratio,self.options.dpr)?;
+                            let resolution=Resolution::new(request.inputs.max_ratio,self.options.dpr)?.with_scale(self.render_percent());
                             let spacing=sop_app::ground_controls::from_effective(&request.inputs)?.spacing();spacing.validate()?;
                             let mut admitted=self.audio_preferences.graphics().clone();
                             if request.selection.is_none(){admitted.admit_auto_session(request.inputs,self.image_quality.half()).map_err(anyhow::Error::msg)?;}

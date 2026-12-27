@@ -11,11 +11,11 @@ use winit::event_loop::ActiveEventLoop;
 fn setting(row: Row, value: &str) -> Kind {
     use Row::*;
     match row {
-        FirstPerson | Graphics | GraphicsMode | Classic | Enhanced | Levels | Surfaces | Quality | KeepLevel | SwitchAuto | Back | Level(_) | Apply
+        FirstPerson | Overview | SavePreset | LoadPreset | Graphics | GraphicsMode | Classic | Enhanced | Levels | Surfaces | Quality | KeepLevel | SwitchAuto | Back | Level(_) | Apply
         | ShadowControls | RoofControls | PopulationControls | ImageQuality | Effects => {
             Kind::Button
         }
-        Minimap | CrashSlowMo | Statistics | Glow | MotionBlur | MaterialLook | CloseRelief
+        Fullscreen | Minimap | CrashSlowMo | Statistics | Glow | MotionBlur | MaterialLook | CloseRelief
         | StreetDetail | RoofDetail | RoofClutter | CanopyLeaves | LightBeams | CarProbe => {
             boolean(value).map_or(Kind::Choice, Kind::Switch)
         }

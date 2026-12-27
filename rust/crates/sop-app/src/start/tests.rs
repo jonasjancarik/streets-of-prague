@@ -184,7 +184,7 @@ fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
                 s.portrait_rows(true);
                 let expected=match item{
                     Item::Place|Item::Character=>2, Item::Season=>4, Item::Time=>5,
-                    Item::Weather|Item::Graphics=>7,Item::View=>3,_=>0,
+                    Item::Weather=>7,Item::Graphics=>6,Item::View=>3,_=>0,
                 };
                 let action=s.pointer_choice(i,TODAY);
                 if expected==0 {assert!(action.is_none());continue;}
@@ -257,8 +257,8 @@ fn direct_button_selection_preserves_pending_owners_and_rejects_stale_weather() 
     let id=button(&mut s,Item::Season,3);
     s.pointer_choice(id,TODAY);
     assert_eq!(season_of_day(s.day),Season::Winter);
-    let id=button(&mut s,Item::Graphics,6);
-    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Graphics(Preset::Custom)));
+    let id=button(&mut s,Item::Graphics,5);
+    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Graphics(Preset::Lowest)));
     assert_eq!(s.graphics.unwrap().0,Preset::Auto);
     assert!(s.graphics_pending());
 }
@@ -271,8 +271,8 @@ fn graphics_keeps_the_accepted_level_until_publication_in_both_launch_modes() {
         select(&mut s, Item::Graphics);
         assert_eq!(s.shown(Item::Graphics).1, "Auto (high)");
         for _ in 0..7 { assert_eq!(s.input(Key::Right, TODAY), Action::Consumed); }
-        assert_eq!(s.shown(Item::Graphics).1, "Custom");
-        assert_eq!(s.input(Key::Activate, TODAY), Action::Graphics(Preset::Custom));
+        assert_eq!(s.shown(Item::Graphics).1, "Lowest");
+        assert_eq!(s.input(Key::Activate, TODAY), Action::Graphics(Preset::Lowest));
         s.graphics_status(Preset::Auto, Tier::High, true);
         assert_eq!(s.input(Key::Down, TODAY), Action::Consumed);
         assert_eq!(s.selected(), Item::Graphics);

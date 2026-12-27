@@ -248,13 +248,11 @@ impl App {
         if self.manual_quality_pending(){return None;}
         if self.probe_request.pending(){return if matches!(edit,Edit::Probe(false)){self.graphics_car_probe(false)}else{None};}
         if self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(){return None;}
-        // Reopening a saved Custom profile may also change shadows, population,
-        // streaming and the canvas. Stage that union under one accepted picture.
-        // Water, reflections and the native memory cap have independent keys.
+        // Auto can have resources in transition. Freeze its accepted settings together.
         let current = self.audio_preferences.graphics();
         if current.choice != sop_app::persistence::graphics::Choice::Custom
-            && (current.custom().is_some() || current.choice == sop_app::persistence::graphics::Choice::Auto)
-            && !matches!(edit, Edit::Water(_) | Edit::Reflections(_) | Edit::StreamingMemory(_)
+            && current.choice == sop_app::persistence::graphics::Choice::Auto
+            && !matches!(edit, Edit::Sharpness(_) | Edit::Water(_) | Edit::Reflections(_) | Edit::StreamingMemory(_)
                 | Edit::View(_) | Edit::Statistics(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_)
                 | Edit::Minimap(_) | Edit::Tunnels(_))
             && self.manual_quality_available()
@@ -499,6 +497,9 @@ impl App {
         &&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width>0&&s.height>0})
         &&self.gpu.as_ref().is_some_and(|g|g.source_target.is_some()&&g.target_credit.is_some()&&g.target_failed_credit.is_none())
     }
+    pub(crate) fn render_percent(&self) -> Option<u8> {
+        sop_app::persistence::graphics::scale_percent(self.audio_preferences.graphics().render_scale)
+    }
     fn graphics_sharpness(&mut self,chip:u8)->Option<Persistence>{
         let request=(||->Result<Effective>{
             anyhow::ensure!(self.sharpness_edit_available(),"actual Source target owner is busy or unavailable");
@@ -506,7 +507,7 @@ impl App {
             let next=self.audio_preferences.graphics().with_sharpness(chip).map_err(anyhow::Error::msg)?.effective().map_err(anyhow::Error::msg)?;
             let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.max_ratio=old.max_ratio;
             anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current sharpness kept");
-            let resolution=sop_render::render_resolution::Resolution::new(next.max_ratio,self.options.dpr)?;
+            let resolution=sop_render::render_resolution::Resolution::new(next.max_ratio,self.options.dpr)?.with_scale(sop_app::persistence::graphics::scale_percent(chip));
             let gpu=self.gpu.as_mut().context("actual Source target unavailable")?;
             let window=self.window.as_ref().context("actual Sharpness window unavailable")?;
             gpu.resize_resolution(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor(),resolution)?;Ok(next)
@@ -675,7 +676,11 @@ impl App {
             probe:if self.probe_request.pending(){Some(true)}else{prefs.effective().ok().map(|e|e.probe)},
             people_simple:prefs.effective().ok().map(|e|e.people_simple),
             samples:prefs.effective().ok().and_then(|e|sop_render::antialiasing::Choice::from_source(e.samples).ok()).map(sop_render::antialiasing::Choice::source_samples),
-            sharpness:sop_app::persistence::graphics::sharpness_chip(self.graphics_settings.inputs.max_ratio),
+            sharpness: Some(prefs.render_scale),
+            fullscreen: self.window.as_ref().map(|w| w.fullscreen().is_some()),
+            render_size: target.map(|t| [t.extent().width(), t.extent().height()]),
+            has_preset: prefs.has_preset,
+            reload: false,
             sharpness_fixed:self.options.dpr.is_some_and(|r|r!=0.),
             filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
             look_ready:self.look_edit_available(),
