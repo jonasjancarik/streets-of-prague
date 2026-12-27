@@ -1380,8 +1380,11 @@ impl Streaming {
             // Private startup donors and placements still have their own bounds.
             let opening = self.load_now_target.is_some()
                 || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0);
+            // Startup may load traffic support beyond the initial view while
+            // another job runs. Keep its collision data if both worker slots
+            // can be funded now; never assume the other job will release bytes.
             let opening_support = opening && constructor && !cold && donor.is_none()
-                && external == 0 && reserved == 1 && retry_reserved == 0;
+                && reserved == 1 && retry_reserved == 0;
             let local = !cold && destination.is_none();
             let startup = local && opening && !constructor;
             // The producer has a real ticket and a paid construction loan.
@@ -1395,13 +1398,31 @@ impl Streaming {
                 self.memory.collision_lookahead()
             };
 
+            // A GPU resize can temporarily withdraw the view radius even
+            // though a live street already owns a full CPU decode. Keep its
+            // collision input only if the existing loan alone pays for it
+            // and the smaller CPU ceiling still fits a complete next worker.
+            #[cfg(feature="rapier-physics")]
+            let prepaid_street = live_page && game.driving && donor.is_none()
+                && reserved == 1 && retry_reserved == 0 && !constructor
+                && self.cache.counts().pending_jobs == 1
+                && prepared.as_ref().is_some_and(|(_, permit, budget)| {
+                    use sop_world::tile_job::physics_budget::{WorkerBudget, RETAINED_BYTES, WORKER_BYTES};
+                    let limit = self.memory.collision_cpu_target().min(self.cache.cpu_limit());
+                    *budget == WorkerBudget::Generated && permit.bytes() == budget.bytes()
+                        && self.cache.owns_temporary_cpu(permit)
+                        && self.cache.counts().cpu_bytes.saturating_sub(permit.bytes())
+                            .saturating_add(RETAINED_BYTES + WORKER_BYTES) <= limit
+                });
+            #[cfg(not(feature="rapier-physics"))]
+            let prepaid_street = false;
             let warm=(donor.is_none() || cold_neighbor) && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
                 && !captured_donor
                 && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
                 && physics.is_some_and(|p|p.requested())
                 && source.inner.dynamic_country().is_none()
                 && (cold_neighbor || self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none()))
-                && capture_view.is_some_and(|radius|
+                && (prepaid_street || capture_view.is_some_and(|radius|
                     // Startup already bounded these pages by the accepted ring,
                     // donor slots and actual jobs. A second heading prediction
                     // loses the input for traffic arriving from behind.
@@ -1411,7 +1432,7 @@ impl Streaming {
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.
                     || destination.is_some_and(|(point, limit)|
-                        worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
+                        worker_pool::near_source(point,centre,index.tile,radius.min(limit)))))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)| {
                     // A separately charged projection or speculative cook
                     // does not overlap this worker's permit. Capture the
@@ -1419,16 +1440,16 @@ impl Streaming {
                     let independent = external == 1 && (physics.and_then(|p| p.cooking_ahead()).is_some()
                         || self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs()
                             + self.shades.pending_jobs() + self.water.pending_jobs() == 1);
-                    let after_join = if opening_support {
+                    let after_join = if opening_support && external == 0 {
                         Some(2)
-                    } else if donor.is_none() && (external == 0 || independent)
+                    } else if donor.is_none() && (external == 0 || independent || prepaid_street)
                         && reserved == 1 && retry_reserved == 0 && self.physics_jobs.is_empty()
                         && (live_page || !constructor && (startup || cold)) {
                         Some(1)
                     } else { None };
                     worker_pool::fund_lookahead(&self.cache, permit, budget, self.r1_worker_budget(), after_join)
                 });
-            tracing::debug!(target:"sop_native::residency", ?ticket, capture, warm, cold, startup,
+            tracing::debug!(target:"sop_native::residency", ?ticket, capture, warm, prepaid_street, cold, startup,
                 constructor, opening_support, captured_donor, external, reserved, retry_reserved,
                 live_drive=driving, active=game.driving, live_page, protected=self.required_gpu.protected(ticket),
                 visual=self.cache.resident(ticket.tile).is_some_and(|r| r.gpu_requested()),
@@ -1736,8 +1757,10 @@ impl Streaming {
         #[cfg(feature="rapier-physics")]
         if let Some(p) = physics.as_deref_mut() {
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
+            // Don't start or renew speculative cooks ahead of a blocked post.
+            let post_wait = self.poles_cpu_wait();
             p.trim_recipes(&self.cache, target, point, self.retained_cpu_limits().0,
-                self.memory.collision_lookahead().is_some());
+                !post_wait && self.memory.collision_lookahead().is_some());
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
@@ -2321,7 +2344,20 @@ impl Streaming {
         }
         // Count a newly issued shade job against the same hard job ceiling.
         if plan_upgrade && let Some(p) = physics.as_deref_mut() {
-            self.plan_r1_upgrade(p, external, eye, renderer, runtime, proxy, continuation)?;
+            // Only predict during ordinary street travel. A placement or an
+            // unfinished simulation tick has its own exact source owners.
+            let ahead = if game.driving && !options.car_absent && options.player_air.is_none()
+                && load_target.is_none() && !self.scatter_pending && continuation.is_none()
+                && game.car.vx.hypot(game.car.vy) >= 6. && p.requested()
+                && self.source.inner.dynamic_country().is_none()
+            {
+                self.memory.collision_lookahead().and_then(|radius| {
+                    let car = [game.car.x, game.car.y];
+                    worker_pool::journey_point(car, self.index.tile, radius, None,
+                        worker_pool::street_velocity(game)).map(|next| (car, next))
+                })
+            } else { None };
+            self.plan_r1_upgrade(p, external, eye, renderer, runtime, proxy, continuation, ahead)?;
         }
         // Project the tracks on the player's way before speculative view
         // fetches refill the queue. A valid bank alone cannot draw its
@@ -2329,7 +2365,7 @@ impl Streaming {
         let home = self.coverage.at(point);
         let way = tram_way(point, if options.player_air.is_none() && load_target.is_none()
             && !(game.driving && options.car_absent) { worker_pool::street_velocity(game) } else { None });
-        if external == 0 && continuation.is_none() && self.tram_turn(physics.as_deref()) {
+        if external == 0 && continuation.is_none() && !self.poles_cpu_wait() && self.tram_turn(physics.as_deref()) {
             self.start_static_tram_jobs(renderer, runtime, proxy, external, way, TRAM_REACH)?;
             external += self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs();
         }
@@ -2410,7 +2446,7 @@ impl Streaming {
                 && !self.required_source_cpu_wait()
         });
         #[cfg(feature="rapier-physics")]
-        if (idle || peer.is_some()) && continuation.is_none()
+        if (idle || peer.is_some()) && continuation.is_none() && !self.poles_cpu_wait()
             && self.parking_wire_priority().is_none()
             && self.optional_source_jobs() == 0
             && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()

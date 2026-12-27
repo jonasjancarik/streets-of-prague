@@ -600,6 +600,14 @@ fn actual_home_two_page_cleanup_keeps_canonical_southern_flight_source(){
     state.plan_step_sources(1,std::iter::empty()).unwrap();
     state.refresh_demands(pose(&game,&world)).unwrap();
     assert!(!state.capture_required(TileId(1,0)),"a genuinely changed canonical selection releases the old preparation demand");
+    // A replacement may still include a flight from another published page
+    // even after that page has left the camera selection.
+    assert!(!state.prepare_steps(1,&south,&cache,None).unwrap());
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    assert!(state.capture_required(TileId(1,0)), "pending page must reach the stream planner");
+    state.plan_step_sources(1,std::iter::empty()).unwrap();
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    assert!(!state.capture_required(TileId(1,0)));
     assert_eq!(cache.counts().cpu_bytes,before,"planning copies no geometry and borrows no worker credit");
     assert_eq!(game.elapsed,0.);
     assert_eq!(state.scene.as_ref().unwrap().steps(),0);

@@ -882,7 +882,21 @@ impl State {
             }else{source_ready=false;}
         }
         for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
-        if !source_ready{self.step_wait=Some("source_preparing");self.ready=false;return Ok(false);}
+        if !source_ready {
+            // A page replacement also carries flights from other, still published
+            // pages. Their homes can be outside the new camera selection. Keep
+            // the whole transaction visible to the next pre-stream refresh;
+            // plan_step_sources rebuilds this lease on the next close pass.
+            for tile in wanted.into_iter().flatten() {
+                if !self.step_required.contains(&Some(tile)) {
+                    *self.step_required.iter_mut().find(|t| t.is_none())
+                        .context("complete close support demand capacity")? = Some(tile);
+                }
+            }
+            self.step_wait=Some("source_preparing");
+            self.ready=false;
+            return Ok(false);
+        }
         match self.scene.as_deref_mut().unwrap().prepare_close_funded(epoch,flights,boards,walker,Some((cache,self._charge.as_deref().context("actual doorway Scene shape scope")?))){
             Ok(())=>{self.step_wait=None;Ok(true)},
             Err(crate::native_physics::Error::Support(tile))=>{if !self.step_required.contains(&Some(tile)){let slot=self.step_required.iter_mut().find(|t|t.is_none()).context("complete close support demand capacity")?;*slot=Some(tile);}self.add_demand(tile)?;self.step_wait=Some("physics_source_preparing");self.ready=false;Ok(false)},

@@ -49,6 +49,7 @@ pub enum Notice {
     UnsupportedSave,
     ConfirmNew,
     ConfirmReturn,
+    ConfirmQuitUnsaved,
     Unavailable(Gate),
 }
 /// Source `haptics` preference as the selected controller can honour it.
@@ -106,6 +107,7 @@ pub enum Action {
     WeatherSettings,
     Language,
     Quit,
+    QuitUnsaved,
     NewGame,
     ReturnToMenu,
 }
@@ -161,7 +163,7 @@ impl Default for Menu {
     }
 }
 impl Menu {
-    fn cancel_new(&mut self){self.confirm_new_until=None;if matches!(self.notice,Notice::ConfirmNew|Notice::ConfirmReturn){self.notice=Notice::None;self.cache=None;}}
+    fn cancel_new(&mut self){self.confirm_new_until=None;if matches!(self.notice,Notice::ConfirmNew|Notice::ConfirmReturn|Notice::ConfirmQuitUnsaved){self.notice=Notice::None;self.cache=None;}}
     fn expire_new(&mut self,now:std::time::Instant){if self.confirm_new_until.is_some_and(|until|now>=until){self.cancel_new();}}
     pub fn report_difficulty(&mut self,value:sop_core::police::GunDifficulty){
         if self.difficulty!=value{self.difficulty=value;self.cache=None;}
@@ -323,6 +325,16 @@ impl Menu {
                 4 => Action::Difficulty,
                 5 => Action::Vibration(None),
                 6 => Action::Language,
+                9 if snapshot.save == Gate::ResumeFirst && snapshot.operation == Operation::Idle => {
+                    if self.notice == Notice::ConfirmQuitUnsaved && self.confirm_new_until.is_some() {
+                        self.cancel_new();
+                        Action::QuitUnsaved
+                    } else {
+                        self.confirm_new_until = Some(now + std::time::Duration::from_secs(3));
+                        self.report(Notice::ConfirmQuitUnsaved);
+                        Action::Consumed
+                    }
+                }
                 9 => Action::Quit,
                 _ => {
                     let gate=if self.selected==8{snapshot.return_gate()}else{snapshot.load};
@@ -431,6 +443,7 @@ impl Menu {
                 Notice::ConfirmNew => t("Press Enter again to start over. Anything you haven't saved is lost.", "Stiskněte znovu Enter a hra začne od začátku. Neuložený postup se ztratí."),
                 Notice::ConfirmReturn if snapshot.save == Gate::Aircraft => t("You can't save in the air. Press Enter again to leave without saving.", "Ve vzduchu nejde ukládat. Dalším stiskem Enter odejdete bez uložení."),
                 Notice::ConfirmReturn => t("Press Enter again to go to the main menu.", "Stiskněte znovu Enter a vrátíte se do hlavní nabídky."),
+                Notice::ConfirmQuitUnsaved => t("Can't save now. Confirm again to quit without saving.", "Teď nelze uložit. Dalším potvrzením ukončíte hru bez uložení."),
                 Notice::None => gate_message(gate(self.selected)),
             },
         };
@@ -459,6 +472,23 @@ fn gate_message(gate: Gate) -> &'static str {
 #[cfg(test)]
 mod localized_tests {
     use super::*;
+    #[test]
+    fn stalled_quit_requires_a_fresh_confirmation_and_leaves_save_gate_intact() {
+        let held = Snapshot { save: Gate::ResumeFirst, load: Gate::ResumeFirst, operation: Operation::Idle };
+        let mut menu = Menu::default();
+        menu.toggle(false, Operation::Idle);
+        menu.input(Key::Up, held);
+        let now = std::time::Instant::now();
+        assert_eq!(menu.input_at(Key::Activate, held, now), Action::Consumed);
+        assert_eq!(menu.status().notice, Notice::ConfirmQuitUnsaved);
+        let later = now + std::time::Duration::from_secs(4);
+        assert_eq!(menu.input_at(Key::Activate, held, later), Action::Consumed);
+        menu.input_at(Key::Up, held, later);
+        menu.input_at(Key::Down, held, later);
+        assert_eq!(menu.input_at(Key::Activate, held, later), Action::Consumed);
+        assert_eq!(menu.input_at(Key::Activate, held, later), Action::QuitUnsaved);
+        assert_eq!(menu.input_at(Key::Activate, Snapshot { save: Gate::Ready, ..held }, later), Action::Quit);
+    }
     #[test]
     fn paused_partial_tick_cannot_save_load_restart_or_confirm_return() {
         let held = Snapshot { save: Gate::ResumeFirst, load: Gate::ResumeFirst, operation: Operation::Idle };

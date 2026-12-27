@@ -107,6 +107,13 @@ impl Plan {
     }
     pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2]) -> Self {
         let info = adapter.map(wgpu::Adapter::get_info);
+        #[cfg(windows)]
+        let mut plan = Self::windows_budget(
+            ram(), info.as_ref().and_then(local),
+            info.as_ref().is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
+            charged,
+        );
+        #[cfg(not(windows))]
         let mut plan = Self::budget(
             ram(),
             #[cfg(target_os = "macos")]
@@ -126,10 +133,32 @@ impl Plan {
         plan.gpu = capped_bytes(plan.gpu, std::env::var("SOP_CITY_GPU_MIB").ok().as_deref());
         plan
     }
+
+    #[cfg(windows)]
+    fn windows_budget(sample: Option<(Ram, u64)>, local: Option<Local>, discrete: bool,
+                      charged: [u64; 2]) -> Self {
+        let Some((mut physical, commit)) = sample else {
+            return Self::budget(None, local, discrete, charged, false);
+        };
+        if !discrete || local.is_none_or(|gpu| gpu.dedicated == 0) {
+            physical.available = physical.available.min(commit);
+            return Self::budget(Some(physical), local, discrete, charged, false);
+        }
+        // Windows reports remaining commit separately from available RAM.
+        // Retain the physical desktop reserve and the independent VRAM cap.
+        // For commit leave room for two full workers plus 256 MiB. Subtract
+        // a shortfall from existing credit too, so genuine pressure still
+        // shrinks the cache. Neither limit borrows from the other.
+        let mut plan = Self::budget(Some(physical), local, true, charged, false);
+        let own = charged[0].min(physical.total.saturating_sub(physical.available));
+        let limit = commit.saturating_add(own).saturating_sub(1024 * MIB);
+        plan.cpu = plan.cpu.min((limit.min(MAX) / MIB * MIB) as usize);
+        plan
+    }
 }
 
 #[cfg(windows)]
-fn ram() -> Option<Ram> {
+fn ram() -> Option<(Ram, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -139,10 +168,10 @@ fn ram() -> Option<Ram> {
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPhys == 0 {
         return None;
     }
-    Some(Ram {
+    Some((Ram {
         total: m.ullTotalPhys,
-        available: m.ullAvailPhys.min(m.ullAvailPageFile),
-    })
+        available: m.ullAvailPhys,
+    }, m.ullAvailPageFile))
 }
 
 #[cfg(windows)]
@@ -353,6 +382,24 @@ fn local(_: &wgpu::AdapterInfo) -> Option<Local> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn windows_commit_and_physical_reserves_are_independent() {
+        let gib = 1024 * MIB;
+        let gpu = Local { dedicated: 16*gib, budget: 12*gib, usage: gib };
+        let sample = |free, commit, discrete| Plan::windows_budget(
+            Some((Ram { total: 32*gib, available: free }, commit)),
+            Some(gpu), discrete, [2*gib, 0],
+        );
+        let tight = sample(7*gib, 1280*MIB, true);
+        assert_eq!(tight.cpu, (2304*MIB) as usize);
+        assert_eq!(sample(7*gib, 512*MIB, true).cpu, (1536*MIB) as usize);
+        assert_eq!(sample(2*gib, 12*gib, true).cpu, gib as usize);
+        assert_eq!(sample(7*gib, 12*gib, true).cpu, (6*gib) as usize);
+        assert_eq!(tight.gpu, sample(7*gib, 12*gib, true).gpu);
+        let shared = sample(7*gib, 1280*MIB, false);
+        assert_eq!(shared.cpu + shared.gpu, 0);
+    }
     #[test]
     fn darwin_counts_native_pages_once_and_shares_with_gpu() {
         let total = 32 * 1024 * MIB;
