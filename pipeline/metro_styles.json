@@ -59,7 +59,7 @@
     },
     "floor": {
      "finish": "granite",
-     "colour": "#a59986"
+     "colour": "#b4b0a8"
     },
     "daylight": false,
     "note": "Svislé vyduté a vypuklé půlválce z přírodní keramiky v široké hale bez sloupů.",
@@ -425,7 +425,8 @@
     "rows": [
      "s#c9bc98:3"
     ],
-    "letters": "#5a4a34"
+    "letters": "#5a4a34",
+    "track_columns": true
    }
   }
  },
@@ -707,8 +708,8 @@
      "accent": "#c78a30"
     },
     "pillar": {
-     "finish": "metal_panel",
-     "colour": "#a5a29c"
+     "finish": "ribbed_steel",
+     "colour": "#9c9c9e"
     },
     "ceiling": {
      "finish": "metal_panel",
@@ -716,13 +717,21 @@
     },
     "floor": {
      "finish": "granite",
-     "colour": "#a09c94"
+     "colour": "#b3b1ab"
     },
     "daylight": true,
     "note": "Střešní světlíky, lesklé svazkové sloupy a skleněné koule s palmami uprostřed nástupiště.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/Lu%C5%BEiny_%28stanice_metra%29",
-    "skylight": 3.2
+    "skylight": 3.2,
+    "rows": [
+     "g#cbc9c2:0.95",
+     "!g#4a4640:0.5",
+     "g#dad8d0:0.9",
+     "p#b07f2c:0.6"
+    ],
+    "letters": "#d9d4c8",
+    "globes": true
    }
   }
  },
@@ -1611,7 +1620,7 @@
     },
     "pillar": {
      "finish": "metal_panel",
-     "colour": "#8c8c8a"
+     "colour": "#8d8f92"
     },
     "ceiling": {
      "finish": "metal_panel",
@@ -1632,7 +1641,8 @@
      "=#1d3c9a:0.4",
      "p#d9dde2:0.8"
     ],
-    "letters": "#b3202c"
+    "letters": "#b3202c",
+    "track_columns": true
    }
   }
  },
@@ -2034,7 +2044,8 @@
     "note": "Koleje uprostřed s řadou sloupů mezi nimi, bílé dlaždice a zelená ocelová konstrukce nadchodu.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/%C4%8Cern%C3%BD_Most_%28stanice_metra%29",
-    "letters": "#5a5650"
+    "letters": "#5a5650",
+    "track_columns": true
    }
   }
  },

@@ -150,6 +150,10 @@ pub struct Style {
     pub hipped: Option<String>,
     /// Oval lamps set into both flanks of the middle vault.
     pub ovals: bool,
+    /// A row of tall columns between the two tracks.
+    pub track_columns: bool,
+    /// Glass globes on steel posts with a round bench, along the middle of an island platform.
+    pub globes: bool,
     /// Colour of the hollow squares standing on their corners along the middle of the floor.
     pub diamonds: Option<String>,
 }

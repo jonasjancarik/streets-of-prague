@@ -368,6 +368,8 @@ fn write_sign(sign: &Sign, atlas: &Atlas, mesh: &mut Mesh) {
     let lit = Lit { sum: glam::vec4(1., 1., 1., 0.), from: n };
     let mut quad = |a: Vec3, w: Vec3, h: Vec3, uv: [f32; 4], colour: u32, m: u8| {
         let base = mesh.vertices.len() as u32;
+        let n = w.cross(h).normalize();
+        let lit = Lit { from: n, ..lit };
         for (p, t) in [(a, vec2(uv[0], uv[3])), (a + w, vec2(uv[2], uv[3])), (a + w + h, vec2(uv[2], uv[1])), (a + h, vec2(uv[0], uv[1]))] {
             mesh.vertices.push(vertex(p, n, t, colour, m, &lit, 0));
         }

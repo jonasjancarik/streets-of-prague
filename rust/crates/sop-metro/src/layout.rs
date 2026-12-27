@@ -1633,6 +1633,31 @@ fn links(m: &mut Make, desc: &Desc) {
 }
 
 /// What only the middle vault has: oval lamps in its flanks, a pattern along its floor.
+fn globe(m: &mut Make, p: Vec3, dir: Vec2) {
+    let ring = |r: f32, z: f32, j: i32, n: i32| p + (Vec2::from_angle(j as f32 * std::f32::consts::TAU / n as f32) * r).extend(z);
+    let mut lathe = |profile: &[(f32, f32)], n: i32, mat: u8, colour: u32| {
+        for w in profile.windows(2) {
+            for j in 0..n {
+                m.s.quads.push(Quad { p: [ring(w[0].0, w[0].1, j, n), ring(w[0].0, w[0].1, j + 1, n), ring(w[1].0, w[1].1, j + 1, n), ring(w[1].0, w[1].1, j, n)], mat, colour });
+            }
+        }
+    };
+    lathe(&[(0.42, 0.), (0.42, 0.34), (1.1, 0.4), (1.1, 0.46), (0.3, 0.5)], 8, mat::PAINT, 0x5b2f26);
+    lathe(&[(0.26, 0.5), (0.26, 1.72), (0.4, 1.86)], 12, mat::RIB, 0xa2a3a4);
+    // Panes in a dark frame: every ring of the ball is a facet high.
+    let (r, mid) = (0.86f32, 2.55f32);
+    let at = |k: i32| { let a = (k as f32 / 6. - 0.5) * std::f32::consts::PI; (r * a.cos(), mid + r * a.sin()) };
+    let rings: Vec<(f32, f32)> = (0..=6).map(at).collect();
+    lathe(&rings, 10, mat::GLAZE, 0xdfe5e2);
+    for k in 0..6 {
+        for j in 0..10 {
+            let (a, b) = (ring(rings[k].0, rings[k].1, j, 10), ring(rings[k + 1].0, rings[k + 1].1, j, 10));
+            tube(&mut m.s.quads, a, b, 0.014, mat::PAINT, 0x6d6e70);
+            if k > 0 { tube(&mut m.s.quads, a, ring(rings[k].0, rings[k].1, j + 1, 10), 0.014, mat::PAINT, 0x6d6e70); }
+        }
+    }
+    m.fence(p, dir, vec2(1.9, 1.9));
+}
 fn nave_dress(m: &mut Make, h: &Hall) {
     let st = &h.desc.style;
     let (d, w) = (h.dir.extend(0.), h.dir.perp().extend(0.));
@@ -1956,6 +1981,27 @@ fn furnish(m: &mut Make, desc: &Desc) {
                         let size = if st.column_shape.as_deref() == Some("slab") { vec3(1.8, 0.4, h.height) } else { vec3(0.7, 0.7, h.height) };
                         m.thing(p, h.dir, size, mat_, colour);
                     }
+                }
+            }
+        }
+        if st.track_columns && !h.island && h.z[0] == h.z[1] {
+            let step = st.column_spacing.unwrap_or(9.);
+            let count = ((h.length - 3.) / step) as i32;
+            let (mat_, colour) = (finish(&st.pillar.finish), st.pillar.rgb(0x8f9092));
+            for i in 0..=count {
+                let p = h.point((i as f32 - count as f32 * 0.5) * step, 0., h.z[0] - BED);
+                let up = Vec3::Z * (h.height + BED);
+                for j in 0..16 {
+                    let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 16.).extend(0.) * 0.3;
+                    m.s.quads.push(Quad { p: [a(j), a(j + 1), a(j + 1) + up, a(j) + up], mat: mat_, colour });
+                }
+            }
+        }
+        if st.globes && h.island {
+            for i in -2..=2 {
+                let p = h.point(i as f32 * h.length * 0.19, 0., h.z[0]);
+                if clear(&m.s, p, 2.2) {
+                    globe(m, p, h.dir);
                 }
             }
         }
@@ -2432,6 +2478,26 @@ fn slopes(m: &mut Make) {
                 quad([q + s, p + s, p + s + t, q + s + t], matl, col);
                 if !moving {
                     break;
+                }
+            }
+        }
+        // A flight standing free in a hall has a railing with posts, not a wall beside it.
+        if !moving {
+            let n = (i.run() / 1.25).ceil().max(1.) as i32;
+            for e in [-1f32, 1.] {
+                let side = w * e * (i.half - 0.07);
+                let free: Vec<bool> = (0..=n).map(|j| m.s.inside(i.a + rise * (j as f32 / n as f32) + w * e * (i.half + 0.3) + Vec3::Z * 0.5)).collect();
+                for j in 0..=n as usize {
+                    if !free[j] {
+                        continue;
+                    }
+                    let p = i.a + rise * (j as f32 / n as f32) + side;
+                    tube(&mut m.s.quads, p, p + Vec3::Z * 0.92, 0.022, mat::STEEL, 0xb4b8ba);
+                    if j < n as usize && free[j + 1] {
+                        for z in [0.3f32, 0.6] {
+                            tube(&mut m.s.quads, p + Vec3::Z * z, p + rise / n as f32 + Vec3::Z * z, 0.012, mat::STEEL, 0xb4b8ba);
+                        }
+                    }
                 }
             }
         }
