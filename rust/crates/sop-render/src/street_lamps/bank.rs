@@ -771,7 +771,8 @@ impl Renderer {
                 // The shader reads the last row as RGB for close electric
                 // fixtures. Only pole height scales under a deck.
                 let optics = [m[0][3], m[1][3], m[2][3]];
-                let valid = if info.close && matches!(info.model, 0 | 4 | 5 | 7) {
+                let distant_lens = !info.close && matches!(info.model, 0 | 5) && optics != [0.; 3];
+                let valid = if distant_lens || (info.close && matches!(info.model, 0 | 4 | 5 | 7)) {
                     ["WARM", "SODIUM", "NEUTRAL"].iter().any(|key| {
                         source.metadata().palette.get(*key).is_some_and(|c| c.map(|v| v as f32) == optics)
                     })

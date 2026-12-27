@@ -246,7 +246,11 @@ impl App {
         self.release_look();
         self.pointer.cancel();
         if let Some(w) = &self.window {
-            w.set_fullscreen(w.fullscreen().is_none().then_some(Fullscreen::Borderless(None)));
+            let on = w.fullscreen().is_none();
+            w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+            if self.options.interactive_display() {
+                self.audio_preferences.save_fullscreen(on);
+            }
         }
     }
     pub(super) fn release_look(&mut self) {

@@ -139,7 +139,7 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>,s:
   }else if f.w>12.5&&f.w<13.5{c=rc_solar(f,wp);}
   else if f.w>2.5&&f.w<4.5{c=rc_sheet(c,s,wp,n,step(3.5,f.w),w);}
   else{
-   let clay=(f.w>.5&&f.w<1.5)||(f.w<1.5||f.w>2.5)&&max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>=.08;
+   let clay=(f.w>.5&&f.w<1.5)||((f.w<1.5||f.w>2.5)&&max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>=.08);
    if clay{c=lm_beaver(c,s,wp,n,w);}else{c=lm_tiles(c,s,wp,n,w,true);}
    c=rc_weather(c,base,s,n,select(0.,smoothstep(-2.6,-.2,s.y),own),select(0.,1.,f.w>.5&&f.w<1.5&&roof_weather.value.z<.5));
   }

@@ -390,6 +390,16 @@ where
         };
         self.persistence(outcome)
     }
+    pub(super) fn fullscreen(&self) -> bool {
+        self.store.get_item("fullscreen").ok().flatten().as_deref() != Some("off")
+    }
+
+    pub(super) fn save_fullscreen(&mut self, on: bool) {
+        if self.store.set_item("fullscreen", if on { "on" } else { "off" }).is_err() {
+            tracing::warn!("Could not save fullscreen preference");
+        }
+    }
+
     pub fn enhanced_graphics(&self) -> bool {
         self.store.get_item("graphicsMode").ok().flatten().as_deref() == Some("enhanced")
     }

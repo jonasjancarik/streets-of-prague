@@ -38,6 +38,12 @@ The separate `rust/` workspace launches into a bounded Újezd third-person walki
 and Physical driving MVP. From PowerShell at the repository root, run
 `./scripts/rust.ps1 run -p sop-native --release`. With a regular Rust installation on
 other platforms, enter `rust/` and run `cargo run -p sop-native --release`.
+
+Desktop play starts in borderless full screen. The in-game full-screen button
+saves your choice when a save profile is active. Pass `--windowed` for one
+launch in a window. Scripted runs, test sessions, captures, frame-limited
+runs and metrics collection use the requested window size.
+
 Map data stays shared with the existing game. See [Stage 2 controls, packaging,
 test API and acceptance evidence](rust-stage2.md). Pass `--foundation` after Cargo's
 separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution and

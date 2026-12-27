@@ -1,12 +1,21 @@
 // Source ground.ts strips hold and shading.ts pPaint. Existing 44B UV stores
 // centre-line x/z offset; genuine width is fixed0.12m. eye.w is actual viewport.
+// The crossing and road are draped on different triangles. Give markings
+// clearance in depth only, without moving the stripe edges or the ground.
+fn crossing_depth(clip:vec4<f32>)->f32{
+ let raised=clip+camera.view_projection[1]*.045;
+ if(raised.w<=0.||clip.w<=0.){return clip.z;}
+ return min(clip.z,raised.z*(clip.w/raised.w));
+}
 fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2<f32>,width:f32)->Output{
  var o:Output;let clip=camera.view_projection*vec4(position,1.);
  // The view rotation is orthonormal: the xyz norm of VP's y row is P[1][1].
  let sy=length(vec3(camera.view_projection[0].y,camera.view_projection[1].y,camera.view_projection[2].y));
  let pixel=abs(clip.w)*2./max(sy*asphalt_frame.eye.w,1e-6);
  let p=position+vec3(offset.x,0.,offset.y)*(max(1.,1.6*pixel/width)-1.);
- o.paint_hold=vec4(offset,select(width,0.,width==1.),0.);o.world=p;o.normal=normal;o.color=colour;o.clip=camera.view_projection*vec4(p,1.);o.view_depth=o.clip.w;return o;
+ o.paint_hold=vec4(offset,select(width,0.,width==1.),0.);o.world=p;o.normal=normal;o.color=colour;o.clip=camera.view_projection*vec4(p,1.);
+ if(width==.5){o.clip.z=crossing_depth(o.clip);}
+ o.view_depth=o.clip.w;return o;
 }
 // Direct indexed draws retain their order and original 44-byte vertices.
 @vertex fn vs_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>,@builtin(instance_index) kind:u32)->Output{
@@ -98,10 +107,11 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
    let q=vec2(dot(p,vec2(.8,.6)),dot(p,vec2(-.6,.8)));
    let smear=smoothstep(.62,.82,road_noise(q*vec2(.35,6.)+vec2(7.)))*smoothstep(.45,.75,film);
    c=mix(c,vec3(.06,.06,.065),smear*.55*mid*age);
+   let off=length(i.paint_hold.xy);
+   // Evaluate derivatives before the per-fragment paint test.
+   let across=max(length(vec2(dpdx(off),dpdy(off))),.0004);
    if(i.paint_hold.z>0.){
-     let off=length(i.paint_hold.xy);let edge=max(0.,i.paint_hold.z*.5-off);
-     // Metres across the line to a pixel, on strips widened for distance too.
-     let across=max(length(vec2(dpdx(off),dpdy(off))),.0004);
+     let edge=max(0.,i.paint_hold.z*.5-off);
      let local_wear=smoothstep(.2,.7,road_noise(p*.13+vec2(57.)));
      // Two turned noises, so the chips show no square cells.
      let chip=smoothstep(.55,.68,road_noise(q*19.+vec2(11.))*.45+road_noise(p*37.)*.33+road_noise(q*83.+vec2(5.))*.22);
@@ -164,7 +174,7 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
 // Source laying angle is a genuine per-piece attribute. It has a dedicated
 // varying, never a fake normal or another vertex/storage/bind layout.
 struct TactileOutput{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) colour:vec3<f32>,@location(2) lay:f32,@location(3) view_depth:f32};
-@vertex fn vs_tactile(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>)->TactileOutput{var o:TactileOutput;o.world=p;o.colour=c;o.lay=uv.x;o.clip=camera.view_projection*vec4(p,1.);o.view_depth=o.clip.w;return o;}
+@vertex fn vs_tactile(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>)->TactileOutput{var o:TactileOutput;o.world=p;o.colour=c;o.lay=uv.x;o.clip=camera.view_projection*vec4(p,1.);o.clip.z=crossing_depth(o.clip);o.view_depth=o.clip.w;return o;}
 // Blocks of 20 cm, each from its own batch, with trodden dust between and on the studs.
 fn tactile_colour(i:TactileOutput,studs:bool)->vec3<f32>{let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);let row=floor(q.y/.2);let f=vec2(q.x/.2+.5*(row-2.*floor(row*.5)),q.y/.2);let b=fract(f);let edge=min(b,vec2(1.)-b)*.2;let tile=min(edge.x,edge.y);let wide=length(fwidth(q));let d=1.-smoothstep(.012,.042,wide);let one=1.-smoothstep(.08,.3,wide);
  let batch=road_noise(floor(f)*3.7+vec2(.37,.61));let patches=road_fbm(q*1.1+vec2(5.));var c=i.colour*mix(1.,.72+.56*batch,one)*(.86+.28*patches);

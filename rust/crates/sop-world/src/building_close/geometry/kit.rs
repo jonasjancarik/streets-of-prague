@@ -881,12 +881,9 @@ pub(super) fn foot(
     // bands for how late the shop stays lit, read by native_foot_shade.wgsl.
     for &(span, late) in &fronts.lights {
         let dark = 0.52 + 0.16 * f32::from(late);
-        let spill = if crate::building_close::window_falloff() {
-            window_spill(span, [lo, hi], outward, at, foot)
-        } else {
-            classic_pool(span, [lo, hi], outward, at, foot)
-        };
-        for (p, glow) in spill {
+        // Both modes feather the outer edges in the same vertex stream.
+        // Classic keeps its brighter centre without a texture or blur pass.
+        for (p, glow) in window_spill(span, [lo, hi], outward, at, foot) {
             out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, dark + glow])?;
         }
     }
@@ -956,27 +953,6 @@ pub(super) fn foot(
         }
     }
     Ok(())
-}
-
-fn classic_pool(
-    [left, right]: [f64; 2],
-    [lo, hi]: [f64; 2],
-    outward: DVec3,
-    at: impl Fn(f64) -> DVec3,
-    foot: impl Fn(f64) -> f64,
-) -> Vec<(DVec3, f32)> {
-    let (l, r) = (left.max(lo), right.min(hi));
-    if r - l < 0.4 { return Vec::new(); }
-    let (a, z) = (at(l), at(r));
-    let along = (z - a).normalize() * 0.7;
-    let (c, d) = (z + outward * 2.4, a + outward * 2.4);
-    let mut lit = vec![(a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.)];
-    for [l, r] in super::slope::even(l, r, foot) {
-        let (a, z) = (at(l), at(r));
-        let (c, d) = (z + outward * 2.4, a + outward * 2.4);
-        lit.extend([(a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.)]);
-    }
-    lit
 }
 
 // The bright edge follows the glass. A dimmer strip widens out from each jamb.

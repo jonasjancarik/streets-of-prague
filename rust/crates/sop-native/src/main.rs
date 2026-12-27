@@ -734,6 +734,9 @@ struct Options {
     /// Resume a source slot from the explicit profile (for example auto).
     #[arg(long, requires = "save_dir")]
     resume: Option<String>,
+    /// Start in a window for this session without changing the saved preference.
+    #[arg(long)]
+    windowed: bool,
     #[arg(long, default_value_t = 1280)]
     width: u32,
     #[arg(long, default_value_t = 800)]
@@ -785,6 +788,11 @@ fn parse_graphics_choice(value:&str)->Result<sop_app::persistence::graphics::Cho
         .ok_or_else(||"expected auto, ultra, high, medium, low, lowest or custom".to_owned())
 }
 impl Options {
+    fn interactive_display(&self) -> bool {
+        !self.scripted && self.test_port.is_none() && self.frames == 0
+            && self.capture.is_none() && self.metrics_out.is_none()
+    }
+
     fn initial_session_random(&self) -> sop_core::random::SessionRandom {
         let rng = self.test_session_seed.map_or_else(Default::default, |seed|
             sop_core::random::SessionRandom::from_seed(seed).expect("validated session seed"));
@@ -13066,9 +13074,12 @@ impl ApplicationHandler<Event> for App {
         self.suspended = false;
         self.observe_visibility();
         if self.window.is_none() {
+            let fullscreen = self.options.interactive_display() && !self.options.windowed
+                && self.audio_preferences.fullscreen();
             match event_loop.create_window(
                 Window::default_attributes()
                     .with_title("Streets of Prague — loading tile")
+                    .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
                     .with_inner_size(PhysicalSize::new(self.options.width, self.options.height)),
             ) {
                 Ok(window) => {
@@ -16138,6 +16149,18 @@ mod startup_tests {
         assert!(!controller_guide_available(hud, true, None, false));
         let fine = PassengerHud { decision: Some(0.), ..hud };
         assert!(!controller_guide_available(fine, false, None, false));
+    }
+
+    #[test]
+    fn fullscreen_startup_excludes_capture_and_test_sessions() {
+        let mut options = Options::try_parse_from(["sop-native"]).unwrap();
+        assert!(options.interactive_display() && !options.windowed);
+        options.test_port = Some(5787);
+        assert!(!options.interactive_display());
+        options.test_port = None;
+        options.frames = 1;
+        assert!(!options.interactive_display());
+        assert!(Options::try_parse_from(["sop-native", "--windowed"]).unwrap().windowed);
     }
 
     #[test]

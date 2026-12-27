@@ -18,7 +18,7 @@ pub fn shader() -> String {
     crate::sun_shadows::material_shader(&format!(
         "{}\nconst window_falloff = {};\n{}",
         &source[..end],
-        sop_world::building_close::window_falloff(),
+        crate::graphics_mode::feature("SOP_EMISSIVE_VOXELS"),
         include_str!("../../../shaders/native_foot_shade.wgsl")
     ))
 }
