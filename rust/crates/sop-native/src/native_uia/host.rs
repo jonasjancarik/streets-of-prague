@@ -11,8 +11,8 @@ use winit::event_loop::ActiveEventLoop;
 fn setting(row: Row, value: &str) -> Kind {
     use Row::*;
     match row {
-        FirstPerson | Graphics | Levels | Surfaces | Quality | KeepLevel | SwitchAuto | QualityBack | ShadowBack
-        | MaterialBack | RoofControls | RoofBack | PopulationControls | PopulationBack => {
+        FirstPerson | Graphics | Levels | Surfaces | Quality | KeepLevel | SwitchAuto | Back | Level(_) | Apply
+        | ShadowControls | RoofControls | PopulationControls | ImageQuality | Effects => {
             Kind::Button
         }
         Minimap | CrashSlowMo | Statistics | Glow | MotionBlur | MaterialLook | CloseRelief
@@ -48,7 +48,7 @@ impl App {
                 if self.pause_snapshot().operation
                     != crate::native_pause_menu::Operation::Loading =>
             {
-                (4, 9)
+                (4, 10)
             }
             Panel::Settings if !self.settings_panel.population_entry_active() => (3, 9),
             Panel::Audio => (3, 8),
@@ -100,7 +100,7 @@ impl App {
             } else {
                 None
             };
-            let text = rows.get(row)?;
+            let (text, mark) = sop_render::split_menu_mark(rows.get(row)?);
             let focused = text.starts_with(" - ");
             let line = text
                 .strip_prefix(" - ")
@@ -113,18 +113,7 @@ impl App {
                         return None;
                     }
                     let kind = setting(s.row, s.value);
-                    // Quality can be arrow-only when Enter has no admitted
-                    // submenu. Never advertise an activation in that case.
-                    let enter = s.row != Row::Quality
-                        || snapshot.is_some_and(|s| {
-                            let a = s.supports;
-                            a.shadows
-                                || a.sharpness
-                                || a.textures
-                                || a.crowd_density
-                                || a.traffic_density
-                        });
-                    let enabled = s.editable && enter && (!pending || kind == Kind::Button);
+                    let enabled = s.editable && (!pending || kind == Kind::Button);
                     (s.label.into(), s.value.into(), kind, enabled, s.selected)
                 }
                 Panel::Audio | Panel::Camera => {
@@ -137,13 +126,16 @@ impl App {
                     (name, value, kind, true, item == selected)
                 }
                 Panel::Pause => {
-                    let disabled =
-                        line.ends_with(" - UNAVAILABLE") || line.ends_with(" - Nedostupné");
+                    let (name, value) = line.split_once("  ").unwrap_or((line, ""));
+                    let kind = match mark {
+                        sop_render::MenuMark::Adjust => boolean(value).map_or(Kind::Choice, Kind::Switch),
+                        _ => Kind::Button,
+                    };
                     (
-                        line.into(),
-                        String::new(),
-                        Kind::Button,
-                        !disabled,
+                        name.into(),
+                        value.into(),
+                        kind,
+                        mark != sop_render::MenuMark::Disabled,
                         item == usize::from(self.pause_menu.status().selected),
                     )
                 }

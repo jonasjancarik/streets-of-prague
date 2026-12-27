@@ -1,5 +1,7 @@
 //! Authentic Source OSM building geometry over the existing immutable World.
 //! Local roof decisions use Source's id hashes; no gameplay/session RNG is read.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod offline;
 mod details;
 pub(crate) use details::{Piece, Use};
 mod geometry;

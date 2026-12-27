@@ -216,19 +216,6 @@ fn actual_source_tables_and_window_shader_are_valid_and_capped() {
     }
     assert_eq!(w::sampler().anisotropy_clamp, 8);
     assert_eq!(w::sampler().address_mode_u, wgpu::AddressMode::ClampToEdge);
-    let result = std::process::Command::new("node")
-        .arg(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../scripts/rust-generate-facade-tables.mjs"),
-        )
-        .arg("--check")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
 #[test]
 fn native_window_prepare_is_send_without_running_a_device() {
@@ -296,19 +283,6 @@ fn actual_source_layers_joinery_and_room_math_remain_faithful() {
             }
         }
     }
-    let result = std::process::Command::new("node")
-        .arg(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../scripts/rust-reference-window-material.mjs"),
-        )
-        .arg("--check")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
 #[test]
 fn window_packet_derives_same_display_wet_relief_and_allocates_nothing() {

@@ -130,27 +130,21 @@ fn actual_prague_stairs_draw_in_world_and_match_source_factory() -> Result<()> {
             );
         }
     }
-    let out = root.join(".codex-attachments/cache/surveyed-stairs");
-    std::fs::create_dir_all(&out)?;
-    let input = out.join(format!("{}.input.json", std::process::id()));
-    let output = out.join(format!("{}.source.json", std::process::id()));
-    std::fs::write(
-        &input,
-        serde_json::to_vec(
-            &serde_json::json!({"flights":flights,"reference":index.reference(),"queries":queries}),
-        )?,
-    )?;
-    let run = std::process::Command::new("node")
-        .arg(root.join("scripts/rust-check-surveyed-stairs.mjs"))
-        .arg(input)
-        .arg(&output)
-        .output()?;
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let expected: Prepared = serde_json::from_slice(&std::fs::read(output)?)?;
+    // Frozen output of the original surveyedStairGeometry for this tile.
+    #[derive(serde::Deserialize)]
+    struct Reference {
+        queries: Vec<[f64; 3]>,
+        #[serde(flatten)]
+        geometry: Prepared,
+    }
+    let reference: Reference = serde_json::from_slice(&sop_world::unpack(include_bytes!(
+        "../../../tests/fixtures/surveyed-stairs.json.gz"
+    ))?)?;
+    assert_eq!(queries.len(), reference.queries.len());
+    for (a, b) in queries.iter().flatten().zip(reference.queries.iter().flatten()) {
+        assert!((a - b).abs() < 1e-8, "height query {a} vs {b}");
+    }
+    let expected = reference.geometry;
     for (a, b) in [
         (&actual.body, &expected.body),
         (&actual.edges, &expected.edges),

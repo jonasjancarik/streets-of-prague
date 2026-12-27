@@ -10,7 +10,7 @@ The service lists many trees more than once: in November 2026 its 279,395 points
 from it (distinct below) has one tree in each place. --tiles takes the copies out of tiles
 built before that, and writes the tiles that change, with nothing but their trees changed,
 into --out/tiles. (A tile's *.passages.json.gz is bound to the tile's bytes: prepare those
-again afterwards, scripts/rust-prepare-passages.mjs.)
+again afterwards, sop-map passages.)
 
 build_tiles.py merges them with OSM's trees (merge below): where both have a tree
 within DUPLICATE metres, IPR's stands (its position is surveyed), and OSM's is left
@@ -200,7 +200,7 @@ def tree_list(text):
 
 def moved_list(text):
     """The same for the trees the native game's survey moved out of the way, [number of the
-    tree in the tile, x, y] (rust-survey-lanes.mjs); None in a tile without that survey."""
+    tree in the tile, x, y] (sop-map survey); None in a tile without that survey."""
     if TERRAIN not in text:
         return None
     if text.count(TERRAIN) != 1:

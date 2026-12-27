@@ -1,6 +1,7 @@
 // A two-view diagnostic in the existing Native lamp carrier, using ordinary
 // Settings controls. No simulation steps are issued between the held views.
 import assert from 'node:assert/strict';
+import {keysTo} from './rust-ui-pointer-check.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -35,14 +36,7 @@ export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profi
   assert(row==='LampLevel'||row==='SunSize');const sun=row==='SunSize',field=sun?'sun_size':'lamp_level';
   const check=q=>{assert.deepEqual(posedReceiverHold(q),held,'ordinary paused settings changed Source game/actors/weather/Scene');return q;};
   s=check(await call({op:'pause_menu',action:'toggle'}));assert(s.pause_menu.state.open);
-  for(let i=0;i<7&&s.pause_menu.state.selected!==5;i++)s=check(await call({op:'pause_menu',action:'down'}));
-  assert.equal(s.pause_menu.state.selected,5);s=check(await call({op:'pause_menu',action:'activate'}));
-  assert(s.settings.open&&s.settings.page==='Main');
-  for(let i=0;i<9&&s.settings.selected!=='Graphics';i++)s=check(await call({op:'settings',action:'down'}));
-  assert.equal(s.settings.selected,'Graphics');s=check(await call({op:'settings',action:'activate'}));
-  assert.equal(s.settings.page,'Graphics');assert.equal(s.settings.selected,'Quality');
-  s=check(await call({op:'settings',action:'activate'}));assert.equal(s.settings.page,'Shadows');
-  for(let i=0;i<8&&s.settings.selected!==row;i++)s=check(await call({op:'settings',action:'down'}));
+  s=await keysTo(async action=>check(await call({op:'settings',action})),'Graphics','ShadowControls',row);
   assert.equal(s.settings.selected,row);assert(!s.settings.graphics.view.shadows.lamp_fixed,'CLI-fixed lamp row is not an ordinary editable setting');
   const before=s.settings.graphics.current_shadow_quality[field];if(sun){assert.equal(before,2048);assert.equal(value,512);}else assert.equal(Math.abs(value-before),1);
   const targets=sun?[1024,512]:[value];

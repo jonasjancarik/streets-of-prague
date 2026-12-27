@@ -14,12 +14,18 @@ impl Streaming {
     /// Resident.required is deliberately false. Manual presets hide all page
     /// publications until EVERY current protected visual owner matches.
     pub(crate) fn manual_quality_pages_ready(&self,renderer:&Renderer)->bool{
-        !self.required_gpu.tiles.slice().is_empty()&&self.required_gpu.tiles.slice().iter().all(|id|{
-            self.cache.resident(*id).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
+        let [ready,all]=self.manual_quality_pages(renderer);
+        all!=0&&ready==all
+    }
+    /// Required streets drawn in the wanted detail, and all of them.
+    pub(crate) fn manual_quality_pages(&self,renderer:&Renderer)->[usize;2]{
+        let tiles=self.required_gpu.tiles.slice();
+        [tiles.iter().filter(|&&id|{
+            self.cache.resident(id).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 &&renderer.source_tile_drawn(r.ticket)&&r.payload.as_ref().is_some_and(|p|
                     p.world.render_spacing==self.ground_spacing&&crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter)
                     &&p.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.owns(&self.index)&&s.stats.unprepared_roof_parents==0))))
-        })
+        }).count(),tiles.len()]
     }
     pub(crate) fn set_ground_spacing(&mut self, target: Option<Spacing>) -> Result<()> {
         if let Some(s) = target {

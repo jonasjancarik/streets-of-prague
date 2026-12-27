@@ -43,8 +43,8 @@ if (!fresh || !previous || args.length !== 2 || [countTolerance, sizeTolerance, 
   process.exit(2);
 }
 
-const root = new URL('..', import.meta.url).pathname;
-const gameFormat = Number(readFileSync(join(root, 'src/data.ts'), 'utf8').match(/^export const DATA_FORMAT = (\d+);/m)?.[1]);
+const gameFormat = Number(readFileSync(new URL('../rust/crates/sop-world/src/lib.rs', import.meta.url), 'utf8').match(/this\.format == (\d+),/)?.[1]);
+if (!gameFormat) throw new Error("Cannot determine the map format accepted by sop-world");
 // What every tile's JSON lists (ORDER in pipeline/layers.py, without fences, marks and
 // drives, which maps built before those existed lack and the game does without).
 const LISTS = ['areas', 'lots', 'roads', 'buildings', 'walls', 'rails', 'passages', 'weirs', 'crossings', 'trees', 'drive', 'walk', 'sections'];
@@ -105,7 +105,7 @@ function checkArea(area) {
   } catch (e) {
     return fail(area, `index.json can't be read (${e.message})`);
   }
-  if ((index.format ?? 1) !== gameFormat) fail(area, `the map has format ${index.format ?? 1} but the game reads format ${gameFormat} (DATA_FORMAT in src/data.ts)`);
+  if ((index.format ?? 1) !== gameFormat) fail(area, `the map has format ${index.format ?? 1} but the game reads format ${gameFormat} (MapIndex in sop-world)`);
   if (!Array.isArray(index.tiles) || !index.tiles.length) return fail(area, 'index.json lists no tiles');
   const keys = index.tiles.map(([i, j]) => `${i}_${j}`);
   const listed = new Set(keys);

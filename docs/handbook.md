@@ -1,33 +1,36 @@
 # How Streets of Prague works
 
-The developer's handbook: how to run and test the game, what each part of it does, how
-the map is built from open data and how the game is deployed. For what the game is and
-how to start, see the [README](../README.md); the credits and licences are there too.
+## Rust builds
 
-The game started as the driving prototype inside `prague-game` (a Prague 1945
-experiment) and was split out with its history at `prague-game@c271397`.
+See the [README](../README.md#running-it-yourself) for native setup. With Cargo
+on PATH, `npm run build` builds the native release and `npm run dev` runs it.
+Both run in `rust/`. Use `npm run dev -- --data ../public/data/praha_now` for a
+prepared full map. The [native packaging guide](rust-native-full-package.md)
+covers the full city asset requirements.
 
-```bash
-npm install
-npm run dev          # http://localhost:5191
-npm run typecheck    # check browser source with strict TypeScript
-npm run build        # typecheck, then make a production build
-node scripts/bench.mjs   # frame times in Chrome at a few places (options in the script)
-node scripts/scene.mjs run all   # test scenarios in headless Chrome (see Testing below)
-```
+For the secondary browser host install the wasm32-unknown-unknown target and
+wasm-bindgen-cli 0.2.130. On Windows run `./scripts/rust-browser-build.ps1`,
+then `npm run dev:browser` and open <http://127.0.0.1:8175/>.
+Run `node --test rust/browser/*.test.mjs` to test the host helpers.
+The [Rust workflow](../.github/workflows/rust.yml) lists the platform checks.
 
-For an in-page performance comparison, `bench.mjs --ab-order abba` balances gradual
-drift across four timing windows; `baab` reverses that order. Use a duration containing
-complete four-window blocks. The JSON includes each window's FPS, draw calls and triangles.
-`abba-baab` alternates both orders in one page and requires complete eight-window blocks.
+## Offline map tools
 
-On Windows, the same development command works in Command Prompt or PowerShell.
-Use `npm.cmd` if PowerShell blocks `npm.ps1`. The default port is 5191; set the
-`PORT` environment variable or pass `npm run dev -- --port 5192` to change it. A git
-worktree's dev server has a port of its own (see "Scenes in a busy checkout" below).
-Vite watches browser source, leaving `pipeline/`, `trailer/`, `rust/`, `.local-rust/`, `public/data/` and
-other checkouts under `.claude/worktrees/` unwatched. Rebuild map data as usual;
-reload the page to see it. Dependency discovery starts from the game's `index.html`.
+The Python pipeline builds the host tool `sop-map` from the locked Rust
+workspace on first use. It generates shop signs, surveyed lanes and road
+paint, parking polygons, terrain targets, road profiles and passage banks.
+These steps use the current checkout and require Cargo. Windows users can
+also use the repository's portable Rust installation.
+
+To reuse a prebuilt tool, run `cargo build --locked --release -p sop-map` in
+`rust/` and set `SOP_MAP_BIN` to the absolute path of the resulting executable.
+Leave it unset during development so Cargo picks up source changes.
+
+Run `cargo test --locked -p sop-map` in `rust/` for the producer tests.
+When rebuilding an existing city, stage it separately and review the result
+before replacing the shipped data. The Rust sign printer uses a bundled font.
+Street markings, bridge approaches and passage linings can differ from older
+maps. Regenerate passage banks last because they bind the final tile bytes.
 
 ### Rust native MVP
 
@@ -64,6 +67,17 @@ the default.
 On the graphics branch, **F9** switches the additional indirect light on and
 off in play. See [Native lighting and reflections](graphics-reflections.md)
 for the Újezd × Vítězná day and night scenes, comparison switches and current limits.
+
+Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
+Display > Graphics level picks a level and changes it once, on Apply. See the
+[native menu notes](rust-native-menu.md).
+
+## Historical implementation notes
+
+The sections below describe the original web game and the map pipeline.
+References to Vite, TypeScript modules, scenarios and web deployment apply
+to the historical checkout. For current Rust behavior see the
+[engine documentation](./) and the crate tests.
 
 ### Testing
 

@@ -3,7 +3,22 @@
 // focus, preference, body, outcome or frame state is injected.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+const TABS = ['Game', 'Display', 'Controls', 'Sound', 'More'];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Row names as settings.rows gives them; a level is 'Level:low'.
+const named = row => typeof row === 'string' ? row : 'Level:' + row.Level.toLowerCase();
+export const rowIndex = (s, name) => s.settings.rows.findIndex(r => named(r) === name);
+/// The same way by ordinary keys: from the open pause menu to a page or row.
+/// `act` sends one settings action and returns the status after it.
+export async function keysTo(act, ...rows) {
+  let s = await act('open');
+  for (const [i, name] of rows.entries()) {
+    for (let n = 0; n < 12 && named(s.settings.selected) !== name; n++) s = await act('down');
+    assert.equal(named(s.settings.selected), name, `no ${name} on ${s.settings.page}`);
+    if (i < rows.length - 1) s = await act('activate');
+  }
+  return s;
+}
 export function pointer(call) {
   const raw = async input => {
     const s = await call({op: 'pointer', ...input});
@@ -41,17 +56,30 @@ export function pointer(call) {
   }
   return {
     raw, ready, click,
-    // Surfaces is the ordinary Right action on the Graphics quality row.
-    // Its help text is not a published pointer shortcut rectangle.
-    surfaces: async () => {
-      const s = await ready('settings', (_, s) => s.settings.page === 'Graphics');
-      const rect = s.pointer_ui.rows.find(r => r.item === 0)?.rect;
-      assert(rect, 'published Graphics quality row');
-      await raw({kind: 'move', x: (rect[0] + rect[2]) / 2, y: (rect[1] + rect[3]) / 2});
-      const changed = await call({op: 'settings', action: 'right'});
-      assert(!changed.error, changed.error);
-      return ready('settings', (_, s) => s.settings.page === 'Materials');
+    // Menu pages by name, through the drawn tabs and rows. Rows are found in
+    // settings.rows, so a page can gain a row without breaking its callers.
+    tab: (panel, name) => click(panel, p => p.menu?.tabs[TABS.indexOf(name)]),
+    row: async (name, part = 'rect') => {
+      const s = await ready('settings', (_, s) => rowIndex(s, name) >= 0);
+      return click('settings', p => p.rows.find(r => r.item === rowIndex(s, name))?.[part]);
     },
+    // From the pause menu to the Display tab, then through each named row.
+    settings: async (...rows) => {
+      await click('pause', p => p.menu?.tabs[TABS.indexOf('Display')]);
+      await ready('settings', (_, s) => s.settings.page === 'Main');
+      for (const name of rows) {
+        const page = (await ready('settings', (_, s) => rowIndex(s, name) >= 0)).settings.page;
+        const i = rowIndex(await call({op: 'status'}), name);
+        await click('settings', p => p.rows.find(r => r.item === i)?.rect);
+        await ready('settings', (_, s) => s.settings.page !== page);
+      }
+      return ready('settings');
+    },
+    // The game tab, from any other tab.
+    game: async panel => { await click(panel, p => p.menu?.tabs[TABS.indexOf('Game')]); return ready('pause'); },
+    // The x in the corner closes the whole menu and resumes play.
+    close: panel => click(panel, p => p.menu?.close),
+    back: panel => click(panel, p => p.menu?.back),
     item: (panel, item, part = 'rect') => click(panel, p => p.rows.find(r => r.item === item)?.[part]),
     shortcut: (panel, key) => click(panel, p => p.rows.flatMap(r => r.shortcuts).find(s => s.key === key)?.rect),
     portrait: item => click('start', p => p.portraits[item]),
@@ -70,10 +98,10 @@ export async function checkPointerSettings({call, shot, feedbackPath}) {
   s = await ui.raw({kind: 'release'});
   assert(s.pause_menu.state.open && s.game.paused, 'cancelled pointer resumed gameplay');
   const language = s.pause_menu.state.language;
-  await ui.shortcut('pause', 'KeyL');
+  await ui.item('pause', 6);
   s = await ui.ready('pause'); assert.notEqual(s.pause_menu.state.language, language);
-  await ui.shortcut('pause', 'KeyL');
-  s = await ui.item('pause', 3);
+  await ui.item('pause', 6);
+  s = await ui.tab('pause', 'Sound');
   s = await ui.ready('audio'); const engine = s.audio_preferences.volumes[0];
   s = await ui.item('audio', 1, 'decrease');
   assert(Math.abs(s.audio_preferences.volumes[0] - Math.max(0, engine - .05)) < 1e-12);
@@ -85,27 +113,27 @@ export async function checkPointerSettings({call, shot, feedbackPath}) {
   s = await ui.raw({kind: 'wheel', delta_y: 120});
   assert.notEqual(s.audio_settings.selection, before, 'modal wheel did not navigate audio controls');
   await ui.shortcut('audio', 'Escape');
-  await ui.item('pause', 5);
-  s = await ui.ready('settings'); assert.equal(s.settings.page, 'Main');
-  await ui.item('settings', 2); s = await ui.ready('settings');
-  assert.equal(s.settings.page, 'Graphics');
+  await ui.settings('Levels');
+  // Picking a level changes nothing until Apply.
+  const level = s.settings.graphics.stored.choice;
+  await ui.row(level === 'low' ? 'Level:medium' : 'Level:low'); s = await ui.ready('settings');
+  assert.equal(s.settings.selected, 'Apply'); assert.equal(s.settings.graphics.stored.choice, level);
+  if (shot) await shot('pointer-levels');
+  await ui.back('settings'); s = await ui.ready('settings', (_, s) => s.settings.page === 'Main');
+  await ui.row('Graphics'); s = await ui.ready('settings', (_, s) => s.settings.page === 'Graphics');
   if (shot) await shot('pointer-graphics');
   await ui.shortcut('settings', 'Escape');
-  await ui.item('settings', 1); s = await ui.ready('camera');
+  await ui.row('FirstPerson'); s = await ui.ready('camera');
   const fov = s.first_person_settings.fov;
   s = await ui.item('camera', 0, fov > 45 ? 'decrease' : 'increase');
   assert.notEqual(s.first_person_settings.fov, fov);
   await ui.item('camera', 0, fov > 45 ? 'increase' : 'decrease');
   await ui.shortcut('camera', 'Escape');
-  await ui.shortcut('settings', 'Escape');
-  await ui.shortcut('pause', 'F1');
-  await ui.shortcut('help', 'KeyC'); s = await ui.ready('help');
-  assert(s.controls_help.credits, 'pointer did not open Source credits');
+  await ui.tab('settings', 'More'); await ui.ready('help', (_, s) => s.controls_help.more);
+  await ui.item('help', 0); s = await ui.ready('help', (_, s) => s.controls_help.credits);
   if (shot) await shot('pointer-credits');
-  await ui.shortcut('help', 'KeyC');
-  await ui.shortcut('help', 'KeyW'); s = await ui.ready('help');
-  assert(s.controls_help.services && !s.controls_help.credits, 'pointer did not open web services');
-  assert.equal(s.controls_help.rows[13], 'https://play.streetsofprague.com/?menu');
+  await ui.back('help'); s = await ui.ready('help', (_, s) => s.controls_help.more);
+  await ui.item('help', 1); s = await ui.ready('help', (_, s) => s.controls_help.services);
   if (shot) await shot('pointer-web-services');
   if(feedbackPath){
     const frozenFeedback={elapsed:s.game.elapsed,clock:s.progress.clock,car:s.game.car,walker:s.game.walker};
@@ -115,7 +143,7 @@ export async function checkPointerSettings({call, shot, feedbackPath}) {
     assert.deepEqual({elapsed:s.game.elapsed,clock:s.progress.clock,car:s.game.car,walker:s.game.walker},frozenFeedback);
     receipt.nativeFeedback={bytes:readFileSync(feedbackPath).length,attachment:[png.readUInt32BE(16),png.readUInt32BE(20)],nativeHttp:false,hostedSend:'not exercised'};
   }
-  await ui.shortcut('help', 'KeyC'); await ui.shortcut('help', 'Escape');
+  await ui.game('help');
   // The actual catalogue/confirmation owner remains in charge. A first click
   // arms a real load; Back discards it without replacing the current scene.
   await ui.item('pause', 2); s = await ui.ready('saves');
@@ -125,7 +153,7 @@ export async function checkPointerSettings({call, shot, feedbackPath}) {
   s = await ui.shortcut('saves', 'Escape');
   assert(!s.saved_games.state.open && s.pause_menu.state.open);
   assert.deepEqual({elapsed: s.game.elapsed, clock: s.progress.clock, car: s.game.car, walker: s.game.walker}, frozen, 'modal pointer changed gameplay');
-  await ui.item('pause', 0);
+  await ui.close('pause');
   receipt.scope = 'published ordinary pointer; pause, CS/EN, audio, graphics, numeric camera, help/credits/web services and real saved-list confirmation/back';
   receipt.cpu_bytes = s.pointer_ui.cpu_bytes;
   receipt.os_pointer_delivery_qualified = false;

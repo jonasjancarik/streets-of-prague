@@ -496,6 +496,41 @@ fn beta_retaining_walls_keep_physical_stations_across_detail_changes() {
     }
 }
 
+#[test]
+#[cfg(all(not(target_arch = "wasm32"), feature = "landmark-assets"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+fn beta_landmark_arriving_with_a_detail_change_is_new_content() {
+    use crate::ground_quality::Spacing;
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let assets = Disk(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    // Letohradek Kinskych stands here.
+    let id = TileId(50, 59);
+    let build = |fine: Option<f64>, landmarks: bool| {
+        let mut input = bytes(&files, &index, id).with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested)
+            .with_roof_clutter(fine.is_none());
+        ready(input.fetch_ground_relief(&files, &index));
+        if landmarks { ready(input.fetch_landmarks(&assets, &index, &sources, &[])).unwrap(); }
+        if let Some(fine) = fine { input = input.with_ground_spacing(Spacing { fine, flat: 8. }).unwrap(); }
+        let tile = input.build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        assert_eq!(tile.world.landmarks.replacements.len(), usize::from(landmarks), "{:?}", tile.world.landmarks.errors);
+        tile.physics.unwrap().unwrap()
+    };
+    let (first, low) = (build(None, false), build(Some(4.), false));
+    assert!(first.same_content(&low));
+    assert_eq!(first.geometry_difference(&low), None);
+    let (whole, whole_low) = (build(None, true), build(Some(4.), true));
+    assert!(whole.same_content(&whole_low));
+    assert_eq!(whole.geometry_difference(&whole_low), None);
+    // The first change of level can bring the building with it.
+    assert!(!first.same_content(&whole_low));
+    assert_eq!(first.geometry_difference(&whole_low),
+        Some(("layer bounds or origin", Some(crate::physics_source::Kind::Building))));
+}
+
 /// Builds every square of the map in SOP_TEST_PRAHA_DATA as the game does and prints a line
 /// for each that fails or is drawn without one of its layers. SOP_SQUARES_PART=2/8 takes a
 /// share of them, SOP_SQUARES="52_66 56_64" only those; SOP_SQUARES_THREADS defaults to 3.

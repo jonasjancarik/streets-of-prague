@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import build_map
@@ -29,6 +30,14 @@ class BuildMapTest(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def test_map_workers_share_the_compiled_tool(self):
+        binary = self.tmp_path / "sop-map"
+        binary.touch()
+        build_map.map_tool.cache_clear()
+        self.addCleanup(build_map.map_tool.cache_clear)
+        with patch.dict("os.environ", SOP_MAP_BIN=str(binary)):
+            self.assertEqual(build_map.map_tool(), binary.resolve())
 
     def test_every_map_step_is_built(self):
         """A new build_* script or layer step goes into build_map.steps (or NOT_MAP_STEPS)."""

@@ -6,7 +6,7 @@ pub(crate) fn control(panel: Panel, rows: &[String]) -> Option<&str> {
         Panel::Audio => 3..11,
         Panel::Camera => 3..6,
         Panel::Settings => 3..12,
-        Panel::Pause => 4..13,
+        Panel::Pause => 4..14,
         Panel::Start if rows.len() == 22 => 6..17,
         _ => return None,
     };
@@ -14,7 +14,7 @@ pub(crate) fn control(panel: Panel, rows: &[String]) -> Option<&str> {
 }
 
 pub(crate) fn describe(panel: Panel, rows: &[String], focused: &str, out: &mut String) {
-    let value = focused.strip_suffix(" [<] [>]").unwrap_or(focused);
+    let (value, mark) = sop_render::split_menu_mark(focused);
     for word in value.split_whitespace() {
         if !out.is_empty() {
             out.push(' ');
@@ -23,7 +23,7 @@ pub(crate) fn describe(panel: Panel, rows: &[String], focused: &str, out: &mut S
     }
     let cs = rows
         .first()
-        .is_some_and(|s| s.starts_with("Nastavení") || s.starts_with("KAMERA Z"));
+        .is_some_and(|s| ["Nastavení", "KAMERA Z", "Hra ", "POČASÍ"].iter().any(|p| s.starts_with(p)));
     let role = match panel {
         Panel::Audio if value.ends_with('%') => {
             ("Slider 0 to 200%, step 5%", "Posuvník 0 až 200 %, krok 5 %")
@@ -43,6 +43,11 @@ pub(crate) fn describe(panel: Panel, rows: &[String], focused: &str, out: &mut S
             ("Slider 45 to 80 degrees", "Posuvník 45 až 80 stupňů")
         }
         Panel::Camera | Panel::Audio => ("Selection", "Výběr"),
+        _ if mark == sop_render::MenuMark::Adjust
+            && ["On", "Off", "Zapnuto", "Vypnuto"].iter().any(|v| value.ends_with(&format!("  {v}"))) => ("Switch", "Přepínač"),
+        _ if mark == sop_render::MenuMark::Adjust => ("Selection", "Výběr"),
+        _ if mark == sop_render::MenuMark::Disabled => ("Unavailable", "Nedostupné"),
+        _ if mark == sop_render::MenuMark::Radio(true) && !value.contains("  ") => ("Selected", "Vybráno"),
         _ => return,
     };
     out.push_str(". ");
@@ -64,4 +69,15 @@ fn only_controls_have_roles() {
         &mut text,
     );
     assert_eq!(text, "Field of view 55 degrees. Slider 45 to 80 degrees");
+    for (line, spoken) in [
+        ("Minimap                                   On [<] [>]", "Minimap On. Switch"),
+        ("Difficulty  Normal [<] [>]", "Difficulty Normal. Selection"),
+        ("Save game [-]", "Save game. Unavailable"),
+        ("Weather  Changing [>]", "Weather Changing"),
+        ("Low  Selected [o]", "Low Selected"),
+    ] {
+        text.clear();
+        describe(Panel::Pause, &[], line, &mut text);
+        assert_eq!(text, spoken);
+    }
 }

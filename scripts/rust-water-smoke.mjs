@@ -90,13 +90,13 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   assert.equal(before.settings.graphics.whole_preset_ready,false,'remaining required preset consumers must stay explicit');
   assert(inputs && inputs.street.car_reach>0 && inputs.street.avatar_reach>0);
 
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
-  let state=await ui.ready('settings');assert.equal(state.settings.page,'Graphics');
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Effects');
+  let state=await ui.ready('settings');assert.equal(state.settings.page,'Effects');
   assert.equal(state.mapped_water.effects_wanted,!on,'the actual Source preference was not the expected prior value');
-  state=await ui.item('settings',4);
+  state=await ui.row('Water');
   assert.equal(state.mapped_water.water_preference,on);assert.equal(state.mapped_water.effects_wanted,on);
   const key=join(profile,'kv-'+Buffer.from('water').toString('hex')+'.json');assert.equal(read(key,128).toString(),on?'on':'off');
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.close('settings');
   state=await call({op:'pause',value:true});
   assert.deepEqual({clock:state.progress.clock,elapsed:state.game.elapsed,walker:state.game.walker,car:state.game.car},held,'water setting moved the actual held scene');
   const until=Date.now()+10000;for(;;){state=await call({op:'status'});if(state.mapped_water.effects_queued===on)break;assert(Date.now()<until,'actual water input did not queue');await sleep(30);}
@@ -111,15 +111,12 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   const original=before.settings.graphics.material_controls.close_relief;
   if(!restore)materialSettings={original,steps:[]};
   const wanted=restore?materialSettings.original:!original;
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
-  await ui.item('settings',0); // opens Shadows, whose parent is Graphics
-  await ui.shortcut('settings','Escape');
-  await ui.surfaces(); // published Quality row, then the ordinary Right action
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');
   let state=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(state.settings.graphics.material_controls.ready,'current material owner unavailable');
   assert.equal(state.settings.graphics.material_controls.global_look_edit_ready,false);
   const old=structuredClone(state.settings.graphics.source_inputs);
-  await ui.item('settings',1);state=await call({op:'status'});
+  await ui.row('CloseRelief');state=await call({op:'status'});
   assert.equal(state.settings.graphics.view.refused,null,state.settings.graphics.last_error);
   assert.equal(state.settings.graphics.material_controls.close_relief,wanted);
   const saved=JSON.parse(read(join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json'),128*1024));assert.equal(saved.closeRelief,wanted);
@@ -127,7 +124,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   assert.equal(state.generation,before.generation);assert.equal(state.settings.graphics.whole_preset_ready,false);
   assert.deepEqual({clock:state.progress.clock,elapsed:state.game.elapsed,walker:state.game.walker,car:state.game.car},held,'surface controls advanced the held scene');
   materialSettings.steps.push({restore,controls:state.settings.graphics.material_controls,generation:state.generation});
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.close('settings');
   return call({op:'pause',value:true});
  }
  // The same ordinary pause/settings page, same actual Source scene and device.
@@ -138,9 +135,9 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   const original=structuredClone(before.settings.graphics.current_shadow_quality);
   if(!restore)shadowSettings={original,steps:[],filter_refused:false};
   const desired=restore?shadowSettings.original:{...original,sun_size:original.sun_size===1024?2048:1024,lamp_size:original.lamp_size===1024?2048:1024,sun_every_frame:!original.sun_every_frame,lamp_level:before.settings.graphics.shadow_level_override===null?(original.lamp_level===0?1:original.lamp_level-1):original.lamp_level};
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics');
   let state=await ui.ready('settings');assert(state.settings.graphics.shadow_live_map_swap_ready,'actual same-device shadow owner unavailable');
-  await ui.item('settings',0);state=await ui.ready('settings',(_,s)=>s.settings.page==='Shadows');
+  await ui.row('ShadowControls');state=await ui.ready('settings',(_,s)=>s.settings.page==='Shadows');
   const saved=()=>JSON.parse(read(join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json'),128*1024));
   const fields={SunSize:['sun_size','shadowSize'],SunUpdates:['sun_every_frame','sunEveryFrame'],LampLevel:['lamp_level','cars'],LampSize:['lamp_size','lampMap']};
   async function act(action){state=await call({op:'settings',action});assert(!state.error,state.error);assert.deepEqual({clock:state.progress.clock,elapsed:state.game.elapsed,walker:state.game.walker,car:state.game.car},held,'shadow controls moved the held world');}
@@ -174,7 +171,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   const current=structuredClone(q.current_shadow_quality);shadowFields=current;
   shadowSettings.steps.push({restore,current,credit:c,generation:state.generation});
   if(restore)assert.deepEqual(current,desired);
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.close('settings');
   return call({op:'pause',value:true});
  }
  async function shot(label,view){assert(captures.length<10);await call({op:'view',view});await step({},24);const status=valid(await call({op:'capture',path:join(out,label+'.png')})),raw=JSON.parse(read(join(out,label+'.json'),8*1024*1024)),s={...status,...raw};assert.deepEqual(raw.game,status.game);valid(s);bank(s);assert.equal(s.game.walker_support.level,target.goal_level);assert.equal(s.capture_samples,acceptedRenderSamples(s));if(label.includes('rain'))assert(s.weather_fx.conditions.rain>.9);const d=s.capture_draw;if(shadowFields){const q=s.settings.graphics,g=s.sun_shadows.gpu;assert.deepEqual(q.shadow_request,shadowFields);assert(q.shadow_resource_ready&&g);assert.deepEqual(q.shadow_resource_sizes,[g.size,shadowFields.lamp_size]);assert(g.size>0&&g.size<=shadowFields.sun_size);assert.equal(g.ultra_filter,shadowFields.soft);assert.equal(g.refresh_ms,shadowFields.sun_every_frame?0:24);assert.equal(s.street_lamps.shadow_level,shadowFields.lamp_level);assert.equal(q.whole_preset_ready,false);}assert(d.world_draws>0&&d.mapped_water_draws>0);assert(d.water_source_base_draws>0,'complete Source Base picture not submitted');if(view==='overhead')assert.equal(d.water_source_depth_draws,0,'overview must not add Source ground depth');else assert(d.water_source_depth_draws>0,'actual street Base depth missing');assert(d[target.kind==='quiet'?'mapped_water_quiet_draws':target.kind==='weir'?'mapped_water_weir_draws':'mapped_water_open_draws']>0,'selected Source water picture was not submitted');assert(read(join(out,label+'.png'),8*1024*1024).length>1000);if(view==='eye'){const feet=s.game.walker_support.gz+s.game.walker.z;assert(Number.isFinite(feet)&&s.camera.eye[1]-feet>.8&&s.camera.eye[1]-feet<2.4);}if(view==='overhead'){assert(Math.abs(s.camera.eye[1]-s.camera.target[1]-100)<1e-4);assert.equal(s.mapped_water.bank_frame[0],0);assert.equal(s.mapped_water.bank_frame[2],0);}else{assert.equal(s.mapped_water.bank_frame[2],s.mapped_water.effects_wanted===false?0:1);}const river=riverPicture(s,label,{expect:target.kind==='open'?view!=='overhead'&&s.mapped_water.effects_wanted!==false:null,slabs:target.kind==='open'&&target.goal_level>0&&view!=='overhead'});captures.push({label,view,target,camera:s.camera,walker:s.game.walker,support:s.game.walker_support,draw:d,bank:bank(s),frame:s.mapped_water.bank_frame,river});mark(label,s);return s;}

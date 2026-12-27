@@ -85,8 +85,8 @@ fn walking_camera_row_uses_source_select_order_and_edits_only_motion() {
     assert_eq!(motion(panel.input(Key::Activate, &prefs)), Some(Motion::Device), "Enter wraps");
     assert_eq!(motion(panel.input(Key::Left, &prefs)), Some(Motion::Gentle));
     let rows = panel.rows(snapshot(&prefs));
-    assert_eq!(rows[5], " - Walking camera       Keep steady");
-    assert!(rows[6].is_empty(), "device note only for the device option");
+    assert_eq!(rows[5], " - Walking camera       Keep steady [<] [>]");
+    assert_eq!(rows[6], "How much the view moves with your steps.");
     prefs.motion = Motion::Device;
     let rows = panel.rows(Snapshot {
         reduced_motion: Some(true),
@@ -105,17 +105,6 @@ fn first_person_czech_glyphs_status_and_dirty_cached_rows_fit_without_hot_alloca
     let mut panel = Panel::default();
     let prefs = FirstPersonPrefs::default();
     panel.toggle(false);
-    let source = include_str!("../../../../../src/cs.ts");
-    for (en, cs) in [
-        ("Field of view", "Zorné pole"),
-        ("Look sensitivity", "Citlivost rozhlížení"),
-        ("Walking camera", "Kamera při chůzi"),
-        ("Use device setting", "Podle nastavení zařízení"),
-        ("Gentle movement", "Mírné pohupování"),
-        ("Keep steady", "Bez pohupování"),
-    ] {
-        assert!(source.contains(&format!("'{en}': '{cs}'")));
-    }
     audio::traffic_test_support::audit_allocations(|| {
         for lang in [Lang::En, Lang::Cs] {
             panel.set_language(lang);

@@ -198,35 +198,33 @@ fn picker_rows_fit_the_hud_in_both_languages() {
 
 #[test]
 fn czech_strings_are_the_source_cs_strings() {
-    let source = include_str!("../../../../../src/cs.ts");
-    let mut keys: Vec<&str> = vec![
-        "Character",
-        "Random",
-        "Choose someone",
-        "Who do you want to be?",
-        "Someone new each game",
-        "Choose",
-        "Close",
-    ];
-    keys.extend(LOOKS);
-    for en in keys {
-        let cs = text(Lang::Cs, en);
-        assert_ne!(cs, en, "{en} has a Czech text");
-        let quoted = format!("'{en}': '{cs}'");
-        let bare = format!("  {en}: '{cs}'");
-        assert!(
-            source.contains(&quoted) || source.contains(&bare),
-            "{en} -> {cs} is cs.ts"
-        );
-    }
-    // Source characters.ts LOOKS and rocketboxClips.ts AVATARS, verbatim.
-    let characters = include_str!("../../../../../src/characters.ts");
-    for (name, en) in SOURCE_LOOKS {
-        assert!(characters.contains(&format!("'{name}': '{en}'")), "{name}");
-    }
-    let clips = include_str!("../../../../../src/rocketboxClips.ts");
-    for name in SOURCE_AVATARS {
-        assert!(clips.contains(&format!("['{name}', ")), "{name}");
+    for (en, expected) in [
+        ("Character", "Postava"),
+        ("Random", "Náhodná"),
+        ("Choose someone", "Vybrat postavu"),
+        ("Who do you want to be?", "Za koho chcete hrát?"),
+        ("Someone new each game", "Pokaždé někdo jiný"),
+        ("Choose", "Vybrat"),
+        ("Close", "Zavřít"),
+        ("Pink shirt and jeans", "Růžová košile a džíny"),
+        ("Red summer top", "Červený letní top"),
+        ("Tan blazer and blue shirt", "Béžové sako a modrá košile"),
+        ("Olive T-shirt and jeans", "Olivové tričko a džíny"),
+        (
+            "Brown jumper and pleated skirt",
+            "Hnědý svetr a skládaná sukně",
+        ),
+        ("Grey wrap cardigan", "Šedý zavinovací svetr"),
+        ("Burgundy suit and glasses", "Vínový kostým a brýle"),
+        ("Striped polo shirt", "Pruhované polo tričko"),
+        ("Black jacket over a hoodie", "Černá bunda přes mikinu"),
+        ("Navy overshirt", "Tmavomodrá košilová bunda"),
+        ("Burgundy track jacket", "Vínová sportovní bunda"),
+        ("Argyle zip cardigan", "Károvaný svetr na zip"),
+        ("Cap and colour-block hoodie", "Kšiltovka a barevná mikina"),
+        ("Dark suit and tie", "Tmavý oblek a kravata"),
+    ] {
+        assert_eq!(text(Lang::Cs, en), expected, "{en}");
     }
 }
 

@@ -39,7 +39,7 @@ export function bindWeatherPicture(before,draw,after){
 }
 export async function selectWeather({call,step,shot},kind){
   let s=await call({op:'pause_menu',action:'toggle'});assert(s.pause_menu.state.open&&s.game.paused);const before=frozen(s);
-  for(let i=0;i<6&&s.pause_menu.state.selected!==4;i++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,4);
+  for(let i=0;i<6&&s.pause_menu.state.selected!==3;i++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,3);
   s=await call({op:'pause_menu',action:'activate'});assert(s.weather_fx.open&&s.game.paused);
   for(let i=0;i<7&&s.weather_fx.selection!==indices[kind];i++)s=await call({op:'weather_settings',action:'down'});assert.equal(s.weather_fx.selection,indices[kind]);
   s=await call({op:'weather_settings',action:'activate'});weatherStatus(s,kind);const picked=frozen(s);

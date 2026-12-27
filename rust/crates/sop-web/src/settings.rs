@@ -654,6 +654,7 @@ impl<S: Storage> Settings<S> {
             Action::Edit(
                 Edit::ManualQuality(_) | Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
+            | Action::CancelLevel
             | Action::Consumed
             | Action::Ignored => Applied::default(),
         }
@@ -753,7 +754,7 @@ impl<S: Storage> Settings<S> {
         if self.shadow_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNY"}else{"PREPARING SHADOWS"};}
         if self.sharpness_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI OSTROST"}else{"PREPARING SHARPNESS"};}
         let entry=self.population_entry_active();
-        if entry{items.message=sop_app::settings::text(self.prefs.lang,"ENTER ACCEPTS NUMBER - ESC CANCELS");}
+        if entry{items.message=sop_app::settings::text(self.prefs.lang,"Type a number from 0 to 10.");}
         // The native "F11" shortcut is not a browser key: the row opens its page.
         for row in &mut items.rows {
             if row.row == Row::FirstPerson {
@@ -790,6 +791,8 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Roofs => "Roofs",
                 sop_app::settings::Page::Population=>"Population",
                 sop_app::settings::Page::Quality=>"Quality",
+                sop_app::settings::Page::Image=>"Image",
+                sop_app::settings::Page::Effects=>"Effects",
             } },
             "graphics": self.graphics(),"shadow_pending":self.shadow_pending.is_some(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "population_entry":self.panel.population_entry_active(),

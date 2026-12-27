@@ -312,19 +312,6 @@ fn executed_source_room_ray_plan_matches_actual_wgsl_helper() {
             .iter()
             .any(|c| c["output"]["shutter"] == 0.)
     );
-    let result = std::process::Command::new("node")
-        .arg(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../scripts/rust-reference-display-material.mjs"),
-        )
-        .arg("--check")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
 #[test]
 fn display_prepare_future_is_send_without_running_a_device() {

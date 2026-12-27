@@ -26,6 +26,7 @@ pub(super) fn translate(
             | Panel::Audio
             | Panel::Camera
             | Panel::Settings
+            | Panel::Help
             | Panel::Weather
             | Panel::Saves
     ) {

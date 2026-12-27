@@ -2296,6 +2296,22 @@ impl App {
         } else {
             Vibration::On
         });
+        let weather = &self.progress.weather;
+        self.pause_menu.report_weather(native_weather::name(
+            self.pause_menu.status().language, weather.kind(), weather.fixed, weather.live));
+    }
+    /// Enter goes round the three levels. Left and Right stop at the ends.
+    fn step_difficulty(&mut self, step: Option<i8>) {
+        use sop_core::police::GunDifficulty::{Easy, Hard};
+        let cycles = match (step, self.audio_preferences.difficulty()) {
+            (Some(-1), Easy) | (Some(1), Hard) => return,
+            (Some(-1), _) => 2,
+            _ => 1,
+        };
+        for _ in 0..cycles { self.audio_preferences.cycle_difficulty(); }
+        let now = self.audio_preferences.difficulty();
+        self.statistics.setting("Difficulty", now.as_str());
+        self.pause_menu.report_difficulty(now);
     }
     /// Scene replacement/load: nothing from the old scene keeps buzzing.
     fn cancel_haptics(&mut self) {
@@ -2366,19 +2382,23 @@ impl App {
                 PauseMenuAction::Down => SettingsAction::Down,
                 PauseMenuAction::Activate => SettingsAction::Activate,
                 PauseMenuAction::Sound => return self.settings_action(AudioSettingsAction::Toggle),
-                PauseMenuAction::Language | PauseMenuAction::Difficulty => return Ok(()),
+                PauseMenuAction::Left => SettingsAction::Left,
+                PauseMenuAction::Right => SettingsAction::Right,
+                PauseMenuAction::Language | PauseMenuAction::Difficulty | PauseMenuAction::Vibration => return Ok(()),
             });
         }
         if self.saved_games.is_open() {
             return match action {
                 PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
-                PauseMenuAction::Language | PauseMenuAction::Difficulty => Ok(()),
+                PauseMenuAction::Language | PauseMenuAction::Difficulty | PauseMenuAction::Vibration => Ok(()),
                 _ => self.saved_action(match action {
                     PauseMenuAction::Toggle | PauseMenuAction::Close => SavedGamesAction::Back,
                     PauseMenuAction::Up => SavedGamesAction::Up,
                     PauseMenuAction::Down => SavedGamesAction::Down,
                     PauseMenuAction::Activate => SavedGamesAction::Activate,
-                    PauseMenuAction::Sound | PauseMenuAction::Language | PauseMenuAction::Difficulty => unreachable!(),
+                    PauseMenuAction::Left => SavedGamesAction::Left,
+                    PauseMenuAction::Right => SavedGamesAction::Right,
+                    PauseMenuAction::Sound | PauseMenuAction::Language | PauseMenuAction::Difficulty | PauseMenuAction::Vibration => unreachable!(),
                 }),
             };
         }
@@ -2400,6 +2420,9 @@ impl App {
                 PauseMenuAction::Up => Key::Up,
                 PauseMenuAction::Down => Key::Down,
                 PauseMenuAction::Activate => Key::Activate,
+                PauseMenuAction::Left => Key::Left,
+                PauseMenuAction::Right => Key::Right,
+                PauseMenuAction::Vibration => Key::Vibration,
                 PauseMenuAction::Sound => Key::Sound,
                 PauseMenuAction::Language => Key::Language,
                 PauseMenuAction::Difficulty => Key::Difficulty,
@@ -2420,11 +2443,12 @@ impl App {
                     self.saved_games.open();
                     self.refresh_saved_catalog()?;
                 }
-                Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.statistics.setting("Difficulty",self.audio_preferences.difficulty().as_str());self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
+                Action::Difficulty => self.step_difficulty(None),
+                Action::DifficultyStep(step) => self.step_difficulty(Some(step)),
+                Action::Vibration(on) => self.set_haptics(on.unwrap_or(!self.audio_preferences.haptics())),
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
                 Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);}},
                 Action::Language => self.switch_language(),
-                Action::Settings => self.settings_panel.open(),
                 Action::NewGame => {if let Err(error)=self.begin_live_new_game(){self.pause_menu.report(native_pause_menu::Notice::WriteFailed);tracing::warn!(%error,"New game unavailable; current scene retained");}}
                 Action::ReturnToMenu => {if let Err(error)=self.begin_return_to_menu(){self.pause_menu.report(Notice::WriteFailed);tracing::warn!(%error,"Return to main menu unavailable; current scene retained");}}
                 Action::Quit => self.request_exit(event_loop),
@@ -3691,7 +3715,7 @@ impl App {
     fn settings_panel_action(&mut self, action: SettingsAction) -> Result<()> {
         self.pointer.invalidate();
         use sop_app::settings::{Action, Edit, Key};
-        anyhow::ensure!(self.settings_panel.is_open() && self.pause_menu.is_open(), "settings are not open");
+        anyhow::ensure!((self.settings_panel.is_open() || matches!(action, SettingsAction::Open)) && self.pause_menu.is_open(), "settings are not open");
         anyhow::ensure!(
             !self.controls_help.is_open() && !self.weather.borrow().open
                 && !self.first_person_settings.is_open() && !self.audio_settings.is_open()
@@ -3702,8 +3726,10 @@ impl App {
             SettingsAction::Digit(digit)=>{anyhow::ensure!(digit<=9&&self.settings_panel.population_entry_active(),"numeric Other field is not focused");let byte=[b'0'+digit];self.settings_panel.population_text(std::str::from_utf8(&byte).unwrap());return Ok(());},
             SettingsAction::Decimal=>{anyhow::ensure!(self.settings_panel.population_entry_active(),"numeric Other field is not focused");self.settings_panel.population_text(".");return Ok(());},
             SettingsAction::Erase=>{anyhow::ensure!(self.settings_panel.population_entry_active(),"numeric Other field is not focused");self.settings_panel.population_backspace();return Ok(());},
-            // Graphics page -> Settings; Settings -> the pause menu.
+            SettingsAction::Open => { self.settings_panel.open(); return Ok(()); }
+            // One page up; the main page leads to the game page.
             SettingsAction::Back => {
+                if self.cancel_level() { return Ok(()); }
                 if matches!(self.settings_panel.page(),sop_app::settings::Page::Materials|sop_app::settings::Page::Roofs){self.graphics_settings.cancel_ground();}
                 if !self.settings_panel.back() {
                     self.graphics_settings.closed();
@@ -3722,10 +3748,12 @@ impl App {
             self.statistics.edit(edit);
         }
         match action {
+            Action::Edit(Edit::ManualQuality(choice)) => self.apply_level(choice),
+            Action::CancelLevel => { self.cancel_level(); }
             Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::ManualQuality(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::Above(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreamingMemory(_)|Edit::StreetModels(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::Above(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreamingMemory(_)|Edit::StreetModels(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3839,6 +3867,7 @@ impl App {
         serde_json::json!({"open":self.settings_panel.is_open(),
             "selected":self.settings_panel.selected(),
             "page":self.settings_panel.page(),
+            "rows":self.settings_panel.listed(),
             "graphics":self.graphics_status(),
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
@@ -9192,11 +9221,21 @@ impl App {
         } else { key };
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
-                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyD if self.controls_help.credits_open() || self.controls_help.services_open() || self.controls_help.privacy_open() => Some(sop_app::mvp::ControlsHelpAction::Privacy),
-                    KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyU if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::Updates),KeyCode::KeyA if self.controls_help.updates_open()=>Some(sop_app::mvp::ControlsHelpAction::ToggleWebChecks),KeyCode::KeyR if self.controls_help.updates_open()=>Some(sop_app::mvp::ControlsHelpAction::CheckUpdates),KeyCode::KeyB if self.controls_help.updates_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenPublishedGame),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::KeyF if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::PrepareFeedback),KeyCode::KeyB if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenFeedback),KeyCode::KeyL if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::Authors),
-                    KeyCode::Enter if self.controls_help.authors_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenArtwork),
-                    KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open() || self.controls_help.authors_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
-                if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
+                use sop_app::mvp::ControlsHelpAction as Help;
+                let action=match key {
+                    KeyCode::F1=>Some(Help::Toggle),
+                    KeyCode::ArrowUp=>Some(Help::Up),
+                    KeyCode::ArrowDown=>Some(Help::Down),
+                    KeyCode::Enter=>Some(Help::Activate),
+                    KeyCode::ArrowLeft|KeyCode::ArrowRight if self.controls_help.on_switch()=>Some(Help::Activate),
+                    KeyCode::Escape=>Some(Help::Back),
+                    KeyCode::KeyP=>Some(Help::Close),
+                    _=>None,
+                };
+                if let Some(action)=action&&let Err(error)=self.controls_help_action(action){
+                    tracing::warn!(%error,"controls help unavailable");
+                    if self.controls_help.updates_open() {self.controls_help.report("Not available in this build","V této sestavě to nejde");}
+                }
             }
             self.window.as_ref().unwrap().request_redraw();return;
         }
@@ -9379,27 +9418,9 @@ impl App {
                     KeyCode::Enter => Some(PauseMenuAction::Activate),
                     KeyCode::KeyL => Some(PauseMenuAction::Language),
                     KeyCode::KeyD => Some(PauseMenuAction::Difficulty),
-                    KeyCode::KeyV | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
-                        // Native seam for Source's touch-only Vibration row: V and
-                        // a click on its footer span (pointer sends V) flip it;
-                        // LEFT/RIGHT (controller D-pad/stick taps) is a two-way
-                        // switch, so held-stick repeat cannot flicker or rewrite.
-                        // Pause input is consumed while a load owns the pause.
-                        if !(self.controls_help.is_open() || self.weather.borrow().open
-                            || self.first_person_settings.is_open() || self.transfer.is_open()
-                            || self.settings_panel.is_open() || self.saved_games.is_open()
-                            || self.audio_settings.is_open()
-                            || self.pause_snapshot().operation == native_pause_menu::Operation::Loading)
-                        {
-                            let on = match key {
-                                KeyCode::ArrowLeft => false,
-                                KeyCode::ArrowRight => true,
-                                _ => !self.audio_preferences.haptics(),
-                            };
-                            self.set_haptics(on);
-                        }
-                        None
-                    }
+                    KeyCode::KeyV => Some(PauseMenuAction::Vibration),
+                    KeyCode::ArrowLeft => Some(PauseMenuAction::Left),
+                    KeyCode::ArrowRight => Some(PauseMenuAction::Right),
                     _ => None,
                 };
                 if let Some(action) = action
@@ -9630,7 +9651,10 @@ impl App {
         );
         // Resolve only the visible page before delivering any releases.
         // Panel presses are edge-triggered and cannot also confirm or move.
-        let shortcut = frame.panel_shortcut().and_then(|button| match self.visible_panel(focused) {
+        // The shoulder buttons walk the menu's tabs, as Ctrl+Tab does.
+        let tab = frame.panel_shortcut().filter(|button| matches!(button, 4 | 5) && focused)
+            .is_some_and(|button| self.step_settings_tab(button == 4, event_loop));
+        let shortcut = frame.panel_shortcut().filter(|_| !tab).and_then(|button| match self.visible_panel(focused) {
             native_pointer::Panel::Start if button == 3 && !self.start.screen.picker_open() => Some(KeyCode::KeyL),
             native_pointer::Panel::Start => match button {
                 4 => Some(KeyCode::KeyN),
@@ -9642,7 +9666,6 @@ impl App {
             native_pointer::Panel::MapSearch => native_satnav_main::pad_map_shortcut(button, false, true),
             native_pointer::Panel::None if self.navigation_map.active() =>
                 native_satnav_main::pad_map_shortcut(button, false, false),
-            native_pointer::Panel::Help => self.controls_help.pad_shortcut(button),
             native_pointer::Panel::Pause if self.pause_snapshot().operation != native_pause_menu::Operation::Loading =>
                 native_controls_help::pause_shortcut(button),
             _ => None,
@@ -9928,7 +9951,8 @@ impl App {
         if !self.controls_help.updates_open(){self.update_notice.leave_panel();}
         if let Err(error)=self.finish_stopped_picture(){tracing::error!(%error,"stopped picture completion");}
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
-        if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
+        if let Some(opened)=self.source_links.poll()&&let Some(destination)=self.source_links.last_destination()
+            &&self.controls_help.accepts_link(Some(destination)){self.controls_help.report_link(destination,opened);}
         self.poll_live_weather();
         if self.manual_quality_pending(){
             self.presentation_frame_ready=false;
@@ -10075,7 +10099,7 @@ impl App {
                     $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12), $gpu.config.width, $gpu.config.height);
                 } else if let Some(snapshot) = settings_now {
                     let rows = self.settings_panel.rows(snapshot);
-                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0), $gpu.config.width, $gpu.config.height);
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12), $gpu.config.width, $gpu.config.height);
                 } else if self.saved_games.is_open() {
                     self.saved_games.sync_controller(self.pad.using_pad(), saved_snapshot);
                     let rows = self
@@ -10087,7 +10111,7 @@ impl App {
                     let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);$layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),10),$gpu.config.width,$gpu.config.height);
                 } else if self.pause_menu.is_open() {
                     let rows = self.pause_menu.rows(pause_snapshot);
-                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), $gpu.config.width, $gpu.config.height)
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),2), $gpu.config.width, $gpu.config.height)
                         .filter(|_| !self.pad.using_pad());
                 }
             }};
@@ -10436,6 +10460,7 @@ impl App {
             let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
             if let Some(traffic) = &mut self.city_traffic {
                 let revision = self.streaming.as_ref().map(|s| (self.scene_epoch, s.joined()));
+                traffic.picture_paused(bodies.game().paused);
                 match traffic.with_picture_ground(revision, |traffic|
                     bridge.stage_picture(motion, traffic, &bodies, &world)) {
                     Ok(Some(ready)) => staged_picture = Some(ready),
@@ -14485,8 +14510,10 @@ impl ApplicationHandler<Event> for App {
                 if let(Some(stream),Some(gpu),Some(eye))=(&mut self.streaming,&mut self.gpu,close_eye){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.taxi.riding()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),eye,close_quality,close_active,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 drop(close_phase);
                 let graphics_phase=stream_phase("stream_quality");
+                self.yield_parking_for_paused_level();
                 self.poll_manual_quality();
                 self.finish_graphics_shortcut();
+                self.poll_queued_level();
                 self.poll_ground_spacing();
                 self.poll_shadow_edit();
                 self.poll_view_distance();

@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 pub const ENDPOINT: &str = "https://play.streetsofprague.com/version.json";
-pub const PAGE: &str = "https://play.streetsofprague.com/";
 const EVERY: Duration = Duration::from_secs(15 * 60);
 const RAW: usize = 16 * 1024;
 const UI_BYTES: usize = 64 * 1024;
@@ -227,151 +226,37 @@ impl State {
             Err(_) => self.status = Status::Failed,
         }
     }
-    pub fn rows(&self, out: &mut [String; 15], cs: bool) {
-        for line in out.iter_mut() {
-            line.clear();
-        }
-        fn line(out: &mut String, text: &str) {
-            for c in text.chars().take(64) {
-                if out.len() + c.len_utf8() > 96 {
-                    break;
-                }
+    /// This build, the one on the website and what the last check found.
+    pub fn facts(&self, out: &mut [String], cs: bool) {
+        use crate::native_build_identity as identity;
+        let t = |en, cz| if cs { cz } else { en };
+        let mut line = |row: usize, name: &str, value: &str| {
+            let out = &mut out[row];
+            out.clear();
+            for c in name.chars().chain(value.chars()).take(64) {
+                if out.len() + c.len_utf8() > 96 { break; }
                 out.push(c);
             }
-        }
-        let game = crate::native_build_identity::game().unwrap_or(if cs {
-            "neznámá"
-        } else {
-            "unknown"
+        };
+        let unknown = t("unknown", "neznámá");
+        line(0, t("This game  ", "Tato hra  "), identity::game().map_or(unknown, |g| g.trim_end_matches("-dirty")));
+        let published = self.published.as_ref();
+        line(1, t("On the website  ", "Na webu  "),
+            published.map_or(t("not checked", "nezjištěno"), |p| &p.game));
+        let built = published.and_then(|p| p.built.as_deref()).unwrap_or("");
+        line(2, if built.is_empty() { "" } else { t("Published  ", "Zveřejněno  ") }, built);
+        line(3, "", match self.status {
+            Status::Idle => t("Checking doesn't download or install anything.", "Kontrola nic nestahuje ani neinstaluje."),
+            Status::Checking => t("Asking the website…", "Zjišťuji na webu…"),
+            Status::Failed => t("The website didn't answer. The game works without it.", "Web neodpověděl. Hra funguje i bez něj."),
+            Status::Cancelled => t("The check was stopped.", "Kontrola byla zastavena."),
+            Status::Throttled => t("The website can be asked once every 15 minutes.", "Web jde zkontrolovat jednou za 15 minut."),
+            Status::Ready => match (identity::game(), published) {
+                (Some(local), Some(p)) if local == p.game => t("The website has the same version.", "Na webu je stejná verze."),
+                (Some(_), Some(_)) => t("The website has a different version.", "Na webu je jiná verze."),
+                _ => t("This build doesn't know its own version.", "Tato sestava nezná svou verzi."),
+            },
         });
-        let commit = crate::native_build_identity::commit()
-            .map(|s| &s[..12])
-            .unwrap_or("unknown");
-        line(
-            &mut out[0],
-            if cs {
-                "VERZE ZVEŘEJNĚNÉ HRY"
-            } else {
-                "PUBLISHED GAME VERSION"
-            },
-        );
-        line(&mut out[2], concat!("Native ", env!("CARGO_PKG_VERSION")));
-        line(&mut out[3], game);
-        line(&mut out[4], commit);
-        if crate::native_build_identity::dirty() == Some(true) {
-            out[4].push_str(" (dirty)");
-        }
-        line(
-            &mut out[6],
-            match self.status {
-                Status::Idle => {
-                    if cs {
-                        "R ZKONTROLOVAT ZVEŘEJNĚNOU VERZI"
-                    } else {
-                        "R CHECK PUBLISHED VERSION"
-                    }
-                }
-                Status::Checking => {
-                    if cs {
-                        "ZJIŠŤUJI VERZI…"
-                    } else {
-                        "CHECKING VERSION…"
-                    }
-                }
-                Status::Failed => {
-                    if cs {
-                        "VERZI NELZE ZJISTIT - HRA FUNGUJE OFFLINE"
-                    } else {
-                        "VERSION UNAVAILABLE - OFFLINE GAME STILL WORKS"
-                    }
-                }
-                Status::Cancelled => {
-                    if cs {
-                        "ZJIŠŤOVÁNÍ ZRUŠENO"
-                    } else {
-                        "CHECK CANCELLED"
-                    }
-                }
-                Status::Throttled => {
-                    if cs {
-                        "DALŠÍ DOTAZ NEJDŘÍVE ZA 15 MINUT"
-                    } else {
-                        "CHECKS ARE AT LEAST 15 MINUTES APART"
-                    }
-                }
-                Status::Ready => match (
-                    crate::native_build_identity::game(),
-                    self.published.as_ref(),
-                ) {
-                    (Some(local), Some(p)) if local == p.game => {
-                        if cs {
-                            "WEBOVÁ VERZE ODPOVÍDÁ TÉTO SESTAVĚ"
-                        } else {
-                            "PUBLISHED WEB BUILD MATCHES"
-                        }
-                    }
-                    (Some(_), Some(_)) => {
-                        if cs {
-                            "ZVEŘEJNĚNÁ WEBOVÁ VERZE SE LIŠÍ"
-                        } else {
-                            "PUBLISHED WEB BUILD DIFFERS"
-                        }
-                    }
-                    _ => {
-                        if cs {
-                            "MÍSTNÍ SESTAVA NEMÁ IDENTITU"
-                        } else {
-                            "LOCAL BUILD IDENTITY UNKNOWN"
-                        }
-                    }
-                },
-            },
-        );
-        if let Some(p) = &self.published {
-            line(&mut out[7], &p.game);
-            line(&mut out[8], p.built.as_deref().unwrap_or(""));
-        }
-        line(
-            &mut out[9],
-            if cs {
-                "Jde o webovou hru, ne aktualizaci Native."
-            } else {
-                "This is the web game, not a Native update."
-            },
-        );
-        line(
-            &mut out[10],
-            if cs {
-                "Nic se nestahuje ani neinstaluje."
-            } else {
-                "No executable is downloaded or installed."
-            },
-        );
-        line(
-            &mut out[11],
-            if cs {
-                "R ZKONTROLOVAT (INTERVAL 15 MINUT)"
-            } else {
-                "R CHECK (15 MINUTE INTERVAL)"
-            },
-        );
-        line(
-            &mut out[12],
-            if cs {
-                "B OTEVŘÍT ZVEŘEJNĚNOU WEBOVOU HRU"
-            } else {
-                "B OPEN PUBLISHED WEB GAME"
-            },
-        );
-        line(&mut out[13], PAGE);
-        line(
-            &mut out[14],
-            if cs {
-                "W WEBOVÉ SLUŽBY    F1 / ESC / P ZAVŘÍT"
-            } else {
-                "W WEB SERVICES    F1 / ESC / P CLOSE"
-            },
-        );
     }
 }
 impl Work {
@@ -509,8 +394,9 @@ mod tests {
                 .is_none()
         );
         assert!(state.request(&budget, 3, now + EVERY).unwrap().is_some());
-        let mut rows = std::array::from_fn(|_| String::with_capacity(96));
-        state.rows(&mut rows, true);
+        let mut rows: [String; 4] = std::array::from_fn(|_| String::with_capacity(96));
+        state.facts(&mut rows, true);
+        assert!(rows[0].starts_with("Tato hra  ") && !rows[3].is_empty());
         assert!(
             rows.iter()
                 .all(|s| s.len() <= 96 && s.chars().count() <= 64)

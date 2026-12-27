@@ -167,12 +167,12 @@ impl Renderer {
         cpu: &sop_world::streaming::TemporaryCpu,
         gpu: &sop_world::streaming::TemporaryGpu,
     ) -> Result<Candidate> {
-        self.prepare_quality_antialiasing(Configuration{choice,extent,soft:self.shadow_quality().soft,post:self.source_post_ready(),ambient:self.source_post_ambient_ready()}, invoice, cache, cpu, gpu).await
+        self.prepare_quality_antialiasing(Configuration{choice,extent,soft:self.shadow_quality().soft,post:self.source_post_ready(),ambient:self.source_post_ambient_ready()}, invoice, cache, cpu, gpu, None).await
     }
     pub(crate) async fn prepare_quality_antialiasing<T>(
         &self, configuration:Configuration, invoice: Invoice,
         cache: &sop_world::streaming::Cache<T>, cpu: &sop_world::streaming::TemporaryCpu,
-        gpu: &sop_world::streaming::TemporaryGpu,
+        gpu: &sop_world::streaming::TemporaryGpu, ahead: Option<&super::Ahead>,
     ) -> Result<Candidate> {
         let Configuration{choice,extent,soft,post,ambient}=configuration;
         let actual = self.quality_antialiasing_invoice(configuration)?;
@@ -215,7 +215,10 @@ impl Renderer {
                 {
                     return;
                 }
-                let prepared = if soft == self.shadow_quality().soft {
+                let filter = (soft != self.shadow_quality().soft).then_some(soft);
+                let prepared = if let Some(new) = ahead.and_then(|a| a.take(p, to, filter)) {
+                    Ok(new)
+                } else if soft == self.shadow_quality().soft {
                     p.prepare_samples(&self.device, to).and_then(|p| p.context("Source colour recipe absent"))
                 } else { p.prepare_filter(&self.device, to, soft) };
                 match prepared {

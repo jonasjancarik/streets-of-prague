@@ -262,9 +262,6 @@ fn source_save_receipts_localized_status_and_all_normal_hud_rows_fit_czech_glyph
             }
         }
     }
-    let source = include_str!("../../../../src/cs.ts");
-    assert!(source.contains("'Physical': 'Fyzikální'"));
-    assert!(source.contains("'Third person': 'Z třetí osoby'"));
     i.actor = Actor::Car;
     i.radio = Radio::Failed;
     assert!(hud.rows(i)[7].contains("SELHALO"));

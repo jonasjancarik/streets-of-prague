@@ -550,52 +550,45 @@ fn every_state_fits_the_hud_in_both_languages() {
 
 #[test]
 fn czech_labels_are_the_source_cs_strings() {
-    let source = include_str!("../../../../../src/cs.ts");
-    for en in [
-        "Continue",
-        "Start game",
-        "Saved game",
-        "Start new game",
-        "New game",
-        "Place",
-        "Season",
-        "Time",
-        "Weather",
-        "View",
-        "Character",
-        "Graphics",
-        "Language",
-        "Location from link",
-        "Spring",
-        "Summer",
-        "Autumn",
-        "Winter",
-        "Morning",
-        "Midday",
-        "Evening",
-        "Night",
-        "Clear",
-        "Cloudy",
-        "Rain",
-        "Thunderstorm",
-        "Mist",
-        "Snow",
-        "Sound on",
-        "Sound off",
-        "Loading…",
-        "The saved game from an earlier version can’t be opened.",
+    for (en, expected) in [
+        ("Continue", "Pokračovat"),
+        ("Start game", "Začít hru"),
+        ("Saved game", "Uložená hra"),
+        ("Start new game", "Začít novou hru"),
+        ("New game", "Nová hra"),
+        ("Place", "Místo"),
+        ("Season", "Roční období"),
+        ("Time", "Čas"),
+        ("Weather", "Počasí"),
+        ("View", "Pohled"),
+        ("Character", "Postava"),
+        ("Graphics", "Grafika"),
+        ("Language", "Jazyk"),
+        ("Location from link", "Místo z odkazu"),
+        ("Spring", "Jaro"),
+        ("Summer", "Léto"),
+        ("Autumn", "Podzim"),
+        ("Winter", "Zima"),
+        ("Morning", "Ráno"),
+        ("Midday", "Poledne"),
+        ("Evening", "Večer"),
+        ("Night", "Noc"),
+        ("Clear", "Jasno"),
+        ("Cloudy", "Oblačno"),
+        ("Rain", "Déšť"),
+        ("Thunderstorm", "Bouřka"),
+        ("Mist", "Mlha"),
+        ("Snow", "Sníh"),
+        ("Sound on", "Zvuk zapnutý"),
+        ("Sound off", "Zvuk vypnutý"),
+        ("Loading…", "Načítání…"),
+        (
+            "The saved game from an earlier version can’t be opened.",
+            "Uloženou hru z dřívější verze nejde otevřít.",
+        ),
     ] {
-        let cs = text(Lang::Cs, en);
-        assert_ne!(cs, en, "{en} has a Czech text");
-        let quoted = format!("'{en}': '{cs}'");
-        let bare = format!("{en}: '{cs}'");
-        assert!(
-            source.contains(&quoted) || source.contains(&bare),
-            "{en} -> {cs} is cs.ts"
-        );
+        assert_eq!(text(Lang::Cs, en), expected, "{en}");
     }
-    assert!(source.contains("'Now {time}': 'Teď {time}'"));
-    assert!(source.contains("'From above': 'Shora'"));
 }
 
 #[test]

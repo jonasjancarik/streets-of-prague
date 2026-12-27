@@ -4,7 +4,6 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statfsSync, copyFileSync, constants, statSync, existsSync } from 'node:fs';
 import { join, relative, resolve, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
-import { Zones, technicalParking } from '../src/parking.ts';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const inside = (a,b) => !isAbsolute(relative(a,b)) && !relative(a,b).startsWith('..');
@@ -14,7 +13,7 @@ function guard(dir) {
 }
 // part [n, of]: only that share of the tiles, for several processes side by side. The
 // run without it then checks every tile, makes any that are left and publishes the map.
-export async function stage(dir, target, survey, part) {
+export async function stage(dir, target, survey, part, parking) {
   const root=resolve(dir), out=resolve(target);
   if (inside(root,out)||inside(out,root)) throw Error('Select a separate map directory');
   const indexBytes=readFileSync(join(root,'index.json')), index=JSON.parse(indexBytes);
@@ -54,11 +53,13 @@ export async function stage(dir, target, survey, part) {
         e.sourceSplit=row.split&&!('split' in e)?row.split:undefined;
         e.sourceLanes=row.lanes&&!e.lanes?row.lanes:undefined;
       }
+      delete t.nativeTerrain;
+      delete t.nativeCourt;
       Object.assign(t,derived);
       delete t.technicalLots;
       if(t.sections?.some(s=>'bays' in s)){
         const zone={sections:t.sections,lots:t.lots,areas:{parking:t.areas?.parking??[]}};
-        t.technicalLots=technicalParking(zone,new Zones(zone)).lots;
+        t.technicalLots=await parking(zone);
       }
       t.nativeSurveyInput=digest(raw);
       mkdirSync(join(out,'tiles'),{recursive:true});

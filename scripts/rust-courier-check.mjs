@@ -1,5 +1,6 @@
 // Classic driving Courier only: not Source's distinct handParcel footCourier.
 import assert from 'node:assert/strict';
+import {keysTo} from './rust-ui-pointer-check.mjs';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {driveCourierLeg,originalHatch,selfTest as routeTest} from './rust-courier-route.mjs';
@@ -103,13 +104,9 @@ export async function observeOriginalHdr({call,shot,readSetting}){
   const held={clock:s.progress.clock,elapsed:s.game.elapsed,car:structuredClone(s.game.car)};
   async function command(op,action){s=await call({op,action});assert.deepEqual({clock:s.progress.clock,elapsed:s.game.elapsed,car:s.game.car},held,'ordinary paused Glow edit changed body/clock');assert.equal(originalHatch(s),body);return s;}
   await command('pause_menu','toggle');assert(s.game.paused&&s.pause_menu.state.open);
-  for(let n=0;n<7&&s.pause_menu.state.selected!==5;n++)await command('pause_menu','down');assert.equal(s.pause_menu.state.selected,5);
-  await command('pause_menu','activate');assert(s.settings.open&&s.game.paused&&s.settings.page==='Main');
-  for(let n=0;n<7&&s.settings.selected!=='Graphics';n++)await command('settings','down');assert.equal(s.settings.selected,'Graphics');
-  await command('settings','activate');assert.equal(s.settings.page,'Graphics');
-  for(let n=0;n<6&&s.settings.selected!=='Glow';n++)await command('settings','down');assert.equal(s.settings.selected,'Glow');assert.equal(s.settings.graphics.view.glow,!on);assert.equal(s.settings.graphics.view.glow_fixed,false);
+  await keysTo(action=>command('settings',action),'Graphics','Effects','Glow');assert.equal(s.settings.page,'Effects');assert.equal(s.settings.graphics.view.glow,!on);assert.equal(s.settings.graphics.view.glow_fixed,false);
   const refusals=s.settings.graphics.refusals;await command('settings','activate');assert.equal(s.settings.graphics.refusals,refusals,s.settings.graphics.last_error??'Glow refused');assertGlowSelection(s,on,readSetting);
-  await command('settings','back');assert.equal(s.settings.page,'Main');await command('settings','back');assert(!s.settings.open);await command('pause_menu','close');assert(!s.game.paused);
+  await command('settings','back');await command('settings','back');assert.equal(s.settings.page,'Main');await command('settings','back');assert(!s.settings.open);await command('pause_menu','close');assert(!s.game.paused);
  }
  await capture('primary-original-hatch-eye','eye',true);
  await glow(false);await capture('primary-original-hatch-eye-glow-off','eye',false);

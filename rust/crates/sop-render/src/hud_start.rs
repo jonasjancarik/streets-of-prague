@@ -64,7 +64,7 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
             let [side, base] = planes.map(|[a, b, c]| c - a * x - b * y);
             out.push(Vertex {
                 position: [2. * x / w - 1., 1. - 2. * y / h, 0.],
-                normal: [5. + side, 0.93, base],
+                normal: [7. + side, 0.93, base],
                 color: [0.007, 0.004, 0.00368],
                 uv: [0.; 2],
             });
@@ -260,8 +260,8 @@ mod tests {
             for v in &vertices {
                 let x = (1. + v.position[0]) * w as f32 * 0.5;
                 let y = (1. - v.position[1]) * h as f32 * 0.5;
-                // The shader reads style 4 and takes the smaller distance.
-                assert!(v.normal[0] > 4. && v.normal[2] >= -0.651);
+                // The shader reads style 5 and takes the smaller distance.
+                assert!(v.normal[0] > 5.5 && v.normal[2] >= -0.651);
                 furthest = furthest.max(y + x * 0.07 + v.normal[2] * 1.000_f32.hypot(0.07));
             }
             assert!((furthest - end).abs() < 0.01);

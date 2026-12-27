@@ -1,5 +1,5 @@
 // Is this map one the committed game code can read? Compares the "format" in each
-// area's index.json with DATA_FORMAT in src/data.ts (and that with FORMAT in
+// area's index.json with MapIndex in rust/crates/sop-world/src/lib.rs (and that with FORMAT in
 // pipeline/layers.py), so a deploy stops before players get a map their game can't read.
 // Usage: node scripts/check-data-format.mjs <folder or URL holding the <area>_now folders>
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -14,10 +14,10 @@ const number = (file, pattern) => {
   if (!m) throw new Error(`No format number found in ${file}`);
   return Number(m[1]);
 };
-const game = number('src/data.ts', /^export const DATA_FORMAT = (\d+);/m);
+const game = number('rust/crates/sop-world/src/lib.rs', /this\.format == (\d+),/m);
 const pipeline = number('pipeline/layers.py', /^FORMAT = (\d+)$/m);
 const problems = [];
-if (game !== pipeline) problems.push(`src/data.ts reads format ${game} but pipeline/layers.py writes format ${pipeline}`);
+if (game !== pipeline) problems.push(`rust/crates/sop-world/src/lib.rs reads format ${game} but pipeline/layers.py writes format ${pipeline}`);
 
 const remote = /^https?:\/\//.test(base);
 // A URL can't be listed, so there it's the areas the pipeline knows; only praha must exist.

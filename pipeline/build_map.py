@@ -22,6 +22,7 @@ in those colours and has no landmarks.
 import argparse
 import json
 import os
+from functools import cache
 import shutil
 import subprocess
 import sys
@@ -124,10 +125,30 @@ def steps(area, quick, fetch=True, options=None):
     return out
 
 
+@cache
+def map_tool():
+    """Build the host tool once per process, respecting Cargo target overrides."""
+    override = os.environ.get("SOP_MAP_BIN")
+    if override:
+        return Path(override).expanduser().resolve(strict=True)
+    workspace = HERE.parent / "rust"
+    if os.name == "nt" and (HERE.parent / ".local-rust/cargo/bin/cargo.exe").is_file():
+        cargo = [shutil.which("pwsh") or "powershell", "-NoProfile", "-File",
+                 str(HERE.parent / "scripts/rust.ps1")]
+    else:
+        cargo = ["cargo"]
+    result = subprocess.run([*cargo, "build", "--locked", "-p", "sop-map", "--message-format=json-render-diagnostics"],
+                            cwd=workspace, check=True, stdout=subprocess.PIPE, encoding="utf-8")
+    for line in result.stdout.splitlines():
+        event = json.loads(line)
+        if event.get("executable") and event["target"]["name"] == "sop-map":
+            return Path(event["executable"]).resolve(strict=True)
+    raise RuntimeError("Cargo did not produce sop-map")
+
+
 def prepare_passages(out):
     """Bind the final Prague tile and index bytes to the surveyed entrances."""
-    script = HERE.parent / "scripts" / "rust-prepare-passages.mjs"
-    subprocess.run(["node", str(script), "--data", str(out), "--out", str(out), "--all"], check=True)
+    subprocess.run([str(map_tool()), "passages", str(out)], check=True)
 
 
 def refresh_passages(out):
@@ -165,6 +186,7 @@ def main():
     uv = shutil.which("uv") or "uv"
     started = time.monotonic()
     env = os.environ.copy()
+    env["SOP_MAP_BIN"] = str(map_tool())
     if args.area == "praha" and not args.quick:
         env["SOP_ASSEMBLING_PRAGUE"] = "1"
     terrain, tin = map_options(args.area)
@@ -188,7 +210,7 @@ def main():
         prepare_passages(HERE.parent / data)
     print(f"\nBuilt {args.area} in {(time.monotonic() - started) / 60:.0f} min: {data}")
     print("Check it:  node scripts/check-data-format.mjs public/data")
-    print(f"Play it:   npm run dev, then http://localhost:5191/?area={args.area}")
+    print(f"Play it:   npm run dev -- --data ../public/data/{args.area}_now")
 
 
 if __name__ == "__main__":

@@ -80,11 +80,6 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, Stats) {
 
 #[test]
 fn exact_source_print_words_rows_and_decode_envelope() {
-    let source = include_str!("../../../../src/facadeFinishes.ts").replace("\r\n", "\n");
-    assert_eq!(
-        sop_world::asset_hash::sha256(source.as_bytes()),
-        a::SOURCE_SHA256
-    );
     assert_eq!(a::WORDS[3], "KERAMIKA");
     assert_eq!(a::WORDS.len(), 38);
     let (p, s) = counted(|| a::PreparedShopSigns::embedded().unwrap());

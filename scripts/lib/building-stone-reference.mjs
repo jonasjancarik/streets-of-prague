@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import ts from 'typescript';
+import { createRequire } from 'node:module';
 export const hash = b => createHash('sha256').update(b).digest('hex');
 export const FIXTURE_SHA = '4006bb98fb6470816286d08a4d0ee0822c45921aa3e2eef90357229b6fe09f29';
 export const FIELD_NAMES = ['position', 'normal', 'color', 'facade', 'sky', 'detail', 'footShade', 'steps', 'plateMounts', 'plaqueMounts', 'doorPlates', 'boards'];
@@ -101,22 +101,24 @@ export function readGeometry(directory, source) {
         throw Error('complete corpus totals');
     return { ...manifest, walls, total_stone_indices: indices };
 }
-function selected(file, names) {
-    const found = new Map;
-    for (const s of file.statements) {
-        if (ts.isFunctionDeclaration(s) && names.includes(s.name?.text))
-            found.set(s.name.text, 'export ' + s.getText(file).replace(/^export\s+/, ''));
-        if (ts.isVariableStatement(s))
-            for (const d of s.declarationList.declarations)
-                if (names.includes(d.name.getText(file)))
-                    found.set(d.name.getText(file), 'export const ' + d.getText(file) + ';');
-    }
-    for (const n of names)
-        if (!found.has(n))
-            throw Error('source declaration moved ' + n);
-    return names.map(n => found.get(n)).join('\n');
-}
 export function sourceBundle(root) {
+    // Only the historical source checkout needs a compiler.
+    const ts = createRequire(new URL('package.json', root))('typescript');
+    function selected(file, names) {
+        const found = new Map;
+        for (const s of file.statements) {
+            if (ts.isFunctionDeclaration(s) && names.includes(s.name?.text))
+                found.set(s.name.text, 'export ' + s.getText(file).replace(/^export\s+/, ''));
+            if (ts.isVariableStatement(s))
+                for (const d of s.declarationList.declarations)
+                    if (names.includes(d.name.getText(file)))
+                        found.set(d.name.getText(file), 'export const ' + d.getText(file) + ';');
+        }
+        for (const n of names)
+            if (!found.has(n))
+                throw Error('source declaration moved ' + n);
+        return names.map(n => found.get(n)).join('\n');
+    }
     const hashes = {}, texts = {}, modules = {};
     const read = p => { const b = bounded(new URL(p, root), 512 * 1024); hashes[p] = hash(b); return texts[p] = b.toString(); };
     const ast = p => ts.createSourceFile(p, read(p), ts.ScriptTarget.Latest, true);

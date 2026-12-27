@@ -13,9 +13,8 @@ import {cleanNativeReleaseSource, checkedBuildIdentity} from './rust-native-buil
 import {sourceHeader} from './rust-unix-archive.mjs';
 
 const roots = Object.freeze([
-  'rust', 'src', 'scripts', 'pipeline', 'assets', 'public', 'licences', 'scenarios',
-  'worker', 'LICENSE', 'README.md', 'package.json', 'package-lock.json',
-  'index.html', 'sound-test.html', 'tsconfig.json', 'vite.config.js', '.gitattributes',
+  'rust', 'src', 'scripts', 'pipeline', 'assets', 'public', 'licences',
+  'worker', 'LICENSE', 'README.md', 'package.json', 'package-lock.json', '.gitattributes',
   '.github/workflows/rust.yml', 'docs/handbook.md', 'docs/rust-native-build-identity.md',
   'docs/rust-native-full-package.md', 'docs/rust-native-unix-readiness.md',
   'docs/rust-windows-notices.md', 'docs/rust-windows-portable.md', 'docs/rust-audio-notices.txt',

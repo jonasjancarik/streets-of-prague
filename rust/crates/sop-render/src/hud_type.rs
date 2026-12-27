@@ -52,6 +52,8 @@ impl Font {
     pub fn chip(size: f32) -> Self { Self(0, size, size * 0.05) }
     pub fn body(size: f32, bold: bool) -> Self { Self(if bold { 2 } else { 1 }, size, 0.) }
     pub fn mono(size: f32) -> Self { Self(3, size, 0.) }
+    pub fn size(self) -> f32 { self.1 }
+    pub fn scaled(self, by: f32) -> Self { Self(self.0, self.1 * by, self.2 * by) }
 
     fn metrics(self, ch: char) -> [f32; 8] {
         let c = match ch { '’' | '‘' => '\'', '“' | '”' => '"', '–' | '—' | '−' => '-', _ => ch };
@@ -189,5 +191,54 @@ fn every_navigation_symbol_has_visible_dedicated_coverage() {
         assert_ne!(font.metrics(symbol), font.metrics('?'));
         let ink = (y..y+h).flat_map(|row| &ATLAS[TABLE+row*2048+x..TABLE+row*2048+x+w]);
         assert!(ink.filter(|&&pixel| pixel > 100).count() > 20);
+    }
+}
+
+/// The HUD shader on the CPU, for test pictures only.
+#[cfg(test)]
+pub(super) fn rasterise(vertices: &[Vertex], w: u32, h: u32, out: &mut [[f32; 3]]) {
+    let texel = |x: f32, y: f32| {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let at = |x: f32, y: f32| {
+            let (x, y) = (x.clamp(0., 2047.) as usize, y.clamp(0., 1023.) as usize);
+            f32::from(ATLAS[TABLE + y * 2048 + x]) / 255.
+        };
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        let (x, y) = (x.floor(), y.floor());
+        (at(x, y) * (1. - fx) + at(x + 1., y) * fx) * (1. - fy)
+            + (at(x, y + 1.) * (1. - fx) + at(x + 1., y + 1.) * fx) * fy
+    };
+    for t in vertices.chunks_exact(3) {
+        let p = [0, 1, 2].map(|i| [
+            (t[i].position[0] + 1.) * 0.5 * w as f32,
+            (1. - t[i].position[1]) * 0.5 * h as f32,
+        ]);
+        let area = (p[1][0]-p[0][0])*(p[2][1]-p[0][1]) - (p[2][0]-p[0][0])*(p[1][1]-p[0][1]);
+        if area == 0. { continue; }
+        let low = |i: usize| p.iter().map(|v| v[i]).fold(f32::MAX, f32::min).max(0.) as u32;
+        let high = |i: usize, end: u32| (p.iter().map(|v| v[i]).fold(0., f32::max).ceil() as u32).min(end);
+        for y in low(1)..high(1, h) {
+            for x in low(0)..high(0, w) {
+                let q = [x as f32 + 0.5, y as f32 + 0.5];
+                let edge = |a: usize, b: usize| {
+                    let e = (p[b][0]-p[a][0])*(q[1]-p[a][1]) - (p[b][1]-p[a][1])*(q[0]-p[a][0]);
+                    let (dx, dy) = ((p[b][0]-p[a][0])*area.signum(), (p[b][1]-p[a][1])*area.signum());
+                    (e / area, dy < 0. || dy == 0. && dx > 0.)
+                };
+                let k = [edge(1, 2), edge(2, 0), edge(0, 1)];
+                if k.iter().any(|&(v, top)| v < 0. || v == 0. && !top) { continue; }
+                let n: [f32; 3] = std::array::from_fn(|i| (0..3).map(|j| t[j].normal[i] * k[j].0).sum());
+                let mut alpha = n[1];
+                if n[0] < 0. {
+                    alpha *= texel((-n[0] - 1.) * 2048., n[2] * 1024.);
+                } else if n[0] > 3.5 {
+                    let reach = ((n[0]-4.)*2.-1.).hypot(n[2]*2.-1.);
+                    let height = p.iter().map(|v| v[1]).fold(0., f32::max) - p.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
+                    alpha *= ((1. - reach) * height * 0.5).clamp(0., 1.);
+                }
+                let pixel = &mut out[(y * w + x) as usize];
+                for i in 0..3 { pixel[i] += (t[0].color[i] - pixel[i]) * alpha; }
+            }
+        }
     }
 }

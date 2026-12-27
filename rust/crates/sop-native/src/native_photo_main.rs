@@ -84,8 +84,7 @@ pub(super) fn camera_pad_rows(
         (true, View::Overhead) if photo => "SHORA | X PRVNÍ OSOBA | Y FOTO",
         (true, View::Overhead) => "SHORA | X PRVNÍ OSOBA",
     };
-    hints[8] = if cs { "DPAD/LS VÝBĚR A ÚPRAVA" } else { "DPAD/LS SELECT AND ADJUST" };
-    hints[9] = if cs { "B ZPĚT" } else { "B BACK" };
+    hints[9] = if cs { "DPAD/LS Výběr a změna - B Zpět" } else { "DPAD/LS Select and change - B Back" };
     hints
 }
 

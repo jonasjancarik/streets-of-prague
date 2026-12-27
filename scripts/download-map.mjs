@@ -14,9 +14,10 @@
 // public/data is left alone (move it away first). An interrupted download goes on
 // where it stopped when run again.
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BASE = 'https://data.streetsofprague.com';
 const AREAS = ['ujezd', 'centrum', 'praha'];
 // The area's own files besides the tiles. Not every area has every one (ujezd has no
@@ -97,7 +98,7 @@ const structures = new Set(index.terrain?.structures || []);
 const bare = new Set(index.terrain?.bare || []);
 const landmarks = JSON.parse((await get(url(`${area}_now/landmarks.json`), { optional: true })) || '[]');
 
-// What the game reads (src/tiles.ts): every tile's JSON and heights, IPR's buildings
+// Map inputs: every tile's JSON and heights, IPR's buildings
 // where the index says the tile has them, the levels of bridges and tunnels, and the
 // bare ground's heights where there are any.
 const buses = JSON.parse((await get(url(`${area}_now/buses.json`), { optional: true })) || '{}');
@@ -119,4 +120,4 @@ if (countryside) await all([() => save(DATA, 'countryside/central-bohemia.pmtile
 
 await rename(temp, final);
 console.log(`Done: public/data/${area}_now, map ${version}, built ${index.built}.`);
-console.log(`Play it: npm run dev, then http://localhost:5191/?area=${area}`);
+console.log(`Play it: npm run dev -- --data "../public/data/${area}_now"`);

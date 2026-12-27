@@ -5,7 +5,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pointer} from './rust-ui-pointer-check.mjs';
 
-const SOURCE_QUALITY=manualQualitySourceRows(readFileSync(new URL('../src/graphics.ts',import.meta.url),'utf8'));
+const SOURCE_QUALITY=manualQualitySourceRows();
 // Auto can genuinely publish Source Medium/Low (samples0). Authenticate the
 // accepted intent and CURRENT paid GPU targets, not a hard-coded startup4.
 export function acceptedRenderSamples(s){
@@ -206,12 +206,10 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
   state=await call({op:'pause_menu',action:'toggle'});
   assert(state.pause_menu.state.open&&state.game.paused);
   const held=freeze(state);
-  for(let i=0;i<7&&state.pause_menu.state.selected!==5;i++)state=await call({op:'pause_menu',action:'down'});
-  assert.equal(state.pause_menu.state.selected,5,'pause menu has no Settings entry');
-  state=await call({op:'pause_menu',action:'activate'});
+  state=await call({op:'settings',action:'open'});
   assert(state.settings.open&&state.pause_menu.state.open&&state.game.paused,
     'Settings did not open nested in the pause menu');
-  assert.equal(state.settings.selected,'CameraView');
+  assert.equal(state.settings.selected,'Levels');
   async function act(action) {
     state=await call({op:'settings',action});
     assert(!state.error,state.error);
@@ -224,6 +222,7 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
     assert.equal(state.settings.selected,row);
   }
   // Camera view: Source chip order From above, First person, Third person.
+  await select('CameraView');
   await act('left');
   assert.equal(state.settings.view,'first');assert.equal(state.game.view,'eye');
   assert.equal(readSettings(profile,'playerView'),'first','Source playerView not written');
@@ -247,7 +246,7 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
   state=graphics.state;
   // Minimap: Source 'minimap' key, Off hides the actual minimap.
   await select('Minimap');
-  await act(startMinimap?'right':'left');
+  await act('activate');
   assert.equal(state.settings.minimap,!startMinimap);
   assert.equal(readSettings(profile,'minimap'),startMinimap?'off':'on');
   if(startMinimap) {
@@ -264,7 +263,7 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
     await select('Tunnels');
     for(let i=0;i<3;i++){
       const expected=modes[(modes.indexOf(state.settings.tunnel_view)+1)%3];
-      if(i===0){state=await pointer(call).item('settings',4);assert.deepEqual(freeze(state),held);}
+      if(i===0){state=await pointer(call).row('Tunnels');assert.deepEqual(freeze(state),held);}
       else await act('activate');
       assert.equal(state.settings.tunnel_view,expected);assert.equal(readSettings(profile,'tunnelView'),expected);
       assert.equal(state.shared_lighting.cutaway.mode,expected);
@@ -272,20 +271,17 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
     assert.equal(state.settings.tunnel_view,tunnels);
   }
   // Explicit gates: unchanged values, no invented edits.
-  await select('CarHandling');
-  for(const a of ['left','right','activate'])await act(a);
-  assert.equal(state.settings.handling,'physical');
   await select('CrashSlowMo');
-  for(const a of ['left','right','activate'])await act(a);
-  assert.equal(readSettings(profile,'crashSlowMo'),crash,'crash slow motion gate wrote a preference');
+  await act('activate');await act('activate');
+  assert.equal(readSettings(profile,'crashSlowMo')??'off',crash??'off','crash slow motion did not return to its starting value');
   await shot('settings-gates');
   // Escape/B returns to the menu, which still owns the pause.
   state=await call({op:'settings',action:'back'});
   assert(!state.settings.open&&state.pause_menu.state.open&&state.game.paused,'Back left the pause menu');
-  state=await call({op:'pause_menu',action:'activate'});
-  assert(state.settings.open,'Settings did not reopen from the same entry');
+  state=await call({op:'settings',action:'open'});
+  assert(state.settings.open,'Settings did not reopen');
   await select('Minimap');
-  await act(startMinimap?'left':'right');
+  await act('activate');
   assert.equal(state.settings.minimap,startMinimap);
   assert.equal(readSettings(profile,'minimap'),startMinimap?'on':'off');
   state=await call({op:'pause_menu',action:'toggle'}); // Escape inside Settings: back.
@@ -342,7 +338,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
     if(g().shadow_resource_ready){assert.deepEqual(g().posed_lamp_resource_extent,view().shadows.lamp_level>=3?[6144,2048,1]:[1,1,1],'actual accepted posed-lamp texture extent');}
   }
   async function select(row) {
-    for(let i=0;i<6&&state.settings.selected!==row;i++)await act('down');
+    for(let i=0;i<9&&state.settings.selected!==row;i++)await act('down');
     assert.equal(state.settings.selected,row);
   }
   // The post/mirror owners exist on this run's Source atmosphere profile.
@@ -350,15 +346,12 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   await select('Graphics');
   await act('activate');
   assert.equal(state.settings.page,'Graphics','Graphics row did not open the Graphics page');
-  assert.equal(state.settings.selected,'Quality');
   const before=stored();
-  // Graphics level: shown with its Source value, never a dead preset.
-  await act('left');await act('right');
-  if(state.settings.page==='Materials')await act('back');
-  await act('activate');
+  const page=async(row,name)=>{await select(row);await act('activate');assert.equal(state.settings.page,name);};
+  const back=async()=>{await act('back');assert.equal(state.settings.page,'Graphics');};
+  await page('ShadowControls','Shadows');
   assert.deepEqual(stored(),before,'opening shadow controls wrote a preference');
   if(g().shadow_live_map_swap_ready){
-    assert.equal(state.settings.page,'Shadows');
     if(g().shadow_live_filter_swap_ready&&[0,1,2].includes(view().shadows.edges)){
       await select('ShadowEdges');const initial=view().shadows.edges;let refused=null;const observed=[];
       for(let i=1;i<=3;i++){
@@ -411,9 +404,9 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
       }
       probe={on:g().source_inputs.probe,refused,content_ready:g().car_probe.content_ready,coverage:g().car_probe.coverage};if(!refused)assert.equal(probe.on,initial,'car probe did not restore initial choice');
     }
-    await act('back');
   }
-  assert.equal(state.settings.page,'Graphics');
+  await back();
+  await page('Effects','Effects');
   await select('Water');
   const waterBefore=stored();
   const water=view().water,waterOwner=state.mapped_water?.requested&&state.mapped_water.ready&&state.mapped_water.error===null;
@@ -446,7 +439,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
       for(const a of ['left','right','activate'])await act(a);
     }
     assert.deepEqual(stored(),afterWater,'gated graphics rows wrote a preference');
-    await act('back');
+    await back();await act('back');
     assert.equal(state.settings.page,'Main');
     return {state,receipt:{...stored(),live:false,drawn:g().stored.drawn}};
   }
@@ -517,9 +510,9 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   let filtering=null,sharpness=null,textures=null,antialiasing=null;
   if(g().texture_filtering&&g().material_controls?.ready!==false){
     const source=structuredClone(g().source_inputs),initial=g().texture_filtering.scale;
-    await select('Quality');await act('right');
-    if(state.settings.page==='Materials'){
-      await select('RoofControls');await act('activate');await select('TextureFiltering');
+    await back();await page('ImageQuality','Image');
+    if(state.settings.page==='Image'){
+      await select('TextureFiltering');
       const chips=[0,.5,1,2,16],start=chips.indexOf(initial);
       if(start>=0){
         const until=Date.now()+90000;
@@ -619,7 +612,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
         antialiasing={source_samples:g().antialiasing.source_samples,physical_samples:g().antialiasing.physical_samples,changed,refused,recovered_off:recoveredOff};
         if(!refused)assert.equal(antialiasing.physical_samples,initial.physical_samples,'two Source AA chips did not restore the accepted initial samples');
       }
-      await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
+      await back();
     }
   }
   // Genuine population scalars: ordinary chips/Other, with the current
@@ -627,8 +620,8 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   let population=null;
   if(g().population){
     const start=structuredClone(g().population),chips=[.25,.5,.75,1,1.5,2],observed=[];
-    await select('Quality');await act('right');assert.equal(state.settings.page,'Materials');
-    await select('PopulationControls');await act('activate');assert.equal(state.settings.page,'Population');
+    if(state.settings.page!=='Graphics')await back();
+    await page('PopulationControls','Population');
     const witness=()=>({draws:g().population.random_draws,room:g().population.constructor_room,capacity:g().population.logical_capacity,
       crowd:state.crowd?.state&&{active:state.crowd.state.active,steps:state.crowd.state.steps,poses:state.crowd.state.poses,wanted:state.crowd.state.source?.wanted,constructed:state.crowd.state.source?.constructed,namespace:state.crowd.state.source?.namespace_capacity},
       traffic:state.traffic?.state&&{active:state.traffic.state.active,steps:state.traffic.state.steps,wanted:state.traffic.state.wanted},trafficPoses:state.traffic?.poses});
@@ -646,25 +639,26 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
       observed.push({kind,factor:g().population[key],refused});
     }
     population={room:g().population.constructor_room,capacity:g().population.logical_capacity,simple_gpu_credit:g().population.simple_gpu_credit,observed};
-    await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
+    await back();
   }
   // Motion blur when driving: Source 'motionBlur', same post owner.
   const blurStored=readSettings(profile,'motionBlur');
+  if(state.settings.page==='Graphics')await page('Effects','Effects');
   await select('MotionBlur');
   if(!state.shared_lighting.post?.state.blur_asked_off) { // (--motion-blur off shows Off for the run)
-    await act('right');
+    await act('left');
     assert.equal(state.settings.motion_blur_stored,false);
     assert.equal(state.settings.motion_blur_applied,false,'Off did not reach the motion-blur owner');
     assert.equal(readSettings(profile,'motionBlur'),'off','Source motionBlur not written');
     assert.equal(state.shared_lighting.post.state.motion_blur_preference,false);
     await shot('settings-motion-blur-off');
-    await act('left');
+    await act('right');
     assert.equal(state.settings.motion_blur_stored,true);
     assert.equal(readSettings(profile,'motionBlur'),'on');
     assert.equal(state.shared_lighting.post.state.motion_blur_preference,true);
   } else assert.equal(readSettings(profile,'motionBlur'),blurStored);
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
-  await act('back');
+  await back();await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
   return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter,population}};
 }
@@ -719,7 +713,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),physicsEpoch=s.physics.epoch;
   const custom=()=>readSettings(profile,'graphicsCustom');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
@@ -753,12 +747,9 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
       assert(n<2,'bounded Source ground chip order');
       const at=order.indexOf(controls().ground_fine),target=order.indexOf(wanted),next=order[at+(target>at?1:-1)];
       const before=custom();
-      if(order[(at+1)%order.length]===next){await ui.item('settings',3);}
-      else{
-        const live=await ui.ready('settings',(_,s)=>s.settings.page==='Materials'),rect=live.pointer_ui.rows.find(r=>r.item===3)?.rect;
-        assert(rect,'actual ground row layout');await ui.raw({kind:'move',x:(rect[0]+rect[2])/2,y:(rect[1]+rect[3])/2});
-        await call({op:'settings',action:target>at?'right':'left'});
-      }
+      // Arrows only pick a value here. Enter rebuilds the streets once.
+      for(let k=0;k<9&&s.settings.selected!=='GroundFine';k++)s=await call({op:'settings',action:'down'});
+      await call({op:'settings',action:target>at?'right':'left'});await call({op:'settings',action:'activate'});
       s=await call({op:'status'});
       if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
       await settled(next);
@@ -776,7 +767,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await chooseFine(start);
   await shot('ground-spacing-restored-eye','eye');
   const receipt={fine:start,checked_fine:changed,initial_restore_target:initialRestoreTarget,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.close('settings');
   return receipt;
 }
 
@@ -788,7 +779,7 @@ export async function checkGlobalLook({call,shot,profile,residentStopOnly=false}
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),physicsEpoch=s.physics.epoch;
   const stored=()=>readSettings(profile,'graphicsCustom');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().global_look_consumers_ready&&controls().global_look_edit_ready,'actual complete Source Look owner unavailable');
@@ -815,16 +806,16 @@ export async function checkGlobalLook({call,shot,profile,residentStopOnly=false}
   }
   // The actual Materials first row uses its existing Enter cycle.
   async function picture(label,view,on){const c=await shot(label,view);assert.equal(c.settings.graphics.material_controls.look,on);assert.equal(c.capture_draw.car_shade_instances,on?controls().car_shade.accepted_rows:0,'actual Source under-car draw flag differs');assert.equal(c.capture_draw.car_shade_draws,on?1:0);return c;}
-  await ui.item('settings',0);await settled(!start);
+  await ui.row('MaterialLook');await settled(!start);
   for(const view of ['eye','third','overhead'])await picture('source-look-'+(!start?'on':'off')+'-'+view,view,!start);
   const generation=s.graphics.generation;await call({op:'gpu_destroy'});await settled(!start);
   assert(s.graphics.generation>generation,'actual Look GPU recreation absent');
   await picture('source-look-recovered-eye','eye',!start);
-  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',0);await settled(start);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.row('MaterialLook');await settled(start);
   for(const view of ['eye','third','overhead'])await picture('source-look-restored-'+view,view,start);
   const receipt={look:start,accepted_shade_rows:shade.accepted_rows,source_keys:shade.accepted_keys,
     same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.close('settings');
   return receipt;
 }
 
@@ -854,27 +845,27 @@ async function checkResidentStopLook({call,shot,profile}) {
     if(!visible){receipt.qualified=false;receipt.reason='Selected actual resident stop not visible in every affected capture';}
     receipt.captures.push({label,view:camera,look:on,visible,stop_key:stop.key,source_inputs:c.settings.graphics.source_inputs,capture_samples:c.capture_samples,sign_source_ready:c.departures.sign_source_ready,sign_cpu_bytes:c.departures.sign_cpu_bytes,sign_render:render,placements:bank?.placements,map_signs:c.departures.bank.map_signs,metadata_bytes:c.departures.bank.metadata_bytes,draw:Object.fromEntries(['stop_sign_draws','stop_sign_transparent_draws','stop_sign_instances','stop_sign_printed_instances'].map(k=>[k,c.capture_draw[k]]))});
   }
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();s=await ui.ready('settings',(_,v)=>v.settings.page==='Materials');
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');s=await ui.ready('settings',(_,v)=>v.settings.page==='Materials');
   assert(controls().global_look_consumers_ready&&controls().global_look_edit_ready,'actual Source Look owner unavailable');
   // Auto may legitimately accept another tier while its UI opens. Freeze the
   // actual coherent recipe at this edit boundary, not a stale earlier snapshot.
   acceptedRenderSamples(s);original=structuredClone(s.settings.graphics.source_inputs);start=original.look;receipt.source_inputs=original;
   let failure;
   try{
-    for(const on of [false,true]){if(controls().look!==on){await ui.item('settings',0);await settled(on);}for(const camera of ['overhead','eye'])await picture(on,camera);}
+    for(const on of [false,true]){if(controls().look!==on){await ui.row('MaterialLook');await settled(on);}for(const camera of ['overhead','eye'])await picture(on,camera);}
     for(const camera of ['overhead','eye']){const pair=receipt.captures.filter(p=>p.view===camera);assert.equal(pair.length,2);const immutable=p=>({sign_source_ready:p.sign_source_ready,sign_cpu_bytes:p.sign_cpu_bytes,sign_render:p.sign_render,placements:p.placements,map_signs:p.map_signs,metadata_bytes:p.metadata_bytes,draw:p.draw});assert.deepEqual(immutable(pair[0]),immutable(pair[1]),'Look changed Source stop frame/print/placement or draw roster');}
     return receipt;
   }catch(error){failure=error;throw error;
   }finally{
     try{
-      s=await call({op:'status'});if(controls().look!==start){await ui.item('settings',0);await settled(start);}
+      s=await call({op:'status'});if(controls().look!==start){await ui.row('MaterialLook');await settled(start);}
       // Source Look creates Custom. Restore exact Look first, then the original
       // Auto via its single existing Custom→Auto Activate, never a preset tour.
       assert.equal(s.settings.graphics.stored.choice,'custom');
-      await ui.shortcut('settings','Escape');await call({op:'settings',action:'left'});s=await ui.ready('settings',(_,v)=>v.settings.page==='Quality');
-      assert.deepEqual(manualQualityAdvance('custom',true),{action:'activate',choice:'auto'});
+      await ui.back('settings');await ui.back('settings');await ui.row('Levels');await ui.ready('settings',(_,v)=>v.settings.page==='Quality');
+      await ui.row('Level:auto');
       let before={choice:'custom',raw:readSettings(profile,'graphics')};const custom=readSettings(profile,'graphicsCustom');
-      await call({op:'settings',action:'activate'});const until=Date.now()+90000;
+      await ui.row('Apply');const until=Date.now()+90000;
       for(;;){
         const rawBeforeStatus=readSettings(profile,'graphics');s=await call({op:'status'});const g=s.settings.graphics;
         assert.deepEqual(stable(s),held,'Auto restoration changed paused Scene/body/clock/money/health');assert.equal(g.last_error,null,g.last_error);assert.equal(readSettings(profile,'graphicsCustom'),custom,'Auto restoration rewrote Source Custom');
@@ -890,7 +881,7 @@ async function checkResidentStopLook({call,shot,profile}) {
         assert(Date.now()<until,'bounded current-stop Auto restoration');await new Promise(r=>setTimeout(r,30));
       }
       await call({op:'view',view});await call({op:'orbit',yaw:orbit[0],pitch:orbit[1]});
-      await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+      await ui.close('settings');
     }catch(error){receipt.restore_error=error.stack;if(!failure)throw error;}
   }
 }
@@ -900,22 +891,22 @@ export async function checkRoofQuality({call,shot,profile}) {
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),epoch=s.physics.epoch,original=structuredClone(s.settings.graphics.source_inputs);
   const controls=()=>s.settings.graphics.material_controls,stored=()=>readSettings(profile,'graphicsCustom');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','RoofControls');
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Roofs');assert(controls().roof_quality_ready,'actual core roof/optional clutter owners unavailable');
   const physical=new Map(controls().ground_replacement.pages.filter(p=>p.required&&p.physical).map(p=>[p.ticket.tile.join('_'),p.physical]));
   async function settled(detail,clutter){const until=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);const c=controls();assert.equal(c.ground_replacement.error,null,s.settings.graphics.last_error??'real roof candidate refusal');assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(!c.ground_edit_pending&&c.roof_quality_ready){assert.equal(c.roof_detail,detail);assert.equal(c.roof_clutter,clutter);assert(c.ground_replacement.roof_clutter_ready);assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.roof_clutter===clutter));for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'roof controls changed physical recipe');return;}assert(Date.now()<until,'bounded required roof publication');await sleep(30);}}
   const start=[original.roofs,original.clutter];
-  await ui.item('settings',0);await settled(!start[0],start[1]);assert.equal(JSON.parse(stored()).roofs,!start[0]);
+  await ui.row('RoofDetail');await settled(!start[0],start[1]);assert.equal(JSON.parse(stored()).roofs,!start[0]);
   await shot('roof-detail-toggled-eye','eye');await shot('roof-detail-toggled-top','overhead');
-  await ui.item('settings',1);await settled(!start[0],!start[1]);assert.equal(JSON.parse(stored()).clutter,!start[1]);
+  await ui.row('RoofClutter');await settled(!start[0],!start[1]);assert.equal(JSON.parse(stored()).clutter,!start[1]);
   await shot('roof-clutter-toggled-third','third');await shot('roof-clutter-toggled-eye','eye');const c=await shot('roof-clutter-toggled-top','overhead');assert(c.capture_draw.roof_surface_draws>0,'core roof partition missing');
   const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
   for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);if(s.graphics.generation===generation+1&&s.graphics.ready&&controls().roof_quality_ready)break;assert(Date.now()<until,'roof same-owner GPU recovery');await sleep(30);}
   await settled(!start[0],!start[1]);await shot('roof-recovered-eye','eye');
-  await ui.item('settings',1);await settled(!start[0],start[1]);await ui.item('settings',0);await settled(...start);
+  await ui.row('RoofClutter');await settled(!start[0],start[1]);await ui.row('RoofDetail');await settled(...start);
   const source=structuredClone(s.settings.graphics.source_inputs);source.tier=original.tier;assert.deepEqual(source,original,'roof edit changed another Source consumer');
   const receipt={core_roofs_preserved:true,clutter_prepared:true,physical_unchanged:true,page_atomic:true,global_atomic:false,recovery:true,source_inputs:s.settings.graphics.source_inputs};
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
+  await ui.close('settings');return receipt;
 }
 
 // Same real saved-Foot/Source settings route; no camera/particle injection.
@@ -923,14 +914,14 @@ export async function checkCanopyQuality({call,shot,profile}) {
  const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
  const original=structuredClone(s.settings.graphics.source_inputs),start=original.canopy;
- await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+ await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','RoofControls');
  const held=freeze(await call({op:'status'})),epoch=s.physics.epoch;
  const render=()=>s.standing_trees.render;
  async function ready(on,afterGeneration=null){const end=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);assert.equal(s.standing_trees.view_error,null);assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(s.graphics.ready&&(afterGeneration===null||s.graphics.generation===afterGeneration+1)&&s.standing_trees.canopy_edit_ready&&render()?.canopy===on)return;assert(Date.now()<end,'bounded current Source canopy readiness');await sleep(30);}}
  await ready(start);assert(render().trees>0&&render().kinds[0]+render().kinds[1]>0,'ordinary route requires genuine broadleaf crowns');
  const counts=()=>({trees:render().trees,kinds:render().kinds});const overhead=[];
  for(const wanted of [!start,start]){
-  await ui.item('settings',2);await ready(wanted);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).canopy,wanted);
+  await ui.row('CanopyLeaves');await ready(wanted);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).canopy,wanted);
   for(const view of ['overhead','eye','third']){
    const captured=await shot('canopy-'+(wanted?'on':'off')+'-'+view,view);s=await call({op:'status'});assert.deepEqual(freeze(s),held);
    const r=captured.standing_trees.render;assert.equal(r.canopy,wanted);assert.equal(r.canopy_shown,wanted&&!r.detail);
@@ -942,7 +933,7 @@ export async function checkCanopyQuality({call,shot,profile}) {
  await shot('canopy-recovered-eye','eye');await shot('canopy-recovered-top','overhead');s=await call({op:'status'});
  const inputs=structuredClone(s.settings.graphics.source_inputs);inputs.tier=original.tier;assert.deepEqual(inputs,original,'canopy changed an unrelated Source consumer');
  const receipt={source_counts:overhead,source_sprays_preserved:true,paused_recovery:true,source_inputs:s.settings.graphics.source_inputs};
- for(let i=0;i<4;i++)await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
+ await ui.close('settings');return receipt;
 }
 
 // Same night lamp route after real E entry. Inputs are ordinary UI/camera only.
@@ -952,7 +943,7 @@ export async function checkLightFx({call,shot,profile}) {
  const original=structuredClone(s.settings.graphics.source_inputs),start=original.lights;
  assert(s.street_lamps.render.on>.5,'LightFx needs the genuine night input');
  await call({op:'pause_menu',action:'toggle'});const held=freeze(await call({op:'status'})),epoch=s.physics.epoch;
- await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+ await ui.settings('Graphics','RoofControls');
  const fx=()=>s.street_lamps.light_fx;
  async function ready(on,oldGeneration=null){const end=Date.now()+90000;for(;;){
   s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);
@@ -962,7 +953,7 @@ export async function checkLightFx({call,shot,profile}) {
   assert(Date.now()<end,'bounded same-source LightFx readiness');await sleep(30);
  }}
  await ready(start);assert(fx().state.lamps>0&&fx().state.roofs>0,'actual Source lamps/car roofs absent');
- async function toggle(wanted){if(fx().enabled!==wanted)await ui.item('settings',3);await ready(wanted);
+ async function toggle(wanted){if(fx().enabled!==wanted)await ui.row('LightBeams');await ready(wanted);
   assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).lights,wanted,'Source lights key not persisted');}
  // First change always writes a real Source preference, including starts-on.
  await toggle(!start);await toggle(true);
@@ -985,7 +976,7 @@ export async function checkLightFx({call,shot,profile}) {
  assert.deepEqual(freeze(restored),held,'LightFx recovery advanced authoritative play');
  await toggle(start);const source=structuredClone(s.settings.graphics.source_inputs);source.tier=original.tier;
  assert.deepEqual(source,original,'lights changed another Source consumer');
- for(let i=0;i<4;i++)await ui.shortcut('settings','Escape');await ui.item('pause',0);
+ await ui.close('settings');
  return {counts,same_authority:true,paused_recovery:true,source_lights:start,
   glint_positive:counts.some(c=>c.glints>0),audio:'Source has no LightFx audio',whole_quality_qualified:false};
 }
@@ -998,7 +989,7 @@ export async function checkStreetDistance({call,shot,profile}) {
  const held=freeze(s),epoch=s.physics.epoch,original=structuredClone(s.settings.graphics.source_inputs);
  const start=original.view;assert(chips.includes(start));
  const status=()=>s.settings.graphics.street_distance,custom=()=>readSettings(profile,'graphicsCustom');
- await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+ await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');
  s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
  assert(s.settings.graphics.view.street_distance_ready&&s.settings.graphics.view.street_distance!==null,'real Source street camera unavailable');
  const checked=[];
@@ -1007,9 +998,9 @@ export async function checkStreetDistance({call,shot,profile}) {
   assert(Date.now()<until,'complete same-camera Source cone did not become ready');await sleep(30);
  }}
  // Cover all genuine six choices using the existing Enter cycle in Source order.
- for(let n=0;n<6;n++){const next=chips[(chips.indexOf(status().accepted)+1)%chips.length],before=custom();await ui.item('settings',5);s=await call({op:'status'});if(status().pending)assert.equal(custom(),before,'distance saved before cone upload acknowledgement');await settled(next);}
+ for(let n=0;n<6;n++){const next=chips[(chips.indexOf(status().accepted)+1)%chips.length],before=custom();await ui.row('StreetDistance');await ui.row('StreetDistance');s=await call({op:'status'});if(status().pending)assert.equal(custom(),before,'distance saved before cone upload acknowledgement');await settled(next);}
  assert.equal(status().accepted,start);const chosen=start===1000?700:1000;
- for(let n=0;status().accepted!==chosen;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.item('settings',5);await settled(next);}
+ for(let n=0;status().accepted!==chosen;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.row('StreetDistance');await ui.row('StreetDistance');await settled(next);}
  // Reuse the same paused recovery, with the accepted preference and CPU owners.
  const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
  for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&status().ready&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'accepted street distance recovery');await sleep(30);}
@@ -1019,9 +1010,9 @@ export async function checkStreetDistance({call,shot,profile}) {
  // requesting another street cone, rather than treating an empty view as ready.
  await call({op:'view',view:'eye'});s=await call({op:'status'});
  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
- for(let n=0;status().accepted!==start;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.item('settings',5);await settled(next);}
+ for(let n=0;status().accepted!==start;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.row('StreetDistance');await ui.row('StreetDistance');await settled(next);}
  await shot('street-distance-restored-eye','eye');
- await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+ await ui.close('settings');
  return {start,checked,selected:chosen,source_chip_order:chips,full_cone_required:true,off_cone_lazy_adaptation:true,physical_recipe_unchanged:true,global_atomic:false,whole_presets_qualified:false};
 }
 
@@ -1036,19 +1027,17 @@ export function sourceGpuProfile(a){
 }
 // Same real saved-Foot F11 observer, explicitly selected by the route harness.
 // This changes only ordinary Settings actions; it never edits a game/save actor.
-export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,sourceIndex}) {
+export async function checkManualQuality({call,shot,profile,mark,sourceIndex}) {
  const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let s=await call({op:'status'});assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play);
  const memoryProfile=sourceGpuProfile(s.physics?.io?.cpu_admission);
  const held=freeze(s),epoch=s.physics.epoch,draws=s.settings.graphics.population.random_draws;
  const custom=readSettings(profile,'graphicsCustom'),original=s.settings.graphics.stored.choice;
  const probeStation=sourceIndex?manualQualityProbeStation(sourceIndex,s.street_lamps?.view?.point):null;
- const order=['ultra','high','medium','low','lowest','custom'],checked=[],autoExitActivations=[];
- const rows=manualQualitySourceRows(sourceGraphics);
- await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
- s=await ui.ready('settings',(_,s)=>s.settings.page==='Graphics'&&s.settings.graphics.whole_preset_ready);
- assert(s.settings.graphics.whole_preset_ready,'complete Native manual owners unavailable at this ordinary station');
- await call({op:'settings',action:'left'});s=await ui.ready('settings',(_,s)=>s.settings.page==='Quality');
+ const order=['ultra','high','medium','low','lowest','custom'],checked=[];
+ const rows=manualQualitySourceRows();
+ await call({op:'pause_menu',action:'toggle'});await ui.settings('Levels');
+ s=await ui.ready('settings',(_,s)=>s.settings.page==='Quality'&&s.settings.graphics.whole_preset_ready);
  const g=()=>s.settings.graphics;
  async function settled(choice,before){
   const until=Date.now()+90000;
@@ -1087,78 +1076,27 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
    assert(Date.now()<until,`complete manual Quality preparation/rollback did not settle: ${phase==='reading_publication'?'status/profile publication':g().manual_preset.next_edit_wait??'unready'} (${g().stored.choice})`);await sleep(30);
   }
  }
- async function press(action,wanted){const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};await call({op:'settings',action});await settled(wanted,before);}
- async function advance(){const next=manualQualityAdvance(g().stored.choice,(g().auto_selection_ready??g().auto_policy_ready)===true);await press(next.action,next.choice);}
- async function activateDrawnAuto(){
-  const until=Date.now()+90000,attempt={commands:0,unpublished:0,readiness_waits:0,last:null};
-  const before={choice:'auto',raw:'auto'};
-  function authenticate(){
-   assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);
-   assert.equal(g().population.random_draws,draws);assert.equal(readSettings(profile,'graphicsCustom'),custom);
-   return manualQualityActivationChoice(s,readSettings(profile,'graphics'));
-  }
-  for(;;){
-   s=await call({op:'status'});let wanted=authenticate();
-   if(wanted!==null){assert(attempt.commands>0,'manual choice changed before ordinary Auto activation');await settled(wanted,before);autoExitActivations.push({...attempt,accepted:wanted});return;}
-   if(g().whole_preset_ready){
-    const readyBefore=g().whole_preset_ready;
-    s=await call({op:'settings',action:'activate'});attempt.commands++;
-    wanted=authenticate();
-    if(wanted!==null){await settled(wanted,before);autoExitActivations.push({...attempt,accepted:wanted});return;}
-    // The command's own editable Snapshot can be consumed before its Queue
-    // fence completes. The later response recomputes readiness; it is not an
-    // input-time receipt. Retain the same Auto owner and retry ordinary Enter.
-    attempt.unpublished++;
-    attempt.last={before_rpc_ready:readyBefore,reply_ready:g().whole_preset_ready,reply_auto_pending:g().automatic?.pending,reply_retiring:g().automatic?.retiring_old_frames,frames:s.frames};
-   }else attempt.readiness_waits++;
-   assert(Date.now()<until,'actual Auto owners did not accept the ordinary manual activation: '+JSON.stringify(attempt));await sleep(30);
-  }
+ // Pick, then Apply: one change for the whole way, from any level to any other.
+ async function choose(wanted){
+  if(g().stored.choice===wanted)return;
+  const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};
+  await ui.row('Level:'+wanted);s=await call({op:'status'});
+  assert.equal(g().stored.choice,before.choice,'picking a level already changed it');assert.equal(s.settings.selected,'Apply');
+  await ui.row('Apply');await settled(wanted,before);
  }
-
- // Enter selects the tier drawn AT that actual command, including after a
- // legitimate Auto change during capture; never guess from an older response.
- if(original==='auto')await activateDrawnAuto();
- let coldAutoSelection=null;
- if(['high','low'].includes(original)&&(g().auto_selection_ready??g().auto_policy_ready)===true&&g().car_probe.gpu?.prepared===false){
-  // Ordinary forward chip actions reach Auto without first selecting Ultra.
-  // This catches a saved manual start whose probe producer has never run.
-  let probeBeforeAuto=null;const choices=[];
-  for(let n=0;g().stored.choice!=='auto';n++){
-   assert(n<8);choices.push(g().stored.choice);
-   if(g().stored.choice==='custom')probeBeforeAuto=g().car_probe.gpu?.prepared;
-   await advance();
-  }
-  assert(!choices.includes('ultra'),'cold Auto setup unnecessarily prewarmed Ultra');
-  coldAutoSelection={initial:original,probe_prepared_at_start:false,probe_prepared_before_auto:probeBeforeAuto,probe_prepared_after_auto:g().car_probe.gpu?.prepared,ordinary_choices:choices};
-  await shot('manual-quality-cold-auto-eye','eye');await activateDrawnAuto();
-  for(let n=0;g().stored.choice!==original;n++){assert(n<8);await advance();}
- }
- const restore=g().stored.choice;
+ const restore=original,autoSelection=(g().auto_selection_ready??g().auto_policy_ready)===true;
  for(const wanted of ['lowest','low','medium','high','ultra','custom']){
-  for(let n=0;g().stored.choice!==wanted;n++){assert(n<8);await advance();}
+  await choose(wanted);
   await shot('manual-quality-'+wanted+'-eye','eye');await shot('manual-quality-'+wanted+'-top','overhead');
  }
- for(let n=0;g().stored.choice!==restore;n++){assert(n<8);await advance();}
- const autoSelection=(g().auto_selection_ready??g().auto_policy_ready)===true;
- if(autoSelection){
-  for(let n=0;g().stored.choice!=='ultra';n++){assert(n<8);await advance();}
-  await press('left','auto');await shot('manual-quality-auto-eye','eye');
-  await activateDrawnAuto();
-  for(let n=0;g().stored.choice!==restore;n++){assert(n<8);await advance();}
- }
+ // The longest way, in both directions.
+ await choose('ultra');await choose('lowest');await choose('ultra');
+ if(autoSelection){await choose('auto');await shot('manual-quality-auto-eye','eye');await choose('low');await choose('auto');}
+ await choose(restore);
  await shot('manual-quality-restored-eye','eye');
  if(mark)mark('manual-quality-complete',s);
- await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
- return{original,accepted:restore,checked,source_gpu_profile:memoryProfile,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_exit_activations:autoExitActivations,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
-}
-
-// Existing ordinary chip protocol. Enter on Auto keeps its actually drawn
-// tier; Right deliberately selects Ultra when the fixed-tier cycle needs it.
-export function manualQualityAdvance(choice,automatic){
- const order=['ultra','high','medium','low','lowest','custom'];
- if(choice==='auto')return{action:'right',choice:'ultra'};
- const at=order.indexOf(choice);assert(at>=0,'actual canonical quality choice');
- return{action:'activate',choice:choice==='custom'&&automatic?'auto':order[(at+1)%order.length]};
+ await ui.close('settings');
+ return{original,accepted:restore,checked,source_gpu_profile:memoryProfile,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
 }
 
 // Auto selection publishes its preference at the acknowledged recipe boundary.
@@ -1232,50 +1170,12 @@ export function selfTestManualQualityPublication(){
  assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'low'));
  manual.manual_preset.accepted_canvas_current=false;
  assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'high'));
- const row={settings:{page:'Quality',selected:'ManualQuality',graphics:{...structuredClone(g),last_error:null}}};
- // A consumed command can return ready=true after the input-time Queue fence.
- assert.equal(manualQualityActivationChoice(row,'auto'),null);
- const requested=structuredClone(row);requested.settings.graphics.manual_preset={pending:true,requested:'ultra',accepted_canvas_current:true};
- assert.equal(manualQualityActivationChoice(requested,'auto'),'ultra');
- assert.equal(manualQualityActivationChoice(requested,'ultra'),'ultra');
- const published=structuredClone(row);published.settings.graphics.stored.choice='ultra';published.settings.graphics.automatic.enabled=false;
- assert.equal(manualQualityActivationChoice(published,'ultra'),'ultra');
- for(const field of ['page','selected']){const foreign=structuredClone(row);foreign.settings[field]='Graphics';assert.throws(()=>manualQualityActivationChoice(foreign,'auto'));}
- assert.throws(()=>manualQualityActivationChoice(row,'high'));
- const refused=structuredClone(row);refused.settings.graphics.last_error='actual refusal';assert.throws(()=>manualQualityActivationChoice(refused,'auto'));
 
 }
 
-export function manualQualitySourceRows(sourceGraphics){
- assert(Buffer.byteLength(sourceGraphics)<=128*1024,"bounded actual Source graphics table");
- return Object.fromEntries(['ultra','high','medium','low','lowest'].map(t=>{
-  const row=sourceGraphics.match(new RegExp('^  '+t+': (\\{[^\\n]+\\}),?$', 'm'));
-  assert(row,'actual Source manual tier '+t);
-  return [t,JSON.parse(row[1].replace(/([a-zA-Z][a-zA-Z0-9]*):/g,'"$1":').replace(/'/g,'"'))];
- }));
-}
-
-// The real Settings response owns the selected tier. Pending Auto preparation
-// can consume a disabled-row action without selecting a manual candidate.
-export function manualQualityDrawnChoice(graphics){
- const choice=graphics.manual_preset.pending?graphics.manual_preset.requested:graphics.stored.choice;
- if(choice==='auto')return null;
- assert(['ultra','high','medium','low','lowest'].includes(choice),'actual drawn Auto tier');
- assert.equal(choice,graphics.view.auto_tier,'Enter on Auto did not select its actual drawn tier');
- return choice;
-}
-
-// Authenticate both ordinary row ownership and its ACTUAL accepted/requested
-// recipe. A nonpublished action never counts as selecting a manual tier.
-export function manualQualityActivationChoice(state,raw){
- assert.equal(state.settings.page,'Quality');assert.equal(state.settings.selected,'ManualQuality','ordinary manual row lost selection');
- const g=state.settings.graphics;assert.equal(g.last_error,null,g.last_error??'Auto exit refused');
- const wanted=manualQualityDrawnChoice(g);
- const phase=manualQualityPreferencePhase(g,wanted??'auto',{choice:'auto',raw:'auto'},raw);
- if(wanted===null)assert.equal(phase,'accepted','actual unchanged Auto owner is not coherent');
- // A known manual request can publish while its response is in transit;
- // settled() authenticates the next coherent status/profile before success.
- return wanted;
+// What each level sets, as the TypeScript game had it.
+export function manualQualitySourceRows(){
+ return JSON.parse(readFileSync(new URL('./fixtures/graphics-levels.json',import.meta.url),'utf8'));
 }
 
 // Qualification setup only: the Native consumer independently validates this
