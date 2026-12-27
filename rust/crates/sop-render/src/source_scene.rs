@@ -1656,6 +1656,7 @@ impl Renderer {
     ) -> Result<DrawStats> {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
+        let cab_origin=camera.eye;
         #[cfg(not(target_arch="wasm32"))]
         let gi_camera = camera;
         let source = self
@@ -2147,6 +2148,26 @@ impl Renderer {
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
             t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Sun);
         }
+        let rear_views = if let Some(tram) = self.tram_service.as_ref()
+            && let Some(cab) = tram.cab_view(cab_origin)
+            && !packet.navigation_map
+        {
+            let mirrors = &tram.mirrors;
+            let targets = mirrors.targets(&self.device, source.sample_count());
+            let shared = &self.shared_atmosphere.as_ref().context("15T atmosphere")?.bind;
+            for (i, side) in targets.as_ref().unwrap().sides.iter().enumerate() {
+                let frame = crate::tram_service::mirrors::camera(cab,cab_origin,if i==0 {-1.} else {1.});
+                let m = &mirrors.cameras[i];
+                let families = m.prepare_families(&self.device,&frame,stone.map(|(kit,f,_)|(kit,f)),self.signal_heads.as_ref())?;
+                m.upload(&self.queue,&frame);
+                m.upload_families(&self.queue,&families);
+                self.encode_secondary(&mut encoder,source,m,SecondaryTarget{
+                    cab:true, colour:&side.colour, resolve:side.resolve.as_ref(), depth:&side.depth, shared,
+                    #[cfg(not(target_arch="wasm32"))] probe:None,
+                },&frame,&families,packet,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut DrawStats::default())?;
+            }
+            Some((mirrors,targets))
+        } else {None};
         let sun_start = self.profiling.then(Instant::now);
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         stats.sun_shadow_encode_ms = elapsed(sun_start);
@@ -3069,6 +3090,9 @@ impl Renderer {
                 pass.set_bind_group(0, &target.output, &[]);
                 pass.draw(0..3, 0..1);
             }
+            if let Some((mirrors,targets)) = rear_views {
+                mirrors.draw(&mut pass,targets.as_ref().unwrap(),output.extent,index);
+            }
             if packet.overlays.minimap()
                 && let Some(map) = &self.minimap
             {
@@ -3197,6 +3221,7 @@ pub(crate) struct MirrorFacades<'a> {
 /// Tram panes read the prior completed cube pair during capture. A separate
 /// face attachment is copied into the working cube after the pass.
 struct SecondaryTarget<'a>{
+ cab:bool,
  colour:&'a wgpu::TextureView,resolve:Option<&'a wgpu::TextureView>,depth:&'a wgpu::TextureView,shared:&'a wgpu::BindGroup,
  #[cfg(not(target_arch="wasm32"))]probe:Option<&'a crate::car_probe::Ready>,
 }
@@ -3264,7 +3289,7 @@ impl Renderer {
   let families=if let Some(face)=camera{
    let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
    let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;
-   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{colour:&probe.colour,resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
+   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{cab:false,colour:&probe.colour,resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
    probe.finish_face(encoder,face.layer);
    Some(families)
   }else{None};
@@ -3290,7 +3315,7 @@ impl Renderer {
  #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
  fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
   let shared=self.shared_atmosphere.as_ref().map(|a|&a.bind).context("mirror shared atmosphere owner absent")?;
-  self.encode_secondary(encoder,source,m,SecondaryTarget{colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
+  self.encode_secondary(encoder,source,m,SecondaryTarget{cab:false,colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
  }
  #[allow(clippy::too_many_arguments,reason="same checked Source MIRROR layer and dedicated target owners")]
  fn encode_secondary(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,secondary:SecondaryTarget<'_>,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
@@ -3306,6 +3331,22 @@ impl Renderer {
     depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:secondary.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),
     timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
   pass.set_bind_group(0,m.camera_bind(),&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,shared,&[]);
+  if secondary.cab {
+   // Use the ordinary untextured base for ground so this view never reads
+   // another mirror. Keep pedestrians on the same poses as the main camera.
+   pass.set_pipeline(&source.world[0]);
+   for page in self.pages.values().filter(|p|p.renderable()) {
+    for (_,chunk) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
+     if !chunk.visible(vp) || !chunk.visibility.visible(self.world_view.0,self.world_view.1) { continue; }
+     pass.set_vertex_buffer(0,chunk.vertices());
+     pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);
+     pass.draw_indexed(0..chunk.count,0,0..1);
+    }
+   }
+   if let Some(people)=&self.simple_people { people.draw(&mut pass,&mut d,true); }
+   if let Some(people)=&self.city_avatars { people.draw(&mut pass,&mut d,true); }
+   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  }
   // Buildings and walls (tiles.ts, streetFacades.ts, their shop boards): the
   // reflected camera's own culling, so what the scene camera leaves out (above
   // the top of the screen) still shows in the puddles.

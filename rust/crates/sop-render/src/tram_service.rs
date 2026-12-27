@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::{mem::size_of, ops::Range, sync::Arc};
 pub mod cab;
+pub(crate) mod mirrors;
 mod lights;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
@@ -235,6 +236,7 @@ impl Frame {
     }
 }
 pub struct ReadyTrams {
+    pub(crate) mirrors: mirrors::Mirrors,
     asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -256,6 +258,12 @@ pub struct Admission<'a> {
     _bank: &'a ReadyTrams,
 }
 impl ReadyTrams {
+    pub(crate) fn cab_view(&self, eye: [f64;3]) -> Option<glam::DMat4> {
+        if self.frame.ranges[cab::DESK].is_empty() { return None; }
+        let row = self.frame.input.iter().find(|r| r.draw == cab::DESK)?;
+        let cab = glam::DMat4::from_cols_array_2d(&row.model);
+        (cab.w_axis.truncate().distance(eye.into()) < 0.35).then_some(cab)
+    }
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"rail environment owner replaced");
@@ -630,7 +638,9 @@ impl Renderer {
         frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes();
         frame.status.texture_bytes = texture_bytes(source.images.len())+poses.texture_bytes();
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
+        let mirrors = mirrors::Mirrors::prepare(self, scene.sample_count()).await?;
         Ok(ReadyTrams {
+            mirrors,
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
