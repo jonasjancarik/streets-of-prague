@@ -48,8 +48,10 @@ Nodes with multiple outgoing edges are route choices in this data set.
 They have not been surveyed as individual physical switches.
 
 For the native test, use `node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE]`.
-BANK contains praha_now and both native caches. FOOT_SAVE is the hand save
-from the Újezd map seed used by the tram passenger observer. The runner
+BANK contains praha_now and both native caches. FOOT_SAVE is a hand save or autosave on foot
+near the Újezd platform. The tested starting point is the autosave under
+`docs/evidence/rust-tram-passenger-smoke/1796221694176-19416/profile/`.
+Append `--next-stop` to drive on to Národní divadlo and hand the train back. The runner
 copies it to a new profile, takes the benchmark lease via game-lock.mjs,
 walks to the platform and waits for a scheduled 15T. Screenshots, logs
 and the isolated save go to docs/evidence/tram-duty.

@@ -37,12 +37,19 @@ export function landingTimeProof(before,s,landing){
  return{world_dt:dt,real_frames:s.trams.time.real_frames-before.trams.time.real_frames,world_steps:s.trams.time.world_steps-before.trams.time.world_steps,endpoint_speed_bound:speed,post_landing_displacement:drift};
 }
 export function rideSample(s,goal){return goal?.point?.every(Number.isFinite)&&Math.hypot(s.game.walker.x-goal.point[0],s.game.walker.y-goal.point[1])<100?{input:{},count:1}:{input:{run:true},count:6};}
-export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,allServices=false,manualDriving=false,tramShift=false,shiftCardCheck=false,manualKind='t15',saveWhileDriving}){
+export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,allServices=false,manualDriving=false,tramShift=false,shiftCardCheck=false,manualKind='t15',saveWhileDriving,relief}){
  assert(manualKind==='t15'||(manualKind==='t3'&&manualDriving&&allServices&&(tramShift||shiftCardCheck)),'T3 selection requires the full-service shift observer');
- const target=(runtime,actor)=>manualTarget(runtime,actor,manualKind);
+ const target=(runtime,actor)=>manualTarget(runtime,actor,manualKind)&&(!relief||runtime.lines[actor.line].ref==='9');
  shot=detailShots(shot,'trams',57,68);
- let s=await call({op:'status'});tram(s);sourceDetailPolicy(s,'trams',57,68);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&initial.original);
- await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
+ let s=await call({op:'status'});tram(s);sourceDetailPolicy(s,'trams',57,68);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&(relief||initial.original));
+ let bypasses=0;
+ const onObstruction=relief?async({advance,call})=>{
+   if(++bypasses>4)return false;
+   await call({op:'orbit',yaw:bypasses%2?1.5:-1.5,pitch:0});
+   await advance({throttle:1,run:true},18);
+   return true;
+ }:undefined;
+ await walkSourceRoute({call,step,mark,recordWalkRoute,onObstruction},{goal:STOP,label:'tram-platform',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
  s=await call({op:'status'});let ticks=0;const waiting=[],encounters=new Map(),doorAttempts=[];
  // Multi-route passenger acceptance is reused by the manual scenario. Its
  // setup needs one genuine supported arrival, not a second timetable demo.
@@ -50,7 +57,7 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
  // R36 actual all-service manual target is still19 Source seconds away after
  // the old7200 fixed input steps. Allow180 commanded seconds, retaining the
  // actual Source timetable/boardability and every per-step readiness guard.
- while(s.trams.boardable===null||(allServices&&(!encountered()||(manualDriving?!target(s.trams.runtime,s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)):s.trams.runtime.lines[s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)?.line]?.ref==='15')))){assert(ticks<10800,'genuine scheduled tram did not become boardable');const r=tram(s).runtime;
+ while(s.trams.boardable===null||(allServices&&(!encountered()||(manualDriving?!target(s.trams.runtime,s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)):s.trams.runtime.lines[s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)?.line]?.ref==='15')))){assert(ticks<(relief?27000:10800),'genuine scheduled tram did not become boardable');const r=tram(s).runtime;
    if(allServices&&r.board?.name==='Újezd'&&r.board.platform==='B')for(const q of r.board.rows.filter(q=>q.mine&&q.here)){const a=r.actors.find(a=>a.id===q.tram);if(a?.pictured&&a.dwell>0){const line=r.lines[a.line];encounters.set(line.ref,{id:a.id,route:a.line,reference:line.ref,from:line.from,to:line.to,kind:a.kind,clock:s.progress.clock});}}
    if(allServices&&encountered()&&s.trams.boardable!==null&&(manualDriving?target(r,r.actors.find(a=>a.id===s.trams.boardable)):r.lines[r.actors.find(a=>a.id===s.trams.boardable).line].ref!=='15'))break;
    const row=r.board?.name==='Újezd'&&r.board.platform==='B'&&(!allServices||encountered())?r.board.rows.find(q=>q.mine&&q.here&&(!allServices||(manualDriving?target(r,r.actors.find(a=>a.id===q.tram)):r.lines[q.route].ref!=='15'))):null;
@@ -62,7 +69,7 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
      s=await step({},1);ticks++;Object.assign(attempt,{outcome:walked.interrupted??'source_boardable',end_clock:s.progress.clock,at:[s.game.walker.x,s.game.walker.y],boardable:s.trams.boardable,actual_dwell:s.trams.runtime.actors.find(v=>v.id===a.id)?.dwell??null});
      mark('actual-tram-door-attempt',{...s,tram_wait:{attempt}});
      if(walked.interrupted&&Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])>=10){const back=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform-return',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=back.steps;s=await call({op:'status'});}
-   }else{s=await step({handbrake:true},6);ticks+=6;}
+   }else{const batch=relief?54:6;s=await step({handbrake:true},batch);ticks+=batch;}
    if(allServices){s=await step({handbrake:true},6);ticks+=6;}
    if(waiting.length<64&&ticks%120===0)waiting.push({ticks,clock:s.progress.clock,board:s.trams.runtime.board,time:s.trams.time});
  }
@@ -70,6 +77,7 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
  if(allServices){assert(encounters.size>=(manualDriving?1:2));mark(manualDriving?'actual-manual-service-encounter':'actual-second-service-encounters',{...s,tram_wait:{encounters:[...encounters.values()]}});s=await shot('tram-second-service-platform','eye');}
  const id=s.trams.boardable,actor=s.trams.runtime.actors.find(a=>a.id===id);assert(actor&&actor.pictured&&actor.dwell>0);mark('actual-scheduled-tram-pinned',{...s,tram_wait:{ticks,waiting,doorAttempts,id,kind:actor.kind}});
  const before=s.progress.money;s=await call({op:'tram',key:'interact'});assert(tram(s).runtime.active,'new boarding requires genuine inspector/person capacity');s=await step({},1);passenger(s,id);
+ if(relief)return relief({call,step,mark,shot,id,before,initial});
  s=await call({op:'tram',key:'ticket'});assert.equal(s.progress.money,before-46);assert.equal(s.trams.runtime.pid,null);assert(s.trams.runtime.active);await shot('tram-boarded-third','third');await shot('tram-seated-eye','eye');
  if(manualDriving){s=await recover(s);return observeTramDriving({call,step,mark,shot,id,before,initial,saveWhileDriving,tramShift,shiftCardCheck,manualKind});}
  s=await call({op:'tram',key:'next'});const destination=s.trams.runtime.destination,selectedGoal=s.trams.runtime.destination_at;assert(Number.isInteger(destination));const picked=s.trams.runtime.actors.find(a=>a.id===id);assert(destination!==picked.halt,'ordinary next must skip the boarding platform');
