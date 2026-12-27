@@ -523,11 +523,11 @@ def station(uid, members, ways, levels, tracks, platforms, ground, lines, fix, r
     for n, v in st["nodes"].items():
         if v["kind"] == "exit":
             v["leads"] = "shop" if n in shut else "door" if ground.indoors(*v["at"]) else "street"
-            if v["leads"] == "door":
-                v["out"] = ground.pavement(*v["at"])
             # Stairs that end in a low hall drawn with walls let people out beside it.
-            elif beside := fix.get("nodes", {}).get(n, {}).get("beside"):
+            if beside := fix.get("nodes", {}).get(n, {}).get("beside"):
                 v["out"] = ground.pavement(*v["at"], low=True) if beside is True else np.add(v["at"], beside)
+            elif v["leads"] == "door":
+                v["out"] = ground.pavement(*v["at"])
     for n, z in solve_heights(st, report, shut).items():
         st["nodes"][n]["z"] = fix.get("nodes", {}).get(n, {}).get("z", z)
     for ref, h in st["halls"].items():
