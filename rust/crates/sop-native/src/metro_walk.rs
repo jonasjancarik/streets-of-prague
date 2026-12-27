@@ -634,7 +634,7 @@ impl App {
         if self.metro_walk.below() && !self.metro_station_shown() {
             self.metro_walk.live = None;
             self.metro_walk.armed = false;
-            self.camera = None;
+            self.street_camera();
         }
     }
     /// One frame underground. The city above has its own steps.
@@ -882,8 +882,17 @@ impl App {
         if dodging && travelled && self.reserve_inspector_trip()?.is_some() && let Some(i) = &mut self.police.inspector {
             i.arrived(true, Some(self.transit_random.check()), [self.game.walker.x, self.game.walker.y])?;
         }
-        self.camera = None;
+        self.native_follow.reset().map_err(|e| anyhow::anyhow!("camera after the stairs: {e:?}"))?;
+        self.game.camera.fresh = true;
+        self.street_camera();
         Ok(())
+    }
+    /// An eye over the player's place in the street. The city may take a step before the next
+    /// picture sets the real one, and it needs some camera for that.
+    fn street_camera(&mut self) {
+        let w = &self.game.walker;
+        let h = self.game.walker_support.height.unwrap_or(0.) + 1.7;
+        self.camera = Some(Camera { eye: [w.x, h, -w.y], target: [w.x + 1., h, -w.y], up: [0., 1., 0.], fov: 55., near: 0.1 });
     }
     pub(super) fn metro_camera(&self) -> Option<Camera> {
         let l = self.metro_walk.live.as_ref()?;
@@ -949,9 +958,7 @@ impl App {
             self.camera = Some(camera);
         } else {
             // Streets load around the camera: keep it where the player will come up.
-            let w = &self.game.walker;
-            let h = self.game.walker_support.height.unwrap_or(0.) + 1.7;
-            self.camera = Some(Camera { eye: [w.x, h, -w.y], target: [w.x + 1., h, -w.y], up: [0., 1., 0.], fov: 55., near: 0.1 });
+            self.street_camera();
         }
     }
     /// While a trip is only being picked on the map, the player still stands in the station.

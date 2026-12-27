@@ -60,6 +60,21 @@ const call = async (v) => {
     }
   }
 };
+/** The objects of an array in a large file of JSON. */
+function rows(file, key) {
+  const out = [];
+  let i = file.indexOf(`"${key}":[`), depth = 0, from = 0, text = false;
+  if (i < 0) return out;
+  for (i += key.length + 4; i < file.length; i++) {
+    const c = file[i];
+    if (text) { if (c === 92) i++; else if (c === 34) text = false; }
+    else if (c === 34) text = true;
+    else if (c === 123) { if (!depth++) from = i; }
+    else if (c === 125) { if (!--depth) { const { frame, at_ms, interval_ms, total_ms, encoder_ms } = JSON.parse(file.toString('utf8', from, i + 1)); out.push({ frame, at_ms, interval_ms, total_ms: total_ms ?? encoder_ms }); } }
+    else if (c === 93 && !depth) break;
+  }
+  return out;
+}
 const live = () => s.metro_trip?.interior?.live;
 // One tick at a time where the walk matters, batches elsewhere.
 const step = async (n, input = {}) => {
@@ -137,13 +152,17 @@ try {
   await call({ op: 'shutdown' });
   if (o.measure) {
     await Promise.race([new Promise((r) => child.once('exit', r)), delay(20_000)]);
-    const { frames, gpu_samples } = JSON.parse(readFileSync(join(out, 'metrics.json'), 'utf8')), last = frames.at(-1).at_ms;
+    // Longer than a string may be, so its rows are read one by one.
+    const file = readFileSync(join(out, 'metrics.json')), frames = rows(file, 'frames'), gpu_samples = rows(file, 'gpu_samples').concat(rows(file, 'source_gpu_samples')), last = frames.at(-1).at_ms;
     const q = (v, k) => v.length ? v[Math.min(v.length - 1, Math.floor(v.length * k))].toFixed(1) : '-';
     rmSync(join(out, 'metrics.json')); // hundreds of megabytes
+    let most = 0;
+    for (let i = -1; (i = file.indexOf('"allocated_bytes":', i + 1)) >= 0;) most = Math.max(most, parseInt(file.toString('latin1', i + 18, i + 34)));
+    console.log(`graphics memory at most ${(most / 2 ** 30).toFixed(2)} GiB`);
     for (const [name, a, b] of parts) {
       const own = frames.filter((f) => f.at_ms > last - (closed - a) + 400 && f.at_ms < last - (closed - b) - 200);
       const t = own.map((f) => f.interval_ms).sort((x, y) => x - y), ids = new Set(own.map((f) => f.frame));
-      const g = (gpu_samples ?? []).filter((x) => ids.has(x.frame)).map((x) => x.total_ms ?? x.gpu_ms ?? x.ms).filter(Number.isFinite).sort((x, y) => x - y);
+      const g = (gpu_samples ?? []).filter((x) => ids.has(x.frame)).map((x) => x.total_ms).filter(Number.isFinite).sort((x, y) => x - y);
       console.log(`${name.padEnd(22)} frames ${String(t.length).padStart(5)}  median ${q(t, 0.5)}  p95 ${q(t, 0.95)}  p99 ${q(t, 0.99)}  max ${q(t, 1)} ms   GPU median ${q(g, 0.5)}  p95 ${q(g, 0.95)}`);
     }
   }
