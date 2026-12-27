@@ -33,6 +33,24 @@ fn actual_driver(){
     // CPU policy fixture starts from the actual source actor already aboard;
     // live boarding remains exclusively the ordinary E/renderer admission path.
     owner.service.actor_mut(id).unwrap().rider=true;owner.ride.vehicle=Some(id);
+    let original = owner.service.actor(id).unwrap();
+    let (station, speed, dwell, halt, late) = (original.station, original.speed, original.dwell, original.halt, original.late);
+    let count = owner.service.actors().len();
+    let v = owner.service.actor_mut(id).unwrap();
+    v.speed = 0.;
+    v.dwell = 5.;
+    owner.start_duty(&budget).unwrap();
+    let staffed = owner.service.actor(id).unwrap();
+    assert!(staffed.on_duty() && staffed.scheduled());
+    assert_eq!((staffed.station, staffed.late), (station, late));
+    let expected = owner.service.line_for(staffed).at(station+420.);
+    let actual = owner.service.path_at(staffed, station+420.);
+    assert_eq!((expected.x, expected.y), (actual.x, actual.y));
+    owner.service.leave_manual(id).unwrap();
+    assert_eq!(owner.service.actors().len(), count);
+    let v = owner.service.actor_mut(id).unwrap();
+    assert!(v.manual.is_none() && v.scheduled());
+    (v.speed, v.dwell, v.halt) = (speed, dwell, halt);
     let before=owner.service.actor(id).unwrap().parts;
     let (drive,start)=owner.prepare_takeover(&budget).unwrap();owner.commit_takeover(drive,start).unwrap();
     let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);

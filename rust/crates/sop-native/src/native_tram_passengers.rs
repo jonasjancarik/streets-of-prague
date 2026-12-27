@@ -135,6 +135,10 @@ impl Passengers {
     }
     pub fn at_vehicle(&self, service: &Service, id: TramId) -> Option<usize> {
         let v = service.actor(id)?;
+        if v.on_duty() {
+            if service.line_for(v).stop_gap(v).abs() > 9. { return None; }
+            return self.stops.iter().position(|s| s.route == v.line && s.halt == v.halt);
+        }
         let front = service.path_at(v, v.station + HALF);
         self.facing_stop(front, 9.)
     }
@@ -169,7 +173,8 @@ impl Passengers {
         if self.vehicle.is_some()
             || service
                 .actor(id)
-                .is_none_or(|v| v.speed > 0.3 || v.manual.is_none())
+                .is_none_or(|v| v.speed > 0.3 || v.manual.is_none() ||
+                    (v.on_duty() && (v.speed > 0. || v.manual.as_ref().is_some_and(|d| d.locked))))
             || self.at_vehicle(service, id).is_none()
         {
             return Ok(false);
@@ -237,6 +242,10 @@ impl Passengers {
         if let Some(id) = active.filter(|id| service.driven(*id))
             && let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
                 d.locked = self.vehicle == Some(id);
+                if let Some(run) = &mut d.duty {
+                    if self.step_dt.is_none() { run.closing = (run.closing - dt).max(0.); }
+                    d.locked |= run.closing > 0.;
+                }
         }
         let Some(id) = self.vehicle else {
             self.look(service,active,dt);return Ok(true);
@@ -244,11 +253,17 @@ impl Passengers {
         let v = service
             .actor(id)
             .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
-        let doors = v.parts.map(|p| Part {
+        let duty = v.on_duty();
+        // Centres of the six passenger portals in the 31.4 m 15T body bank.
+        let positions = [13.175, 7.375, 1.55, -1.95, -7.475, -13.275];
+        let parts = if duty { positions.map(|offset| service.path_at(v, v.station + offset)) }
+            else { std::array::from_fn(|i| v.parts[i % 3]) };
+        let doors = parts.map(|p| Part {
             x: p.x + p.angle.sin() * 1.6,
             y: p.y - p.angle.cos() * 1.6,
             angle: p.angle,
         });
+        let doors = &doors[..if duty {6} else {3}];
         if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
         else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
         if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
@@ -256,7 +271,7 @@ impl Passengers {
                 p
             } else {
                 self.spawn_t = 0.6 + random() * 0.6;
-                let p = doors[(random() * 3.).floor() as usize];
+                let p = doors[(random() * doors.len() as f64).floor() as usize];
                 self.pending = Some(p);
                 p
             };
@@ -292,7 +307,7 @@ impl Passengers {
             }
             let mut best = doors[0];
             let mut distance = f64::INFINITY;
-            for d in doors {
+            for &d in doors {
                 let e = (d.x - point[0]).hypot(d.y - point[1]);
                 if e < distance {
                     distance = e;
@@ -315,7 +330,25 @@ impl Passengers {
             )?;
             i += 1;
         }
-        if (self.leaving == 0 && self.boarding.is_empty() && !waiting && self.timer > 3.)
+        if duty {
+            let d = service.actor_mut(id).unwrap().manual.as_mut().unwrap();
+            let run = d.duty.as_mut().unwrap();
+            // The warning may run while passengers finish crossing. Keep the
+            // interlock until the last admitted person and the closing stroke.
+            if run.warning > 0. {
+                run.warning = (run.warning - dt).max(0.);
+                if run.warning == 0. {
+                    if self.leaving == 0 && self.boarding.is_empty() {
+                        if !run.exchanged { run.served += 1; }
+                        run.exchanged = true;
+                        run.closing = 0.8;
+                        self.close(service, crowd)?;
+                    } else {
+                        run.warning = 3.;
+                    }
+                }
+            }
+        } else if (self.leaving == 0 && self.boarding.is_empty() && !waiting && self.timer > 3.)
             || self.timer > 25.
         {
             self.close(service, crowd)?;

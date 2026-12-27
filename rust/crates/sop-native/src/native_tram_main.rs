@@ -393,6 +393,18 @@ impl State {
                 } else {
                     let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
                 }
+                if let Some(run) = &d.duty {
+                    for row in &mut self.rows[1..9] { row.clear(); }
+                    let gap = line.stop_gap(v);
+                    let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
+                        line.headsign(o.service.front(v)), line.speed_limit(o.service.front(v))*3.6);
+                    let _ = write!(self.rows[2], "{}   {gap:.0} m",line.halts[v.halt].name);
+                    self.rows[3].push_str(if run.warning > 0. {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
+                        else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
+                        else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")});
+                    let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    return Some((&self.rows[..5],badges));
+                }
                 if let Some(mission) = mission {
                     // This is the actual mission runtime's card, including its
                     // once-only award/terminal note and J cancellation prompt.
@@ -430,6 +442,11 @@ impl State {
                 }
             }
             if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].clear();self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
+            if o.service.can_start_duty(v.id) && hud.decision.is_none() && self.takeover.is_none() {
+                self.rows[11].clear();
+                self.rows[11].push_str(hud.text("J START DUTY  /  9  ", "J NASTOUPIT DO SLUŽBY  /  9  "));
+                self.rows[11].push_str(line.headsign(o.service.front(v)));
+            }
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {
                 self.rows[1].clear();
@@ -773,6 +790,12 @@ impl App {
         }
         if self.tram_service.active() {
             let id=self.tram_service.owner.as_ref().unwrap().ride.vehicle.context("tram passenger identity")?;
+            let owner = self.tram_service.owner.as_ref().unwrap();
+            let actor = owner.ride.actual(&owner.service)?;
+            if actor.on_duty() && (actor.speed > 0. || owner.service.line_for(actor).stop_gap(actor).abs() > 9.
+                || actor.manual.as_ref().is_some_and(|d| d.locked || d.doors) || owner.passengers.open_pending()) {
+                return Ok(true);
+            }
             if self.defer_surface_action(native_surface_exit::Action::Tram(id,true)){return Ok(true);}
             if self.tram_service.owner.as_ref().unwrap().can_leave()? {
                 self.tram_alight(true)?;
@@ -954,7 +977,7 @@ impl App {
             return Ok(());
         }
         let code = match key {
-            TramKey::Takeover=>KeyCode::KeyF,TramKey::Doors=>KeyCode::KeyX,TramKey::Bell=>KeyCode::KeyQ,
+            TramKey::Duty=>KeyCode::KeyJ,TramKey::Takeover=>KeyCode::KeyF,TramKey::Doors=>KeyCode::KeyX,TramKey::Bell=>KeyCode::KeyQ,
             TramKey::Left|TramKey::Straight|TramKey::Right=>unreachable!(),
             TramKey::Interact => KeyCode::KeyE,
             TramKey::Ticket => KeyCode::KeyB,
@@ -985,6 +1008,20 @@ impl App {
                     .is_some_and(|o| o.board.selected().is_some()));
         }
         if self.tram_service.takeover.is_some(){return Ok(true);}
+        if key == KeyCode::KeyJ && self.tram_service.owner.as_ref()
+            .is_some_and(|o| o.ride.vehicle.is_some_and(|id| o.service.can_start_duty(id)))
+        {
+            if self.profile_frame_pending() || self.tram_service.takeover_requested.is_some()
+                || self.police.inspector.as_ref().is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+            { return Ok(false); }
+            let stream = self.streaming.as_ref().context("tram relief navigation")?;
+            self.tram_service.owner.as_mut().unwrap().start_duty(stream.navigation.drive.budget())?;
+            self.tram_service.permit = None;
+            self.tram_service.ride_at = None;
+            if let Some(i) = &mut self.police.inspector { i.cancel_trip(); }
+            self.native_follow.reset().map_err(|e| anyhow::anyhow!("tram relief camera: {e:?}"))?;
+            return Ok(true);
+        }
         if key==KeyCode::KeyF{return self.tram_takeover();}
         if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()){
             return self.tram_driver_key(key);

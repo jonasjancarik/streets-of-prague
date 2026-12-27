@@ -242,7 +242,14 @@ impl App {
                 let owner = self.tram_service.owner.as_mut().unwrap();
                 let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
                 if owner.passengers.vehicle.is_some()||owner.passengers.open_pending() {
-                    owner.passengers.close(&mut owner.service, crowd)?;
+                    if let Some(run) = owner.ride.vehicle.and_then(|id| owner.service.actor_mut(id))
+                        .and_then(|v| v.manual.as_mut()).and_then(|d| d.duty.as_mut())
+                        && owner.passengers.vehicle.is_some()
+                    {
+                        if run.warning == 0. { run.warning = 3.; }
+                    } else {
+                        owner.passengers.close(&mut owner.service, crowd)?;
+                    }
                 } else {
                     owner.passengers.open(
                         &mut owner.service,

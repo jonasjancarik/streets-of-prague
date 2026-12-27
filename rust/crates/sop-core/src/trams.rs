@@ -256,6 +256,14 @@ impl Line {
             &self.from
         }
     }
+    pub fn speed_limit(&self, front: f64) -> f64 {
+        self.limits[self.before(self.wrap(front), false)].1
+    }
+    /// Signed distance to the current stop. Negative values are overruns.
+    pub fn stop_gap(&self, v: &Actor) -> f64 {
+        let d = self.ahead(v.station + HALF, self.halts[v.halt].station);
+        if d > self.length / 2. { d - self.length } else { d }
+    }
     fn before(&self, s: f64, halts: bool) -> usize {
         if halts {
             let n = self.halts.partition_point(|h| h.station <= s);
@@ -335,6 +343,14 @@ pub struct Actor {
     pub shove: [Option<CarKey>; MAX_SHOVE],
     pub shove_count: usize,
     moved: bool,
+}
+impl Actor {
+    pub fn on_duty(&self) -> bool {
+        self.manual.as_ref().is_some_and(|d| d.duty.is_some())
+    }
+    pub fn scheduled(&self) -> bool {
+        self.manual.is_none() || self.on_duty()
+    }
 }
 fn serialize_shove<S: serde::Serializer>(
     values: &[Option<CarKey>; MAX_SHOVE],
@@ -476,7 +492,7 @@ impl Service {
         self.actors.iter_mut().find(|a| a.id == id)
     }
     pub fn front(&self, v: &Actor) -> f64 {
-        if v.manual.is_some() {
+        if !v.scheduled() {
             v.station + HALF
         } else {
             self.line_for(v).wrap(v.station + HALF)
@@ -485,6 +501,7 @@ impl Service {
     pub fn path_at(&self, v: &Actor, s: f64) -> Part {
         v.manual
             .as_ref()
+            .filter(|d| d.duty.is_none())
             .map_or_else(|| self.line_for(v).at(s), |d| d.route.at(s))
     }
     pub fn driven(&self, id: TramId) -> bool {
@@ -523,6 +540,26 @@ impl Service {
         self.rolling = rolling;
         self.capacity = need;
         self._memory = memory;
+        Ok(())
+    }
+    pub fn can_start_duty(&self, id: TramId) -> bool {
+        self.actor(id).is_some_and(|v| v.rider && v.manual.is_none()
+            && v.kind == Kind::T15 && self.lines[v.line].reference == "9"
+            && v.speed == 0. && v.dwell > 0.)
+    }
+    /// In-cab relief keeps the same train, scheduled slot, position and lateness.
+    pub fn start_duty(&mut self, id: TramId, mut drive: manual::Drive) -> Result<(), NetworkError> {
+        if !self.can_start_duty(id) {
+            return Err(NetworkError::Invalid("line 9 relief requires a stopped 15T"));
+        }
+        drive.t15 = Some(t15::Controller::default());
+        drive.duty = Some(manual::Duty::default());
+        drive.options.clear();
+        drive.junction = f64::INFINITY;
+        let v = self.actor_mut(id).unwrap();
+        v.manual = Some(drive);
+        v.hold = false;
+        v.pending = 0.;
         Ok(())
     }
     pub fn takeover(
@@ -616,11 +653,14 @@ impl Service {
         net: &manual::TrackNet,
     ) -> Result<(), NetworkError> {
         let spatial = &self.spatial;
+        let lines = &self.lines;
         let v = self
             .actors
             .iter_mut()
             .find(|v| v.id == id)
             .ok_or(NetworkError::Invalid("actual driven tram"))?;
+        let line = &lines[v.line];
+        let duty = v.on_duty();
         let drive = v
             .manual
             .as_mut()
@@ -634,7 +674,7 @@ impl Service {
             |route, front, reach| {
                 let mut d = 1.;
                 while d <= reach {
-                    let p = route.at(front + d);
+                    let p = if duty { line.at(front + d) } else { route.at(front + d) };
                     for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
                         for j in
                             ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64
@@ -660,6 +700,22 @@ impl Service {
                 None
             },
         )?;
+        if let Some(run) = &mut drive.duty {
+            v.station = line.wrap(v.station);
+            let front = v.station + HALF;
+            if v.speed > line.speed_limit(front) + 0.28 { run.overspeed_s += dt; }
+            let distance = line.ahead(front, line.halts[v.halt].station);
+            if (distance > line.length / 2. && distance < line.length - 9.) || (run.exchanged && v.speed > 0.) {
+                if !run.exchanged { run.missed += 1; }
+                run.exchanged = false;
+                v.halt = (v.halt + 1) % line.halts.len();
+                v.dwell = 0.;
+            } else if v.speed > 0. {
+                v.dwell = 0.;
+            } else if distance <= 9. || distance >= line.length - 9. {
+                v.dwell = 1.;
+            }
+        }
         // TramDrive.update returns before gapToTram while the doors lock
         // motion. Only that query replaces the mutual junction wait.
         if !drive.locked {
@@ -668,6 +724,18 @@ impl Service {
         Ok(())
     }
     pub fn leave_manual(&mut self, id: TramId) -> Result<(), NetworkError> {
+        if let Some(v) = self.actor(id).filter(|v| v.on_duty()) {
+            let line = self.lines[v.line].clone();
+            let v = self.actor_mut(id).unwrap();
+            v.manual = None;
+            if v.speed == 0. && line.stop_gap(v).abs() <= 9. {
+                v.dwell = 3.;
+            } else {
+                v.dwell = 0.;
+                next_halt_on(&line, v);
+            }
+            return Ok(());
+        }
         let Some(v) = self.actor_mut(id) else {
             return Err(NetworkError::Invalid("actual leaving tram"));
         };
@@ -798,7 +866,7 @@ impl Service {
             let have = self
                 .actors
                 .iter()
-                .filter(|v| v.line == route && v.manual.is_none())
+                .filter(|v| v.line == route && v.scheduled())
                 .count();
             let n = want.saturating_sub(have);
             let offset = draw(random)? * (line.length / n.max(1) as f64);
@@ -835,7 +903,7 @@ impl Service {
             let mut order = [0usize; MAX_TRAMS];
             let mut have = 0;
             for (i, v) in self.actors.iter().enumerate() {
-                if v.line == route && v.manual.is_none() {
+                if v.line == route && v.scheduled() {
                     order[have] = i;
                     have += 1;
                 }
@@ -1030,6 +1098,7 @@ fn place_on(line: &Line, v: &mut Actor) {
     let path = |s| {
         v.manual
             .as_ref()
+            .filter(|d| d.duty.is_none())
             .map_or_else(|| line.at(s), |d| d.route.at(s))
     };
     let parts = std::array::from_fn(|n| {

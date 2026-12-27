@@ -261,7 +261,18 @@ pub struct Controls {
     pub brake: bool,
     pub aim: Option<(f64, f64)>,
 }
+/// Progress of a rostered driver. Station and halt remain in line coordinates.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Duty {
+    pub served: u32,
+    pub missed: u32,
+    pub exchanged: bool,
+    pub overspeed_s: f64,
+    pub warning: f64,
+    pub closing: f64,
+}
 pub struct Drive {
+    pub duty: Option<Duty>,
     pub t15: Option<super::t15::Controller>,
     pub route: Route,
     pub options: Vec<OptionTurn>,
@@ -301,6 +312,7 @@ impl Drive {
             return Err(NetworkError::Invalid("tram open initial route"));
         }
         let mut drive = Self {
+            duty: None,
             t15: None,
             route,
             options: Vec::with_capacity(3),
@@ -335,9 +347,11 @@ impl Drive {
         }
     }
     pub fn reserve_step(&mut self) -> Result<()> {
+        if self.duty.is_some() { return Ok(()); }
         self.route.reserve(400)
     }
     fn extend(&mut self, station: f64, net: &TrackNet) -> Result<()> {
+        if self.duty.is_some() { return Ok(()); }
         let front = station + HALF;
         for _ in 0..400 {
             if self.route.length() >= front + 350. {
