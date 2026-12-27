@@ -1,6 +1,6 @@
 # 039: Street detail in first person
 
-Status: PROPOSED (26 November 2026). A list to pick from, not a schedule.
+Status: PARTIAL. The November checklist below records the original work. Later changes include tactile paving (`d00344804`), lit advertising and roadworks (`47fe0d2bb`). Inferred cabinets and dogs remain unverified.
 
 ## How this list was made
 

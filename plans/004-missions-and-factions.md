@@ -13,7 +13,7 @@
 
 ## Status
 
-- State: phase 1 and the start of phase 2 are on branch `night-missions` for review (6 October 2026), see Result. Not merged.
+- State: PARTIAL. Phase 1 and the start of phase 2 merged into `main` (`919a875e1`). Saved reputation, home districts and job gates are in. Faction actors and story chains remain open.
 - Priority: P1 (the README's "Not yet in the game" lists "something to do" first)
 - Effort: L–XL overall; phase 1 alone is M (about 2 days)
 - Risk: medium. The mission engine is new code with a narrow interface, but missions
@@ -24,8 +24,7 @@
 
 ## Result
 
-Branch `night-missions`, 6 October 2026, built overnight without the owner. **A
-proposal to review, not merged.** The session lost about four and a half hours to a
+Branch `night-missions`, 6 October 2026, before the merge. The session lost about four and a half hours to a
 usage limit, so less was built and checked than intended; what was and wasn't run is
 listed under "Checked".
 

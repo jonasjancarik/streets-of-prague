@@ -1,7 +1,8 @@
 # 042: Complete Rust port with a custom wgpu engine
 
-Status: PLAN, priorities updated 1 December 2026. Implementation progress is tracked
-in the workspace and milestone evidence; this document does not certify completion.
+Status: IN PROGRESS. Rust replaced the TypeScript game for both targets (`f1c9c59ad`).
+See the [milestone ledger](../docs/rust-port-status.md) for individual checks.
+Full parity and browser qualification still need separate evidence.
 
 Use Rust and wgpu, prioritizing native desktop third-person performance. Deliver a
 playable native MVP at Stage 2, qualify its native TPV performance at Stage 3, then

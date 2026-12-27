@@ -12,10 +12,8 @@ shapes of the rest.
 
 ## Status and starting point
 
-- Status: PHASES 0–2 MERGED AND LIVE (the 2026-10-03 map has them). Phases 3–4 with
-  traffic islands and tram beds are done on the branch `night-pavements` and built
-  for `ujezd`, `centrum` and one suburban chunk in its own clones; the shared map is
-  not rebuilt. See "Phases 3–4, 6 October 2026" for what changes and what is owed.
+- Status: DONE IN CODE. Phases 0–2 shipped in the 3 October map. Phases 3–4 merged in
+  `b4b11ee31`. See the recheck below for the limits of the visual and performance evidence.
 - Priority: P2. Effort: phases 1–2 about a day; phase 3 a day; phase 4 open-ended.
   Risk: low for the look (checked on screenshots); medium for the tile rebuild, which
   touches shared map data (see "Rebuilding tiles").

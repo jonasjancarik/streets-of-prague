@@ -1,7 +1,7 @@
 # 041: Knockable street furniture with Rapier (option B)
 
-Status: PROPOSED (28 November 2026). The alternative to [040](040-knockable-furniture-own-physics.md),
-which is being tried first. Pick this up if 040's own simulation turns out too limited:
+Status: SHELVED for the TypeScript game. [040](040-knockable-furniture-own-physics.md)
+merged with its own simulation. Revisit this alternative if it proves too limited for
 pieces that should stack, pieces hitting pieces, or ragdolls.
 
 ## What changes for the player

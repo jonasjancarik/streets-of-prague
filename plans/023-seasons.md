@@ -11,8 +11,8 @@ July, October and January each look like themselves.
 
 ## Status and starting point
 
-- Status: STEPS 1–4 MERGED TO MAIN (3 October 2026). Deployment remains pending;
-  verification limits are recorded below. The three decisions are made.
+- Status: STEPS 1–4 RELEASED in v0.5.2. Ground timing, the tree pool check and
+  physical phone validation remain open. See the 3 October report in [the index](README.md).
 - Effort: four to five days for phases 1–4. Risk: medium for the trees (two renderers,
   the shadow pass, and the costliest shader in a wood); low for the rest.
 - Planned at: `c2c76265e35c795e07a2b0b33f63ebb3f3db5afa`, 2 October 2026, from reading

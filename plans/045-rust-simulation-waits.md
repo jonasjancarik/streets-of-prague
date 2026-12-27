@@ -1,9 +1,10 @@
 # 045 · Keep driving while background work finishes
 
-Windows prerelease follow-up to [043](043-rust-city-performance.md). The
-prerelease thread owns implementation. Finish the current pedestrian fix
-first, including protecting active patients and verifying the medical case.
-Use that build as the new baseline.
+Windows follow-up to [043](043-rust-city-performance.md). Late parking and wait
+tracing landed in `ecbfe02fe`, followed by patrol retries and collision demand
+tracing in `409f92f24`. See [046](046-windows-native.md) and
+[047](047-windows-simulation-readiness.md) for the remaining waits and comparisons.
+The original work order below is a checklist, with patient safety still required.
 
 ## Work in order
 

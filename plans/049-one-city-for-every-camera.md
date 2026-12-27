@@ -4,6 +4,10 @@
 
 **Proposed 23 December 2026 · Promoted 25 December 2026 · Native Rust**
 
+Partial implementation. Cars use projected size for long lenses (`e1155ab38`).
+This covers one vehicle case. General prop selection, shared façade layouts
+and the native meshlet trial still need evidence.
+
 ## Goal
 
 Draw the same city from above and on foot. Choose detail by the size of each

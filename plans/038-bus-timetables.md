@@ -12,7 +12,7 @@ Use PID boarding departures at the platform where the player stands. Keep platfo
 
 The Prague build exports the 227 trip variants and stop calls. In local Wednesday replays, the 13:38 Nedvězí trip reached platform C at Nové náměstí at about 13:38:01 while waiting on foot, after driving ahead, and after flying ahead at about 69 m above ground. Each replay used a fresh game with background traffic controlled. No replay produced a duplicate or departed early. A wreck blocked the approach in a separate exploratory run.
 
-Run `node scripts/check-bus-pilot.mjs` against a built Prague map to check both approaches and preserve trip identity and delay through a vehicle unload. The pilot is local pending release with a rebuilt map.
+Run `node scripts/check-bus-pilot.mjs` against a built Prague map to check both approaches and preserve trip identity and delay through a vehicle unload. The 15 November 2026 map release included the board and pilot (`bee32dda8`). Rust added trip progress in `cb5476717`. The remaining test list below still applies before expanding coverage.
 
 ### Requirements
 

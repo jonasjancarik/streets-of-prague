@@ -1,6 +1,10 @@
 # 044 · Pedestrians during train journeys
 
-20 December 2026 · Native Rust · Proposal for later consideration
+20 December 2026 · Native Rust · Partial implementation
+
+`157478ddc` added station handoff and gradual refill from loaded ground for
+30 simulation seconds after arrival. Route-aware placement during the ride
+and a repeat of the S9 comparison remain unverified.
 
 ## Problem
 
