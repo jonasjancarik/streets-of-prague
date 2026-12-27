@@ -151,9 +151,12 @@ impl Ready {
         );
         Ok(())
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32, stats: &mut crate::diagnostics::DrawStats) {
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32, from_stairs: bool, stats: &mut crate::diagnostics::DrawStats) {
         eye[3]=viewport_height as f32;
-        self.uniform.upload(queue, bytemuck::cast_slice(&input.bytes(eye)), stats);
+        let mut bytes = input.bytes(eye);
+        // Read back by `under_ground`; the look itself is only on or off.
+        if from_stairs { bytes[10] += 0.25; }
+        self.uniform.upload(queue, bytemuck::cast_slice(&bytes), stats);
     }
     pub(crate) fn bind_for<'a>(
         &'a self,

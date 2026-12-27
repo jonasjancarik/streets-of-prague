@@ -8204,7 +8204,7 @@ impl App {
         if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view_with_overhead(page_view, overhead);}
         let metro_joins = self.metro_joins();
         let overlays = if clean {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()};
-        let metro_look = (self.metro_reference(), self.metro_dark(), self.game.view, overlays);
+        let metro_look = (self.metro_reference(), &self.metro_day(), self.game.view, overlays);
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -10184,6 +10184,7 @@ impl App {
                 }
             } else {
                 let gpu=self.gpu.as_mut().unwrap();
+                gpu.renderer.district_title(None);
                 gpu.renderer.gameplay_hud("",self.metro_walk.rows(),gpu.config.width,gpu.config.height);
             }
             self.pointer.publish(panel,layout);
@@ -10818,8 +10819,9 @@ impl App {
             g.walker_support.level
         };
         let (x,y)=if g.driving {(g.car.x,g.car.y)}else{(g.walker.x,g.walker.y)};
-        let cut_earth=level.is_some_and(|l|world.needs_tunnel_cut(x,y,l));
+        let cut_earth=!self.metro_walk.below()&&level.is_some_and(|l|world.needs_tunnel_cut(x,y,l));
         gpu.renderer.world_view_with_ground_picture(render_detail,cut_earth,inside_view||through_deck);
+        gpu.renderer.from_stairs(inside_view&&self.metro_walk.below());
         gpu.renderer.ground_depth_view(street_lens||through_deck);
         if render_life_size && !self.options.no_street_culling && !self.metro_trip.active()
             && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
@@ -14831,7 +14833,7 @@ impl ApplicationHandler<Event> for App {
                     None
                 };
                 let retained_display=self.graphics_settings.manual_display();
-                let metro_look = (self.metro_reference(), self.metro_dark(), self.game.view, self.photo_overlays());
+                let metro_look = (self.metro_reference(), &self.metro_day(), self.game.view, self.photo_overlays());
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };

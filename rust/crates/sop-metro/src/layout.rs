@@ -216,6 +216,28 @@ impl Hall {
         let d = p - self.at;
         vec2(d.dot(self.dir), d.dot(self.dir.perp()))
     }
+    /// Where the sun comes in, if anywhere; the walls of a station over two floors are left out.
+    pub fn panes(&self) -> Option<Panes> {
+        let st = &self.desc.style;
+        if !st.daylight || self.z[0] != self.z[1] || self.form == Form::Trivault {
+            return None;
+        }
+        let mut out = Panes { half: if self.island { self.gap * 0.5 + 2. } else { self.platform().1 }, spring: self.spring(), ridge: st.skylight.unwrap_or(0.) * 0.5, band: [0.; 2], sides: [true; 2] };
+        if let Some(s) = st.glazed { out.sides = [s < 0, s > 0] }
+        let mut z = 0.;
+        for c in if st.rows.is_empty() { vec![] } else { courses(st, 0) } {
+            if c.paint.mat == mat::PANE { out.band = [z, (z + c.high).min(self.height)] }
+            z += c.high;
+        }
+        (out.spring > 0. || out.ridge > 0. || out.band[1] > 0.).then_some(out)
+    }
+    /// How high the walls go under a vault of glass, 0 without one.
+    fn spring(&self) -> f32 {
+        let st = &self.desc.style;
+        if !(st.daylight && st.ceiling.finish == "glass") { return 0. }
+        let walls = if st.rows.is_empty() { 0. } else { courses(st, 0).iter().map(|c| c.high).sum::<f32>() };
+        walls.clamp(1.6, self.height * 0.5)
+    }
     /// 0 for the track on the right of `dir`, 1 for the left; as `desc.tracks`.
     pub fn track(&self, side: i8) -> usize {
         self.desc.tracks.iter().position(|t| t.side == side).unwrap()
@@ -275,6 +297,16 @@ pub struct Quad {
     pub p: [Vec3; 4],
     pub mat: u8,
     pub colour: u32,
+}
+/// Glass in a hall: metres from its middle and from its floor.
+#[derive(Clone, Copy, Debug)]
+pub struct Panes {
+    pub half: f32,
+    pub spring: f32,
+    pub ridge: f32,
+    pub band: [f32; 2],
+    /// Whether the left and the right wall have the windows.
+    pub sides: [bool; 2],
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {
@@ -1107,7 +1139,7 @@ fn hall_air(m: &mut Make, k: usize) {
             let w = if h.island { h.gap * 0.5 + 2. } else { h.platform().1 };
             let [a, b] = top(h.z[0]);
             let section = if h.form == Form::Vault || glass {
-                let spring = if glass { courses.iter().map(|c| c.high).sum::<f32>().clamp(1.6, h.height * 0.5) } else { 2.4 };
+                let spring = if glass { h.spring() } else { 2.4 };
                 arch(w, spring, h.height - spring, 28, floor, wall, ceiling)
             } else { rect(w, h.height, floor, wall, ceiling) };
             let mut section = coursed(section, &courses);

@@ -125,8 +125,8 @@ fn open_ground(i:Output,front:bool,id:u32)->vec4<f32>{
  let faint=land_layer.colour_alpha.a;let solid=select(1.,open_ragged(p,pixel),faint<.95);
  return land_weathered(i,c,n,p,id==28u,false,asphalt_frame.control.z>.5,.6,solid);
 }
-@fragment fn fs_open(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return open_ground(i,front,u32(land_layer.properties.x));}
-@fragment fn fs_open_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=open_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_open(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}return open_ground(i,front,u32(land_layer.properties.x));}
+@fragment fn fs_open_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}let c=open_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
 
 // Rubber granules bound with resin, or an acrylic coat on asphalt: one skin over the
 // whole court, with a seam only where two rolls or two days' pours meet.
@@ -160,7 +160,7 @@ fn court_skin(c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>,pixel:f32)->vec3<f32>{
  }
  return grime_leaves(c,p,.0008+.12*street_at(p).tree,pixel);
 }
-@fragment fn fs_court_skin(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+@fragment fn fs_court_skin(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}
  let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);let pixel=length(fwidth(p));
  open_slope=vec2(0.);let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
  let c=court_skin(i.color*(1.-grit.x*.14),p,q,pixel);

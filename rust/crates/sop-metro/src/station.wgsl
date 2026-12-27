@@ -7,6 +7,8 @@ struct Scene {
  misc:vec4f,         // cut height above the player, lamps in use, 1 = the city shows through, 1 = taking such a picture
  lamps:array<vec4f,32>,   // at + half length, then colour and heading across
  flights:array<vec4f,192>, // foot + run, head + speed, spare
+ day:array<vec4f,5>,  // zenith + haze, horizon + dark, light on the ground, way to the sun + halls with glass, its beam
+ glass:array<vec4f,10>, // two halls: place + way, half length + half width + floor + height, ridge + spring + windows, sides, columns
 }
 struct Thing {
  model:mat4x4f,
@@ -102,6 +104,49 @@ fn lamp(i:u32,p:vec3f,n:vec3f,v:vec3f,rough:f32)->vec3f{
  let spread=rough*rough*rough*rough/(m2)*0.6+0.4;
  let lift=clamp(dir.z*0.8+0.3,0.,1.);
  return c.rgb*(m2/(e*e*3.1416)*spread*max(dot(n,dir),0.)*lift/(d2+0.4))*step(0.,dot(n,dir));
+}
+// A bar of the glazing, softened by the width of the sun.
+fn bar(x:f32,step_:f32,wide:f32,soft:f32)->f32{
+ let d=(0.5-abs(fract(x/step_)-0.5))*step_;
+ return 1.-(1.-smoothstep(wide*0.5-soft*0.5,wide*0.5+soft*0.5,d))*min(1.,wide/max(soft,1e-3));
+}
+// Sun through windows, ridges and vaults: the ray is followed to the glass.
+fn beam(p:vec3f,n:vec3f)->vec3f{
+ let d=scene.day[3].xyz;let c=dot(n,d);
+ if(c<=0.||d.z<0.03||scene.day[4].y<=0.){return vec3f(0.);}
+ for(var i=0u;i<u32(scene.day[3].w);i++){
+  let a=scene.glass[i*5u];let b=scene.glass[i*5u+1u];let g=scene.glass[i*5u+2u];let k=scene.glass[i*5u+4u];
+  let o=p.xy-a.xy;let q=vec3f(dot(o,a.zw),dot(o,vec2f(-a.w,a.z)),p.z-b.z);
+  let r=vec3f(dot(d.xy,a.zw),dot(d.xy,vec2f(-a.w,a.z)),d.z);
+  if(abs(q.x)>b.x+0.1||abs(q.y)>b.y+0.05||q.z< -1.6||q.z>b.w+0.1){continue;}
+  let side=select(-1.,1.,r.y>0.);
+  let tw=(side*b.y-q.y)/select(r.y,1e-4*side,abs(r.y)<1e-4);
+  let tc=max(b.w-q.z,0.)/r.z;
+  var lit=0.;var t=min(tw,tc);var hit=q+r*t;
+  let soft=0.012*t+0.004;
+  if(g.y>0.){
+   lit=smoothstep(-soft,soft,q.z+r.z*tw-g.y);
+   lit*=bar(hit.x,1.5,0.08,soft)*bar(hit.x,6.,0.25,soft);
+  }else if(tc<tw){
+   let up=q+r*(tc+0.7/r.z);
+   lit=smoothstep(-soft,soft,g.x-abs(hit.y))*smoothstep(-soft,soft,g.x-abs(up.y))*step(abs(hit.x),b.x-4.);
+   lit*=bar(up.x,1.5,0.06,soft);
+  }else if(select(scene.glass[i*5u+3u].x,scene.glass[i*5u+3u].y,side>0.)>0.5){
+   lit=smoothstep(-soft,soft,hit.z-g.z)*smoothstep(-soft,soft,g.w-hit.z)*bar(hit.x,1.5,0.06,soft)*bar(hit.x,6.,0.18,soft);
+  }
+  if(abs(hit.x)>b.x){lit=0.;}
+  if(lit<=0.){return vec3f(0.);}
+  // Columns stand in the way.
+  if(k.y>0.){for(var s=-1.;s<2.;s+=2.){
+   let w=(s*k.z-q.y)/select(r.y,1e-4,abs(r.y)<1e-4);
+   if(w>0.02&&w<t){
+    let u=(q.x+r.x*w-k.x)/k.y;let off=abs(u-round(u))*k.y*abs(r.y)/max(length(r.xy),1e-3);
+    lit*=smoothstep(k.w-0.006*w-0.01,k.w+0.006*w+0.01,off);
+   }
+  }}
+  return scene.day[4].rgb*lit*c;
+ }
+ return vec3f(0.);
 }
 fn fold(d:vec3f)->vec2f{
  let q=d.xy/(abs(d.x)+abs(d.y)+abs(d.z));
@@ -317,7 +362,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  }
  case 9u:{ // the street
   if(scene.misc.z>0.5){return vec4f(0.);}
-  return vec4f(scene.sky.rgb*0.8,1.);
+  return vec4f(mix(scene.day[1].rgb,scene.day[0].rgb,0.35)*1.7,1.);
  }
  case 10u:{ // glass doors to the street
   let w=fract(uv.x/1.05);let frame=max(step(w,0.05),step(uv.y,0.12))+step(2.15,uv.y)*step(uv.y,2.3);
@@ -371,11 +416,15 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   // Blurred by the glass: sky, houses and trees along the horizon, ground.
   let g=-v;let round=atan2(g.y,g.x);
   let line=0.02+0.05*noise(vec2f(round*7.,3.))+0.025*noise(vec2f(round*31.,5.))+0.01*noise(vec2f(round*90.,2.));
-  var day=mix(vec3f(0.92,0.95,1.),vec3f(0.5,0.68,1.),clamp(g.z*1.2,0.,1.))*(0.9+0.2*noise(vec2f(round*3.,g.z*6.)));
-  let leaf=mix(vec3f(0.05,0.075,0.035),vec3f(0.17,0.18,0.12),noise(vec2f(round*40.,g.z*60.))*0.6+noise(vec2f(round*140.,g.z*160.))*0.4);
-  day=mix(day,leaf,1.-smoothstep(line-0.008,line+0.008,g.z));
+  let sky=mix(scene.day[1].rgb,scene.day[0].rgb,pow(clamp(g.z,0.,1.),0.55))*(0.92+0.16*noise(vec2f(round*3.,g.z*6.)));
+  let leaf=mix(vec3f(0.035,0.055,0.022),vec3f(0.13,0.145,0.08),noise(vec2f(round*40.,g.z*60.))*0.6+noise(vec2f(round*140.,g.z*160.))*0.4)*scene.day[2].rgb;
+  let wood=1.-smoothstep(line-0.008,line+0.008,g.z);
+  var day=mix(sky,mix(leaf,scene.day[1].rgb,0.12+0.8*scene.day[0].w),wood);
+  // Windows of the houses over there after dark.
+  let cell=floor(vec2f(round*230.,g.z*190.));let dot_=(fract(vec2f(round*230.,g.z*190.))-0.5)*vec2f(2.2,1.6);
+  day+=vec3f(1.,0.62,0.28)*0.5*scene.day[1].w*step(0.93,rnd(cell+7.))*step(max(abs(dot_.x),abs(dot_.y)),0.6)*wood*smoothstep(-0.05,0.,g.z)*(1.-0.8*scene.day[0].w);
   let f=pow(1.-abs(dot(n,v)),4.);
-  glow=scene.sky.rgb*day*0.42*(1.-frame)*(1.-0.6*f);
+  glow=day*(1.-frame)*(1.-0.6*f);
   base=mix(vec3f(0.012),base,frame);rough=mix(0.08,0.5,frame);shine=0.04;
  }
  default:{}
@@ -383,7 +432,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  // Relief turns the baked light towards or away from the lamps.
  let lead=normalize(in.lead.xyz);
  let turn=mix(1.,(max(dot(n,lead),0.)+0.12)/(max(dot(normalize(in.n),lead),0.)+0.12),in.lead.w*0.85);
- var c=base*(1.-metal*0.8)*e*turn*shut;
+ var c=base*(1.-metal*0.8)*(e*turn+beam(p,n))*shut;
  if(!top){
   let f0=mix(vec3f(shine),base*1.35,metal);
   let f=f0+(1.-f0)*pow(clamp(1.-dot(n,v),0.,1.),5.)*(1.-rough)*0.8;
@@ -441,7 +490,7 @@ fn unfold(w:f32)->vec3f{
  if(t.a<0.35){discard;}
  if(scene.player.w>0.5 && in.pos.z>scene.player.z+scene.misc.x+0.4){discard;}
  let n=normalize(in.n);
- let e=in.light.rgb+scene.sky.rgb*in.light.a;
+ let e=in.light.rgb+scene.sky.rgb*in.light.a+beam(in.pos,n);
  let shade=0.5+0.42*n.z+0.12*n.x;
  // Cloth takes the tint, skin and hair hardly.
  let grey=dot(t.rgb,vec3f(0.3,0.6,0.1));

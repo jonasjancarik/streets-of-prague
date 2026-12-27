@@ -58,7 +58,7 @@ fn dyed(c:vec3f,uv:vec2f)->vec3f{
   n=normalize(t*(map.x*suit.surface.x*k)+u*(map.y*suit.surface.y*k)+n*map.z);
  }
  let v=normalize(scene.eye.xyz-in.pos);
- let e=own.light.rgb+scene.sky.rgb*own.light.a;
+ let e=own.light.rgb+scene.sky.rgb*own.light.a+beam(in.pos,n);
  // Lamps above, their bounce from the floor and a little from the sides.
  let shade=0.5+0.42*n.z+0.12*n.x;
  let rough=clamp(suit.surface.w,0.25,1.);

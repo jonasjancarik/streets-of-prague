@@ -305,9 +305,9 @@ impl Ready {
         #[cfg(not(target_arch="wasm32"))]
         batch.flush(pass);
     }
-    pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page){
+    pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page,from_stairs:bool){
         let tunnel=page.land.last().is_some_and(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH);
-        p.set_pipeline(&self.street_depth[usize::from(!tunnel)]);
+        p.set_pipeline(&self.street_depth[usize::from(!tunnel&&!from_stairs)]);
         p.set_bind_group(1,&self.binds[0],&[]);
     }
     pub(crate) fn draw_overhead_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<sop_world::streaming::Ticket,crate::pages::Page>,camera:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){

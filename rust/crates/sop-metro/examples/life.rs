@@ -12,6 +12,7 @@ fn main() {
     let adapter = rt.block_on(Instance::default().request_adapter(&RequestAdapterOptions { power_preference: PowerPreference::HighPerformance, ..Default::default() })).unwrap();
     let (d, q) = rt.block_on(adapter.request_device(&Default::default())).unwrap();
     let format = TextureFormat::Rgba8Unorm;
+    let day = sop_metro::sky::Day::default();
     let mut painter = Painter::new(&d, &q);
     let crowd = sop_world::models::avatar::middle::Atlas::decode(&std::fs::read(box_.join("crowd.bin.gz")).unwrap()).unwrap();
     let cloth = sop_render::simple_people::middle::atlas_pixels(&std::fs::read(box_.join("crowd.webp")).unwrap()).unwrap();
@@ -32,7 +33,7 @@ fn main() {
         }).collect();
         let station = painter.upload(&d, &place.mesh);
         let mut echo = painter.echo(&d, &place.s);
-        while let Some(c) = painter.listen(&d, &q, &mut echo, &place.s, &[&station], vec3(3., 3.4, 4.), 8) { q.submit([c]); }
+        while let Some(c) = painter.listen(&d, &q, &mut echo, &place.s, &[&station], &day, 8) { q.submit([c]); }
         for view in views.split(',') {
             let mut world = World::new(place.clone(), lines.clone(), atlas.clone(), 30_000.);
             let i = 0;
@@ -85,8 +86,8 @@ fn main() {
             if top { eye = world.p - look * 38. }
             let vp = Mat4::perspective_rh(if top { 0.8 } else { 1.13 }, w as f32 / h as f32, 0.05, 500.) * Mat4::look_to_rh(eye, look, Vec3::Z);
             let riding = world.ride.is_some();
-            let exposure = if riding { 0.9 } else { mesh::adapt(&place.s, &place.light, world.p, 0.) };
-            let v = View { vp, eye, player: world.p, yaw, top, cut: 2.3, time: world.time as f32 % 1000., sky: vec3(3., 3.4, 4.), exposure, fade: 0., city: None, openings: &[], own: &[] };
+            let exposure = if riding { 0.9 } else { mesh::adapt(&place.s, &place.light, world.p, &day) };
+            let v = View { vp, eye, player: world.p, yaw, top, cut: 2.3, time: world.time as f32 % 1000., day, graded: 0.5, exposure, fade: 0., city: None, openings: &[], own: &[] };
             let list = world.things();
             let mut models: HashMap<Model, Drawn> = HashMap::new();
             for (m, _) in &list {

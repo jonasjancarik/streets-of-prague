@@ -5,6 +5,7 @@ pub mod desc;
 pub mod layout;
 pub mod mesh;
 pub mod route;
+pub mod sky;
 pub mod solid;
 pub mod text;
 mod car;

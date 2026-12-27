@@ -276,6 +276,9 @@ fn cellar_light(i:Output)->vec4<f32>{
     let lit=ground_finish(c,normalize(vec3(tilt.x*-1.,1.,tilt.y)),vec3(0.,1.,0.),i.world,rough,wet*.12*max(solid,frame));
     return vec4(source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth).rgb,mix(1.,.8,smoothstep(.03,.1,pixel)));
 }
+// From the stairs of the metro the ground lies overhead: its underside, wanted in
+// tunnels, would hide the sky there.
+fn under_ground(front:bool)->bool{return !front && fract(asphalt_frame.control.z)>.1;}
 fn wear_hidden(i:Output,front:bool)->bool{
     let dig=source_dig();
     return !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z;
@@ -299,13 +302,13 @@ fn wear_hidden(i:Output,front:bool)->bool{
     if i.lay>=2000. {return cellar_light(i);}
     return road_mended(i);
 }
-@fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return land_surface(i,front,u32(land_layer.properties.x));}
-@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}return land_surface(i,front,u32(land_layer.properties.x));}
+@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}let c=land_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
 // Asphalt (pattern 1): the base, and the courtyards laid over it.
 fn base_road(i:Output,front:bool)->vec4<f32>{return road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);}
-@fragment fn fs_base(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return base_road(i,front);}
+@fragment fn fs_base(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}return base_road(i,front);}
 @fragment fn fs_base_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=base_road(i,front);if(source_cut_hidden(i.world)){discard;}return c;}
-@fragment fn fs_base_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=base_road(i,front);if(!source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_base_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if under_ground(front) {return vec4(0.);}let c=base_road(i,front);if(!source_cut_hidden(i.world)){discard;}return c;}
 
 // surface.ts GROUND_DEPTH reuses the fully refined ground. The overhead
 // lattice is already lowered by tiles.ts depthOnlyGround in the worker.

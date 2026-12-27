@@ -21,6 +21,8 @@ pub struct Light {
     /// Light leaving a patch of wall.
     glow: HashMap<(u32, i16, i16), Vec4>,
     mean: HashMap<u32, Vec4>,
+    /// Pieces of the windows in the walls: middle, way in, square metres.
+    windows: Vec<(Vec3, Vec3, f32)>,
 }
 pub fn rgb(c: u32) -> Vec3 {
     let f = |s: u32| ((c >> s & 255) as f32 / 255.).powf(2.2);
@@ -55,7 +57,18 @@ impl Light {
                 }
             }
         }
-        Self { lamps, glow: HashMap::new(), mean: HashMap::new() }
+        let mut windows = Vec::new();
+        for h in &s.halls {
+            let Some(g) = h.panes().filter(|g| g.band[1] > g.band[0]) else { continue };
+            let count = (h.length / 1.5).ceil();
+            for (side, _) in [-1f32, 1.].iter().zip(g.sides).filter(|x| x.1) {
+                for i in 0..count as i32 {
+                    let at = h.point(((i as f32 + 0.5) / count - 0.5) * h.length, side * (g.half - 0.1), h.z[0] + (g.band[0] + g.band[1]) * 0.5);
+                    windows.push((at, (h.dir.perp() * -*side).extend(0.), h.length / count * (g.band[1] - g.band[0])));
+                }
+            }
+        }
+        Self { lamps, glow: HashMap::new(), mean: HashMap::new(), windows }
     }
     fn direct(&self, s: &Station, p: Vec3, n: Vec3) -> Lit {
         let mut out = Lit::default();
@@ -84,6 +97,22 @@ impl Light {
         }
         out
     }
+    /// Daylight from the windows in the walls. Seen from the floor they are a low strip
+    /// that few of the rays below would meet, in stripes.
+    fn windows(&self, s: &Station, p: Vec3, n: Vec3) -> f32 {
+        let mut sum = 0.;
+        for (at, to, area) in &self.windows {
+            let d = *at - p;
+            let r = d.length();
+            if !(0.05..26.).contains(&r) { continue; }
+            let d = d / r;
+            let share = n.dot(d).max(0.) * -to.dot(d) * area / (std::f32::consts::PI * (r * r + area * 0.3));
+            if share < 2e-4 { continue; }
+            let (_, solid, face) = s.hit(p, d, 40.);
+            if solid != usize::MAX && s.solids[solid].faces[face].skin.mat == mat::PANE { sum += share; }
+        }
+        sum * 0.3
+    }
     /// Light bounced from the walls about.
     fn bounced(&self, s: &Station, p: Vec3, n: Vec3, rays: usize) -> Vec4 {
         let u = n.any_orthonormal_vector();
@@ -99,7 +128,8 @@ impl Light {
             match f.skin.mat {
                 mat::OPENING => sum.w += 1.,
                 mat::DOOR => sum.w += 0.35,
-                mat::PANE => sum.w += 0.3,
+                mat::PANE if self.windows.is_empty() || f.plane.n.z.abs() > 0.5 => sum.w += 0.3,
+                mat::PANE => {}
                 _ => {
                     let q = p + d * t;
                     let k = key(solid, face);
@@ -108,7 +138,7 @@ impl Light {
                 }
             }
         }
-        sum / rays as f32
+        sum / rays as f32 + Vec4::W * self.windows(s, p, n)
     }
     pub fn at(&self, s: &Station, p: Vec3, n: Vec3, rays: usize) -> Lit {
         let mut l = self.direct(s, p, n);

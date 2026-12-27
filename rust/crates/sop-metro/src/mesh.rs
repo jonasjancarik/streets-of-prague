@@ -1,4 +1,5 @@
 //! Triangles of a station with their light baked in.
+use crate::sky::Day;
 use crate::bake::{Light, Lit};
 use crate::layout::*;
 use crate::solid::*;
@@ -105,18 +106,24 @@ struct Draft {
     lit: u32,
 }
 /// How far an eye that is used to this place opens: bright halls look bright, not burnt.
-/// The eye in the street, `dark` from day to night, and on the way down from it.
-pub fn adapt_near(s: &Station, light: &Light, p: Vec3, dark: f32) -> f32 {
+/// The eye in the street and on the way down from it.
+pub fn adapt_near(s: &Station, light: &Light, p: Vec3, day: &Day) -> f32 {
     let far = s.exits.iter().filter(|e| e.opening.len() > 2).map(|e| e.at.distance(p)).fold(f32::INFINITY, f32::min);
-    let street = 0.17f32 * (0.95f32 / 0.17).powf(dark.clamp(0., 1.));
     let k = ((far - 1.5) / 13.).clamp(0., 1.);
-    if k <= 0. { return street; }
-    street * (adapt(s, light, p, dark) / street).powf(k * k * (3. - 2. * k))
+    if k <= 0. { return day.street; }
+    day.street * (adapt(s, light, p, day) / day.street).powf(k * k * (3. - 2. * k))
 }
-pub fn adapt(s: &Station, light: &Light, p: Vec3, dark: f32) -> f32 {
+/// How much a place belongs to the street, for the grade over the picture.
+pub fn outdoors(s: &Station, p: Vec3) -> f32 {
+    let far = s.exits.iter().filter(|e| e.opening.len() > 2).map(|e| e.at.distance(p)).fold(f32::INFINITY, f32::min);
+    let glass = if s.halls.iter().any(|h| h.panes().is_some_and(|g| g.spring > 0.)) { 0.8 } else { 0.35 };
+    1. + (glass - 1.) * ((far - 1.5) / 20.).clamp(0., 1.)
+}
+pub fn adapt(s: &Station, light: &Light, p: Vec3, day: &Day) -> f32 {
+    let sky = day.share.element_sum() / 3.;
     let sum: f32 = [Vec3::Z, Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y].iter().map(|n| {
         let l = light.at(s, p + Vec3::Z * 1.2, *n, 24).sum;
-        (l.x + l.y + l.z) / 3. + l.w * 3. * (1. - 0.97 * dark.clamp(0., 1.))
+        (l.x + l.y + l.z) / 3. + l.w * sky
     }).sum::<f32>() / 5.;
     // Not all the way, so that a dim station stays dimmer than a bright one.
     0.86 * (sum.max(0.02) / 0.42).powf(-0.72).clamp(0.35, 2.2)
@@ -205,7 +212,9 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
             }
         }
     }
-    let mut lit = light.all(s, &points, 24);
+    // Windows are bright and far apart; few rays would leave their pattern on the floor.
+    let rays = if s.halls.iter().any(|h| h.panes().is_some()) { 64 } else { 24 };
+    let mut lit = light.all(s, &points, rays);
     // What stands about the stairs in the street has the open sky over it.
     for ((p, n), l) in points.iter().zip(&mut lit) {
         if l.sum.w < 0.3 && s.exits.iter().any(|e| e.opening.len() > 2 && p.z > e.at.z - 0.95 && (*p - e.at).truncate().length_squared() < 400.) && !s.inside(*p) {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use glam::{DMat4, DVec3, Mat4, Vec2, Vec3, vec3};
 use sop_app::persistence::{live::TicketCapture, preferences::Lang};
 use sop_core::{Camera, money::TICKETS, play::{Ground, View}};
-use sop_metro::{desc::{self, Desc, Kind}, draw::{self, Cast, Drawn, Echo, Painter}, mesh, text::Atlas, things, world::{Event, Line, Model, Phase, Place, Saved, World}};
+use sop_metro::{desc::{self, Desc, Kind}, draw::{self, Cast, Drawn, Echo, Painter}, mesh, text::Atlas, things, world::{Event, Line, Model, Phase, Place, Saved, World}, sky::{City, Day}};
 use std::{collections::HashMap, sync::{Arc, OnceLock}, thread::JoinHandle};
 use winit::keyboard::KeyCode as K;
 use sop_core::player::AnimationState;
@@ -102,10 +102,6 @@ pub(super) struct Live {
     /// Full bodies of whoever stands near, by their seed, and the light on them.
     close: std::collections::BTreeMap<u32, (Figure, glam::Vec4)>,
 }
-/// What the sky throws in through openings and glass.
-fn daylight(dark: f32) -> glam::Vec3 {
-    vec3(3., 3.4, 4.).lerp(vec3(0.035, 0.04, 0.06), dark.clamp(0., 1.))
-}
 /// The same body as in the street, moved by what the player does down here.
 struct Figure {
     kind: u8,
@@ -178,8 +174,8 @@ impl State {
         self.live.as_ref().map_or(&[], |l| &l.rows)
     }
     /// The station through its opening and the panels, over a finished city.
-    pub fn join(&mut self, r: &sop_render::Renderer, city: &ReadySourceTarget, out: (&wgpu::TextureView, OutputFormat), size: [u32; 2], camera: Camera, (reference, dark, view, overlays): (f64, f32, View, SourceOverlays)) -> Result<()> {
-        self.paint(&r.device, &r.queue, (out.0, out.1.format()), size, camera, view, reference, dark, city.depth());
+    pub fn join(&mut self, r: &sop_render::Renderer, city: &ReadySourceTarget, out: (&wgpu::TextureView, OutputFormat), size: [u32; 2], camera: Camera, (reference, day, view, overlays): (f64, &Day, View, SourceOverlays)) -> Result<()> {
+        self.paint(&r.device, &r.queue, (out.0, out.1.format()), size, camera, view, reference, day, city.depth());
         if !matches!(overlays, SourceOverlays::None) {
             r.draw_hud_over(OutputAttachment { view: out.0, extent: SourceExtent::new(size[0], size[1])?, format: out.1 }, matches!(overlays, SourceOverlays::Game) && self.live.is_none())?;
         }
@@ -195,20 +191,19 @@ impl State {
         }
     }
     /// One picture of the surroundings a frame until polished surfaces have them all.
-    fn listen(&mut self, place: &Place, device: &wgpu::Device, queue: &wgpu::Queue, dark: f32) {
+    fn listen(&mut self, place: &Place, device: &wgpu::Device, queue: &wgpu::Queue, day: &Day) {
         if let (Some(painter), Some((part, echo))) = (&self.painter, self.drawn.get_mut(&place.s.desc.id))
-            && let Some(c) = painter.listen(device, queue, echo, &place.s, &[&*part], daylight(dark), 1)
+            && let Some(c) = painter.listen(device, queue, echo, &place.s, &[&*part], day, 1)
         {
             queue.submit([c]);
         }
     }
     /// What a picture needs, whether or not anybody is underground.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, out: (&wgpu::TextureView, wgpu::TextureFormat), size: [u32; 2], camera: Camera, view: View, reference: f64, dark: f32, city: Option<(&wgpu::TextureView, u32)>) -> bool {
+    pub fn paint(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, out: (&wgpu::TextureView, wgpu::TextureFormat), size: [u32; 2], camera: Camera, view: View, reference: f64, day: &Day, city: Option<(&wgpu::TextureView, u32)>) -> bool {
         let State { painter: Some(painter), live, near, drawn, models, .. } = self else { return false };
         let aspect = size[0] as f32 / size[1].max(1) as f32;
         let top = view == View::Overhead;
-        let sky = daylight(dark);
         if let Some(l) = live {
             let w = &l.world;
             let riding = w.ride.is_some();
@@ -247,7 +242,7 @@ impl State {
                 if view != View::Eye && kinds.first() != Some(&draw::PLAYER) { people.extend(w.figure(painter.members(), 1, l.moving)); }
             }
             let holes = if city.is_some() && !riding { holes(&w.place.s, vp, eye) } else { vec![] };
-            let v = draw::View { vp, eye, player: w.p, yaw: w.yaw, top, cut: 2.3, time: (w.time % 1000.) as f32, sky, exposure: l.exposure, fade: l.fade.clamp(0., 1.), city: city.filter(|_| !riding), openings: &holes, own: &kinds };
+            let v = draw::View { vp, eye, player: w.p, yaw: w.yaw, top, cut: 2.3, time: (w.time % 1000.) as f32, day: *day, graded: if riding { 0. } else { mesh::outdoors(&w.place.s, w.p) }, exposure: l.exposure, fade: l.fade.clamp(0., 1.), city: city.filter(|_| !riding), openings: &holes, own: &kinds };
             let station = if riding { None } else { drawn.get(&w.place.s.desc.id).map(|(d, e)| (&w.place.s, d, e)) };
             let part = station.map(|s| [s.1]);
             queue.submit([painter.draw(device, queue, out, size, &v, station.zip(part.as_ref()).map(|((s, _, e), p)| (s, &p[..], e)), &things, &people)]);
@@ -262,7 +257,7 @@ impl State {
         let Some(e) = place.s.exits.iter().filter(|e| e.opening.len() > 2).min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye))) else { return false };
         if holes.is_empty() || e.at.distance(eye) > if top { 220. } else { 90. } { return false; }
         let stand = e.threshold();
-        let v = draw::View { vp, eye, player: stand, yaw: 0., top, cut: 2.3, time: 0., sky, exposure: mesh::adapt_near(&place.s, &place.light, stand, dark), fade: 0., city: Some(city), openings: &holes, own: &[] };
+        let v = draw::View { vp, eye, player: stand, yaw: 0., top, cut: 2.3, time: 0., day: *day, graded: 1., exposure: mesh::adapt_near(&place.s, &place.light, stand, day), fade: 0., city: Some(city), openings: &holes, own: &[] };
         queue.submit([painter.draw(device, queue, out, size, &v, Some((&place.s, &[part][..], echo)), &[], &[])]);
         true
     }
@@ -379,7 +374,7 @@ impl App {
                 }
             }
         }
-        let dark = self.metro_dark();
+        let day = self.metro_day();
         let state = &mut self.metro_walk;
         if state.painting.as_ref().is_some_and(JoinHandle::is_finished) {
             match state.painting.take().expect("a painter").join() {
@@ -403,7 +398,7 @@ impl App {
                 state.upload(p, &device);
             }
             let p = next.as_ref().filter(|_| state.drawn.get(&here.s.desc.id).is_some_and(|d| d.1.ready())).unwrap_or(&here);
-            state.listen(p, &device, &queue, dark);
+            state.listen(p, &device, &queue, &day);
             return;
         }
         if !self.transit_on_foot() || self.mvp.is_none() || self.started.is_none() || self.menu_loading {
@@ -440,8 +435,8 @@ impl App {
         let Some(place) = self.metro_walk.near.clone() else { return };
         self.metro_walk.keep(&[&place.s.desc.id]);
         self.metro_walk.upload(&place, &device);
-        let dark = self.metro_dark();
-        self.metro_walk.listen(&place, &device, &queue, dark);
+        let day = self.metro_day();
+        self.metro_walk.listen(&place, &device, &queue, &day);
         let free = !self.game.paused && !self.game.boarding.active() && self.game.walker.flight.is_none() && !self.metro_trip.active()
             && crate::native_interaction::street_level(&self.game) && !self.police.active() && self.recovery.pending.is_none()
             && !self.photo.active() && !self.navigation_map.active();
@@ -520,7 +515,7 @@ impl App {
             for i in 0..3 { c.eye[i] -= feet[i]; c.target[i] -= feet[i]; }
             c
         });
-        let exposure = mesh::adapt_near(&place.s, &place.light, world.p, self.metro_dark());
+        let exposure = mesh::adapt_near(&place.s, &place.light, world.p, &self.metro_day());
         let at = exit.map(|e| (place.s.desc.id.clone(), e.0));
         self.metro_walk.live = Some(Box::new(Live {
             world, look, pitch, above, waiting: 0., height, glide, at, arrival: None, hold: None, open: if exit.is_some_and(|e| e.1) { 0.6 } else { 0. },
@@ -649,7 +644,7 @@ impl App {
         }
         let cs = self.pause_menu.status().language == Lang::Cs;
         let view = self.game.view;
-        let dark = self.metro_dark();
+        let day = self.metro_day();
         let paid = self.progress.wallet.ticket_left(self.progress.clock.t) > 0.;
         let l = self.metro_walk.live.as_mut().expect("underground");
         let forward = Vec2::from_angle(l.look);
@@ -691,7 +686,7 @@ impl App {
         if (l.height - l.world.p.z).abs() > 1. { l.height = l.world.p.z; }
         l.glide *= (-5. * dt).exp();
         l.fade = (l.fade - dt * 2.2).max(0.);
-        let adapted = if l.world.ride.is_some() || l.world.aboard.is_some() { 0.9 } else { mesh::adapt_near(&l.world.place.s, &l.world.place.light, l.world.p, dark) };
+        let adapted = if l.world.ride.is_some() || l.world.aboard.is_some() { 0.9 } else { mesh::adapt_near(&l.world.place.s, &l.world.place.light, l.world.p, &day) };
         l.exposure += (adapted - l.exposure) * (1. - (-1.6 * dt).exp());
         l.note = l.note.take().and_then(|(t, left)| (left > dt).then_some((t, left - dt)));
         if aboard.is_none() && l.world.aboard.is_some() && !l.checked {
@@ -978,13 +973,31 @@ impl App {
         s.painter.is_some() && self.metro_station_shown() && !self.navigation_map.active() && !self.menu_loading
             && (s.live.is_some() || s.near.as_ref().is_some_and(|p| s.drawn.contains_key(&p.s.desc.id)) && self.metro_mouth().is_some_and(|m| m.1 < 90.))
     }
-    pub(super) fn metro_dark(&self) -> f32 {
-        self.lighting_state.map_or(0., |s| s.dark as f32)
+    /// The city's own sky, sun and grade; the stations keep no weather of their own.
+    pub(super) fn metro_day(&self) -> Day {
+        let Some(l) = self.lighting_state else { return Day::default() };
+        let v = |a: [f64; 3]| glam::DVec3::from(a).as_vec3();
+        let mut c = City {
+            sky: v(l.hemi_sky), ground: v(l.hemi_ground), sun: v(l.sun_radiance),
+            // The street has its height along y and south along z.
+            to_sun: vec3(l.sun_direction[0] as f32, -l.sun_direction[2] as f32, l.sun_direction[1] as f32),
+            exposure: l.exposure as f32, dark: l.dark as f32,
+            shadow: v(l.look.shadow), light: v(l.look.light), sat: l.look.sat as f32, contrast: l.look.contrast as f32,
+            glow: self.post.settings().glow, ..City::default()
+        };
+        if let Some(sky) = &self.sky_state {
+            let a = &sky.atmosphere;
+            (c.zenith, c.horizon) = (v(a.dome.zenith), v(a.dome.horizon));
+            if a.fog.enabled { c.haze = ((150. - a.fog.near) / (a.fog.far - a.fog.near).max(1.)).clamp(0., 1.) as f32; }
+        } else {
+            (c.zenith, c.horizon) = (c.sky * 0.3, c.sky * 0.6);
+        }
+        Day::new(c)
     }
     /// The whole frame underground, without the city.
     pub(super) fn present_metro_walk(&mut self) -> Result<bool> {
         let camera = self.metro_camera().context("metro camera")?;
-        let (reference, dark, view) = (self.metro_reference(), self.metro_dark(), self.game.view);
+        let (reference, day, view) = (self.metro_reference(), self.metro_day(), self.game.view);
         let gpu = self.gpu.as_mut().context("GPU absent")?;
         let _ = gpu.renderer.device.poll(wgpu::PollType::Poll);
         let (texture, _) = gpu.surface.acquire()?;
@@ -992,7 +1005,7 @@ impl App {
         let out = gpu.output_view(&frame.texture)?;
         let format = gpu.output_format()?;
         let size = [gpu.config.width, gpu.config.height];
-        self.metro_walk.paint(&gpu.renderer.device, &gpu.renderer.queue, (&out, format.format()), size, camera, view, reference, dark, None);
+        self.metro_walk.paint(&gpu.renderer.device, &gpu.renderer.queue, (&out, format.format()), size, camera, view, reference, &day, None);
         gpu.renderer.draw_hud_over(OutputAttachment { view: &out, extent: SourceExtent::new(size[0], size[1])?, format }, false)?;
         gpu.renderer.queue.present(frame);
         gpu.surface.presented()?;
@@ -1142,7 +1155,7 @@ impl App {
     /// A picture of a frame that holds nothing of the city.
     pub(super) fn capture_metro_walk(&mut self, path: &std::path::Path, clean: bool, feedback: Option<&mut Vec<u8>>) -> Result<()> {
         let camera = self.metro_camera().context("metro camera")?;
-        let (reference, dark, view) = (self.metro_reference(), self.metro_dark(), self.game.view);
+        let (reference, day, view) = (self.metro_reference(), self.metro_day(), self.game.view);
         let gpu = self.gpu.as_ref().context("GPU absent")?;
         let (r, w, h) = (&gpu.renderer, gpu.config.width, gpu.config.height);
         let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
@@ -1151,7 +1164,7 @@ impl App {
             format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
         });
         let out = texture.create_view(&Default::default());
-        self.metro_walk.paint(&r.device, &r.queue, (&out, wgpu::TextureFormat::Rgba8Unorm), [w, h], camera, view, reference, dark, None);
+        self.metro_walk.paint(&r.device, &r.queue, (&out, wgpu::TextureFormat::Rgba8Unorm), [w, h], camera, view, reference, &day, None);
         if !clean {
             r.draw_hud_over(OutputAttachment { view: &out, extent: SourceExtent::new(w, h)?, format: OutputFormat::Rgba8Unorm }, false)?;
         }

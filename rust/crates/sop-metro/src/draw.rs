@@ -1,6 +1,7 @@
 //! Draws a station, its trains and its people, and joins the picture to the city's.
 use crate::layout::*;
 use crate::mesh::{self, Mesh};
+use crate::sky::Day;
 use crate::text::{self, Atlas};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4, vec4};
@@ -24,6 +25,10 @@ struct Scene {
     misc: Vec4,
     lamps: [Vec4; LAMPS * 2],
     flights: [Vec4; FLIGHTS * 3],
+    /// Zenith and haze, horizon and dark, ground, way to the sun and halls with glass, its beam.
+    day: [Vec4; 5],
+    /// Two halls with glass: place and way, half length to height, ridge to windows, spring to columns, columns.
+    glass: [Vec4; 10],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -40,6 +45,8 @@ struct Seam {
     eye: Vec4,
     grade: Vec4,
     edge: [Vec4; 32],
+    /// The city's grade: shadows and saturation, lights and contrast, how much of it and of the glow.
+    look: [Vec4; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -94,7 +101,9 @@ pub struct View<'a> {
     /// How far above the player's feet the overhead view cuts.
     pub cut: f32,
     pub time: f32,
-    pub sky: Vec3,
+    pub day: Day,
+    /// How much of the city's grade lies over the picture.
+    pub graded: f32,
     pub exposure: f32,
     pub fade: f32,
     /// The city's depth for this frame, where it is drawn behind the station.
@@ -108,6 +117,8 @@ struct Targets {
     colour: TextureView,
     depth: TextureView,
     flat: TextureView,
+    /// What glows, at a quarter and twice at a sixteenth of the size.
+    glow: [TextureView; 3],
 }
 /// The player's figure as the street draws it: its buffers, clothes and layouts.
 pub struct OwnParts {
@@ -141,6 +152,8 @@ pub struct Painter {
     person_layout: BindGroupLayout,
     finish: std::collections::HashMap<(usize, TextureFormat), RenderPipeline>,
     finish_shader: [ShaderModule; 2],
+    glow: [RenderPipeline; 3],
+    glow_layout: BindGroupLayout,
 
     scene: Buffer,
     hush: Echo,
@@ -172,7 +185,7 @@ pub struct Echo {
     done: usize,
     /// Places still to be taken again, and the daylight they are taken in.
     stale: usize,
-    sky: Vec3,
+    sky: Day,
 }
 impl Echo {
     pub fn ready(&self) -> bool {
@@ -296,6 +309,16 @@ impl Painter {
             fragment: Some(FragmentState { module: &folding, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(HDR.into())] }),
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
         });
+        let glow_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro glow"), entries: &[uniform(0, ShaderStages::FRAGMENT, false, 96), texture(1, ShaderStages::FRAGMENT, true), sampler(2)] });
+        let glowing = device.create_shader_module(ShaderModuleDescriptor { label: Some("metro glow"), source: ShaderSource::Wgsl(include_str!("glow.wgsl").into()) });
+        let glow_way = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&glow_layout)], immediate_size: 0 });
+        let glow = ["fs_bright", "fs_down", "fs_wide"].map(|fs| device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("metro glow"),
+            layout: Some(&glow_way),
+            vertex: VertexState { module: &glowing, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(FragmentState { module: &glowing, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(HDR.into())] }),
+            primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+        }));
         let hush = echo(device, &scene_layout, &scene, &letters, &linear, Vec::new());
         let things_bind = device.create_bind_group(&BindGroupDescriptor { label: Some("metro things"), layout: &things_layout, entries: &[BindGroupEntry { binding: 0, resource: BindingResource::Buffer(BufferBinding { buffer: &things, offset: 0, size: BufferSize::new(size_of::<Thing>() as u64) }) }] });
         let empty = device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: DEPTH, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
@@ -308,6 +331,8 @@ impl Painter {
             person_layout,
             finish: Default::default(),
             finish_shader,
+            glow,
+            glow_layout,
 
             seam: buffer("metro seam", size_of::<Seam>() as u64, BufferUsages::UNIFORM),
             people: buffer("metro people", (PEOPLE * size_of::<Person>()) as u64, BufferUsages::VERTEX),
@@ -375,8 +400,8 @@ impl Painter {
         echo(device, &self.scene_layout, &self.scene, &self.letters, &self.linear, places(s))
     }
     /// Takes the next few pictures; a station is finished over several frames.
-    pub fn listen(&self, device: &Device, queue: &Queue, e: &mut Echo, station: &Station, parts: &[&Drawn], sky: Vec3, count: usize) -> Option<CommandBuffer> {
-        if e.ready() && e.stale == 0 && (e.sky - sky).abs().max_element() > 0.12 * e.sky.max_element().max(0.3) {
+    pub fn listen(&self, device: &Device, queue: &Queue, e: &mut Echo, station: &Station, parts: &[&Drawn], day: &Day, count: usize) -> Option<CommandBuffer> {
+        if e.ready() && e.stale == 0 && ((e.sky.share - day.share).abs().max_element() > 0.12 * e.sky.share.max_element().max(0.3) || e.sky.city.to_sun.dot(day.city.to_sun) < 0.99) {
             // The day outside has changed: the same places once more, one by one.
             e.stale = e.rows.len();
         }
@@ -384,9 +409,9 @@ impl Painter {
             return None;
         }
         if e.done == 0 || e.stale == e.rows.len() {
-            e.sky = sky;
+            e.sky = *day;
         }
-        let sky = e.sky;
+        let day = e.sky;
         const SIDE: u32 = 256;
         let texture = |samples, layers, format, usage| device.create_texture(&TextureDescriptor { label: Some("metro echo"), size: Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: layers }, mip_level_count: 1, sample_count: samples, dimension: TextureDimension::D2, format, usage: usage | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
         let msaa = texture(4, 1, HDR, TextureUsages::empty()).create_view(&Default::default());
@@ -403,10 +428,11 @@ impl Painter {
             for (k, (f, up)) in ways.into_iter().enumerate() {
                 let mut scene = Scene {
                     vp: Mat4::perspective_rh(2. * 1.02f32.atan(), 1., 0.05, 400.) * Mat4::look_to_rh(at, f, up),
-                    eye: at.extend(0.), player: at.extend(0.), sky: sky.extend(1.), misc: vec4(9., 0., 0., 1.),
-                    lamps: [Vec4::ZERO; LAMPS * 2], flights: [Vec4::ZERO; FLIGHTS * 3],
+                    eye: at.extend(0.), player: at.extend(0.), sky: day.share.extend(1.), misc: vec4(9., 0., 0., 1.),
+                    lamps: [Vec4::ZERO; LAMPS * 2], flights: [Vec4::ZERO; FLIGHTS * 3], day: outside(&day), glass: [Vec4::ZERO; 10],
                 };
                 flights(&mut scene, station);
+                glass(&mut scene, station);
                 let own = device.create_buffer_init(&util::BufferInitDescriptor { label: Some("metro echo"), contents: bytemuck::bytes_of(&scene), usage: BufferUsages::UNIFORM });
                 let quiet = scene_bind(device, &self.scene_layout, &own, &self.letters, &self.linear, &self.hush.all, &self.hush.table);
                 let view = faces.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), base_array_layer: k as u32, array_layer_count: Some(1), ..Default::default() });
@@ -473,8 +499,11 @@ impl Painter {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let make = |format, samples, usage| device.create_texture(&TextureDescriptor { label: Some("metro picture"), size: Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: TextureDimension::D2, format, usage: usage | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
-        self.targets = Some(Targets { size, colour: make(HDR, 4, TextureUsages::empty()), depth: make(DEPTH, 4, TextureUsages::TEXTURE_BINDING), flat: make(HDR, 1, TextureUsages::TEXTURE_BINDING) });
+        let make = |size: [u32; 2], format, samples, usage| device.create_texture(&TextureDescriptor { label: Some("metro picture"), size: Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: TextureDimension::D2, format, usage: usage | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
+        let part = |k: u32| make([size[0].div_ceil(k), size[1].div_ceil(k)], HDR, 1, TextureUsages::TEXTURE_BINDING);
+        let glow = [part(4), part(16), part(16)];
+        let make = |format, samples, usage| make(size, format, samples, usage);
+        self.targets = Some(Targets { glow, size, colour: make(HDR, 4, TextureUsages::empty()), depth: make(DEPTH, 4, TextureUsages::TEXTURE_BINDING), flat: make(HDR, 1, TextureUsages::TEXTURE_BINDING) });
     }
     /// Lets go of the big targets while nobody is underground.
     pub fn rest(&mut self) {
@@ -487,10 +516,12 @@ impl Painter {
             vp: v.vp,
             eye: v.eye.extend(v.time),
             player: v.player.extend(v.top as u8 as f32),
-            sky: v.sky.extend(0.),
+            sky: v.day.share.extend(0.),
             misc: vec4(v.cut, 0., v.city.is_some() as u8 as f32, 0.),
             lamps: [Vec4::ZERO; LAMPS * 2],
             flights: [Vec4::ZERO; FLIGHTS * 3],
+            day: outside(&v.day),
+            glass: [Vec4::ZERO; 10],
         };
         if let Some((s, _, echo)) = station {
             scene.sky.w = echo.done as f32;
@@ -508,6 +539,7 @@ impl Painter {
             }
             scene.misc.y = count as f32;
             flights(&mut scene, s);
+            glass(&mut scene, s);
         }
         queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let things = &things[..things.len().min(THINGS)];
@@ -527,7 +559,7 @@ impl Painter {
         if !rows.is_empty() {
             queue.write_buffer(&self.people, 0, bytemuck::cast_slice(&rows));
         }
-        let mut seam = Seam { undo: v.vp.inverse(), eye: v.eye.extend(v.city.is_some() as u8 as f32), grade: vec4(v.exposure, v.openings.len().min(4) as f32, v.fade, !out.1.is_srgb() as u8 as f32), edge: [Vec4::ZERO; 32] };
+        let mut seam = Seam { undo: v.vp.inverse(), eye: v.eye.extend(v.city.is_some() as u8 as f32), grade: vec4(v.exposure, v.openings.len().min(4) as f32, v.fade, !out.1.is_srgb() as u8 as f32), edge: [Vec4::ZERO; 32], look: [v.day.city.shadow.extend(v.day.city.sat), v.day.city.light.extend(v.day.city.contrast), vec4(v.graded, v.day.city.glow as u8 as f32, 0., 0.)] };
         for (e, o) in seam.edge.chunks_exact_mut(8).zip(v.openings) {
             for (e, p) in e.iter_mut().zip(*o) { *e = p.extend(o.len().min(8) as f32); }
         }
@@ -553,13 +585,16 @@ impl Painter {
             BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&t.flat) },
             BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&t.depth) },
             BindGroupEntry { binding: 3, resource: BindingResource::TextureView(v.city.map_or(&self.empty, |c| c.0)) },
+            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&t.glow[0]) },
+            BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&t.glow[2]) },
+            BindGroupEntry { binding: 6, resource: BindingResource::Sampler(&self.linear) },
         ] });
         let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("metro") });
         {
             let alpha = if v.city.is_some() && v.openings.iter().any(|o| v.eye.z > o[0].z) { 0. } else { 1. };
             // Until the street over the stairs is there, its daylight is.
             let sky = v.city.is_none() && !v.top && station.is_some_and(|(s, ..)| s.exits.iter().any(|e| !e.opening.is_empty() && v.eye.z > e.at.z - 5. && v.eye.distance(e.at) < 25.));
-            let back = if sky { v.sky * 0.8 } else { Vec3::new(0.004, 0.005, 0.007) * alpha as f32 }.as_dvec3();
+            let back = if sky { v.day.city.horizon * v.day.scale * 0.9 } else { Vec3::new(0.004, 0.005, 0.007) * alpha as f32 }.as_dvec3();
             let back = Color { r: back.x, g: back.y, b: back.z, a: alpha };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 label: Some("metro station"),
@@ -602,6 +637,19 @@ impl Painter {
                     pass.set_bind_group(1, &self.things_bind, &[(i as u64 * STRIDE) as u32]);
                     paint(&mut pass, d, clear);
                 }
+            }
+        }
+        if v.day.city.glow {
+            for (i, (from, to)) in [(&t.flat, &t.glow[0]), (&t.glow[0], &t.glow[1]), (&t.glow[1], &t.glow[2])].into_iter().enumerate() {
+                let bind = device.create_bind_group(&BindGroupDescriptor { label: Some("metro glow"), layout: &self.glow_layout, entries: &[
+                    BindGroupEntry { binding: 0, resource: self.seam.as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: BindingResource::TextureView(from) },
+                    BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&self.linear) },
+                ] });
+                let mut pass = enc.begin_render_pass(&RenderPassDescriptor { label: Some("metro glow"), color_attachments: &[Some(RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store } })], ..Default::default() });
+                pass.set_pipeline(&self.glow[i]);
+                pass.set_bind_group(0, &bind, &[]);
+                pass.draw(0..3, 0..1);
             }
         }
         {
@@ -647,6 +695,30 @@ fn flights(scene: &mut Scene, s: &Station) {
         scene.flights[i * 3 + 1] = f.b.extend(ESCALATOR_SPEED * f.run() / f.a.distance(f.b));
     }
 }
+fn outside(d: &Day) -> [Vec4; 5] {
+    let c = &d.city;
+    // Low sun reddens and reaches in; under the horizon there is none.
+    let beam = c.sun * d.scale * 0.24 * (c.to_sun.z * 12.).clamp(0., 1.);
+    [(c.zenith * d.scale * 0.6).extend(c.haze), (c.horizon * d.scale * 0.6).extend(c.dark), ((c.sky * 0.75 + c.sun * 0.17) * d.scale * 0.6).extend(0.), c.to_sun.extend(0.), beam.extend(0.)]
+}
+fn glass(scene: &mut Scene, s: &Station) {
+    let mut n = 0;
+    for h in &s.halls {
+        let Some(g) = h.panes().filter(|_| n < 2) else { continue };
+        let rows: Vec<f32> = h.columns.iter().map(|c| c.y.abs()).collect();
+        let mut along: Vec<f32> = h.columns.iter().map(|c| c.x).collect();
+        along.sort_by(f32::total_cmp);
+        along.dedup_by(|a, b| (*a - *b).abs() < 0.2);
+        let columns = if along.len() > 1 { vec4(along[0], along[1] - along[0], rows[0], 0.35) } else { Vec4::ZERO };
+        scene.glass[n * 5] = vec4(h.at.x, h.at.y, h.dir.x, h.dir.y);
+        scene.glass[n * 5 + 1] = vec4(h.length * 0.5, g.half, h.z[0], h.height);
+        scene.glass[n * 5 + 2] = vec4(g.ridge, g.spring, g.band[0], g.band[1]);
+        scene.glass[n * 5 + 3] = vec4(g.sides[0] as u8 as f32, g.sides[1] as u8 as f32, 0., 0.);
+        scene.glass[n * 5 + 4] = columns;
+        n += 1;
+    }
+    scene.day[3].w = n as f32;
+}
 fn scene_bind(device: &Device, layout: &BindGroupLayout, scene: &Buffer, letters: &TextureView, linear: &Sampler, all: &Texture, table: &Buffer) -> BindGroup {
     let view = all.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     device.create_bind_group(&BindGroupDescriptor { label: Some("metro scene"), layout, entries: &[
@@ -661,5 +733,5 @@ fn echo(device: &Device, layout: &BindGroupLayout, scene: &Buffer, letters: &Tex
     let side = if rows.is_empty() { 32 } else { FOLD };
     let all = device.create_texture(&TextureDescriptor { label: Some("metro echo"), size: Extent3d { width: side, height: side, depth_or_array_layers: rows.len().max(1) as u32 }, mip_level_count: FOLDS, sample_count: 1, dimension: TextureDimension::D2, format: HDR, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
     let table = device.create_buffer(&BufferDescriptor { label: Some("metro echo"), size: (PLACES * 48) as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-    Echo { bind: scene_bind(device, layout, scene, letters, linear, &all, &table), table, all, rows, done: 0, stale: 0, sky: Vec3::ZERO }
+    Echo { bind: scene_bind(device, layout, scene, letters, linear, &all, &table), table, all, rows, done: 0, stale: 0, sky: Day::default() }
 }

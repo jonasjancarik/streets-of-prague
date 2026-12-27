@@ -247,6 +247,7 @@ pub struct Renderer {
     #[cfg(not(target_arch="wasm32"))]
     street_visibility: Option<Box<street_visibility::State>>,
     world_view: (bool, bool),
+    from_stairs: bool,
     ground_picture_street: bool,
     ground_depth_view: bool,
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
@@ -590,6 +591,7 @@ impl Renderer {
             #[cfg(not(target_arch="wasm32"))]
             street_visibility: None,
             world_view: (false, false),
+            from_stairs: false,
             ground_picture_street: false,
             ground_depth_view: false,
             tunnel_materials: None,

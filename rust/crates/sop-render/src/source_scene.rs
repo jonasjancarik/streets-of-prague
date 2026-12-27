@@ -44,6 +44,11 @@ pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 // Source surface.ts uses DoubleSide for visible base ground. Preserve its
 // underground bore range and explicitly one-sided walls; only select the
 // existing back-face-capable picture pipeline for this actual view/role.
+/// The ground lies over an eye on the way down to the metro; only its upper side is there to see.
+fn from_above(role: sop_world::render_roles::Role) -> bool {
+    use sop_world::render_roles::Role::*;
+    matches!(role, GroundBase | GroundOverlay | GroundUtility | GroundCourtPaint | GroundRoadPaint | GroundTactile | RoadLanePaint | RoadParkingPaint | RoadArrowPaint)
+}
 fn ground_base_double(
     role: sop_world::render_roles::Role,
     authored: bool,
@@ -1998,7 +2003,7 @@ impl Renderer {
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
-        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,&mut stats);}
+        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,self.from_stairs,&mut stats);}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input,&mut stats);input.record_view(&mut stats);}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure(),&mut stats);}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
@@ -2236,7 +2241,7 @@ impl Renderer {
                         kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Behind);
                         for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
                             let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
-                            kit.bind_street_depth(&mut pass,page);
+                            kit.bind_street_depth(&mut pass,page,self.from_stairs);
                             #[cfg(not(target_arch="wasm32"))]
                             let mut depth_batch = crate::pages::PrimaryBatch::default();
                             for (id,c) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
@@ -2287,7 +2292,7 @@ impl Renderer {
                                 stats.omitted_street_part(u64::from(chunk.count)/3);
                                 continue;
                             }
-                            let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
+                            let double=ground_base_double(chunk.role,chunk.double_sided && !(self.from_stairs && from_above(chunk.role)),(self.ground_picture_street,self.world_view.1));
                             #[cfg(not(target_arch="wasm32"))]
                         if base_state != Some(double) {
                             base_batch.flush(&mut pass);
@@ -2421,7 +2426,7 @@ impl Renderer {
                             station_panes.push(chunk);
                             continue;
                         }
-                        let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
+                        let double=ground_base_double(chunk.role,chunk.double_sided && !(self.from_stairs && from_above(chunk.role)),(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
                             #[cfg(not(target_arch="wasm32"))]

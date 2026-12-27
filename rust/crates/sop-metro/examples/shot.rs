@@ -1,6 +1,7 @@
-//! Pictures of stations without the city: `shot <dir> U476:platform,hall,top …`.
+//! Pictures of stations without the city: `shot <dir> U476:platform,hall,top …`,
+//! at noon or with `SOP_DAY` = evening, rain or night.
 use glam::{Mat4, Vec3, vec3};
-use sop_metro::{desc, draw::*, layout::*, mesh, things};
+use sop_metro::{desc, draw::*, layout::*, mesh, sky::{City, Day}, things};
 use wgpu::*;
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -10,6 +11,13 @@ fn main() {
     let adapter = rt.block_on(Instance::default().request_adapter(&RequestAdapterOptions { power_preference: PowerPreference::HighPerformance, ..Default::default() })).unwrap();
     let (d, q) = rt.block_on(adapter.request_device(&Default::default())).unwrap();
     let format = TextureFormat::Rgba8Unorm;
+    let noon = City::default();
+    let day = Day::new(match std::env::var("SOP_DAY").as_deref() {
+        Ok("evening") => City { zenith: vec3(0.071, 0.126, 0.282), horizon: vec3(0.406, 0.413, 0.435), sky: vec3(0.943, 0.763, 0.863), ground: vec3(0.22, 0.153, 0.113), sun: vec3(2.974, 1.264, 0.459), to_sun: vec3(-0.869, 0.421, 0.259), exposure: 1.05, shadow: vec3(0.944, 0.991, 1.065), light: vec3(1.052, 1.009, 0.939), sat: 1.056, contrast: 0.144, ..noon },
+        Ok("rain") => City { zenith: vec3(0.144, 0.161, 0.182), horizon: vec3(0.245, 0.267, 0.298), sky: vec3(1.283, 1.363, 1.467), ground: vec3(0.841, 0.829, 0.802), sun: vec3(0.432, 0.376, 0.309), exposure: 1.25, haze: 0.4, sat: 0.84, contrast: 0., ..noon },
+        Ok("night") => City { zenith: vec3(0.003, 0.004, 0.008), horizon: vec3(0.009, 0.012, 0.023), sky: vec3(0.028, 0.043, 0.106), ground: vec3(0.018, 0.018, 0.023), sun: vec3(0.128, 0.178, 0.321), to_sun: vec3(-0.308, -0.564, 0.766), exposure: 1.07, dark: 1., shadow: vec3(0.923, 0.981, 1.096), light: vec3(1.056, 1., 0.906), sat: 1.011, contrast: 0.133, ..noon },
+        _ => noon,
+    });
     let t = std::time::Instant::now();
     let mut painter = Painter::new(&d, &q);
     println!("{:?}, pipelines {:.0?}", adapter.get_info().name, t.elapsed());
@@ -25,7 +33,7 @@ fn main() {
         let light = &b.light;
         let t = std::time::Instant::now();
         let mut echo = painter.echo(&d, &s);
-        while let Some(c) = painter.listen(&d, &q, &mut echo, &s, &[&own], vec3(3., 3.4, 4.), 8) {
+        while let Some(c) = painter.listen(&d, &q, &mut echo, &s, &[&own], &day, 8) {
             q.submit([c]);
         }
         d.poll(PollType::wait_indefinitely()).unwrap();
@@ -63,7 +71,7 @@ fn main() {
             let eye = if top { p + vec3(0., -22., 34.) } else { p + Vec3::Z * 1.65 };
             let look = if top { (p - eye).normalize() } else { vec3(yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), pitch.sin()) };
             let vp = Mat4::perspective_rh(if top { 0.8 } else { 1.13 }, aspect, 0.05, 500.) * Mat4::look_to_rh(eye, look, Vec3::Z);
-            let view_ = View { vp, eye, player: p, yaw, top, cut: 2.3, time: 1.3, sky: vec3(3., 3.4, 4.), exposure: { let e = mesh::adapt(&s, light, p, 0.); println!("{id} {view} exposure {e:.2}"); e }, fade: 0., city: None, openings: &[], own: &[] };
+            let view_ = View { vp, eye, player: p, yaw, top, cut: 2.3, time: 1.3, day, graded: 0.5, exposure: { let e = mesh::adapt(&s, light, p, &day); println!("{id} {view} exposure {e:.2}"); e }, fade: 0., city: None, openings: &[], own: &[] };
             let mut list: Vec<(&Drawn, Thing)> = Vec::new();
             let probe = |p: Vec3| { let l = light.at(&s, p, Vec3::Z, 48); l.sum };
             if train {

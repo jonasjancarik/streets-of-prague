@@ -365,6 +365,10 @@ impl Renderer {
         self.ground_picture_street = street;
         self.ground_depth_view = street;
     }
+    /// The camera stands below the pavement, in the stairs of a metro station.
+    pub fn from_stairs(&mut self, below: bool) {
+        self.from_stairs = below;
+    }
     pub fn ground_depth_view(&mut self,visible:bool) {
         self.ground_depth_view=visible;
     }
