@@ -76,12 +76,12 @@ Změřeno 27. 12. v rozlišení 1920 × 1080, kvalita Ultra, Vulkan, GeForce RTX
 
 | Místo | Medián | p95 | p99 |
 |---|---:|---:|---:|
-| Ulice u schodů | 10,0 ms | 15,8 ms | 17,1 ms |
-| Schody s výhledem ven | 9,4 ms | 12,5 ms | 13,8 ms |
-| Eskalátory | 1,9 ms | 6,6 ms | 7,7 ms |
-| Nástupiště, vlastní oči | 1,4 ms | 7,0 ms | 7,5 ms |
-| Nástupiště, pohled shora | 1,7 ms | 7,9 ms | 8,7 ms |
-| Jízda | 0,7 ms | 1,2 ms | 5,8 ms |
-| Ulice po příjezdu | 7,7 ms | 10,5 ms | 11,0 ms |
+| Ulice u schodů | 9,6 ms | 13,7 ms | 14,6 ms |
+| Schody s výhledem ven | 10,0 ms | 11,4 ms | 12,2 ms |
+| Eskalátory | 2,0 ms | 6,3 ms | 6,8 ms |
+| Nástupiště, vlastní oči | 1,4 ms | 7,2 ms | 7,8 ms |
+| Nástupiště, pohled shora | 2,0 ms | 7,7 ms | 8,3 ms |
+| Jízda | 0,7 ms | 4,0 ms | 5,2 ms |
+| Ulice po příjezdu | 7,9 ms | 10,2 ms | 12,1 ms |
 
-Celá hra při tom zabrala nejvýš 2,1 GiB grafické paměti. Na MacBooku Air s čipem M5 hra stejnou cestu projela a obraz pod Metalem je v pořádku. Rychlost se tam změřit nepodařila, protože měl zhasnutý displej.
+Celá hra při tom zabrala nejvýš 2,4 GiB grafické paměti. Na MacBooku Air s čipem M5 hra stejnou cestu projela a obraz pod Metalem je v pořádku. Rychlost se tam změřit nepodařila, protože měl zhasnutý displej.

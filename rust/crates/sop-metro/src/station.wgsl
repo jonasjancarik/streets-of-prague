@@ -516,7 +516,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   let s=made(k,uv*turn+own*9.,select(select(1.5,1.2,red),0.6,dark),dux*turn,duy*turn);
   let lie=(own-0.5)*0.009+s.slope*0.01*turn+groove(q,size,0.005,px)*0.45;
   n=normalize(n+tu*lie.x+tv*lie.y);
-  base*=s.tone*(0.9+0.17*own.x)*(1.-0.5*j);rough=clamp(0.2+0.08*own.y+s.dull*0.3+0.4*j,0.1,0.9);soil=0.6;smear=0.4;
+  base*=s.tone*(0.88+0.21*own.x)*(1.-0.6*j);rough=clamp(0.2+0.08*own.y+s.dull*0.3+0.4*j,0.1,0.9);soil=0.6;smear=0.4;
  }
  case 23u:{ // woven cloth, pressed and rubbed
   let q=uv/0.0045;let way=step(0.5,fract((floor(q.x)+floor(q.y))*0.5));let near=1.-smoothstep(0.0007,0.0022,fine);
@@ -533,8 +533,8 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  case 28u:{let s=made(RUBBER,uv,0.4,dux,duy);n=normalize(n+(tu*s.slope.x+tv*s.slope.y)*0.08);base*=s.tone;
   let k=1.-smoothstep(0.01,0.05,px.x);base*=1.+2.2*k*step(fract(uv.x/1.2),0.03);rough=0.38;}
  case 29u:{ // a car's painted side
-  let s=made(PAINT,uv,1.1,dux,duy);let b=buckle(uv,vec2f(0.))*0.008+s.slope*0.025;
-  n=normalize(n+tu*b.x+tv*b.y);base*=mix(vec3f(1.),s.tone,0.6);rough=0.24+s.dull*0.4;shine=0.05;soil=0.6;smear=0.6;
+  let s=made(PAINT,uv,1.1,dux,duy);let b=buckle(uv,vec2f(0.))*0.008+s.slope*0.01;
+  n=normalize(n+tu*b.x+tv*b.y);base*=mix(vec3f(1.),s.tone,0.25);rough=0.22+s.dull*0.3;shine=0.05;soil=0.4;smear=0.6;
  }
  case 30u:{glow=base*1.7;}
  case 46u:{ // polished steel, bent round a column of 0.38 m in 24 facets

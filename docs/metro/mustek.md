@@ -56,4 +56,4 @@ Snímky slouží jen k porovnání, do repozitáře se nepřebírají.
 - [ ] Kolize, navigace, čitelnost cedulí a přechody mezi kamerami
 - [ ] Pohled z očí, za postavou i shora při shodných podmínkách
 - [ ] Nástup, výstup, dav, zvuk, uložení a obnovení
-- [x] Čas snímku a paměť: v 8 hodin ráno, 1920 × 1080, Ultra, GeForce RTX 5060 Ti. Medián 3,9 až 5,2 ms, p95 nejvýš 11,3 ms, p99 nejvýš 11,8 ms, nejdelší snímek 94 ms, 2,3 GiB grafické paměti
+- [x] Čas snímku a paměť: v 8 hodin ráno, 1920 × 1080, Ultra, GeForce RTX 5060 Ti. Medián 4,0 až 5,5 ms, p95 nejvýš 11,1 ms, p99 nejvýš 12,9 ms, nejdelší snímek 92 ms, 2,3 GiB grafické paměti
