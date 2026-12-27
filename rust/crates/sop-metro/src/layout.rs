@@ -56,6 +56,12 @@ pub mod mat {
     pub const BARS: u8 = 39;
     /// Coloured glass in front of a wall.
     pub const GLAZE: u8 = 40;
+    /// Glazed ceramic with upright flutes, in tall pieces.
+    pub const FLUTE: u8 = 41;
+    /// Concrete cast in upright ribs.
+    pub const FURROW: u8 = 42;
+    /// Ceramic slats laid aslant with dark gaps, turning from field to field.
+    pub const SLANT: u8 = 43;
 }
 pub const RAIL: f32 = 1.1; // floor above rail head
 pub const BED: f32 = 1.42; // floor above ballast
@@ -420,6 +426,9 @@ fn finish(name: &str) -> u8 {
         "aluminium_lens" => mat::LENS,
         "glass" => mat::GLAZE,
         "bars" => mat::BARS,
+        "fluted" => mat::FLUTE,
+        "slanted" => mat::SLANT,
+        "ribbed_concrete" => mat::FURROW,
         "ceramic" | "tile" => mat::TILE,
         "stone" | "marble" => mat::STONE,
         "metal_panel" => mat::PANEL,
@@ -449,6 +458,9 @@ fn shift(mut s: Vec<(Vec2, Paint)>, by: Vec2) -> Vec<(Vec2, Paint)> {
 /// Height of one row of plates.
 const ROW: f32 = 0.42;
 const HEAD: f32 = 2.35;
+/// How far a hipped ceiling rises, and half the width of its dark middle.
+const HIP: f32 = 0.75;
+const TROUGH: f32 = 1.5;
 /// Points along a curve: the first after `first` metres, then every `step`.
 fn stride(curve: &[Vec2], first: f32, step: f32) -> Vec<Vec2> {
     let mut out = vec![curve[0]];
@@ -486,6 +498,51 @@ struct Course {
 }
 /// The courses behind the track from the platform's level up. Written as
 /// `[!]kind#colour[:metres]`, `!` where the name stands.
+fn dressing(kind: &str) -> u8 {
+    match kind {
+        "=" => mat::STRIP,
+        "+" => mat::LENS,
+        "-" => mat::DENT,
+        "p" => mat::PANEL,
+        "s" => mat::STONE,
+        "t" => mat::TILE,
+        "f" => mat::FLUTE,
+        "d" => mat::SLANT,
+        "g" => mat::GLAZE,
+        "h" => mat::BARS,
+        "w" => mat::PANE,
+        _ => mat::CONCRETE,
+    }
+}
+/// Letters nobody could read against their wall are cast in a lighter metal, or a darker one.
+fn legible(ink: u32, wall: u32) -> u32 {
+    let l = |c: u32| crate::bake::rgb(c).dot(vec3(0.21, 0.72, 0.07)) + 0.03;
+    let w = l(wall);
+    let to = if w < 0.2 { 0xe2ded2 } else { 0x1c1a18 };
+    (0..=8).map(|k| mix(ink, to, k as f32 / 8.)).find(|c| (l(*c) / w).max(w / l(*c)) > 3.2).unwrap_or(to)
+}
+/// The upright strips over a wall `len` long, from its middle: where, how wide, how dressed.
+fn bands(st: &Style, len: f32, reach: [f32; 2]) -> Vec<(f32, f32, Paint, [f32; 2])> {
+    let one: Vec<(f32, Option<(Paint, [f32; 2])>)> = st.bands.iter().map(|b| {
+        let mut parts = b.split(':');
+        let b = parts.next().unwrap();
+        let size: Vec<f32> = parts.map(|p| p.parse().expect("size of a band")).collect();
+        let dress = (b != "-").then(|| (paint(dressing(&b[..1]), Finish { colour: b[1..].into(), ..Default::default() }.rgb(0)), if size.len() > 2 { [size[1], size[2]] } else { reach }));
+        (size[0], dress)
+    }).collect();
+    let all: f32 = one.iter().map(|b| b.0).sum();
+    if all < 0.1 { return vec![] }
+    let n = (len / all).floor();
+    let mut u = -n * all * 0.5;
+    let mut out = Vec::new();
+    for _ in 0..n as u32 {
+        for (wide, dress) in &one {
+            if let Some((p, high)) = dress { out.push((u, *wide, *p, *high)) }
+            u += wide;
+        }
+    }
+    out
+}
 fn courses(st: &Style, line: u32) -> Vec<Course> {
     let wall = st.wall.rgb(line);
     let of = |mat_, colour, name| Course { high: ROW, paint: paint(mat_, colour), name };
@@ -500,8 +557,7 @@ fn courses(st: &Style, line: u32) -> Vec<Course> {
         let (name, r) = r.strip_prefix('!').map_or((false, r.as_str()), |r| (true, r));
         let (r, high) = r.split_once(':').map_or((r, ROW), |(r, h)| (r, h.parse().expect("height of a course")));
         let (kind, colour) = r.split_at(1);
-        let mat_ = match kind { "=" => mat::STRIP, "+" => mat::LENS, "-" => mat::DENT, "p" => mat::PANEL, "s" => mat::STONE, "t" => mat::TILE, "g" => mat::GLAZE, "h" => mat::BARS, "w" => mat::PANE, _ => mat::CONCRETE };
-        Course { high, paint: paint(mat_, Finish { colour: colour.into(), ..Default::default() }.rgb(wall)), name }
+        Course { high, paint: paint(dressing(kind), Finish { colour: colour.into(), ..Default::default() }.rgb(wall)), name }
     }).collect()
 }
 /// Splits the upright walls of a section into the courses.
@@ -564,7 +620,12 @@ fn side_vault(r: f32, top: f32, floor: Paint, pillar: Paint, st: &Style, line: u
     }
     for c in courses(st, line) {
         if at < total - 0.4 {
-            out.push((along(at), c.paint));
+            // A tall course follows the bend of the wall instead of cutting across it.
+            let n = (c.high / 0.65).ceil().max(1.) as u32;
+            for k in 0..n {
+                let d = at + c.high * k as f32 / n as f32;
+                if k == 0 || d < total - 0.4 { out.push((along(d), c.paint)) }
+            }
             at += c.high;
         }
     }
@@ -1141,6 +1202,11 @@ fn hall_air(m: &mut Make, k: usize) {
             let section = if h.form == Form::Vault || glass {
                 let spring = if glass { h.spring() } else { 2.4 };
                 arch(w, spring, h.height - spring, 28, floor, wall, ceiling)
+            } else if st.hipped.is_some() {
+                let (edge, k) = (h.platform().0 + if h.island { 0.5 } else { -0.5 }, h.height);
+                let dark = paint(mat::SLATS, 0x24211e);
+                let at = |v: f32| k + HIP * (w - v) / (w - TROUGH);
+                vec![(vec2(-w, 0.), floor), (vec2(w, 0.), wall), (vec2(w, k), dark), (vec2(edge, at(edge)), ceiling), (vec2(TROUGH, k + HIP), dark), (vec2(-TROUGH, k + HIP), ceiling), (vec2(-edge, at(edge)), dark), (vec2(-w, k), wall)]
             } else { rect(w, h.height, floor, wall, ceiling) };
             let mut section = coursed(section, &courses);
             if let Some(side) = st.glazed.filter(|s| *s != 0) { windows(&mut section, side, wall) }
@@ -1558,6 +1624,60 @@ fn links(m: &mut Make, desc: &Desc) {
     std::mem::swap(&mut m.s.places, &mut at);
 }
 
+/// What only the middle vault has: oval lamps in its flanks, a pattern along its floor.
+fn nave_dress(m: &mut Make, h: &Hall) {
+    let st = &h.desc.style;
+    let (d, w) = (h.dir.extend(0.), h.dir.perp().extend(0.));
+    let [from, to] = h.reach;
+    if st.ovals {
+        let n = ((to - from) / 3.1) as i32;
+        for i in 0..n {
+            let u = from + (i as f32 + 0.5) * (to - from) / n as f32;
+            for s in [-1f32, 1.] {
+                let p = h.point(u, s * h.bore * 0.45, h.z[0] + 2.3);
+                let to_wall = (w * s * 0.82 + Vec3::Z * 0.57).normalize();
+                let far = m.s.sight(p, to_wall, 6.);
+                if !(0.3..5.5).contains(&far) { continue }
+                let at = p + to_wall * (far - 0.07);
+                let up = d.cross(to_wall) * s;
+                let ring = |k: usize, r: f32, out: f32| {
+                    let (y, x) = (k as f32 / 20. * std::f32::consts::TAU).sin_cos();
+                    let q = at + d * x * (0.92 * r) + up * y * (0.58 * r);
+                    // The vault curves away behind the flat lamp; the rim follows it.
+                    let on = (q - p).normalize();
+                    if out < 0. { p + on * (m.s.sight(p, on, 7.) - 0.015) } else { q - to_wall * out }
+                };
+                let mut quads = Vec::new();
+                for k in 0..20 {
+                    let flip = |p: [Vec3; 4]| if s > 0. { p } else { [p[1], p[0], p[3], p[2]] };
+                    // The rim stands out, the shade inside swells gently.
+                    quads.push(Quad { p: flip([ring(k, 1.05, -1.), ring(k + 1, 1.05, -1.), ring(k + 1, 1., 0.07), ring(k, 1., 0.07)]), mat: mat::PAINT, colour: 0xe4e0d6 });
+                    quads.push(Quad { p: flip([ring(k, 1., 0.02), ring(k + 1, 1., 0.02), ring(k + 1, 0.55, 0.09), ring(k, 0.55, 0.09)]), mat: mat::LAMP, colour: 0xb4b0a6 });
+                    if k % 2 == 0 {
+                        quads.push(Quad { p: flip([ring(k, 0.55, 0.09), ring(k + 1, 0.55, 0.09), ring(k + 2, 0.55, 0.09), at - to_wall * 0.11]), mat: mat::LAMP, colour: 0xb4b0a6 });
+                    }
+                }
+                m.s.quads.extend(quads);
+                if i % 2 == 0 {
+                    m.s.lamps.push(Lamp { at: at - to_wall * 0.2, along: d * 0.8, colour: WARM * 0.9 });
+                }
+            }
+        }
+    }
+    if let Some(c) = &st.diamonds {
+        let colour = Finish { colour: c.clone(), ..Default::default() }.rgb(0x9a5f50);
+        let r = (h.bore - 0.5).min(1.9);
+        let n = ((to - from) / (2. * r + 0.3)) as i32;
+        for i in 0..n {
+            let o = h.point(from + (i as f32 + 0.5) * (to - from) / n as f32, 0., h.z[0] + 0.006);
+            let c = |k: usize, r: f32| o + match k % 4 { 0 => d, 1 => w, 2 => -d, _ => -w } * r;
+            for k in 0..4 {
+                m.s.quads.push(Quad { p: [c(k, r), c(k + 1, r), c(k + 1, r * 0.66), c(k, r * 0.66)], mat: mat::FLOOR, colour });
+            }
+            m.s.quads.push(Quad { p: [c(0, r * 0.3), c(1, r * 0.3), c(2, r * 0.3), c(3, r * 0.3)], mat: mat::FLOOR, colour });
+        }
+    }
+}
 fn st_open(h: &Hall) -> bool {
     h.desc.style.form == "open"
 }
@@ -1650,6 +1770,7 @@ fn lamps(m: &mut Make) {
             found.push((start + u * len * (j as f32 + 0.5) / n as f32 + Vec3::Z * 1.5, u, WARM, 0.7));
         }
     }
+    let mut over: Vec<Hall> = Vec::new();
     for h in &m.s.halls {
         let half = h.length * 0.5;
         if h.form == Form::Trivault {
@@ -1660,6 +1781,10 @@ fn lamps(m: &mut Make) {
                     hung.push((h.point(h.reach[0], s as f32 * h.bore * 0.52, h.z[0]), d, h.reach[1] - h.reach[0], 3.35, 5., 0.55));
                 }
             }
+            continue;
+        }
+        if h.desc.style.lights_across {
+            over.push(h.clone());
             continue;
         }
         if !st_open(&h) {
@@ -1681,6 +1806,9 @@ fn lamps(m: &mut Make) {
                 found.push((h.point(u, h.deck(s).0 - h.out(s) * 0.9, h.floor(s) + 2.), d, WARM, 2.2));
             }
         }
+    }
+    for h in &over {
+        across(&mut m.s, h);
     }
     // Tubes in one line with their housings, carried by rods.
     for (o, d, len, high, pitch, power) in hung {
@@ -1736,6 +1864,37 @@ fn lamps(m: &mut Make) {
     }
 }
 
+/// Rows of short tubes across a hall, each a little further along than the one before it.
+fn across(s: &mut Station, h: &Hall) {
+    let (d, w) = (h.dir.extend(0.), h.dir.perp().extend(0.));
+    let (lo, hi) = if h.island { (-h.gap * 0.5 - 1.2, h.gap * 0.5 + 1.2) } else { (-h.platform().1 + 0.6, h.platform().1 - 0.6) };
+    let step = 2.55;
+    let n = (h.length / step) as i32;
+    let k = ((hi - lo) / 1.9) as i32;
+    for i in 0..n {
+        let u = (i as f32 + 0.5) * step - h.length * 0.5;
+        let mut lit = Vec::new();
+        for j in 0..k {
+            let v = lo + (j as f32 + 0.5) * (hi - lo) / k as f32;
+            let p = h.point(u + (j as f32 - k as f32 * 0.5) * 0.24, v, h.z[0] + 2.);
+            if !s.inside(p) { continue }
+            let up = s.sight(p, Vec3::Z, 9.);
+            if up > 8.8 || up < 0.35 || s.sight(p + Vec3::Z * (up - 0.12), w, 0.9) < 0.85 || s.sight(p + Vec3::Z * (up - 0.12), -w, 0.9) < 0.85 { continue }
+            let at = p + Vec3::Z * (up - 0.035);
+            let (a, b) = (w * 0.72, d * -0.075);
+            block(&mut s.quads, at - Vec3::Z * 0.02, h.dir, vec3(0.19, 1.52, 0.05), mat::PAINT, 0x5a5650);
+            let at = at - Vec3::Z * 0.024;
+            s.quads.push(Quad { p: [at - a - b, at - a + b, at + a + b, at + a - b], mat: mat::LAMP, colour: 0xfff1d6 });
+            lit.push(at);
+        }
+        // One source for up to three neighbours is plenty for the light on the walls.
+        for t in lit.chunks(3) {
+            let at = t.iter().sum::<Vec3>() / t.len() as f32 - Vec3::Z * 0.06;
+            s.lamps.push(Lamp { at, along: w * (t[0].distance(t[t.len() - 1]) * 0.5 + 0.7), colour: WARM * 0.55 * t.len() as f32 });
+        }
+    }
+}
+
 fn furnish(m: &mut Make, desc: &Desc) {
     for k in 0..m.s.halls.len() {
         let h = m.s.halls[k].clone();
@@ -1750,6 +1909,16 @@ fn furnish(m: &mut Make, desc: &Desc) {
                     l.y.abs() > i.half + r || l.x < -3. || l.x > i.run() + 3. || i.a.z.min(i.b.z) > p.z + 3. || i.a.z.max(i.b.z) < p.z - 0.5
                 })
         };
+        if let (Some(beam), Form::Box) = (&st.hipped, h.form) {
+            let colour = Finish { colour: beam.clone(), ..Default::default() }.rgb(0x3a2420);
+            let n = (h.length / 2.4) as i32;
+            for i in 0..n {
+                let p = h.point((i as f32 + 0.5) * 2.4 - half, 0., h.z[0] + h.height + HIP - 0.34);
+                if m.s.inside(p - Vec3::Z * 0.1) && m.s.sight(p - Vec3::Z * 0.1, Vec3::Z, 2.) > 0.3 {
+                    m.block(p, h.dir, vec3(0.16, TROUGH * 2. + 0.3, 0.3), mat::PAINT, colour);
+                }
+            }
+        }
         // Columns on a cut-and-cover platform.
         if h.form == Form::Box && h.z[0] == h.z[1] {
             let rows = st.columns.unwrap_or(if h.island { 1 } else { 0 });
@@ -1781,6 +1950,9 @@ fn furnish(m: &mut Make, desc: &Desc) {
                     }
                 }
             }
+        }
+        if h.form == Form::Trivault && h.reach[1] - h.reach[0] > 6. {
+            nave_dress(m, &h);
         }
         for s in [-1i8, 1] {
             let z = h.floor(s);
@@ -1822,11 +1994,25 @@ fn furnish(m: &mut Make, desc: &Desc) {
                 for (z0, z1, colour) in [(1.28, 1.52, mix(c, 0x9fd4e0, 0.5)), (1.52, 2., c), (2., 2.24, mix(c, 0x9fd4e0, 0.5))] {
                     let (a, b) = (h.point(-half * out, at, z + z0), h.point(half * out, at, z + z0));
                     let up = Vec3::Z * (z1 - z0);
-                    m.s.quads.push(Quad { p: [b, a, a + up, b + up], mat: mat::LENS, colour });
+                    m.s.quads.push(Quad { p: [a, b, b + up, a + up], mat: mat::LENS, colour });
                 }
             }
             // Name of the station on the wall behind the track, and the line's band.
             let wall_v = v + out * 2.;
+            let reach = st.band_high.unwrap_or([0.02, if h.form == Form::Trivault { 1.9 } else { h.height - 0.02 }]);
+            let named = courses(st, line).iter().try_fold(0f32, |y, c| if c.name { Err(y) } else { Ok(y + c.high) }).err().unwrap_or(0.);
+            for (u, wide, p, [low, high]) in bands(st, h.length - 1., reach) {
+                // Behind the letters the wall itself shows, also in a strip lower than they are
+                // where no course is marked for them.
+                let near = (0..6).map(|i| (u + wide * 0.5 - (i as f32 - 2.5) * h.length / 6.).abs()).fold(f32::MAX, f32::min);
+                if high > named && near < desc.name.chars().count() as f32 * 0.17 + 0.5 + wide * 0.5 || (m.s.sight(h.point(u + wide * 0.5, v, z + 1.9), w * out, 4.) - 2.).abs() > 0.35 {
+                    continue;
+                }
+                let (a, b) = if out > 0. { (u, u + wide) } else { (u + wide, u) };
+                let (a, b) = (h.point(a, wall_v - out * 0.02, z + low), h.point(b, wall_v - out * 0.02, z + low));
+                let up = Vec3::Z * (high - low);
+                m.s.quads.push(Quad { p: [a, b, b + up, a + up], mat: p.mat, colour: p.colour });
+            }
             for i in 0..6 {
                 let u = (i as f32 - 2.5) * h.length / 6.;
                 if (m.s.sight(h.point(u, v, z + 1.9), w * out, 4.) - 2.).abs() > 0.35 {
@@ -1835,7 +2021,9 @@ fn furnish(m: &mut Make, desc: &Desc) {
                 {
                     let mut y = if matches!(st.wall.finish.as_str(), "aluminium_lens" | "strips") && h.form == Form::Trivault { 0.14 } else { 0. };
                     let mut spot = (1.42, ROW, None);
+                    let mut behind = st.wall.rgb(line);
                     for c in courses(st, line) {
+                        if c.name || st.rows.len() == 1 { behind = c.paint.colour }
                         if c.name {
                             spot = (y, c.high, matches!(c.paint.mat, mat::LENS | mat::DENT).then_some(c.paint.colour));
                         }
@@ -1844,6 +2032,7 @@ fn furnish(m: &mut Make, desc: &Desc) {
                     let high = spot.1.min(0.46);
                     let ink = st.letters.as_ref().map_or(0xb9b2a2, |c| Finish { colour: c.clone(), ..Default::default() }.rgb(0xb9b2a2));
                     let plate = st.plate.as_ref().map(|c| Finish { colour: c.clone(), ..Default::default() }.rgb(line)).or(spot.2);
+                    let ink = legible(ink, plate.unwrap_or(behind));
                     m.s.names.push(Name { at: h.point(u, wall_v - out * 0.03, z + spot.0 + (spot.1 - high) * 0.5), right: d * out, text: desc.name.to_uppercase(), high, plate, ink, line });
                 }
                 continue;

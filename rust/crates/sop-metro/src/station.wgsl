@@ -220,6 +220,8 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  var rough=0.6;var shine=0.04;var metal=0.;var shut=1.;
  var glow=vec3f(0.);var alpha=1.;
  let e=in.light.rgb+scene.sky.rgb*in.light.a;
+ // Colours were read off photographs, where light of the same colour already tints them.
+ if(kind==2u||kind==4u||kind==31u||kind==40u||kind==41u||kind==22u){base=mix(vec3f(dot(base,vec3f(0.21,0.72,0.07))),base,0.82);}
  switch(kind){
  case 1u:{ // granite floor
   let size=vec2f(0.4,0.8);let row=floor(uv.x/size.x);
@@ -227,7 +229,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   let near=1.-smoothstep(0.003,0.014,fine);
   let speck=noise(uv*230.);let grain=noise(uv*95.+7.);
   let cloud=noise(uv*1.7)*0.6+noise(uv*5.3)*0.4;
-  base*=(0.88+0.2*rnd(tile))*(0.93+0.14*cloud);
+  base*=(0.77+0.15*rnd(tile))*(0.93+0.14*cloud);
   base*=1.+near*(0.5*smoothstep(0.62,0.9,speck)-0.5*smoothstep(0.6,0.85,grain)+0.02);
   let j=joint(q,size,0.003,px);
   // Worn smooth where people walk, duller by the walls.
@@ -240,6 +242,32 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   let tilt=(vec2f(rnd(tile),rnd(tile+7.3))-0.5)*0.045*(1.-smoothstep(0.02,0.1,fine));
   n=normalize(n+tu*tilt.x+tv*tilt.y);rough=0.17+0.4*j;
  }
+ case 41u:{ // glazed ceramic with upright flutes, every piece fired a little differently
+  let size=vec2f(0.3,0.6);let row=floor(uv.y/size.y);let at=floor(uv/size);
+  let j=joint(uv,size,0.006,px);
+  let x=fract(uv.x/0.05)-0.5;let near=1.-smoothstep(0.006,0.03,px.x);
+  n=normalize(n+tu*(x*1.5*near+(rnd(at)-0.5)*0.05));
+  base*=(0.88+0.22*rnd(at))*(1.-0.65*j)*(1.-0.45*near*smoothstep(0.34,0.5,abs(x)));
+  rough=0.24+0.4*j;shine=0.05;
+ }
+ case 43u:{ // ceramic slats laid aslant, leaning the other way in every second field
+  let field=uv.x/4.2;let lean=select(-1.,1.,fract(field*0.5)<0.5);
+  let q=vec2f(uv.x-lean*uv.y,uv.x+lean*uv.y)*0.7071;let w=0.15;
+  let x=fract(q.x/w)-0.5;let near=1.-smoothstep(0.02,0.07,fine);
+  let gap=smoothstep(0.33,0.37+fine/w,abs(x));let at=vec2f(floor(q.x/w),floor(q.y/0.6+rnd(vec2f(floor(q.x/w),1.))));
+  base*=0.82+0.34*rnd(at);
+  n=normalize(n+(tu-tv*lean)*x*0.5*near*(1.-gap));
+  shut=1.-mix(0.28,0.9*gap,near);
+  shut*=1.-0.8*(1.-smoothstep(0.03,0.04+px.x,abs(fract(field)-0.5)*-4.2+2.1));
+  rough=0.36;
+ }
+ case 42u:{ // concrete cast in upright ribs
+  let x=fract(uv.x/0.11)-0.5;let near=1.-smoothstep(0.012,0.06,px.x);
+  let gap=smoothstep(0.24,0.32+px.x/0.11,abs(x));
+  n=normalize(n+tu*sign(x)*smoothstep(0.12,0.26,abs(x))*(1.-gap)*0.9*near);
+  base*=(0.84+0.3*(noise(uv*vec2f(5.,1.3))*0.6+noise(uv*21.)*0.4));
+  shut=1.-mix(0.25,0.55*gap,near);rough=0.86;
+ }
  case 3u,31u,32u:{ // anodised plates in rows: bulging, smooth or dented
   let row=0.42;
   let patch_=fract(uv.x/8.82)<0.524;
@@ -248,9 +276,11 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   let at=floor(uv.x/wide)+floor(p.z*2.4)*37.;
   let c=vec2f(fract(uv.x/0.42)-0.5,uv.y/row-0.5)*2.;
   let near=1.-smoothstep(0.02,0.12,fine);
-  metal=0.82;rough=0.33;
-  base*=0.84+0.3*rnd(vec2f(at,3.));
-  base=mix(base,base*vec3f(0.8,1.,1.18),rnd(vec2f(at,9.))*0.5);
+  // Bare anodised metal differs from plate to plate; light enamel hardly does and shines less.
+  let enamel=smoothstep(0.38,0.6,dot(base,vec3f(0.21,0.72,0.07)));
+  metal=mix(0.82,0.2,enamel);rough=mix(0.33,0.46,enamel);
+  base*=1.+mix(0.3,0.07,enamel)*(rnd(vec2f(at,3.))-0.5);
+  base=mix(base,base*vec3f(0.8,1.,1.18),rnd(vec2f(at,9.))*mix(0.5,0.08,enamel));
   if(round_){
    let r=length(c)/0.71;
    let dome=1.-smoothstep(0.96,1.0,r);
@@ -261,7 +291,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
    let lip=1.-smoothstep(0.,0.06+fine*3.,abs(r-1.));
    shut=1.-0.5*lip*near;
    if(kind==32u){shut*=mix(1.,0.62+0.38*smoothstep(-0.8,0.5,dot(-tv,vec3f(0.,0.,1.))*c.y),dome);}
-   rough=0.27;
+   rough=mix(0.27,0.4,enamel);
   }else{
    // Fine perforation, visible from close by only.
    let hole=length(fract(uv/0.021)-0.5);

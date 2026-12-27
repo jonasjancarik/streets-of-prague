@@ -45,7 +45,7 @@
     "short_hall": false,
     "ceiling_height": 3.5,
     "wall": {
-     "finish": "ceramic",
+     "finish": "fluted",
      "colour": "#6a5138",
      "accent": "#8a6c4c"
     },
@@ -66,7 +66,7 @@
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/Chodov_%28stanice_metra%29",
     "rows": [
-     "t#a8862c:3"
+     "f#a5813a:3"
     ],
     "letters": "#5a4a28"
    }
@@ -89,7 +89,7 @@
     },
     "pillar": {
      "finish": "metal_panel",
-     "colour": "#2d3790"
+     "colour": "#30408f"
     },
     "ceiling": {
      "finish": "strips",
@@ -105,14 +105,23 @@
     "source": "https://cs.wikipedia.org/wiki/Kolbenova_%28stanice_metra%29",
     "hall_length": 46,
     "rows": [
-     "=#2233a0:0.55",
-     "p#d8dad6:0.75",
-     "!=#2233a0:0.55",
-     "=#d9b41f:0.12",
-     "p#d8dad6:0.8"
+     "p#d8dad6:0.35",
+     "p#d8dad6:0.95",
+     "p#d8dad6:0.14",
+     "!=#26379a:0.46",
+     "=#d9b41f:0.08",
+     "p#d8dad6:0.6"
     ],
     "letters": "#e6e6e6",
-    "bumpers": true
+    "bumpers": true,
+    "bands": [
+     "p#26379a:1.1",
+     "-:0.1"
+    ],
+    "band_high": [
+     0.35,
+     1.26
+    ]
    }
   }
  },
@@ -169,8 +178,8 @@
     "short_hall": false,
     "ceiling_height": 3.4,
     "wall": {
-     "finish": "ceramic",
-     "colour": "#6b4a33",
+     "finish": "fluted",
+     "colour": "#5e4838",
      "accent": "#a88a4e"
     },
     "pillar": {
@@ -179,7 +188,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#7f776c"
+     "colour": "#a39c92"
     },
     "floor": {
      "finish": "granite",
@@ -189,7 +198,12 @@
     "note": "Hnědé keramické tvarovky proložené svislými mosaznými pásy.",
     "confidence": "estimate",
     "source": "https://cs.wikipedia.org/wiki/Vltavsk%C3%A1_%28stanice_metra%29",
-    "letters": "#a88a5a"
+    "letters": "#a88a5a",
+    "bands": [
+     "-:2.4",
+     "p#a88a4e:0.12"
+    ],
+    "lights_across": true
    }
   }
  },
@@ -242,8 +256,8 @@
     "short_hall": false,
     "ceiling_height": 3.4,
     "wall": {
-     "finish": "ceramic",
-     "colour": "#a08459",
+     "finish": "slanted",
+     "colour": "#8a6844",
      "accent": "#4a3a2c"
     },
     "pillar": {
@@ -263,7 +277,7 @@
     "confidence": "documented",
     "source": "https://prague.eu/cs/v-metru-jako-v-galerii/",
     "rows": [
-     "t#a0643a:3"
+     "d#8a6844:3"
     ],
     "letters": "#c9a878"
    }
@@ -351,13 +365,29 @@
     "source": "https://cs.wikipedia.org/wiki/Hloub%C4%9Bt%C3%ADn_%28stanice_metra%29",
     "hall_length": 46,
     "rows": [
-     "p#1f3f9a:1.15",
-     "=#5a9a3a:0.35",
-     "=#e0cf3a:0.25",
-     "!p#d8ceb5:0.6"
+     "p#d8ceb5:1.9",
+     "p#d8ceb5:0.7"
     ],
-    "letters": "#6a6458",
-    "bumpers": true
+    "letters": "#5a544a",
+    "bumpers": true,
+    "bands": [
+     "p#5a9a3a:4.24:1.38:1.6",
+     "-:-4.24",
+     "p#e0cf3a:4.24:1.62:1.86",
+     "-:-4.24",
+     "p#23418f:1.0",
+     "-:0.08",
+     "p#23418f:1.0",
+     "-:0.08",
+     "p#4f7fb0:1.0",
+     "-:0.08",
+     "p#23418f:1.0",
+     "-:1.5"
+    ],
+    "band_high": [
+     0.35,
+     1.35
+    ]
    }
   }
  },
@@ -781,8 +811,8 @@
     "short_hall": false,
     "ceiling_height": 3.6,
     "wall": {
-     "finish": "ceramic",
-     "colour": "#5c4a3c",
+     "finish": "fluted",
+     "colour": "#43352a",
      "accent": "#d3c7b2"
     },
     "pillar": {
@@ -801,7 +831,21 @@
     "note": "Hala bez sloupů, za kolejemi svislé glazované tvarovky střídající tmavé a světlé pruhy.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/Dejvick%C3%A1_%28stanice_metra%29",
-    "letters": "#c9b98c"
+    "letters": "#c9b98c",
+    "bands": [
+     "f#6a4424:0.6",
+     "-:0.6",
+     "f#c9b98c:0.3",
+     "-:0.6",
+     "f#5a5a30:0.3",
+     "f#8a6a34:0.3",
+     "-:0.9",
+     "f#d6cfb8:0.3",
+     "f#5e2f1c:0.6",
+     "-:0.3",
+     "f#8a6a34:0.3"
+    ],
+    "lights_across": true
    }
   }
  },
@@ -1024,8 +1068,8 @@
     "short_hall": false,
     "ceiling_height": 8,
     "wall": {
-     "finish": "concrete",
-     "colour": "#9b9087",
+     "finish": "ribbed_concrete",
+     "colour": "#a39d94",
      "accent": "#b9ad97"
     },
     "pillar": {
@@ -1034,7 +1078,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#5b5546"
+     "colour": "#2e2c29"
     },
     "floor": {
      "finish": "granite",
@@ -1043,7 +1087,8 @@
     "daylight": false,
     "note": "Vysoká hala s ochozem a svisle rýhovanou betonovou stěnou.",
     "confidence": "documented",
-    "source": "https://cs.wikipedia.org/wiki/Sm%C3%ADchovsk%C3%A9_n%C3%A1dra%C5%BE%C3%AD_%28stanice_metra%29"
+    "source": "https://cs.wikipedia.org/wiki/Sm%C3%ADchovsk%C3%A9_n%C3%A1dra%C5%BE%C3%AD_%28stanice_metra%29",
+    "lights_across": true
    }
   }
  },
@@ -1063,8 +1108,8 @@
      "accent": "#1d4d43"
     },
     "pillar": {
-     "finish": "metal_panel",
-     "colour": "#a9a7a2"
+     "finish": "ribbed_steel",
+     "colour": "#b4b6b6"
     },
     "ceiling": {
      "finish": "strips",
@@ -1080,12 +1125,12 @@
     "source": "https://commons.wikimedia.org/wiki/Category%3AN%C3%A1dra%C5%BE%C3%AD_Veleslav%C3%ADn_%28metro_station%29",
     "open_columns": true,
     "rows": [
-     "=#a33a35",
-     "=#a33a35",
-     "=#a33a35",
+     "=#9c4334",
+     "=#9c4334",
+     "=#9c4334",
      "!=#1f4f45:0.5",
-     "=#a33a35",
-     "=#a33a35"
+     "=#9c4334",
+     "=#9c4334"
     ],
     "letters": "#eef2ee"
    }
@@ -1290,12 +1335,12 @@
      "accent": "#c9cbc4"
     },
     "pillar": {
-     "finish": "tile",
-     "colour": "#cfcabb"
+     "finish": "glass",
+     "colour": "#d4d6d0"
     },
     "ceiling": {
-     "finish": "metal_panel",
-     "colour": "#cccbc3"
+     "finish": "strips",
+     "colour": "#dddedb"
     },
     "floor": {
      "finish": "granite",
@@ -1307,10 +1352,11 @@
     "source": "https://pid.cz/zmodernizovana-stanice-metra-ceskomoravska-v-novem-designu-je-ode-dneska-opet-v-provozu/",
     "hall_length": 44,
     "rows": [
-     "t#c9c4b4:2.6"
+     "g#14181c:2.6"
     ],
-    "letters": "#7a4a30",
-    "bumpers": true
+    "letters": "#3a3e40",
+    "bumpers": true,
+    "plate": "#b9bdba"
    }
   }
  },
@@ -1375,7 +1421,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#d2b26a"
+     "colour": "#e2cfa2"
     },
     "floor": {
      "finish": "granite",
@@ -1384,7 +1430,15 @@
     "daylight": false,
     "note": "Bílé sklo za kolejemi a teple nasvětlený strop s tmavočervenými prvky v hale bez sloupů.",
     "confidence": "documented",
-    "source": "https://cs.wikipedia.org/wiki/Palmovka_%28stanice_metra%29"
+    "source": "https://cs.wikipedia.org/wiki/Palmovka_%28stanice_metra%29",
+    "hipped": "#7a2420",
+    "rows": [
+     "g#d3d5d3:1.3",
+     "!=#c4c6c4:0.42",
+     "g#d3d5d3:1.2",
+     "p#2a2c2e:0.9"
+    ],
+    "letters": "#6a6c6a"
    }
   }
  },
@@ -1420,9 +1474,9 @@
     "confidence": "documented",
     "source": "https://commons.wikimedia.org/wiki/Category%3AN%C3%A1rodn%C3%AD_t%C5%99%C3%ADda_%28metro_station%29",
     "rows": [
-     "g#b9591e:1.3",
-     "!=#5e2f1c:0.45",
-     "g#b9591e:1.1"
+     "g#b57f1c:1.3",
+     "!=#4a3626:0.45",
+     "g#b57f1c:1.1"
     ],
     "letters": "#d9c9b0",
     "bumpers": true
@@ -1480,7 +1534,7 @@
     "ceiling_height": 3.45,
     "wall": {
      "finish": "ceramic",
-     "colour": "#6d4d38",
+     "colour": "#6c5948",
      "accent": "#8f6a4e"
     },
     "pillar": {
@@ -1499,7 +1553,8 @@
     "note": "Hnědá keramika s plastickým vzorem a příčné řady svítidel v nízké hale bez sloupů.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/Roztyly_%28stanice_metra%29",
-    "letters": "#a8825c"
+    "letters": "#a8825c",
+    "lights_across": true
    }
   }
  },
@@ -1515,7 +1570,7 @@
     "ceiling_height": 4.5,
     "wall": {
      "finish": "ceramic",
-     "colour": "#ad7e52",
+     "colour": "#b58a58",
      "accent": "#c89a63"
     },
     "pillar": {
@@ -1524,7 +1579,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#cbb283"
+     "colour": "#dcc9a4"
     },
     "floor": {
      "finish": "granite",
@@ -1533,7 +1588,9 @@
     "daylight": false,
     "note": "Hala bez sloupů s mozaikou hnědých keramických dlaždic a zešikmeným světlým stropem mezi tmavými nosníky.",
     "confidence": "documented",
-    "source": "https://cs.wikipedia.org/wiki/Nov%C3%A9_Butovice_%28stanice_metra%29"
+    "source": "https://cs.wikipedia.org/wiki/Nov%C3%A9_Butovice_%28stanice_metra%29",
+    "hipped": "#2a2320",
+    "letters": "#dcd8cc"
    }
   }
  },
@@ -1836,8 +1893,8 @@
     "short_hall": false,
     "ceiling_height": 3.4,
     "wall": {
-     "finish": "ceramic",
-     "colour": "#4a342a",
+     "finish": "fluted",
+     "colour": "#42342b",
      "accent": "#6f5546"
     },
     "pillar": {
@@ -1856,7 +1913,8 @@
     "note": "Nízká hala bez sloupů s tmavě hnědými glazovanými tvarovkami, na jednom konci slepé schodiště.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/Stra%C5%A1nick%C3%A1_%28stanice_metra%29",
-    "letters": "#8a7a6a"
+    "letters": "#8a7a6a",
+    "lights_across": true
    }
   }
  },
@@ -1877,7 +1935,7 @@
     },
     "pillar": {
      "finish": "glass",
-     "colour": "#a3451f"
+     "colour": "#984222"
     },
     "ceiling": {
      "finish": "strips",
@@ -1893,10 +1951,10 @@
     "source": "https://cs.wikipedia.org/wiki/K%C5%99i%C5%BE%C3%ADkova_%28stanice_metra%29",
     "hall_length": 46,
     "rows": [
-     "g#a8461a:0.95",
-     "g#d8d0c0:0.3",
-     "!g#a8461a:0.6",
-     "g#a8461a:0.7"
+     "g#9c4420:0.95",
+     "g#d0c8b8:0.3",
+     "!g#9c4420:0.6",
+     "g#9c4420:0.7"
     ],
     "letters": "#d9c9b0",
     "bumpers": true
@@ -2057,13 +2115,26 @@
      "colour": "#b3a99a"
     },
     "daylight": false,
-    "note": "Kulaté nerezové sloupy a po rekonstrukci 2017 bíle žebrovaná stěna se šedozelenými svislými pruhy.",
+    "note": "Kulaté nerezové sloupy, světlé žebrované tvarovky a modré svislé pruhy v tmavých rámech.",
     "confidence": "documented",
     "source": "https://commons.wikimedia.org/wiki/File:Praha_Strasnice_Skalka_po_rekonstrukci.jpg",
     "rows": [
-     "t#cfc6ae:2.6"
+     "f#d6ceba:3.7"
     ],
-    "letters": "#8a857a"
+    "letters": "#4a4a44",
+    "bands": [
+     "-:2.6",
+     "p#22262a:0.25",
+     "f#4d78a4:0.6",
+     "p#22262a:0.25",
+     "-:0.9",
+     "p#22262a:0.25",
+     "f#4d78a4:0.6",
+     "p#22262a:0.25",
+     "-:0.9",
+     "f#4d78a4:0.6"
+    ],
+    "lights_across": true
    }
   }
  },
@@ -2088,7 +2159,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#8d6a35"
+     "colour": "#d8c08c"
     },
     "floor": {
      "finish": "granite",
@@ -2098,7 +2169,8 @@
     "note": "Tmavě zelené sklo a jantarově nasvětlené stropní lamely; barvy jsou z doby před dokončením rekonstrukce 2024 až 2026.",
     "confidence": "estimate",
     "source": "https://cs.wikipedia.org/wiki/Radlick%C3%A1_%28stanice_metra%29",
-    "letters": "#c9b98c"
+    "letters": "#c9b98c",
+    "hipped": "#2b2925"
    }
   }
  },
@@ -2202,8 +2274,8 @@
      "colour": "#d3ccba"
     },
     "ceiling": {
-     "finish": "strips",
-     "colour": "#e8e2d2"
+     "finish": "plaster",
+     "colour": "#e9e6de"
     },
     "floor": {
      "finish": "granite",
@@ -2214,10 +2286,12 @@
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/And%C4%9Bl_%28stanice_metra%29",
     "rows": [
-     "s#b97048:2.6"
+     "s#957a6d:2.6"
     ],
     "letters": "#7a4a34",
-    "bumpers": true
+    "bumpers": true,
+    "ovals": true,
+    "diamonds": "#7f6158"
    }
   }
  },

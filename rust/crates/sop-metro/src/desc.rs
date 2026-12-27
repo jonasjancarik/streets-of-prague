@@ -124,6 +124,20 @@ pub struct Style {
     pub letters: Option<String>,
     /// A plate behind them.
     pub plate: Option<String>,
+    /// Upright strips in front of the lower wall, over and over along it: `kind#colour:metres`,
+    /// or `-:metres` where the wall itself shows. Two more numbers are a strip's own heights; a
+    /// negative width steps back, to stack one above another.
+    pub bands: Vec<String>,
+    /// From where to where above the platform they reach.
+    pub band_high: Option<[f32; 2]>,
+    /// Short tubes lying across a low hall instead of lines along the platforms.
+    pub lights_across: bool,
+    /// Light panels rising from the walls to a dark middle with this colour of beams across it.
+    pub hipped: Option<String>,
+    /// Oval lamps set into both flanks of the middle vault.
+    pub ovals: bool,
+    /// Colour of the hollow squares standing on their corners along the middle of the floor.
+    pub diamonds: Option<String>,
 }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
