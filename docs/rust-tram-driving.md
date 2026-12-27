@@ -1,14 +1,21 @@
 # Native manual tram driving
 
-## Line 9 · Škoda 15T prototype
+## Line 9 · Škoda 15T duty
 
-In the native game board a **15T on line 9** with E and take over with F.
-Switch to first person. Hold W for traction, release to coast, hold S for
-service braking or press Space for emergency braking. The lever moves
-continuously. The small ticks on the cab dial represent 5 km/h each.
-The HUD shows speed, controller demand and grade in percent. The switch
-and door controls are unchanged. This still uses the free-drive takeover
-(including the theft consequence) and does not enforce a scheduled route.
+Board a **stopped 15T on line 9** with **E** and press **J** before departure.
+This puts you on the existing scheduled run. The same vehicle keeps its line,
+direction and place in traffic. The driver change is free and legal. Switches
+follow the scheduled route. **F** still starts the separate free-drive mode.
+
+* Use **X** at a platform to serve passengers. Press **X** again for the
+  three-second departure warning. The warning repeats if boarding is still
+  in progress. Traction stays locked through the closing stroke.
+* Hold **W** for power, release to coast and hold **S** to brake. **Space**
+  applies emergency braking and **Q** rings the bell.
+* Stop with the front within nine metres of the target. The card shows
+  signed distance, track speed and served or skipped stops. Pass the marker
+  by more than nine metres without serving it and the stop counts as missed.
+* To hand back the run, press **E** at a stop with the doors fully closed.
 
 The [controller](../rust/crates/sop-core/src/trams/t15.rs) uses estimated
 forces and a fixed loaded mass. It blends electric and mechanical braking,
@@ -20,12 +27,31 @@ Inspect `trams.runtime.manual.t15` in diagnostics for the handle, force
 components in newtons, grade as a ratio and adhesion limit flag.
 Acceleration there is the drive model output before obstacle correction.
 
-The [provisional desk](../rust/crates/sop-render/src/tram_service/cab.rs)
-uses the front section's driver anchor. Only the lever and speed needle
-move. Buttons are placeholders. Cab geometry is omitted from compact views.
+The [desk](../rust/crates/sop-render/src/tram_service/cab.rs) follows the
+early Prague 15T [driver handbook, pp. 9–10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9).
+The screen shows speed, controller demand, brake and door indicators.
+The smaller terminal shows game time and line number. The two rear views
+use live side cameras with reduced scenery detail. The layout and proportions
+are approximations. Use the keyboard to operate the controls.
+
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 
-## Shared controls
+### Reproducing the pilot
+
+Run `node scripts/tram-line9-pilot.mjs BANK/praha_now/lines.json` to print
+the six outbound stops from Anděl to Národní třída, right-side portal
+positions in local metres, speed profile and branches in the shared graph.
+Nodes with multiple outgoing edges are route choices in this data set.
+They have not been surveyed as individual physical switches.
+
+For the native test, use `node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE]`.
+BANK contains praha_now and both native caches. FOOT_SAVE is the hand save
+from the Újezd map seed used by the tram passenger observer. The runner
+copies it to a new profile, takes the benchmark lease via game-lock.mjs,
+walks to the platform and waits for a scheduled 15T. Screenshots, logs
+and the isolated save go to docs/evidence/tram-duty.
+
+## Free driving
 
 Ordinary **E** boards the genuine scheduled tram. **F** takes that same Source
 `TramId` off its timetable, releases its actual driver through the shared Crowd,
