@@ -269,9 +269,10 @@ fn paving(d: &mut Draw, look: Look) {
         d.paving(vec2(-l - THICK - 0.5, -h - THICK), vec2(-l - THICK + 0.05, h + THICK), up, mat, colour);
     }
     // What the map leaves bare behind the stairs of Můstek B, and a little before them.
-    let front = if look == Look::Dark { 3.9 } else { 3. };
+    // By the granite ones the kerb comes close to the sides.
+    let (front, wide) = match look { Look::Dark => (3.9, edge), Look::Granite => (3., h + 0.1), _ => (3., edge) };
     if look == Look::Dark { d.paving(vec2(-l - 3.6, -edge), vec2(-l - THICK - 0.5, edge), up, mat, colour); }
-    d.paving(vec2(0.4, -edge), vec2(front, edge), up, mat, colour);
+    d.paving(vec2(0.4, -wide), vec2(front, wide), up, mat, colour);
     // No sides to it: the city's depth lies under its paving, so they would show through.
     d.paving(vec2(0., -h), vec2(0.42, h), up + 0.004, mat::HEWN, 0x5d5b57);
     // Two gratings side by side in their frames.
