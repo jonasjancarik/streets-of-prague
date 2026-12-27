@@ -139,6 +139,7 @@ try {
     await Promise.race([new Promise((r) => child.once('exit', r)), delay(20_000)]);
     const { frames, gpu_samples } = JSON.parse(readFileSync(join(out, 'metrics.json'), 'utf8')), last = frames.at(-1).at_ms;
     const q = (v, k) => v.length ? v[Math.min(v.length - 1, Math.floor(v.length * k))].toFixed(1) : '-';
+    rmSync(join(out, 'metrics.json')); // hundreds of megabytes
     for (const [name, a, b] of parts) {
       const own = frames.filter((f) => f.at_ms > last - (closed - a) + 400 && f.at_ms < last - (closed - b) - 200);
       const t = own.map((f) => f.interval_ms).sort((x, y) => x - y), ids = new Set(own.map((f) => f.frame));
