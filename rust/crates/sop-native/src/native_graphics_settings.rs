@@ -125,7 +125,8 @@ impl State {
     /// Leaving Settings forgets a refusal note (the state itself is kept).
     pub(super) fn cancel_ground(&mut self){if let Some(p)=&mut self.pending_ground{p.cancel=true;}}
     pub fn closed(&mut self) {
-        self.manual.cancel();
+        // A change kept on closing the whole menu finishes over the held picture.
+        if !self.manual.kept() {self.manual.cancel();}
         self.cancel_ground();
         self.refused = None;
     }
@@ -234,6 +235,11 @@ impl App {
     }
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
+    /// A level or setting is waiting for streets to be prepared again.
+    pub(super) fn street_change_pending(&self) -> bool {
+        self.manual_quality_pending() || self.auto_quality_pending()
+            || self.graphics_settings.pending_ground.is_some() || self.view_distance.pending()
+    }
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
         if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.settle_manual();}
         if self.streaming.as_ref().is_some_and(|s| s.shadow_wait.is_some()) { return None; }
@@ -659,7 +665,8 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
-            applying:self.graphics_settings.manual.request.as_ref().map(|r|r.prefs.choice),
+            applying:self.graphics_settings.manual.applying(),preparing_level:self.manual_quality_pending(),
+            level_progress:self.graphics_settings.manual.progress(),
             ground_preparing:self.manual_quality_pending()||self.auto_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
             streaming_memory:self.options.rapier_r2.then_some(self.audio_preferences.streaming_memory),
             street_models:self.graphics_settings.inputs.street.model_chip(),

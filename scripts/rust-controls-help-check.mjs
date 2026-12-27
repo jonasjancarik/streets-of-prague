@@ -23,28 +23,27 @@ export async function checkControlsHelp({call,step,shot,mark},mode,{languages=fa
   assert(p.controls_help.rows.every(x=>x.length===0||[...x].length<=64));
   assert.deepEqual(frozen(await call({op:'status'})),held);
   s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
-  const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.includes('SOURCE')||l.includes('ZDROJ')));assert.deepEqual(frozen(await call({op:'status'})),held);
+  const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.endsWith('[>]')));assert.deepEqual(frozen(await call({op:'status'})),held);
   if(openCredits&&!browserOpened){
    s=await call({op:'controls_help',action:'open_credits'});assert(s.source_links.last_opened==='credits'&&!s.source_links.launch_failed,'actual OS browser request failed');
    assert.equal(s.source_links.destination,'https://github.com/jonasjancarik/streets-of-prague#credits');assert.deepEqual(frozen(s),held);browserOpened=true;
   }
-  s=await call({op:'controls_help',action:'credits'});assert(!s.controls_help.credits&&s.controls_help.open);assert.deepEqual(frozen(s),held);
+  s=await call({op:'controls_help',action:'back'});assert(!s.controls_help.credits&&s.controls_help.more&&s.controls_help.choice==='credits');assert.deepEqual(frozen(s),held);
   s=await call({op:'controls_help',action:'services'});assert(s.controls_help.services&&s.controls_help.open&&!s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
-  assert.equal(s.controls_help.rows[13],'https://play.streetsofprague.com/?menu');
-  assert(s.controls_help.rows[2].startsWith('N '));
+  // Sending needs a saved report first. Nothing opens before that.
+  s=await call({op:'controls_help',action:'open_feedback'});assert(s.controls_help.rows[14]&&s.controls_help.choice==='prepare_feedback');
   const services=await shot('web-services-'+mode+'-'+lang,view);assert(services.capture_draw.hud_draws>0);assert.deepEqual(frozen(await call({op:'status'})),held);
   if(openNewsletter&&!newsletterOpened){
    s=await call({op:'controls_help',action:'open_newsletter'});assert.equal(s.source_links.last_opened,'newsletter');assert(!s.source_links.launch_failed);assert.equal(s.source_links.destination,'https://play.streetsofprague.com/?menu');assert.deepEqual(frozen(s),held);newsletterOpened=true;
   }
   s=await call({op:'controls_help',action:'updates'});assert(s.controls_help.updates&&s.controls_help.open&&s.game.paused);assert.deepEqual(frozen(s),held);
   assert.equal(s.native_build.format,'sop-native-build/1');assert.equal(s.native_build.product,'Streets of Prague Native');
-  assert.equal(s.controls_help.rows[13],'https://play.streetsofprague.com/');
-  assert(s.controls_help.rows[11].startsWith('R '));assert(s.controls_help.rows[12].startsWith('B '));
+  assert.equal(s.controls_help.choice,'check_updates');assert(s.controls_help.rows[4]);
   const identity=await shot('build-version-'+mode+'-'+lang,view);assert(identity.capture_draw.hud_draws>0&&identity.controls_help.updates);assert.deepEqual(frozen(await call({op:'status'})),held);
   // This ordinary offline panel check neither requests the version document
-  // nor opens a browser. Those remain explicit player R/B actions.
+  // nor opens a browser. Those remain explicit player choices.
   s=await call({op:'controls_help',action:'services'});assert(s.controls_help.services&&!s.controls_help.updates);assert.deepEqual(frozen(s),held);
-  s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.open&&!s.controls_help.services&&!s.controls_help.credits);assert.deepEqual(frozen(s),held);
+  s=await call({op:'controls_help',action:'back'});assert(s.controls_help.more&&!s.controls_help.services);assert.deepEqual(frozen(s),held);
   receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,newsletter_panel_connected:true,build_identity_panel_connected:true,published_version_request_qualified:false,newsletter_browser_requested:newsletterOpened,external_browser_requested:browserOpened,page_availability_qualified:false,visual_review_required:true});
   s=await call({op:'controls_help',action:'close'});assert(!s.controls_help.open);assert.equal(s.game.paused,original.paused);
   assert.deepEqual({...s.game,paused:true},held.game);mark(label,s);

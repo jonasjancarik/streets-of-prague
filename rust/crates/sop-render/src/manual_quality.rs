@@ -65,13 +65,14 @@ impl Renderer {
     pub async fn prepare_manual_quality(
         &self,q:Request,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
         cpu:&sop_world::streaming::TemporaryCpu,gpu:&sop_world::streaming::TemporaryGpu,
+        ahead:Option<&antialiasing::Ahead>,
     )->Result<Candidate>{
         let bill=self.manual_quality_invoice(q)?;
         ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=bill.cpu_bytes
             &&cache.owns_temporary_gpu(gpu)&&gpu.bytes()>=bill.auxiliary_gpu_bytes,"same-cache complete manual Quality candidate");
         let maps=self.prepare_quality_shadow_maps(q.shadows,cache,cpu).await?;
         let filtering=self.prepare_texture_filtering(q.filtering,cache,cpu).await?;
-        let attachments=self.prepare_quality_antialiasing(q.attachments(),bill.attachments,cache,cpu,gpu).await?;
+        let attachments=self.prepare_quality_antialiasing(q.attachments(),bill.attachments,cache,cpu,gpu,ahead).await?;
         Ok(Candidate{attachments,maps,filtering})
     }
     pub fn check_manual_quality(&self,ready:&Candidate)->Result<()> {

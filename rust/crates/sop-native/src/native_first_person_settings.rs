@@ -7,7 +7,7 @@ use sop_app::persistence::preferences::{FirstPersonEdit, FirstPersonPrefs, Lang,
 use std::fmt::Write;
 
 pub const ROWS: usize = 10;
-pub const WIDTH: usize = 48;
+pub const WIDTH: usize = 64;
 const ITEMS: u8 = 3;
 const MOTIONS: [Motion; 3] = [Motion::Device, Motion::Gentle, Motion::Steady];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +148,18 @@ impl Panel {
         }
         Some(edit)
     }
+    /// A point on the slider track, from 0 to 1.
+    pub(super) fn set_position(&self, position: f64, prefs: &FirstPersonPrefs) -> Option<FirstPersonEdit> {
+        if !position.is_finite() { return None; }
+        let position = position.clamp(0., 1.);
+        let (fov, sensitivity) = displayed(prefs);
+        let steps = if self.selected == 0 {
+            (45. + position * 35.).round() as i16 - i16::from(fov)
+        } else {
+            (5. + position * 35.).round() as i16 - i16::from(sensitivity) / 5
+        };
+        self.adjust(steps, prefs)
+    }
     pub fn input(&mut self, key: Key, prefs: &FirstPersonPrefs) -> Action {
         if !self.open {
             return Action::Ignored;
@@ -268,8 +280,16 @@ impl Panel {
             }
         )
         .unwrap();
+        self.lines[5].push_str(" [<] [>]");
         // Native-only: what "device" currently resolves to on this platform.
-        if s.prefs.motion == Motion::Device {
+        if self.selection() < 2 {
+            self.lines[6].push_str(match (self.selection(), cs) {
+                (0, false) => "How much you see at once. Higher values show more to the sides.",
+                (0, true) => "Jak široký záběr vidíte. Vyšší hodnota ukáže víc do stran.",
+                (_, false) => "How far the view turns when you move the mouse or stick.",
+                _ => "Jak moc se pohled otočí při pohybu myší nebo páčkou.",
+            });
+        } else if s.prefs.motion == Motion::Device {
             self.lines[6].push_str(match (cs, s.reduced_motion) {
                 (false, Some(true)) => "DEVICE ASKS FOR LESS MOTION - KEPT STEADY",
                 (false, Some(false)) => "DEVICE ALLOWS MOTION - GENTLE MOVEMENT",
@@ -278,6 +298,8 @@ impl Panel {
                 (true, Some(false)) => "Zařízení pohyb povoluje - mírné pohupování",
                 (true, None) => "Nastavení zařízení nezjištěno - mírné pohupování",
             });
+        } else {
+            self.lines[6].push_str(if cs { "Jak se pohled pohupuje při chůzi." } else { "How much the view moves with your steps." });
         }
         self.lines[7].push_str(match (cs, save) {
             (false, Save::Automatic) => "SETTINGS SAVE AUTOMATICALLY",
@@ -289,15 +311,10 @@ impl Panel {
             (true, Save::SessionOnly) => "Změny platí jen pro tuto hru",
             (true, Save::Failed) => "Nastavení se nepodařilo uložit",
         });
-        self.lines[8].push_str(if cs {
-            "TAB VÝBĚR - VLEVO VPRAVO ZMĚNA - HOME END MEZE"
-        } else {
-            "TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS"
-        });
         self.lines[9].push_str(if cs {
-            "F11 NEBO ESC ZAVŘÍT"
+            "NAHORU DOLŮ Výběr - VLEVO VPRAVO Změna - ESC Zpět"
         } else {
-            "F11 OR ESC CLOSE"
+            "UP DOWN Select - LEFT RIGHT Change - ESC Back"
         });
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines

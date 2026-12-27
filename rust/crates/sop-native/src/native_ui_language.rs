@@ -41,6 +41,8 @@ pub fn text(lang: Lang, en: &str) -> &str {
         return en;
     }
     match en {
+        "R REFRESH - I IMPORT OR DROP JSON" => "R obnovit - I import nebo vlož JSON",
+        "ESC BACK" => "ESC ZPĚT",
         "R REFRESH - E EXPORT - I IMPORT OR DROP JSON" => {
             "R obnovit - E export - I import nebo vlož JSON"
         }
@@ -110,8 +112,8 @@ pub fn text(lang: Lang, en: &str) -> &str {
         "INCOMPLETE LIST - READ FAILED" => "Neúplný seznam - chyba čtení",
         "SOME SAVES COULD NOT BE LISTED" => "Některé uložené hry se nepodařilo vypsat",
         "LEFT RIGHT PAGE - R REFRESH" => "VLEVO VPRAVO STRÁNKA - R OBNOVIT",
-        "UP DOWN - ENTER LOAD - D DELETE - ESC BACK" => {
-            "NAHORU DOLŮ - ENTER NAČÍST - D SMAZAT - ESC ZPĚT"
+        "UP DOWN SELECT - ENTER LOAD - D DELETE - ESC BACK" => {
+            "NAHORU DOLŮ VÝBĚR - ENTER NAČÍST - D SMAZAT - ESC ZPĚT"
         }
         _ => en,
     }

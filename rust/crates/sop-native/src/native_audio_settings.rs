@@ -10,7 +10,7 @@ use sop_app::sound::radio::STATIONS;
 use std::fmt::Write;
 const ROWS: usize = 14;
 const NOTE_ROWS: usize = 5;
-const WIDTH: usize = 48;
+const WIDTH: usize = 64;
 const CONTROLS: u8 = 10;
 const VOLUME_BUSES: [Bus; 8] = [
     Bus::Engine,
@@ -436,8 +436,7 @@ impl Panel {
             Save::SessionOnly => "CHANGES LAST THIS SESSION",
             Save::Failed => "COULD NOT SAVE SETTINGS",
         }));
-        self.lines[12].push_str(t("TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS"));
-        self.lines[13].push_str(t("ENTER TOGGLE - F10 OR ESC CLOSE"));
+        self.lines[13].push_str(t("UP DOWN Select - LEFT RIGHT Change - ESC Back"));
         // Keep the command rows stable for focus, shortcuts and UI Automation.
         // settings.ts shows the distribution explanation and station policy
         // inside the radio disclosure. Here they follow the focused setting.
@@ -511,8 +510,8 @@ fn text(lang: Lang, en: &str) -> &str {
         "NOISE CANCELLATION" => "Potlačení hluku",
         "CAR RADIO" => "Rádio v autě",
         "RADIO VOLUME" => "Hlasitost rádia",
-        "ON" => "Zapnutý",
-        "OFF" => "Vypnutý",
+        "ON" => "Zapnuto",
+        "OFF" => "Vypnuto",
         "OF" => "z",
         "SETTINGS" => "nastavení",
         "RECONNECTING SOUND OUTPUT" => "Obnovuji zvukový výstup",
@@ -528,8 +527,7 @@ fn text(lang: Lang, en: &str) -> &str {
         "CHANGES SAVED" => "Změny uloženy",
         "CHANGES LAST THIS SESSION" => "Změny platí jen pro tuto hru",
         "COULD NOT SAVE SETTINGS" => "Nastavení se nepodařilo uložit",
-        "TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS" => "TAB VÝBĚR - VLEVO VPRAVO ZMĚNA - HOME END MEZE",
-        "ENTER TOGGLE - F10 OR ESC CLOSE" => "ENTER PŘEPNOUT - F10 NEBO ESC ZAVŘÍT",
+        "UP DOWN Select - LEFT RIGHT Change - ESC Back" => "NAHORU DOLŮ Výběr - VLEVO VPRAVO Změna - ESC Zpět",
         _ => en,
     }
 }
@@ -825,7 +823,9 @@ mod tests {
             assert_eq!(p.rows(s).as_ptr(), first);
         }
         assert_eq!(p.revision(), revision);
-        assert!(p.rows(s).iter().all(|l| {
+        assert_eq!(p.rows(s)[13], "UP DOWN Select - LEFT RIGHT Change - ESC Back");
+        assert!(p.rows(s)[12].is_empty());
+        assert!(p.rows(s)[..13].iter().all(|l| {
             l.len() <= WIDTH
                 && l.strip_suffix(" [<] [>]").unwrap_or(l).bytes()
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:%".contains(&b))

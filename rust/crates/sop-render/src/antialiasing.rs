@@ -10,6 +10,10 @@ pub(crate) use pipeline::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod transaction;
+#[cfg(not(target_arch = "wasm32"))]
+mod ahead;
+#[cfg(not(target_arch = "wasm32"))]
+pub use ahead::Ahead;
 pub(crate) mod visit;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;

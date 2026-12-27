@@ -52,19 +52,6 @@ pub fn game() -> Option<&'static str> {
         _ => None,
     }
 }
-pub fn commit() -> Option<&'static str> {
-    match option_env!("SOP_NATIVE_BUILD_COMMIT") {
-        Some(s) if s != "null" => Some(s),
-        _ => None,
-    }
-}
-pub fn dirty() -> Option<bool> {
-    match option_env!("SOP_NATIVE_BUILD_DIRTY") {
-        Some("true") => Some(true),
-        Some("false") => Some(false),
-        _ => None,
-    }
-}
 #[cfg(test)]
 mod tests {
     #[test]

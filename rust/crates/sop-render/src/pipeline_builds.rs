@@ -12,7 +12,11 @@ pub(crate) trait PipelineBuild {
 }
 impl PipelineBuild for wgpu::Device {
     fn build_pipeline(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> wgpu::RenderPipeline {
+        #[cfg(not(target_arch = "wasm32"))]
+        let begun = std::time::Instant::now();
         let pipeline = self.create_render_pipeline(desc);
+        #[cfg(not(target_arch = "wasm32"))]
+        tracing::debug!(label = desc.label, samples = desc.multisample.count, elapsed_ms = begun.elapsed().as_secs_f64() * 1000., "pipeline built");
         BUILDS.with(|n| n.set(n.get().wrapping_add(1)));
         pipeline
     }

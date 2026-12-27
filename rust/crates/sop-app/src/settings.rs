@@ -6,11 +6,11 @@
 //! listed beside them. A Source row a host cannot apply stays visible with its
 //! stored value and an explicit gate, never an editable control without effect.
 //!
-//! Pages: the main one (Source Controls rows, Minimap and the gates) and
-//! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
-//! AO, Wet streets, Water, Motion blur when driving), opened from its row.
-//! Its Graphics row opens admitted Source shadow/surface chips. A host with the
-//! complete manual transaction also exposes levels on Left; Auto remains separate.
+//! Pages: Main holds the graphics level and the everyday switches. The level
+//! has its own page: pick one, then Apply, so moving from Ultra to Low rebuilds
+//! the scene once. Graphics opens one short page per subject. Arrow keys change
+//! a value, Enter opens or presses, Escape goes up one page. The three settings
+//! that rebuild streets (spacing, distance, models) wait for Enter as well.
 use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS, VIEW_DISTANCE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
@@ -20,20 +20,15 @@ use population::{FactorEntry,factor_label};
 pub const POPULATION_CPU_BYTES:usize=population::CPU_BYTES;
 
 pub const ROWS: usize = FIRST_ROW + ITEMS as usize + 3;
-/// Widest page line (Graphics): 3 + GRAPHICS_LABEL + 1 + "Plné zrcadlení (náročné)".
-pub const WIDTH: usize = 64;
-/// Widest main-page line.
-pub const MAIN_WIDTH: usize = 48;
+/// Widest line: a description of up to two drawn lines.
+pub const WIDTH: usize = 128;
 // Every data row has its own slot; the note and two hints follow the largest
 // page. In particular RoofBack must never share storage with the row note.
 const ITEMS: u8 = 9;
 const FIRST_ROW: usize = 3;
 const MESSAGE_ROW: usize = FIRST_ROW + ITEMS as usize;
-/// Widest main label: Czech "Rozmazání pohybem při jízdě" (27).
-const LABEL: usize = 28;
-/// Widest Graphics label: "AO (shade in corners and under cars)" (36; Source
-/// cs.ts has no Czech for it).
-const GRAPHICS_LABEL: usize = 36;
+/// Labels are padded to one column. Two spaces always precede the value.
+const LABEL: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -52,6 +47,8 @@ pub enum Page {
     Roofs,
     Population,
     Quality,
+    Image,
+    Effects,
     SlowOffer,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -61,18 +58,25 @@ pub enum Row {
     // Main page.
     CameraView,
     FirstPerson,
-    /// Opens the Graphics page; shows the Source graphics choice.
+    /// Opens the level picker; shows the level in use.
+    Levels,
+    /// Opens the Graphics page.
     Graphics,
     Minimap,
     Tunnels,
-    CarHandling,
     CrashSlowMo,
     TouchDrive,
     Statistics,
-    // Graphics page, Source Display order.
-    /// Source 'Graphics' (Auto/Ultra/.../Custom).
+    /// One level in the picker, and the button that starts it.
+    Level(Choice),
+    Apply,
+    // Graphics page, one entry per subject.
+    ShadowControls, Surfaces, RoofControls, PopulationControls, ImageQuality, Effects,
+    /// Never listed. Hosts name a refused whole-level change with it.
     Quality,
-    Levels, Surfaces, ManualQuality, StreamingMemory, StreetModels, QualityBack,
+    /// Last on every page below Main, for hosts without an Escape key.
+    Back,
+    StreamingMemory, StreetModels,
     /// Custom 'Glow round bright lights'.
     Glow,
     /// Custom 'AO (shade in corners and under cars)'.
@@ -80,16 +84,16 @@ pub enum Row {
     WetStreets,
     Water,
     MotionBlur,
-    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,Above,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,PopulationControls,CrowdDensity,TrafficDensity,PopulationBack,
+    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe,
+    MaterialLook,CloseRelief,StreetDetail,Above,GroundFine,StreetDistance,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,CrowdDensity,TrafficDensity,
 }
 pub const ORDER: [Row; 7] = [
+    Row::Levels,
+    Row::Graphics,
     Row::CameraView,
     Row::FirstPerson,
-    Row::Graphics,
     Row::Minimap,
     Row::Tunnels,
-    Row::CarHandling,
     Row::CrashSlowMo,
 ];
 const TOUCH_ORDER: [Row; 8] = {
@@ -109,18 +113,16 @@ const TOUCH_STATS_ORDER:[Row;9]={
     while i<TOUCH_ORDER.len(){rows[i]=TOUCH_ORDER[i];i+=1;}
     rows
 };
-pub const GRAPHICS_ORDER: [Row; 9] = [
-    Row::Quality,
-    Row::Glow,
-    Row::Ambient,
-    Row::WetStreets,
-    Row::Water,
-    Row::MotionBlur,
-    Row::Levels,
+pub const GRAPHICS_ORDER: [Row; 7] = [
+    Row::ImageQuality,
+    Row::ShadowControls,
     Row::Surfaces,
-    Row::Antialiasing,
+    Row::RoofControls,
+    Row::PopulationControls,
+    Row::Effects,
+    Row::Back,
 ];
-const SHADOW_ORDER:[Row;8]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::CarProbe,Row::ShadowBack];
+const SHADOW_ORDER:[Row;8]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::CarProbe,Row::Back];
 const MODEL_LABELS:[&str;6]=["Lowest","Low","Medium","High","Ultra","Furthest (demanding)"];
 const SUN_SIZES:[u32;5]=[512,1024,2048,4096,8192];
 const SUN_NAMES:[&str;5]=["Very coarse (512)","Coarse (1024)","Normal (2048)","Sharp (4096)","Sharpest (8192, demanding)"];
@@ -128,15 +130,14 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
-const MATERIAL_ORDER:[Row;9]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::Above,Row::MaterialBack];
-#[cfg(not(target_arch="wasm32"))]
-const QUALITY_ORDER:[Row;4]=[Row::ManualQuality,Row::StreamingMemory,Row::StreetModels,Row::QualityBack];
-#[cfg(target_arch="wasm32")]
-const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
+const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::StreetDistance,Row::StreetModels,Row::Above,Row::Back];
+const IMAGE_ORDER:[Row;6]=[Row::Antialiasing,Row::Sharpness,Row::TextureFiltering,Row::TextureResolution,Row::StreamingMemory,Row::Back];
+const EFFECTS_ORDER:[Row;6]=[Row::Glow,Row::Ambient,Row::WetStreets,Row::Water,Row::MotionBlur,Row::Back];
+const QUALITY_ORDER:[Row;9]=[Row::Level(Choice::Auto),Row::Level(Choice::Ultra),Row::Level(Choice::High),Row::Level(Choice::Medium),
+    Row::Level(Choice::Low),Row::Level(Choice::Lowest),Row::Level(Choice::Custom),Row::Apply,Row::Back];
 pub(crate) const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
-const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
-const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
-const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
+const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::Back];
+const ROOF_ORDER:[Row;5]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::Back];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub above:bool,pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
 impl Default for Materials{fn default()->Self{Self{above:false,look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
@@ -221,6 +222,8 @@ pub enum Action {
     Ignored,
     Consumed,
     Edit(Edit),
+    /// Give up the level that is being applied; the one in use stays.
+    CancelLevel,
     /// Same first-person controls panel as F11, reachable from a controller.
     OpenFirstPerson,
 }
@@ -279,7 +282,11 @@ pub struct Graphics {
     pub choice: Choice,
     pub shadows:Shadows,
     pub materials:Materials,
+    /// The level being prepared, or waiting for the scene to be ready.
     pub applying:Option<Choice>,
+    pub preparing_level:bool,
+    /// Per cent of the new level already prepared.
+    pub level_progress:Option<u8>,
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
@@ -328,6 +335,8 @@ impl Default for Graphics {
             shadows:Default::default(),
             materials:Default::default(),
             applying:None,
+            preparing_level:false,
+            level_progress:None,
             ground_preparing:false,
             filtering:Some(2),
             streaming_memory:None,street_distance:None,street_distance_ready:false,street_models:None,
@@ -371,16 +380,27 @@ struct DisplayKey {
     snapshot: Snapshot,
     page: Page,
     selected: u8,
+    draft: Option<Draft>,
+}
+/// Picked on the page and not started yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Draft {
+    Level(Choice),
+    /// A street setting and its position among that row's choices.
+    Street(Row, u8),
 }
 pub struct Panel {
     web_differs: bool,
     touch_drive: Option<bool>,
     statistics: Option<bool>,
     factor_entry:Option<FactorEntry>,
+    /// A level was being prepared when the rows were last written.
+    applying: bool,
     lang: Lang,
     open: bool,
     page: Page,
     selected: u8,
+    draft: Option<Draft>,
     cache: Option<DisplayKey>,
     lines: [String; ROWS],
     revision: u64,
@@ -392,23 +412,25 @@ impl Default for Panel {
             touch_drive: None,
             statistics: None,
             factor_entry:None,
+            applying: false,
             lang: Lang::En,
             open: false,
             page: Page::Main,
             selected: 0,
+            draft: None,
             cache: None,
             lines: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
             revision: 0,
         }
     }
 }
-/// Source onOff chip order is On, Off: Left picks On, Right picks Off, Enter
-/// flips. Returns the new value only when it differs (no redundant write).
+/// Left is off and Right is on, the way the switch is drawn. Enter flips.
+/// Returns the new value only when it differs (no redundant write).
 pub(crate) fn on_off(current: bool, step: i8) -> Option<bool> {
     let on = match step {
         0 => !current,
-        -1 => true,
-        _ => false,
+        -1 => false,
+        _ => true,
     };
     (on != current).then_some(on)
 }
@@ -430,7 +452,45 @@ fn order(page: Page) -> &'static [Row] {
         Page::Roofs => &ROOF_ORDER,
         Page::Population=>&POPULATION_ORDER,
         Page::Quality=>&QUALITY_ORDER,
+        Page::Image=>&IMAGE_ORDER,
+        Page::Effects=>&EFFECTS_ORDER,
         Page::SlowOffer=>&[Row::KeepLevel,Row::SwitchAuto],
+    }
+}
+/// The page above and the row that opened this one.
+fn parent(page: Page) -> Option<(Page, Row)> {
+    Some(match page {
+        Page::Main => return None,
+        Page::Graphics => (Page::Main, Row::Graphics),
+        Page::Quality | Page::SlowOffer => (Page::Main, Row::Levels),
+        Page::Shadows => (Page::Graphics, Row::ShadowControls),
+        Page::Materials => (Page::Graphics, Row::Surfaces),
+        Page::Roofs => (Page::Graphics, Row::RoofControls),
+        Page::Population => (Page::Graphics, Row::PopulationControls),
+        Page::Image => (Page::Graphics, Row::ImageQuality),
+        Page::Effects => (Page::Graphics, Row::Effects),
+    })
+}
+fn opens(row: Row) -> Option<Page> {
+    Some(match row {
+        Row::Levels => Page::Quality,
+        Row::Graphics => Page::Graphics,
+        Row::ShadowControls => Page::Shadows,
+        Row::Surfaces => Page::Materials,
+        Row::RoofControls => Page::Roofs,
+        Row::PopulationControls => Page::Population,
+        Row::ImageQuality => Page::Image,
+        Row::Effects => Page::Effects,
+        _ => return None,
+    })
+}
+/// Choices of the settings that rebuild streets, and the one in use.
+fn street_choice(row: Row, g: Graphics) -> Option<(usize, usize)> {
+    match row {
+        Row::GroundFine => Some((GROUND_FINE_CHIPS.iter().position(|v| *v == g.materials.ground_fine).unwrap_or(1), GROUND_FINE_CHIPS.len())),
+        Row::StreetDistance => Some((usize::from(g.street_distance.unwrap_or(2)), VIEW_DISTANCE_CHIPS.len())),
+        Row::StreetModels => Some((usize::from(g.street_models.unwrap_or(4)), MODEL_LABELS.len())),
+        _ => None,
     }
 }
 impl Panel {
@@ -465,8 +525,14 @@ impl Panel {
         }else if self.page == Page::Main && self.touch_drive.is_some() {
             &TOUCH_ORDER
         } else {
-            order(self.page)
+            let rows = order(self.page);
+            // The title line, Escape and B already lead back here.
+            if cfg!(target_arch="wasm32") || rows.last() != Some(&Row::Back) { rows } else { &rows[..rows.len()-1] }
         }
+    }
+    /// The rows of the current page, in order.
+    pub fn listed(&self) -> &'static [Row] {
+        self.order()
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -486,7 +552,7 @@ impl Panel {
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||item>=self.order().len()||usize::from(self.selected)==item{return false;}
-        self.factor_entry=None;self.selected=item as u8; self.cache=None; true
+        self.factor_entry=None;self.leave_row();self.selected=item as u8; self.cache=None; true
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -512,8 +578,18 @@ impl Panel {
             self.cache=None;
         }
     }
+    fn show(&mut self, page: Page, row: Option<Row>) {
+        self.page = page;
+        self.draft = None;
+        self.selected = row.and_then(|row| self.order().iter().position(|r| *r == row)).unwrap_or(0) as u8;
+        self.cache = None;
+    }
+    /// A street value that was only being looked at goes back with the focus.
+    fn leave_row(&mut self) {
+        if matches!(self.draft, Some(Draft::Street(..))) { self.draft = None; }
+    }
     /// Leave the whole panel; returns whether it was open. The next open
-    /// starts on the main page (on the Graphics row if that page was left).
+    /// starts on the main page, on the row that led to the page left.
     pub fn close(&mut self) -> bool {
         let was = self.open;
         self.open = false;
@@ -522,27 +598,20 @@ impl Panel {
         self.cache = None;
         was
     }
-    /// Escape/B: the Graphics page goes back to the main page; the main page
-    /// closes. Returns whether the panel is still open.
+    /// Escape/B: one page up; the main page closes. Returns whether the
+    /// panel is still open.
     pub fn back(&mut self) -> bool {
         if self.factor_entry.take().is_some(){self.cache=None;return true;}
-        if self.open&&self.page==Page::SlowOffer{self.leave_graphics();self.cache=None;return true;}
-        if self.open&&self.page==Page::Population{self.page=Page::Materials;self.selected=6;self.cache=None;return true;}
-        if self.open&&self.page==Page::Roofs{self.page=Page::Materials;self.selected=4;self.cache=None;return true;}
-        if self.open&&matches!(self.page,Page::Shadows|Page::Materials|Page::Quality){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
-        if self.open && self.page == Page::Graphics {
-            self.leave_graphics();
-            self.cache = None;
+        if self.open && let Some((page,row))=parent(self.page) {
+            self.show(page,Some(row));
             return true;
         }
         self.close();
         false
     }
     fn leave_graphics(&mut self) {
-        if self.page != Page::Main {
-            self.page = Page::Main;
-            self.selected = ORDER.iter().position(|r| *r == Row::Graphics).unwrap() as u8;
-        }
+        while let Some((page,row))=parent(self.page) { self.show(page,Some(row)); }
+        self.draft=None;
     }
     /// Whole scene replacement discards the menu stack.
     pub fn dismiss(&mut self) {
@@ -550,6 +619,7 @@ impl Panel {
         self.factor_entry=None;
         self.page = Page::Main;
         self.selected = 0;
+        self.draft = None;
         self.cache = None;
     }
     pub fn input(&mut self, key: Key, s: Snapshot) -> Action {
@@ -559,6 +629,7 @@ impl Panel {
         if self.factor_entry.is_some(){return self.factor_input(key,s);}
         let step: i8 = match key {
             Key::Up | Key::Down => {
+                self.leave_row();
                 self.selected = if key == Key::Down {
                     (self.selected + 1) % self.order().len() as u8
                 } else {
@@ -575,6 +646,31 @@ impl Panel {
         if !editable(row, s) {
             return Action::Consumed;
         }
+        if let Some(page)=opens(row) {
+            // Right follows the arrow drawn on the row.
+            if step>=0 {
+                self.show(page,(page==Page::Quality).then_some(Row::Level(g.applying.unwrap_or(g.choice))));
+            }
+            return Action::Consumed;
+        }
+        if let Some((at,len))=street_choice(row,g) {
+            let shown=match self.draft { Some(Draft::Street(r,i)) if r==row => usize::from(i), _ => at };
+            if step==0 && shown!=at {
+                self.draft=None;
+                self.cache=None;
+                return Action::Edit(match row {
+                    Row::GroundFine => Edit::GroundFine(GROUND_FINE_CHIPS[shown]),
+                    #[cfg(not(target_arch="wasm32"))]
+                    Row::StreetModels => Edit::StreetModels(shown as u8),
+                    _ => Edit::StreetDistance(shown as u8),
+                });
+            }
+            if let Some(next)=chip(shown,len,step) {
+                self.draft=(next!=at).then_some(Draft::Street(row,next as u8));
+                self.cache=None;
+            }
+            return Action::Consumed;
+        }
         match row {
             Row::KeepLevel|Row::SwitchAuto=>{
                 if step!=0 {return Action::Consumed;}
@@ -582,19 +678,20 @@ impl Panel {
                 self.cache=None;
                 if row==Row::SwitchAuto{Action::Edit(Edit::ManualQuality(Choice::Auto))}else{Action::Consumed}
             },
-            Row::QualityBack=>{self.page=Page::Graphics;self.selected=0;self.cache=None;Action::Consumed},
-            Row::ManualQuality=>{
-                if g.choice==Choice::Auto&&step==0{return Action::Edit(Edit::ManualQuality(Choice::parse(g.auto_tier.as_str()).expect("Source drawn tier")));}
-                let choices:&[Choice]=if s.supports.automatic_quality{&AUTO_CHOICES}else{&MANUAL_CHOICES};
-                let at=choices.iter().position(|c|*c==g.choice);
-                let next=match at{
-                    None=>{let drawn=choices.iter().position(|c|c.tier()==Some(g.auto_tier)).unwrap_or(1);if step==0{Some(drawn)}else{chip(drawn,choices.len(),step)}},
-                    Some(at)=>chip(at,choices.len(),step)
-                };
-                next.map_or(Action::Consumed,|i|Action::Edit(Edit::ManualQuality(choices[i])))
-            },
-            Row::PopulationControls=>{self.page=Page::Population;self.selected=0;self.cache=None;Action::Consumed},
-            Row::PopulationBack=>{self.page=Page::Materials;self.selected=6;self.cache=None;Action::Consumed},
+            Row::Back if step==0=>{self.back();Action::Consumed},
+            Row::Level(choice) if step==0=>{
+                self.draft=(choice!=g.choice).then_some(Draft::Level(choice));
+                // Enter again, or a click on the button, starts it.
+                if self.draft.is_some() && let Some(i)=self.order().iter().position(|r|*r==Row::Apply) {self.selected=i as u8;}
+                self.cache=None;
+                Action::Consumed
+            }
+            Row::Apply if step==0=>{
+                if g.applying.is_some() {return Action::CancelLevel;}
+                let Some(Draft::Level(choice))=self.draft.take() else {return Action::Consumed};
+                self.cache=None;
+                Action::Edit(Edit::ManualQuality(choice))
+            }
             Row::CrowdDensity|Row::TrafficDensity=>self.population_chip(row,step,s),
             Row::CameraView => {
                 let at = VIEWS.iter().position(|v| *v == s.view);
@@ -610,20 +707,9 @@ impl Panel {
                 Action::Edit(Edit::View(VIEWS[next]))
             }
             Row::FirstPerson if step == 0 => Action::OpenFirstPerson,
-            Row::Graphics if step == 0 => {
-                self.page = Page::Graphics;
-                self.selected = 0;
-                self.cache = None;
-                Action::Consumed
-            }
-            Row::Levels | Row::Quality if row==Row::Levels || (step<0&&s.supports.manual_quality)=>{self.page=Page::Quality;self.selected=0;self.cache=None;Action::Consumed},
-            Row::Surfaces | Row::Quality if row==Row::Surfaces||(step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s)))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures||population_owner(s)))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
-            Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
-            Row::Above=>on_off(g.materials.above,-step).map_or(Action::Consumed,|on|Action::Edit(Edit::Above(on))),
+            Row::Above=>on_off(g.materials.above,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Above(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
-            Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
-            Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
             Row::CarProbe=>chip(usize::from(g.probe.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Probe(i==1))),
             Row::PeopleShadows=>chip(usize::from(g.people_simple.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::PeopleShadows(i==1))),
@@ -635,16 +721,10 @@ impl Panel {
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
             Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
             #[cfg(target_arch="wasm32")]
-            Row::StreamingMemory|Row::StreetModels=>Action::Consumed,
-            #[cfg(not(target_arch="wasm32"))]
-            Row::StreetModels=>chip(usize::from(g.street_models.unwrap_or(4)),MODEL_LABELS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetModels(i as u8))),
+            Row::StreamingMemory=>Action::Consumed,
             #[cfg(not(target_arch="wasm32"))]
             Row::StreamingMemory=>chip(usize::from(g.streaming_memory.unwrap_or(0)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreamingMemory(i as u8))),
-            Row::StreetDistance=>chip(usize::from(g.street_distance.unwrap_or(2)),VIEW_DISTANCE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetDistance(i as u8))),
-            Row::GroundFine=>chip(GROUND_FINE_CHIPS.iter().position(|v|*v==g.materials.ground_fine).unwrap_or(1),GROUND_FINE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(GROUND_FINE_CHIPS[i]))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
-            Row::MaterialBack if step==0=>{self.back();Action::Consumed},
-            Row::ShadowBack if step==0=>{self.back();Action::Consumed},
             Row::SunSize=>chip(SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).unwrap_or(2),SUN_SIZES.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(SUN_SIZES[i])))),
             Row::ShadowEdges=>chip(usize::from(g.shadows.edges.min(2)),3,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::Edges{blur:if i==0{1}else{2},soft:i==2}))),
             Row::SunUpdates=>chip(usize::from(g.shadows.every_frame),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::EveryFrame(i!=0)))),
@@ -666,7 +746,7 @@ impl Panel {
             }
             Row::Water => on_off(g.water,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Water(on))),
             Row::Statistics => on_off(self.statistics.unwrap_or(false),step).map_or(Action::Consumed,|on|Action::Edit(Edit::Statistics(on))),
-            Row::TouchDrive => on_off(self.touch_drive.unwrap_or(false), -step)
+            Row::TouchDrive => on_off(self.touch_drive.unwrap_or(false), step)
                 .map_or(Action::Consumed, |stick| Action::Edit(Edit::TouchDrive(stick))),
             Row::CrashSlowMo => on_off(s.crash_slow_mo, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::CrashSlowMo(on))),
@@ -681,10 +761,18 @@ impl Panel {
     /// Retained text rows. No storage, clock or camera work; unchanged
     /// snapshots return the same storage without formatting.
     pub fn rows(&mut self, snapshot: Snapshot) -> &[String] {
+        // Cancel is gone once the level is ready: go on from the level in use.
+        let applying = snapshot.graphics.applying.is_some();
+        if std::mem::replace(&mut self.applying, applying) && !applying
+            && self.draft.is_none() && self.selected() == Row::Apply
+            && let Some(i) = self.order().iter().position(|r| *r == Row::Level(snapshot.graphics.choice)) {
+            self.selected = i as u8;
+        }
         let key = DisplayKey {
             snapshot,
             page: self.page,
             selected: self.selected,
+            draft: self.draft,
         };
         if self.cache == Some(key) {
             return &self.lines;
@@ -695,70 +783,133 @@ impl Panel {
             line.clear();
         }
         let t = |en| text(self.lang, en);
-        let (title, width) = match self.page {
-            Page::Main => (TITLE[1], LABEL),
-            Page::Graphics => (GRAPHICS_TITLE, GRAPHICS_LABEL),
-            Page::Shadows => ("DISPLAY - SHADOWS",28),
-            Page::Materials => ("DISPLAY - SURFACES",28),
-            Page::Roofs => ("DISPLAY - SCENE DETAILS",36),
-            Page::Population=>("DISPLAY - PEOPLE AND CARS",28),
-            Page::SlowOffer=>("GAME RUNNING SLOWLY",28),
-            Page::Quality=>("DISPLAY - GRAPHICS LEVELS",28),
-        };
-        self.lines[0].push_str(t(TITLE[0]));
-        if self.web_differs {
-            self.lines[0].push_str(match self.lang {
-                Lang::En => " | WEB VERSION DIFFERS - F1 W U",
-                Lang::Cs => " | WEBOVÁ VERZE SE LIŠÍ - F1 W U",
-            });
+        self.lines[0].push_str(t(TITLE));
+        if self.page != Page::Main {
+            self.lines[0].push_str(" | ");
+            self.lines[0].push_str(t(title(self.page)));
         }
-        self.lines[1].push_str(t(title));
+        self.lines[1].push_str(match (self.web_differs && self.page==Page::Main, self.lang) {
+            (true, Lang::En) => "The web version differs. F1, then W and U",
+            (true, Lang::Cs) => "Webová verze se liší. F1, potom W a U",
+            _ => t(saved(snapshot.save)),
+        });
         for (i, row) in self.order().iter().enumerate() {
-            let (label, value) = cell(*row, snapshot, self.touch_drive, self.statistics);
+            let (label, value) = self.shown(*row, snapshot);
+            let mark = self.mark(*row, snapshot);
             let line = &mut self.lines[FIRST_ROW + i];
             line.push_str(if i == usize::from(self.selected) {
                 " - "
             } else {
                 "   "
             });
+            if i==usize::from(self.selected)&&let Some(entry)=&self.factor_entry{let _=write!(line,"{}: {}",t("Times the usual"),entry.text());continue;}
             let label = t(label);
             line.push_str(label);
-            for _ in label.chars().count()..width {
-                line.push(' ');
+            if *row == Row::Apply {
+                if !value.is_empty() { let _ = write!(line, " {}", t(value)); }
+            } else if !value.is_empty() {
+                for _ in label.chars().count()..LABEL {
+                    line.push(' ');
+                }
+                let _ = write!(line, "  {}", t(value));
+                if let (Row::Level(choice), Some(done)) = (*row, snapshot.graphics.level_progress)
+                    && snapshot.graphics.applying == Some(choice) {
+                    let _ = write!(line, " {done} %");
+                }
             }
-            let _ = write!(line, " {}", t(value));
-            if i==usize::from(self.selected)&&let Some(entry)=&self.factor_entry{line.clear();let _=write!(line," - {}: {}",t("Times the usual"),entry.text());}
+            line.push_str(mark);
         }
-        let note = message(self.selected(), snapshot);
+        let note = self.note(snapshot);
         self.lines[MESSAGE_ROW].push_str(t(note));
-        if self.selected()==Row::CrowdDensity&&snapshot.graphics.population.restart_needed()&&snapshot.graphics.refused!=Some(Row::CrowdDensity){self.lines[MESSAGE_ROW].clear();let _=write!(self.lines[MESSAGE_ROW],"{} {}×",t("MORE PEOPLE NEED A RESTART - ROOM AT START"),snapshot.graphics.population.room);}
-        if self.factor_entry.is_some(){self.lines[MESSAGE_ROW].clear();self.lines[MESSAGE_ROW].push_str(t("ENTER ACCEPTS NUMBER - ESC CANCELS"));}
-        self.lines[MESSAGE_ROW + 1].push_str(t(HINTS[0]));
-        self.lines[MESSAGE_ROW + 2].push_str(t(HINTS[1]));
-        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
+        if self.selected()==Row::CrowdDensity&&snapshot.graphics.population.restart_needed()&&snapshot.graphics.refused!=Some(Row::CrowdDensity){
+            let _=write!(self.lines[MESSAGE_ROW]," {} {}×.",t("There is room now for"),snapshot.graphics.population.room);
+        }
+        if self.factor_entry.is_some(){self.lines[MESSAGE_ROW].clear();self.lines[MESSAGE_ROW].push_str(t("Type a number from 0 to 10."));}
+        self.lines[MESSAGE_ROW + 2].push_str(t(self.hint(snapshot)));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH), "{:?}", self.lines);
         &self.lines
+    }
+    /// Label and value as they stand on the page, including what is picked
+    /// and not applied yet.
+    fn shown(&self, row: Row, s: Snapshot) -> (&'static str, &'static str) {
+        let g = s.graphics;
+        match (row, self.draft) {
+            (Row::Level(choice), draft) => (
+                if choice==Choice::Auto && g.choice==Choice::Auto {preset_label(choice,g.auto_tier)} else {level_name(choice)},
+                if g.applying==Some(choice) {"Applying"} else if g.applying.is_none() && draft==Some(Draft::Level(choice)) {"Selected"}
+                    else if g.choice==choice {"In use"} else {""},
+            ),
+            (Row::Apply, draft) => match (g.applying, draft) {
+                (Some(_), _) => ("Cancel", ""),
+                (None, Some(Draft::Level(choice))) => ("Apply", level_name(choice)),
+                _ => ("Apply", ""),
+            },
+            (_, Some(Draft::Street(r, i))) if r == row => {
+                let mut s = s;
+                match row {
+                    Row::GroundFine => s.graphics.materials.ground_fine = GROUND_FINE_CHIPS[usize::from(i)],
+                    Row::StreetModels => s.graphics.street_models = Some(i),
+                    _ => s.graphics.street_distance = Some(i),
+                }
+                cell(row, s, self.touch_drive, self.statistics)
+            }
+            _ => cell(row, s, self.touch_drive, self.statistics),
+        }
+    }
+    /// The control ending of a row, as sop_render's `split_menu_mark` reads it.
+    fn mark(&self, row: Row, s: Snapshot) -> &'static str {
+        let g = s.graphics;
+        if !editable(row, s) { return " [-]"; }
+        match row {
+            Row::Level(choice) => {
+                let picked = match (g.applying, self.draft) {
+                    (Some(c), _) | (None, Some(Draft::Level(c))) => c,
+                    _ => g.choice,
+                };
+                if picked == choice { " [o]" } else { " [ ]" }
+            }
+            Row::Apply if g.applying.is_some() || matches!(self.draft, Some(Draft::Level(_))) => " [!]",
+            Row::Apply => " [-]",
+            Row::KeepLevel | Row::SwitchAuto | Row::Back => "",
+            Row::FirstPerson => " [>]",
+            row if opens(row).is_some() => " [>]",
+            _ => " [<] [>]",
+        }
+    }
+    fn hint(&self, s: Snapshot) -> &'static str {
+        if self.factor_entry.is_some() { return HINTS[3]; }
+        if s.graphics.applying.is_some() { return HINTS[4]; }
+        if matches!(self.draft, Some(Draft::Street(..))) { return HINTS[2]; }
+        match self.mark(self.selected(), s) { " [<] [>]" => HINTS[0], " [-]" => HINTS[5], _ => HINTS[1] }
+    }
+    fn note(&self, s: Snapshot) -> &'static str {
+        let g = s.graphics;
+        if matches!(self.draft, Some(Draft::Street(..))) {
+            return "Press Enter to rebuild the streets with this value. Moving away keeps the old one.";
+        }
+        match self.selected() {
+            Row::Level(_) | Row::Apply if g.refused==Some(Row::Quality) && self.draft.is_none() && g.applying.is_none() => REFUSED,
+            Row::Level(_) | Row::Apply if g.applying.is_some() && g.preparing_level => "Preparing the new level. The picture stays still until it is ready.",
+            Row::Level(_) | Row::Apply if g.applying.is_some() => "The scene is still loading. The new level starts as soon as it can.",
+            Row::Level(choice) => level_note(choice),
+            Row::Apply => match self.draft {
+                Some(Draft::Level(choice)) => level_note(choice),
+                _ => "Pick a level first. The game then prepares it once.",
+            },
+            row => message(row, s),
+        }
     }
     /// The same rows, localized and structured, for hosts that present them
     /// as accessible widgets (browser listbox) instead of HUD text.
     pub fn items(&self, snapshot: Snapshot) -> Items {
         let t = |en| text(self.lang, en);
-        let title = match self.page {
-            Page::Main => TITLE[1],
-            Page::Graphics => GRAPHICS_TITLE,
-            Page::Shadows => "DISPLAY - SHADOWS",
-            Page::Materials => "DISPLAY - SURFACES",
-            Page::Roofs => "DISPLAY - SCENE DETAILS",
-            Page::Population=>"DISPLAY - PEOPLE AND CARS",
-            Page::SlowOffer=>"GAME RUNNING SLOWLY",
-            Page::Quality=>"DISPLAY - GRAPHICS LEVELS",
-        };
         Items {
             row_count:self.order().len(),
             page: self.page,
-            title: [t(TITLE[0]), t(title)],
+            title: [t(TITLE), t(title(self.page))],
             rows: std::array::from_fn(|i| {
-                let row = self.order().get(i).copied().unwrap_or(Row::RoofBack);
-                let (label, value) = cell(row, snapshot, self.touch_drive, self.statistics);
+                let row = self.order().get(i).copied().unwrap_or(Row::Back);
+                let (label, value) = self.shown(row, snapshot);
                 Item {
                     row,
                     label: t(label),
@@ -767,8 +918,8 @@ impl Panel {
                     editable: i<self.order().len()&&editable(row, snapshot),
                 }
             }),
-            message: t(message(self.selected(), snapshot)),
-            hints: HINTS.map(t),
+            message: t(self.note(snapshot)),
+            hints: [t(self.hint(snapshot)), ""],
         }
     }
 }
@@ -790,12 +941,53 @@ pub struct Items {
     pub message: &'static str,
     pub hints: [&'static str; 2],
 }
-const TITLE: [&str; 2] = ["SETTINGS - GAME PAUSED", "DISPLAY AND CONTROLS"];
-const GRAPHICS_TITLE: &str = "DISPLAY - GRAPHICS";
-const HINTS: [&str; 2] = [
-    "UP DOWN SELECT - LEFT RIGHT CHANGE",
-    "ENTER CHOOSE - ESC BACK",
+const TITLE: &str = "SETTINGS - GAME PAUSED";
+fn title(page: Page) -> &'static str {
+    match page {
+        Page::Main => "Display",
+        Page::Graphics => "Graphics options",
+        Page::Quality => "Graphics level",
+        Page::Shadows => "Shadows and reflections",
+        Page::Materials => "Streets and surfaces",
+        Page::Roofs => "Roofs, trees and lights",
+        Page::Population => "People and traffic",
+        Page::Image => "Image quality",
+        Page::Effects => "Effects and water",
+        Page::SlowOffer => "The game is running slowly",
+    }
+}
+const HINTS: [&str; 6] = [
+    "UP DOWN Select - LEFT RIGHT Change - ESC Back",
+    "UP DOWN Select - ENTER Choose - ESC Back",
+    "LEFT RIGHT Change - ENTER Apply - ESC Back",
+    "UP DOWN Change - ENTER Apply - ESC Cancel",
+    "ESC Cancel",
+    "UP DOWN Select - ESC Back",
 ];
+const REFUSED: &str = "This couldn't be changed. The previous setting stays.";
+fn saved(save: Save) -> &'static str {
+    match save {
+        Save::Automatic => "Settings save automatically",
+        Save::Stored => "Changes saved",
+        Save::SessionOnly => "Changes last until you quit",
+        Save::Failed => "Settings could not be saved",
+    }
+}
+fn level_name(choice: Choice) -> &'static str {
+    match choice { Choice::Auto => "Auto", _ => preset_label(choice, Tier::High) }
+}
+/// What each level draws (persistence/graphics.rs LEVELS), in a sentence.
+fn level_note(choice: Choice) -> &'static str {
+    match choice {
+        Choice::Auto => "Follows your frame rate and moves between levels by itself.",
+        Choice::Ultra => "The sharpest shadows, cars that mirror the street and the longest view. Needs a fast graphics card.",
+        Choice::High => "Full detail with sharp edges, full crowds and glowing lights. Best for most gaming PCs.",
+        Choice::Medium => "Full streets with slightly fewer people. Rougher edges and no glow round lights.",
+        Choice::Low => "Simpler surfaces, fewer people and cars, and a shorter view.",
+        Choice::Lowest => "A softer picture with quiet streets and basic detail. For slow or older computers.",
+        Choice::Custom => "Your own mix from Graphics options.",
+    }
+}
 /// settings.ts GRAPHICS labels; Auto shows its level ('Auto ({tier})').
 /// Source graphics.ts Graphics.cycle(), including the return from Custom to Auto.
 pub fn next_graphics_choice(current: Choice) -> Choice {
@@ -836,17 +1028,21 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
                 SourceView::Vr => "VR",
             },
         ),
-        Row::FirstPerson => (
-            "First-person controls",
-            if s.supports.first_person { "F11" } else { "-" },
-        ),
-        Row::KeepLevel=>("Keep these settings","ENTER"),
-        Row::SwitchAuto=>("Switch to Auto","ENTER"),
-        Row::Quality if s.supports.shadows => ("Shadows","ENTER"),
-        Row::Surfaces => ("Surfaces","ENTER"),
-        Row::ManualQuality | Row::Levels if g.applying.is_some() => ("Applying",preset_label(g.applying.unwrap(),g.auto_tier)),
-        Row::Levels => ("Graphics level",choice_label(g)),
-        Row::Graphics | Row::Quality | Row::ManualQuality => ("Graphics", choice_label(g)),
+        Row::FirstPerson => ("First-person view", ""),
+        Row::KeepLevel=>("Keep these settings",""),
+        Row::SwitchAuto=>("Switch to Auto",""),
+        Row::Levels if g.applying.is_some() => ("Graphics level","Applying"),
+        Row::Levels | Row::Quality => ("Graphics level",choice_label(g)),
+        Row::Level(choice) => (level_name(choice),""),
+        Row::Apply => ("Apply",""),
+        Row::Back => ("Back",""),
+        Row::Graphics => ("Graphics options",""),
+        Row::ImageQuality => ("Image quality",""),
+        Row::ShadowControls => ("Shadows and reflections",""),
+        Row::Surfaces => ("Streets and surfaces",""),
+        Row::RoofControls => ("Roofs, trees and lights",""),
+        Row::PopulationControls => ("People and traffic",""),
+        Row::Effects => ("Effects and water",""),
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::Above=>("Street models from above",if g.materials.above{"When zoomed in (demanding)"}else{"Off"}),
@@ -855,11 +1051,8 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::StreetModels=>("Detailed models up close",g.street_models.and_then(|i|MODEL_LABELS.get(usize::from(i)).copied()).unwrap_or("Custom (kept)")),
         Row::StreamingMemory=>("Streaming memory",if g.choice==Choice::Custom {match g.streaming_memory{Some(1)=>"2 GiB",Some(2)=>"3 GiB",Some(3)=>"4 GiB",Some(4)=>"6 GiB",_=>"Auto"}}else{"Auto"}),
         Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
-        Row::PopulationControls=>("People and moving cars","ENTER"),
-        Row::PopulationBack|Row::QualityBack=>("Back","ENTER"),
         Row::CrowdDensity=>("People in the streets",factor_label(g.population.crowd_bits)),
         Row::TrafficDensity=>("Moving cars",factor_label(g.population.traffic_bits)),
-        Row::RoofControls=>("Roofs, trees and lights","ENTER"),
         Row::RoofDetail=>("Detailed roofs",on(g.materials.roofs)),
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
@@ -867,26 +1060,22 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::CarProbe=>("Cars mirror the street",if g.probe==Some(true){"On"}else if g.probe==Some(false){"Off"}else{"Custom (kept)"}),
         Row::PeopleShadows=>("People’s shadows",if g.people_simple==Some(true){"Simple"}else if g.people_simple==Some(false){"Their own shape"}else{"Custom (kept)"}),
         Row::Antialiasing=>("Smooth edges (MSAA)",match g.samples{Some(0)=>"Off",Some(4)=>"4×",_=>"Custom (kept)"}),
-        Row::TextureResolution=>("Texture resolution (from the next start)",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
+        Row::TextureResolution=>("Texture resolution",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
         Row::Sharpness=>("Sharpness",match g.sharpness{Some(0)=>"Up to 0.75×",Some(1)=>"Up to 1×",Some(2)=>"Up to 1.5×",Some(3)=>"Up to 2×",Some(4)=>"Up to 3× (demanding)",_=>"Custom (kept)"}),
         Row::TextureFiltering=>("Texture filtering",match g.filtering{Some(0)=>"Off",Some(1)=>"Half",Some(2)=>"As made",Some(3)=>"Double",Some(4)=>"Most (16×)",_=>"Custom (kept)"}),
-        Row::RoofBack=>("Back","ENTER"),
-        Row::MaterialBack=>("Back","ENTER"),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
         Row::ShadowEdges=>("Shadow edges",EDGES.get(usize::from(g.shadows.edges)).copied().unwrap_or("Custom")),
         Row::SunUpdates=>("Sun shadow updates",if g.shadows.every_frame{"Every frame (demanding)"}else{"About 40 times a second"}),
         Row::LampSize=>("Lamp shadow detail",if g.shadows.lamp_size==1024{"Normal (1024)"}else{"Sharp (2048)"}),
         Row::LampLevel=>("Shadows in lamplight",["None","Soft under cars","Cars","Cars, people, trams and posts"][usize::from(g.shadows.lamp_level.min(3))]),
-        Row::ShadowBack=>("Back","Enter"),
         Row::Minimap => ("Minimap", on(s.minimap)),
-        Row::Tunnels=>("Tunnels",match s.tunnel_view{sop_core::source_cutaway::Mode::Normal=>"Usual view",sop_core::source_cutaway::Mode::Wide=>"Wider view",sop_core::source_cutaway::Mode::Full=>"Whole tunnel"}),
+        Row::Tunnels=>("Tunnels seen from above",match s.tunnel_view{sop_core::source_cutaway::Mode::Normal=>"Usual view",sop_core::source_cutaway::Mode::Wide=>"Wider view",sop_core::source_cutaway::Mode::Full=>"Whole tunnel"}),
         Row::Statistics => ("Anonymous statistics",on(statistics.unwrap_or(false))),
         Row::TouchDrive => ("Driving", if touch == Some(true) { "Stick only" } else { "Stick and pedals" }),
-        Row::CarHandling => ("Car handling", "Physical"),
-        Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
+        Row::CrashSlowMo => ("Slow motion in crashes", on(s.crash_slow_mo)),
         Row::Glow => ("Glow round bright lights", on(g.glow)),
         Row::Ambient => (
-            "AO (shade in corners and under cars)",
+            "Shade in corners and under cars",
             AMBIENT[usize::from(g.ambient.min(3))],
         ),
         Row::WetStreets => (
@@ -908,20 +1097,22 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::MotionBlur => ("Motion blur when driving", on(s.motion_blur)),
     }
 }
-/// Population controls are an independent owner of the Surfaces page.
-fn population_owner(s:Snapshot)->bool{s.supports.crowd_density||s.supports.traffic_density}
+/// Only the game itself streams its city. It can also hold a level until the
+/// scene is ready for it, so a busy moment never blocks the picker there.
+fn levels_offered(s:Snapshot)->bool{s.supports.manual_quality||s.graphics.streaming_memory.is_some()}
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::KeepLevel=>true,
         Row::SwitchAuto=>s.supports.automatic_quality&&!s.graphics.ground_preparing,
-        Row::PopulationControls|Row::PopulationBack=>true,
+        Row::PopulationControls|Row::Back|Row::Graphics|Row::RoofControls|Row::Effects|Row::ImageQuality|Row::ShadowControls|Row::Surfaces=>true,
+        Row::Level(_)=>levels_offered(s)&&s.graphics.applying.is_none(),
+        Row::Apply=>levels_offered(s),
         Row::CrowdDensity=>s.supports.crowd_density&&!s.graphics.population.crowd_fixed&&!s.graphics.ground_preparing,
         Row::TrafficDensity=>s.supports.traffic_density&&!s.graphics.ground_preparing,
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
-        Row::Graphics => true,
         Row::Minimap => s.supports.minimap,
         Row::Tunnels=>s.supports.tunnels,
         Row::Glow => s.supports.glow,
@@ -930,20 +1121,14 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
         Row::StreetModels=>s.graphics.street_models.is_some()&&s.supports.manual_quality&&!s.graphics.ground_preparing,
-        Row::Levels=>s.supports.manual_quality || s.graphics.streaming_memory.is_some(),
-        Row::Surfaces=>s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
-        Row::ManualQuality=>s.supports.manual_quality&&!s.graphics.ground_preparing,
+        Row::Levels|Row::Quality=>levels_offered(s),
         Row::StreamingMemory=>s.graphics.choice==Choice::Custom&&s.graphics.streaming_memory.is_some()&&!s.graphics.ground_preparing,
-        Row::QualityBack=>true,
-        Row::Quality=>s.supports.manual_quality||s.supports.shadows||s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
         Row::CloseRelief=>s.supports.materials,
-        Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
         Row::Above=>s.supports.materials,
         Row::StreetDistance=>s.graphics.street_distance_ready&&s.graphics.street_distance.is_some()&&!s.graphics.ground_preparing,
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
-        Row::RoofControls|Row::RoofBack=>true,
         Row::CarProbe=>s.supports.probe&&(!s.graphics.ground_preparing||s.graphics.probe_preparing),
         Row::PeopleShadows=>s.supports.people_shadows&&!s.graphics.ground_preparing,
         Row::Antialiasing=>s.supports.antialiasing&&!s.graphics.ground_preparing,
@@ -955,119 +1140,82 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::RoofDetail|Row::RoofClutter=>s.supports.roof_quality&&!s.graphics.ground_preparing,
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
-        Row::ShadowBack=>true,
         Row::TouchDrive | Row::Statistics => true,
-        Row::CarHandling => false,
         Row::CrashSlowMo => s.supports.crash_camera,
     }
 }
+/// One sentence about the focused row: why it is off, else what it does.
 fn message(selected: Row, s: Snapshot) -> &'static str {
     let g = s.graphics;
-    let waiting = "SHOWS ONCE THE GRAPHICS ARE READY";
-    let custom = "CHANGING THIS CHOOSES CUSTOM GRAPHICS";
-    let fixed = "SET FOR THIS RUN BY A LAUNCH OPTION";
+    let waiting = "You can change this once the city around you has loaded.";
+    let fixed = "A launch option sets this for the current run.";
+    let absent = "This isn't available here yet.";
+    if g.refused == Some(selected) { return REFUSED; }
+    if g.ground_preparing && !editable(selected, s) {
+        return "Preparing the last change. The picture stays as it was until it is ready.";
+    }
     match selected {
-        Row::Statistics => "SEND PLAY AND PERFORMANCE TOTALS",
-        Row::TouchDrive => "STICK ONLY - PULL BACK TO BRAKE, LET GO TO COAST",
-        Row::CameraView if !s.view_available => "CAMERA CANNOT CHANGE RIGHT NOW",
-        Row::FirstPerson if s.supports.first_person => {
-            "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA"
-        }
-        Row::SwitchAuto if !editable(selected,s)=>waiting,
-        Row::KeepLevel|Row::SwitchAuto=>"AUTO LOWERS GRAPHICS FOR SMOOTHER PLAY",
-        Row::PopulationControls=>"ENTER OPENS PEOPLE AND MOVING CARS",
-        Row::PopulationBack=>"ENTER RETURNS TO SURFACES",
-        Row::CrowdDensity if g.population.crowd_fixed=>fixed,
-        Row::CrowdDensity|Row::TrafficDensity if g.refused==Some(selected)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::CrowdDensity if g.population.restart_needed()=>"MORE PEOPLE NEED A RESTART - CURRENT ROOM KEPT",
-        Row::CrowdDensity|Row::TrafficDensity if !editable(selected,s)=>"PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW",
-        Row::CrowdDensity|Row::TrafficDensity=>"OTHER ACCEPTS 0 TO 10 TIMES THE USUAL",
-        Row::Graphics => "ENTER OPENS GRAPHICS",
-        Row::Tunnels if s.supports.tunnels=>"HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE",
-        Row::Tunnels=>"NOT AVAILABLE IN THIS GAME YET",
-        Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
-        Row::Levels|Row::Surfaces if !editable(selected,s)=>"NOT AVAILABLE IN THIS GAME YET",
-        Row::Levels=>"ENTER OPENS GRAPHICS LEVELS",
-        Row::Surfaces=>"ENTER OPENS SURFACE CONTROLS",
-        Row::Quality if g.streaming_memory.is_some() && s.supports.shadows=>"ENTER SHADOWS - CHOOSE GRAPHICS LEVEL BELOW",
-        Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
-        Row::ManualQuality|Row::StreetModels if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
-        Row::ManualQuality if !s.supports.manual_quality=>"SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN",
-        Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::StreetModels if g.refused==Some(selected)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::StreetModels=>custom,
-        Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
-        Row::ManualQuality=>"LEFT OR RIGHT TO CHANGE - ENTER TO CYCLE",
-        Row::StreamingMemory if g.choice!=Choice::Custom=>"SELECT CUSTOM TO LIMIT STREAMING MEMORY",
-        Row::StreamingMemory=>"CACHE TARGET PER RAM AND VRAM POOL - HARDWARE LIMITS APPLY",
-        Row::QualityBack=>"ENTER RETURNS TO GRAPHICS",
-        Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
-        Row::Quality if (s.supports.sharpness||s.supports.textures||population_owner(s))&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
-        Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
-        row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::LampLevel if g.shadows.lamp_fixed=>fixed,
-        Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
-        Row::StreetDistance if g.refused==Some(Row::StreetDistance)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::StreetDistance if g.ground_preparing=>"PREPARING VIEW - ESC TO GO BACK",
-        Row::StreetDistance if !g.street_distance_ready=>"STREET DISTANCE CONTROL IS NOT READY HERE",
-        Row::StreetDistance=>"CHANGING THIS CHOOSES CUSTOM GRAPHICS",
-        Row::GroundFine if g.ground_preparing=>"PREPARING GROUND - ESC TO GO BACK",
-        Row::RoofClutter if g.ground_preparing=>"PREPARING ROOFS - ESC TO GO BACK",
-        Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
-        Row::CanopyLeaves if !s.supports.canopy=>waiting,
-        Row::LightBeams if !s.supports.light_fx=>waiting,
-        Row::CarProbe if g.probe_preparing=>"PREPARING CAR REFLECTION - ESC TO GO BACK",
-        Row::CarProbe if g.refused==Some(Row::CarProbe)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::CarProbe if !s.supports.probe=>waiting,
-        Row::CarProbe=>custom,
-        Row::PeopleShadows if g.refused==Some(Row::PeopleShadows)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::PeopleShadows if !s.supports.people_shadows=>waiting,
-        Row::PeopleShadows=>"STREET VIEWS ALWAYS USE THEIR OWN SHAPE",
-        Row::Antialiasing if g.refused==Some(Row::Antialiasing)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::Antialiasing if !s.supports.antialiasing && g.streaming_memory.is_some()=>"SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN",
-        Row::Antialiasing if !s.supports.antialiasing=>"NOT AVAILABLE IN THIS GAME YET",
-        Row::Antialiasing=>custom,
-        Row::TextureResolution if g.refused==Some(Row::TextureResolution)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::TextureResolution if !s.supports.textures=>waiting,
-        Row::TextureResolution=>"APPLIES THE NEXT TIME THE GAME STARTS",
-        Row::Sharpness if g.sharpness_fixed=>fixed,
-        Row::Sharpness if g.refused==Some(Row::Sharpness)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::Sharpness if !s.supports.sharpness=>waiting,
-        Row::Sharpness=>custom,
-        Row::TextureFiltering if !s.supports.filtering=>waiting,
-        Row::TextureFiltering if g.refused==Some(Row::TextureFiltering)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::TextureFiltering=>"SHARPNESS ON SLOPING SURFACES",
-        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
-        Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
-        row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
-        Row::Glow if g.refused == Some(Row::Glow) => "COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::Ambient if g.refused == Some(Row::Ambient) => {
-            "AO COULD NOT BE PREPARED - KEPT AS BEFORE"
-        }
-        Row::WetStreets if g.refused == Some(Row::WetStreets) => {
-            "REFLECTIONS COULD NOT BE PREPARED - KEPT AS BEFORE"
-        }
+        Row::CrowdDensity if g.population.crowd_fixed => fixed,
+        Row::LampLevel if g.shadows.lamp_fixed => fixed,
+        Row::Sharpness if g.sharpness_fixed => fixed,
         Row::Glow if g.glow_fixed => fixed,
         Row::Ambient if g.ambient_fixed => fixed,
-        Row::Glow if g.glow && !g.post_ready => waiting,
-        Row::Ambient if g.ambient > 0 && !g.ambient_ready => waiting,
-        Row::Glow | Row::Ambient if g.choice != Choice::Custom => custom,
-        Row::WetStreets if !g.reflections_ready => waiting,
-        Row::WetStreets if g.reflections != Reflections::None && !g.wet => {
-            "REFLECTIONS SHOW ON WET STREETS"
-        }
-        Row::RoofControls=>"ENTER OPENS ROOFS",
-        Row::RoofBack=>"ENTER RETURNS TO SURFACES",
-        Row::GroundFine=>"FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M",
-        Row::MotionBlur if !g.post_on => "MOTION BLUR SHOWS WITH GLOW OR AO ON",
-        Row::MotionBlur if s.motion_blur && !g.post_ready => waiting,
-        _ => match s.save {
-            Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",
-            Save::Stored => "CHANGES SAVED",
-            Save::SessionOnly => "CHANGES LAST THIS SESSION",
-            Save::Failed => "COULD NOT SAVE SETTINGS",
-        },
+        Row::CameraView if !s.view_available => "The view can't change right now.",
+        Row::StreamingMemory if g.streaming_memory.is_none() => absent,
+        Row::StreamingMemory if g.choice != Choice::Custom => "Choose the Custom level to set a memory limit.",
+        Row::Tunnels | Row::Minimap | Row::MotionBlur | Row::CrashSlowMo | Row::FirstPerson | Row::Levels
+            | Row::Water | Row::StreetDetail if !editable(selected, s) => absent,
+        row if !editable(row, s) => waiting,
+        Row::Levels => "How much detail the game draws. Higher levels need a faster graphics card.",
+        Row::Graphics => "Adjust shadows, streets, people and effects one by one. Any change makes the level Custom.",
+        Row::CameraView => "From above, over the shoulder or through your own eyes.",
+        Row::FirstPerson => "Field of view, look sensitivity and how much the camera moves when you walk.",
+        Row::Minimap => "The small map in the corner of the street view.",
+        Row::Tunnels => "How much of a tunnel opens up when you look from above.",
+        Row::CrashSlowMo => "Hard crashes play in slow motion for a moment.",
+        Row::TouchDrive => "Stick only: pull back to brake, let go to coast.",
+        Row::Statistics => "Sends totals about play and performance, without your place on the map.",
+        Row::KeepLevel | Row::SwitchAuto => "Auto lowers the graphics when the game slows down.",
+        Row::ImageQuality => "Smooth edges, sharpness, textures and memory.",
+        Row::ShadowControls => "Shadows from the sun and street lamps, and reflections on cars.",
+        Row::Surfaces => "Weathering, relief, grass and how far streets are drawn.",
+        Row::RoofControls => "Detail on roofs, tree crowns and light beams.",
+        Row::PopulationControls => "How many people and cars share the city with you.",
+        Row::Effects => "Glow, corner shading, wet streets, water and motion blur.",
+        Row::Antialiasing => "Smooths jagged edges of buildings, cars and wires.",
+        Row::Sharpness => "How many pixels are drawn for each pixel of your screen. High values are slow.",
+        Row::TextureFiltering => "Keeps paving and walls sharp when you see them at an angle.",
+        Row::TextureResolution => "Half saves graphics memory. It changes the next time the game starts.",
+        Row::StreamingMemory => "The most memory kept for the city around you, counted separately for RAM and graphics.",
+        Row::SunSize => "How finely the sun's shadows are drawn.",
+        Row::ShadowEdges => "Crisp or soft outlines of shadows.",
+        Row::SunUpdates => "How often moving shadows are redrawn.",
+        Row::LampLevel => "What casts a shadow under street lamps at night.",
+        Row::LampSize => "How finely lamp shadows are drawn.",
+        Row::PeopleShadows => "Simple shadows are used only from above. Street views always show the full shape.",
+        Row::CarProbe => "Paint and windows reflect the real street. This is slow on older cards.",
+        Row::MaterialLook => "Dirt, fallen leaves and worn surfaces.",
+        Row::CloseRelief => "Paving and walls get real depth close to you.",
+        Row::StreetDetail => "Leaves and blades of grass close to you.",
+        Row::Above => "Draws detailed street objects also from above when you zoom in.",
+        Row::GroundFine => "How closely the ground follows hills and slopes.",
+        Row::StreetDistance => "How far you see along the street.",
+        Row::StreetModels => "How far away buildings and street objects keep their full detail.",
+        Row::RoofDetail => "Tiles, dormers and gutters on nearby roofs.",
+        Row::RoofClutter => "Chimneys, aerials and other things on roofs.",
+        Row::CanopyLeaves => "Single leaves on tree crowns.",
+        Row::LightBeams => "Beams from headlights and glints on wet surfaces.",
+        Row::CrowdDensity if g.population.restart_needed() => "More people need a restart.",
+        Row::CrowdDensity => "How many people walk the streets. Other takes a number from 0 to 10.",
+        Row::TrafficDensity => "How many cars drive around. Other takes a number from 0 to 10.",
+        Row::Glow => "Bright lamps and signs glow at night.",
+        Row::Ambient => "Soft shade where walls meet and under cars.",
+        Row::WetStreets if g.reflections != Reflections::None && !g.wet => "What wet streets reflect. You will see it when it rains.",
+        Row::WetStreets => "What wet streets reflect.",
+        Row::Water => "Waves and reflections on the river, or a plain surface.",
+        Row::MotionBlur if !g.post_on => "Shows only with glow or corner shading on.",
+        Row::MotionBlur => "Blurs the edges of the picture at speed.",
+        Row::Level(_) | Row::Apply | Row::Quality | Row::Back => "",
     }
 }
 /// Source cs.ts strings for Source labels; native status/hints beside them.
@@ -1079,17 +1227,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     match en {
         "Keep these settings"=>"Nechat nastavení",
         "Switch to Auto"=>"Přepnout na Auto",
-        "GAME RUNNING SLOWLY"=>"HRA BĚŽÍ POMALU",
-        "AUTO LOWERS GRAPHICS FOR SMOOTHER PLAY"=>"AUTO SNÍŽÍ GRAFIKU PRO PLYNULOU HRU",
         "Streaming memory" => "Paměť pro načítání okolí",
         "Auto" => "Automaticky",
-        "AUTO USES ACTUAL FRAMES - TEXTURES NEXT START" => "AUTO PODLE SNÍMKOVÉ FREKVENCE - TEXTURY OD PŘÍŠTÍHO SPUŠTĚNÍ",
-        "SELECT CUSTOM TO LIMIT STREAMING MEMORY" => "PRO OMEZENÍ PAMĚTI VYBER VLASTNÍ NASTAVENÍ",
-        "CACHE TARGET PER RAM AND VRAM POOL - HARDWARE LIMITS APPLY" => "CÍL PRO RAM A VRAM ZVLÁŠŤ PODLE MOŽNOSTÍ ZAŘÍZENÍ",
-        "DISPLAY - GRAPHICS LEVELS"=>"OBRAZ - ÚROVNĚ GRAFIKY",
-        "LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES"=>"VLEVO ÚROVNĚ - ENTER STÍNY - VPRAVO POVRCHY",
-        "PREPARING LEVEL - PREVIOUS PICTURE KEPT"=>"PŘIPRAVUJI ÚROVEŇ - PŮVODNÍ OBRAZ ZŮSTÁVÁ",
-        "LEFT OR RIGHT TO CHANGE - ENTER TO CYCLE"=>"VLEVO ČI VPRAVO ZMĚNIT - ENTER PROCHÁZET",
         // Source settings.ts labels, exactly as cs.ts translates them.
         "People in the streets"=>"Lidé v ulicích",
         "Moving cars"=>"Jedoucí auta",
@@ -1099,56 +1238,29 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "1.5× (demanding)"=>"1,5× (náročné)",
         "Double (demanding)"=>"Dvojnásobek (náročné)",
         "Anonymous statistics"=>"Anonymní statistiky",
-        "SEND PLAY AND PERFORMANCE TOTALS"=>"ODESLAT SOUHRNY HRY A VÝKONU",
         "Other…"=>"Jiné…",
         "Times the usual"=>"Krát obvyklý počet",
-        "People and moving cars"=>"Lidé a jedoucí auta",
-        "DISPLAY - PEOPLE AND CARS"=>"OBRAZ - LIDÉ A AUTA",
-        "ENTER OPENS PEOPLE AND MOVING CARS"=>"ENTER OTEVŘE LIDI A JEDOUCÍ AUTA",
-        "ENTER ACCEPTS NUMBER - ESC CANCELS"=>"ENTER POTVRDÍ ČÍSLO - ESC ZRUŠÍ",
-        "MORE PEOPLE NEED A RESTART - CURRENT ROOM KEPT"=>"VÍCE LIDÍ POTŘEBUJE RESTART - SOUČASNÝ POČET ZŮSTÁVÁ",
-        "MORE PEOPLE NEED A RESTART - ROOM AT START"=>"VÍCE LIDÍ POTŘEBUJE RESTART - POČET PŘI STARTU",
-        "PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW"=>"POČET LIDÍ A AUT NYNÍ NELZE ZMĚNIT",
-        "OTHER ACCEPTS 0 TO 10 TIMES THE USUAL"=>"JINÉ PŘIJÍMÁ 0 AŽ 10KRÁT OBVYKLÝ POČET",
         "People’s shadows"=>"Stíny lidí",
         "Their own shape"=>"Podle postavy",
         "Simple"=>"Jednoduché",
-        "STREET VIEWS ALWAYS USE THEIR OWN SHAPE"=>"Pohledy z ulice vždy použijí tvar postavy",
         "Camera view" => "Pohled kamery",
         "From above" => "Shora",
         "First person" => "Z první osoby",
         "Third person" => "Z třetí osoby",
-        "First-person controls" => "Ovládání z první osoby",
         "Motion blur when driving" => "Rozmazání pohybem při jízdě",
         "Minimap" => "Minimapa",
-        "Tunnels"=>"Tunely",
         "Usual view"=>"Běžný pohled",
         "Wider view"=>"Širší pohled",
         "Whole tunnel"=>"Celý tunel",
-        "HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE"=>"KOLIK TUNELU VIDÍTE SHORA",
-        "On" => "Zapnutý",
-        "Off" => "Vypnutý",
+        "On" => "Zapnuto",
+        "Off" => "Vypnuto",
         "Driving" => "Řízení",
         "Stick only" => "Jen páka",
         "Stick and pedals" => "Páka a pedály",
-        "STICK ONLY - PULL BACK TO BRAKE, LET GO TO COAST" => "JEN PÁKA - TAHEM ZPĚT BRZDÍŠ, PUSŤ PRO DOJEZD",
-        "Car handling" => "Jízdní model",
-        "Physical" => "Fyzikální",
-        "Crash slow motion" => "Zpomalení při nehodě",
-        "Graphics" => "Grafika",
         "Graphics level"=>"Úroveň grafiky",
-        "Applying"=>"Nastavuji",
-        "ENTER SHADOWS - CHOOSE GRAPHICS LEVEL BELOW"=>"ENTER STÍNY - ÚROVEŇ GRAFIKY VYBERTE NÍŽE",
-        "SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN"=>"SCÉNA SE NAČÍTÁ - CHVÍLI HRAJTE A ZKUSTE TO ZNOVU",
-        "Surfaces"=>"Povrchy",
-        "Shadows"=>"Stíny",
-        "ENTER OPENS GRAPHICS LEVELS"=>"ENTER OTEVŘE ÚROVNĚ GRAFIKY",
-        "ENTER OPENS SURFACE CONTROLS"=>"ENTER OTEVŘE NASTAVENÍ POVRCHŮ",
         "Roofs, trees and lights"=>"Střechy, stromy a světla",
         "Leaves on tree crowns"=>"Listí v korunách stromů",
         "Light beams and glints"=>"Kužely světla a odlesky",
-        "Texture resolution (from the next start)"=>"Rozlišení textur (od příštího spuštění)",
-        "APPLIES THE NEXT TIME THE GAME STARTS"=>"PROJEVÍ SE PŘI PŘÍŠTÍM SPUŠTĚNÍ HRY",
         "Full"=>"Plné",
         "Cars mirror the street"=>"Auta zrcadlí ulici",
         "Smooth edges (MSAA)"=>"Vyhlazování hran (MSAA)",
@@ -1164,15 +1276,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Double"=>"Dvojnásobné",
         "Most (16×)"=>"Nejvíc (16×)",
         "Custom (kept)"=>"Vlastní (ponecháno)",
-        "SHARPNESS ON SLOPING SURFACES"=>"OSTROST NA ŠIKMÝCH POVRŠÍCH",
-        "FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M"=>"JEN PODROBNÝ TERÉN - ROVNÝ MÁ VŽDY 8 M",
-        "ENTER OPENS SURFACE CONTROLS - PRESETS PENDING"=>"ENTER otevře povrchy - předvolby zatím nejsou úplné",
-        "ENTER OPENS ROOFS"=>"ENTER OTEVŘE STŘECHY",
-        "ENTER RETURNS TO SURFACES"=>"ENTER ZPĚT NA POVRCHY",
-        "DISPLAY - SCENE DETAILS"=>"OBRAZ - DETAILY SCÉNY",
         "Detailed roofs"=>"Podrobné střechy",
         "Chimneys and roof clutter"=>"Komíny a věci na střechách",
-        "PREPARING ROOFS - ESC TO GO BACK"=>"PŘIPRAVUJÍ SE STŘECHY - ESC ZPĚT",
         // 'Auto ({tier})' with t(cap(tier)).toLowerCase().
         "Auto (ultra)" => "Auto (nejvyšší)",
         "Auto (high)" => "Auto (vysoká)",
@@ -1216,63 +1321,119 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Lamp shadow detail" => "Detail stínů od lamp",
         "Normal (1024)" => "Běžný (1024)",
         "Sharp (2048)" => "Ostrý (2048)",
-        // Native panel status and keyboard hints.
+        // Page titles, states and one sentence per row.
+        "First-person view" => "Pohled z první osoby",
+        "Tunnels seen from above" => "Tunely při pohledu shora",
+        "Slow motion in crashes" => "Zpomalení při nehodě",
+        "Graphics options" => "Možnosti grafiky",
+        "Shadows and reflections" => "Stíny a odrazy",
+        "Streets and surfaces" => "Ulice a povrchy",
+        "People and traffic" => "Lidé a provoz",
+        "Image quality" => "Kvalita obrazu",
+        "Effects and water" => "Efekty a voda",
+        "Display" => "Obraz",
+        "The game is running slowly" => "Hra běží pomalu",
+        "Texture resolution" => "Rozlišení textur",
+        "Shade in corners and under cars" => "Stín v rozích a pod auty",
+        "Light" => "Slabý",
+        "Strong" => "Silný",
+        "Apply" => "Použít",
+        "Applying" => "Připravuji",
+        "Selected" => "Vybráno",
+        "In use" => "Používá se",
+        "There is room now for" => "Teď je místo pro",
+        "Type a number from 0 to 10." => "Napište číslo od 0 do 10.",
+        "UP DOWN Select - LEFT RIGHT Change - ESC Back" => "NAHORU DOLŮ Výběr - VLEVO VPRAVO Změna - ESC Zpět",
+        "UP DOWN Select - ENTER Choose - ESC Back" => "NAHORU DOLŮ Výběr - ENTER Potvrdit - ESC Zpět",
+        "LEFT RIGHT Change - ENTER Apply - ESC Back" => "VLEVO VPRAVO Změna - ENTER Použít - ESC Zpět",
+        "UP DOWN Change - ENTER Apply - ESC Cancel" => "NAHORU DOLŮ Změna - ENTER Použít - ESC Zrušit",
+        "ESC Cancel" => "ESC Zrušit",
+        "UP DOWN Select - ESC Back" => "NAHORU DOLŮ Výběr - ESC Zpět",
+        "This couldn't be changed. The previous setting stays." => "Změna se nepodařila. Platí předchozí nastavení.",
+        "Settings save automatically" => "Nastavení se ukládá automaticky",
+        "Changes saved" => "Změny uloženy",
+        "Changes last until you quit" => "Změny platí do ukončení hry",
+        "Settings could not be saved" => "Nastavení se nepodařilo uložit",
+        "Follows your frame rate and moves between levels by itself." => "Sleduje plynulost hry a úroveň mění sama.",
+        "The sharpest shadows, cars that mirror the street and the longest view. Needs a fast graphics card." => "Nejostřejší stíny, auta zrcadlí ulici a nejdelší dohled. Potřebuje rychlou grafickou kartu.",
+        "Full detail with sharp edges, full crowds and glowing lights. Best for most gaming PCs." => "Plné detaily, hladké hrany, plné ulice a zářící světla. Vhodná pro většinu herních počítačů.",
+        "Full streets with slightly fewer people. Rougher edges and no glow round lights." => "Plné ulice s o něco méně lidmi. Hrubší hrany a světla bez záře.",
+        "Simpler surfaces, fewer people and cars, and a shorter view." => "Jednodušší povrchy, méně lidí a aut a kratší dohled.",
+        "A softer picture with quiet streets and basic detail. For slow or older computers." => "Měkčí obraz, klidné ulice a základní detaily. Pro pomalé a starší počítače.",
+        "Your own mix from Graphics options." => "Vaše vlastní volby z Možností grafiky.",
+        "Press Enter to rebuild the streets with this value. Moving away keeps the old one." => "Enter přestaví ulice s touto hodnotou. Když přejdete jinam, zůstane původní.",
+        "Preparing the new level. The picture stays still until it is ready." => "Připravuji novou úroveň. Obraz se zatím nehýbe.",
+        "The scene is still loading. The new level starts as soon as it can." => "Scéna se ještě načítá. Nová úroveň začne, jakmile to půjde.",
+        "Pick a level first. The game then prepares it once." => "Nejdřív vyberte úroveň. Hra ji pak připraví najednou.",
+        "You can change this once the city around you has loaded." => "Půjde změnit, až se načte město kolem vás.",
+        "A launch option sets this for the current run." => "Pro toto spuštění to určuje parametr hry.",
+        "This isn't available here yet." => "Tady to zatím není dostupné.",
+        "Preparing the last change. The picture stays as it was until it is ready." => "Připravuji poslední změnu. Obraz zatím zůstává původní.",
+        "The view can't change right now." => "Pohled teď nejde změnit.",
+        "Choose the Custom level to set a memory limit." => "Limit paměti jde nastavit na úrovni Vlastní.",
+        "How much detail the game draws. Higher levels need a faster graphics card." => "Kolik detailů hra kreslí. Vyšší úrovně potřebují rychlejší grafickou kartu.",
+        "Adjust shadows, streets, people and effects one by one. Any change makes the level Custom." => "Stíny, ulice, lidé a efekty jednotlivě. Každá změna přepne úroveň na Vlastní.",
+        "From above, over the shoulder or through your own eyes." => "Shora, přes rameno nebo vlastníma očima.",
+        "Field of view, look sensitivity and how much the camera moves when you walk." => "Zorné pole, citlivost rozhlížení a pohyb kamery při chůzi.",
+        "The small map in the corner of the street view." => "Malá mapa v rohu obrazovky.",
+        "How much of a tunnel opens up when you look from above." => "Jak velká část tunelu se otevře při pohledu shora.",
+        "Hard crashes play in slow motion for a moment." => "Tvrdé nárazy se na chvíli zpomalí.",
+        "Stick only: pull back to brake, let go to coast." => "Jen páka: tahem zpět brzdíte, po puštění auto dojíždí.",
+        "Sends totals about play and performance, without your place on the map." => "Odesílá souhrny o hře a výkonu, bez vaší polohy na mapě.",
+        "Auto lowers the graphics when the game slows down." => "Automatická úroveň sníží grafiku, když se hra zpomalí.",
+        "Smooth edges, sharpness, textures and memory." => "Hladké hrany, ostrost, textury a paměť.",
+        "Shadows from the sun and street lamps, and reflections on cars." => "Stíny od slunce a lamp a odrazy na autech.",
+        "Weathering, relief, grass and how far streets are drawn." => "Zvětrání, hloubka povrchů, tráva a dohled v ulicích.",
+        "Detail on roofs, tree crowns and light beams." => "Detaily střech, korun stromů a kuželů světla.",
+        "How many people and cars share the city with you." => "Kolik lidí a aut potkáte ve městě.",
+        "Glow, corner shading, wet streets, water and motion blur." => "Záře, stín v rozích, mokré ulice, voda a rozmazání pohybem.",
+        "Smooths jagged edges of buildings, cars and wires." => "Vyhladí zubaté hrany domů, aut a drátů.",
+        "How many pixels are drawn for each pixel of your screen. High values are slow." => "Kolik bodů se kreslí na každý bod obrazovky. Vysoké hodnoty jsou pomalé.",
+        "Keeps paving and walls sharp when you see them at an angle." => "Dlažba a zdi zůstanou ostré i při šikmém pohledu.",
+        "Half saves graphics memory. It changes the next time the game starts." => "Poloviční šetří grafickou paměť. Změna platí od příštího spuštění hry.",
+        "The most memory kept for the city around you, counted separately for RAM and graphics." => "Nejvíc paměti pro město kolem vás, zvlášť pro RAM a grafickou kartu.",
+        "How finely the sun's shadows are drawn." => "Jak jemně se kreslí stíny od slunce.",
+        "Crisp or soft outlines of shadows." => "Ostré nebo měkké okraje stínů.",
+        "How often moving shadows are redrawn." => "Jak často se překreslují pohyblivé stíny.",
+        "What casts a shadow under street lamps at night." => "Co v noci vrhá stín pod lampami.",
+        "How finely lamp shadows are drawn." => "Jak jemně se kreslí stíny od lamp.",
+        "Simple shadows are used only from above. Street views always show the full shape." => "Jednoduché stíny platí jen při pohledu shora. V ulici má stín vždy celý tvar.",
+        "Paint and windows reflect the real street. This is slow on older cards." => "Lak a okna odrážejí skutečnou ulici. Na starších kartách je to pomalé.",
+        "Dirt, fallen leaves and worn surfaces." => "Špína, spadané listí a opotřebené povrchy.",
+        "Paving and walls get real depth close to you." => "Dlažba a zdi mají zblízka skutečnou hloubku.",
+        "Leaves and blades of grass close to you." => "Listy a stébla trávy ve vaší blízkosti.",
+        "Draws detailed street objects also from above when you zoom in." => "Podrobné předměty v ulicích uvidíte po přiblížení i shora.",
+        "How closely the ground follows hills and slopes." => "Jak přesně terén sleduje kopce a svahy.",
+        "How far you see along the street." => "Jak daleko vidíte ulicí.",
+        "How far away buildings and street objects keep their full detail." => "Do jaké dálky mají domy a předměty plné detaily.",
+        "Tiles, dormers and gutters on nearby roofs." => "Tašky, vikýře a okapy na blízkých střechách.",
+        "Chimneys, aerials and other things on roofs." => "Komíny, antény a další věci na střechách.",
+        "Single leaves on tree crowns." => "Jednotlivé listy v korunách stromů.",
+        "Beams from headlights and glints on wet surfaces." => "Kužely světlometů a odlesky na mokrém povrchu.",
+        "More people need a restart." => "Více lidí vyžaduje nové spuštění hry.",
+        "How many people walk the streets. Other takes a number from 0 to 10." => "Kolik lidí chodí po ulicích. Jiné přijme číslo od 0 do 10.",
+        "How many cars drive around. Other takes a number from 0 to 10." => "Kolik aut jezdí kolem. Jiné přijme číslo od 0 do 10.",
+        "Bright lamps and signs glow at night." => "Jasné lampy a nápisy v noci září.",
+        "Soft shade where walls meet and under cars." => "Jemný stín v koutech a pod auty.",
+        "What wet streets reflect. You will see it when it rains." => "Co se odráží v mokrých ulicích. Uvidíte to, až bude pršet.",
+        "What wet streets reflect." => "Co se odráží v mokrých ulicích.",
+        "Waves and reflections on the river, or a plain surface." => "Vlny a odlesky na řece, nebo jednoduchá hladina.",
+        "Shows only with glow or corner shading on." => "Je vidět jen se zapnutou září nebo stínem v rozích.",
+        "Blurs the edges of the picture at speed." => "Při rychlé jízdě rozmaže okraje obrazu.",
         "SETTINGS - GAME PAUSED" => "Nastavení - hra pozastavena",
-        "DISPLAY AND CONTROLS" => "Obraz a ovládání",
-        "DISPLAY - GRAPHICS" => "Obraz - grafika",
-        "DISPLAY - SURFACES"=>"Obraz - povrchy",
         "Relief up close"=>"Hloubka zblízka",
-        "PREPARING GROUND - ESC TO GO BACK"=>"Příprava terénu - ESC pro návrat",
-        "SOURCE TIER SPACING - ALWAYS 8 M"=>"Rozestup na rovině - vždy 8 m",
         "View distance from the street"=>"Dohled z ulice",
         "700 m (demanding)"=>"700 m (náročné)",
         "1000 m (demanding)"=>"1000 m (náročné)",
-        "PREPARING CAR REFLECTION - ESC TO GO BACK"=>"Příprava odrazů na autě - ESC pro návrat",
-        "PREPARING VIEW - ESC TO GO BACK"=>"Příprava dohledu - ESC pro návrat",
-        "STREET DISTANCE CONTROL IS NOT READY HERE"=>"Dohled z ulice zde zatím nelze změnit",
         "Ground spacing"=>"Rozestup bodů terénu",
         "Coarse (4 m)"=>"Hrubá (4 m)",
         "Normal (2 m)"=>"Běžná (2 m)",
         "Fine (1 m, demanding)"=>"Jemná (1 m, náročné)",
-        "Flat ground spacing"=>"Rozestup na rovině",
         "Grime, leaves and weathering"=>"Špína, listí a zvětrání",
         "Street models from above"=>"Modely z ulice i shora",
         "When zoomed in (demanding)"=>"Při přiblížení (náročné)",
         "Hedges and grass up close"=>"Živé ploty a tráva zblízka",
-        "ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING"=>"ENTER stíny - VPRAVO povrchy - předvolby zatím nejsou úplné",
-        "DISPLAY - SHADOWS"=>"Obraz - stíny",
-        "ENTER OPENS SHADOW CONTROLS - PRESETS PENDING"=>"ENTER otevře stíny - předvolby zatím nejsou úplné",
-        "ENTER RETURNS TO GRAPHICS"=>"ENTER se vrátí ke grafice",
         "Back"=>"Zpět",
-        "CAMERA CANNOT CHANGE RIGHT NOW" => "Kameru teď nelze změnit",
-        "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA" => {
-            "ENTER otevře zorné pole a kameru při chůzi"
-        }
-        "ENTER OPENS GRAPHICS" => "ENTER otevře grafiku",
-        "PHYSICAL IS THE ONLY HANDLING" => "Jediný jízdní model je fyzikální",
-        "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
-        "GRAPHICS LEVELS ARE NOT IN THIS GAME YET" => "Úrovně grafiky v této hře zatím nejsou",
-        "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET" => {
-            "Některá vlastní nastavení zatím nejsou dostupná"
-        }
-        "CHANGING THIS CHOOSES CUSTOM GRAPHICS" => "Změna zvolí vlastní grafiku",
-        "SET FOR THIS RUN BY A LAUNCH OPTION" => "Pro toto spuštění dáno parametrem",
-        "SHOWS ONCE THE GRAPHICS ARE READY" => "Projeví se, až bude grafika připravena",
-        "COULD NOT CHANGE THIS - KEPT AS BEFORE" => "Nelze změnit - ponecháno jako dříve",
-        "AO COULD NOT BE PREPARED - KEPT AS BEFORE" => {
-            "AO se nepodařilo připravit - ponecháno jako dříve"
-        }
-        "REFLECTIONS COULD NOT BE PREPARED - KEPT AS BEFORE" => {
-            "Odlesky se nepodařilo připravit - ponecháno jako dříve"
-        }
-        "REFLECTIONS SHOW ON WET STREETS" => "Odlesky jsou vidět na mokrých ulicích",
-        "MOTION BLUR SHOWS WITH GLOW OR AO ON" => "Rozmazání je vidět se zapnutou září nebo AO",
-        "SETTINGS SAVE AUTOMATICALLY" => "Nastavení se ukládá automaticky",
-        "CHANGES SAVED" => "Změny uloženy",
-        "CHANGES LAST THIS SESSION" => "Změny platí jen pro tuto hru",
-        "COULD NOT SAVE SETTINGS" => "Nastavení se nepodařilo uložit",
-        "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
-        "ENTER CHOOSE - ESC BACK" => "ENTER POTVRDIT - ESC ZPĚT",
         _ => en,
     }
 }

@@ -85,8 +85,8 @@ fn walking_camera_row_uses_source_select_order_and_edits_only_motion() {
     assert_eq!(motion(panel.input(Key::Activate, &prefs)), Some(Motion::Device), "Enter wraps");
     assert_eq!(motion(panel.input(Key::Left, &prefs)), Some(Motion::Gentle));
     let rows = panel.rows(snapshot(&prefs));
-    assert_eq!(rows[5], " - Walking camera       Keep steady");
-    assert!(rows[6].is_empty(), "device note only for the device option");
+    assert_eq!(rows[5], " - Walking camera       Keep steady [<] [>]");
+    assert_eq!(rows[6], "How much the view moves with your steps.");
     prefs.motion = Motion::Device;
     let rows = panel.rows(Snapshot {
         reduced_motion: Some(true),

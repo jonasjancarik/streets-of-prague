@@ -444,7 +444,10 @@ impl Work {
             let checked: Option<physics::UnchangedCook> = None;
             if checked.is_none() && self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
                 let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
-                if let Some((reason, kind)) = old.geometry_difference(new) {
+                // This job also brings in whatever the page was still waiting for.
+                // A landmark or passage arriving now is published like any other;
+                // only the same content must keep exactly the same collisions.
+                if old.same_content(new) && let Some((reason, kind)) = old.geometry_difference(new) {
                     anyhow::bail!("render-only request changed exact authoritative Source geometry: {reason} {kind:?}");
                 }
             }

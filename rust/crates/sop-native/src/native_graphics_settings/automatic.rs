@@ -115,6 +115,12 @@ impl App {
                 &&s.manual_quality_pages_ready(&g.renderer)
                 &&(self.auto_top()==Tier::High||g.renderer.car_probe_supported())))
     }
+    /// Auto at the top level draws car reflections. Prepare them before the
+    /// selection, so the first press of Apply is not refused.
+    pub(super) fn auto_kit_ready(&mut self)->Result<bool>{
+        if self.auto_top()==Tier::Ultra&&!self.prepare_probe_kit_owner()?{return Ok(false);}
+        Ok(self.auto_quality_available())
+    }
     pub(crate) fn auto_quality_available(&self)->bool{
         self.auto_quality_selectable()&&(self.auto_top()==Tier::High
             ||self.gpu.as_ref().is_some_and(|g|g.renderer.car_probe_ready()))

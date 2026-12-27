@@ -315,6 +315,19 @@ impl Streaming {
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
         #[cfg(not(feature="rapier-physics"))] {false}
     }
+    /// Whether posts need other streets to leave memory. Waiting for a
+    /// neighbour's wires is work, not a shortage, while a worker still fits.
+    /// Evicting for it dropped streets the held picture had to load again.
+    fn poles_need_room(&self)->bool{
+        #[cfg(feature="rapier-physics")] {
+            self.wire_poles.preparation_cpu_bytes().is_some()||self.lamp_posts.preparation_cpu_bytes().is_some()
+                ||(self.wire_poles.waiting_source()||self.lamp_posts.waiting_source())&&!self.worker_fits()
+        }
+        #[cfg(not(feature="rapier-physics"))] {false}
+    }
+    fn worker_fits(&self)->bool{
+        self.cache.cpu_headroom()>=sop_world::tile_job::physics_budget::WORKER_BYTES
+    }
     pub fn enable_landmarks(&mut self,location:&str,trace:Arc<Trace>)->Result<()> {
         anyhow::ensure!(location.len()<=4096,"landmark asset location metadata bound");
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
@@ -440,6 +453,9 @@ impl Streaming {
         let changed=self.parking_wire_home.take().is_some()||self.parking_source_homes.iter().any(Option::is_some);
         self.parking_recipe_bytes=0;
         self.parking_source_homes.fill(None);if changed{self.last_demand=None;}
+    }
+    pub(crate) fn parking_claimed(&self)->bool {
+        self.parking_wire_home.is_some()||self.parking_source_homes.iter().any(Option::is_some)
     }
     fn parking_wire_priority(&self)->Option<Ticket>{self.parking_wire_home.filter(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&r.payload.is_some()))}
     fn parking_wire_cpu_need(&self)->Result<Option<(usize,bool)>>{
@@ -1926,7 +1942,7 @@ impl Streaming {
             // target alone still permits already paid CPU pages up to
             // the projected limit. GPU and worker credit stay separate.
             let blocked = self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
-                || self.poles_cpu_wait() || self.actor_gpu_waiting() || parking_pressure || !density_ready;
+                || self.poles_need_room() || self.actor_gpu_waiting() || parking_pressure || !density_ready;
             let needs_room = blocked || self.memory.needs_world_room(
                 &self.cache, self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
                 retention_limit,

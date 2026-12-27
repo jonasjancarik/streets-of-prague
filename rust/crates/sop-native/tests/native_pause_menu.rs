@@ -65,14 +65,10 @@ fn real_manual_slot_actions_and_all_unavailable_gates_have_no_hidden_side_effect
     }
     menu.input(Key::Down, ready());
     assert_eq!(menu.input(Key::Activate, ready()), Action::LoadManual);
-    menu.input(Key::Down, ready());
-    assert_eq!(menu.input(Key::Activate, ready()), Action::AudioSettings);
-    menu.input(Key::Down, ready());
-    assert_eq!(menu.input(Key::Activate, ready()), Action::WeatherSettings);
-    menu.input(Key::Down, ready());
-    assert_eq!(menu.input(Key::Activate, ready()), Action::Settings);
-    menu.input(Key::Down, ready());
-    assert_eq!(menu.input(Key::Activate, ready()), Action::Quit);
+    for action in [Action::WeatherSettings, Action::Difficulty, Action::Vibration(None), Action::Language] {
+        menu.input(Key::Down, ready());
+        assert_eq!(menu.input(Key::Activate, ready()), action);
+    }
     menu.input(Key::Down, ready());
     assert_eq!(menu.input(Key::Activate, ready()), Action::Consumed);
     assert_eq!(menu.status().notice, Notice::ConfirmNew);
@@ -80,9 +76,11 @@ fn real_manual_slot_actions_and_all_unavailable_gates_have_no_hidden_side_effect
     assert_eq!(menu.input(Key::Activate, ready()), Action::Consumed);
     assert_eq!(menu.status().notice, Notice::ConfirmReturn);
     menu.input(Key::Down, ready());
+    assert_eq!(menu.input(Key::Activate, ready()), Action::Quit);
+    menu.input(Key::Down, ready());
     assert_eq!(menu.status().selected, 0);
     menu.input(Key::Up, ready());
-    assert_eq!(menu.status().selected, 8);
+    assert_eq!(menu.status().selected, 9);
 }
 #[test]
 fn actual_loading_owns_pause_while_background_saving_allows_resume() {
@@ -141,12 +139,7 @@ fn cached_readable_rows_report_only_real_receipts_without_internal_paths() {
         if notice == Notice::StorageFull {
             assert_eq!(rows[2], "STORAGE FULL - FREE SPACE AND RETRY");
         }
-        assert!(rows.iter().all(|row| {
-            row.chars().count() <= 48
-                && row
-                    .chars()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || " -/.:|ČŠ".contains(c))
-        }));
+        assert!(rows.iter().all(|row| row.chars().count() <= 112));
         assert!(
             !rows
                 .iter()
@@ -156,12 +149,12 @@ fn cached_readable_rows_report_only_real_receipts_without_internal_paths() {
 }
 
 #[test]
-fn language_footer_is_not_an_indexed_item_and_retains_pause_and_real_receipts() {
+fn language_key_keeps_the_focused_item_and_retains_pause_and_real_receipts() {
     let mut menu = Menu::default();
     menu.toggle(true, Operation::Idle);
     menu.input(Key::Down, ready());
     assert_eq!(menu.status().selected, 1);
-    assert!(menu.rows(ready())[14].ends_with("L ČEŠTINA"));
+    assert_eq!(menu.rows(ready())[10], "   Language  English [<] [>]");
     assert_eq!(menu.input(Key::Language, ready()), Action::Language);
     // Command delivery alone never invents a preference write or changes state.
     assert_eq!(menu.status().language, language::Lang::En);
@@ -175,9 +168,10 @@ fn language_footer_is_not_an_indexed_item_and_retains_pause_and_real_receipts() 
     ] {
         menu.report_language(receipt);
         let rows = menu.rows(ready());
-        assert!(rows[14].ends_with("L ENGLISH"));
-        assert!(!rows[1].is_empty());
-        assert!(rows.iter().all(|row| row.chars().count() <= 48));
+        assert_eq!(rows[10], "   Jazyk  Čeština [<] [>]");
+        // A stored change needs no words. A problem does.
+        assert_eq!(rows[1].is_empty(), receipt == language::Receipt::Stored);
+        assert!(rows.iter().all(|row| row.chars().count() <= 112));
         assert_eq!(menu.status().selected, 1);
         assert_eq!(menu.status().language_receipt, Some(receipt));
     }

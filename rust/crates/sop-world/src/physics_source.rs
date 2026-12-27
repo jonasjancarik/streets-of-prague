@@ -250,6 +250,15 @@ impl Prepared {
         self.geometry_difference(other).is_none()
     }
 
+    /// Whether both were built from the same landmarks and passages. A page can
+    /// gain them after its first load, and then its collisions change for real.
+    pub fn same_content(&self, other: &Self) -> bool {
+        let (a, b) = (self.world(), other.world());
+        a.landmarks.attempted == b.landmarks.attempted
+            && a.landmarks.sites().map(|p| p.digest).eq(b.landmarks.sites().map(|p| p.digest))
+            && a.passages.prepared.is_some() == b.passages.prepared.is_some()
+    }
+
     /// Identify the first failed invariant without logging or copying entire tiles.
     pub fn geometry_difference(&self, other: &Self) -> Option<(&'static str, Option<Kind>)> {
         let bits = |a: &[f64], b: &[f64]| {

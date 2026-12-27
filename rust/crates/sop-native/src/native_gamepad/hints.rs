@@ -101,8 +101,38 @@ fn mission_hint(context: Context, index: usize, source: &str, out: &mut String) 
 }
 // These panels have fixed control labels, unlike gameplay hints. In Czech,
 // "S" in "VOLBA SE UKLÁDÁ S HROU" is a preposition, never the brake key.
+/// The pause menu's own footer. The stick selects and changes, so the arrow
+/// keys become one hint, and the shoulder buttons that change tabs join it.
+fn menu_footer(source: &str, out: &mut String) -> bool {
+    let cs = source.starts_with("NAHORU DOLŮ ") || source.starts_with("VLEVO VPRAVO ");
+    if !cs && !source.starts_with("UP DOWN ") && !source.starts_with("LEFT RIGHT ") { return false; }
+    let rest = if let Some(rest) = source.strip_prefix(if cs { "NAHORU DOLŮ Výběr - VLEVO VPRAVO Změna" } else { "UP DOWN Select - LEFT RIGHT Change" }) {
+        out.push_str(if cs { "DPAD/LS Výběr a změna" } else { "DPAD/LS Select and change" });
+        rest
+    } else {
+        let keys = [["UP DOWN ", "LEFT RIGHT "], ["NAHORU DOLŮ ", "VLEVO VPRAVO "]][usize::from(cs)];
+        let Some(rest) = keys.iter().find_map(|k| source.strip_prefix(k)) else { return false };
+        // Older capital footers keep their own table.
+        if !rest.chars().any(char::is_lowercase) { return false; }
+        out.push_str("DPAD/LS ");
+        rest
+    };
+    for word in rest.split_inclusive(' ') {
+        match word.trim_end() {
+            "ENTER" => out.push('A'),
+            "ESC" => out.push('B'),
+            word => out.push_str(word),
+        }
+        if word.ends_with(' ') { out.push(' '); }
+    }
+    if ["ESC Back", "ESC Resume", "ESC Zpět", "ESC Pokračovat"].iter().any(|end| source.ends_with(end)) {
+        out.push_str(if cs { " - LB RB Záložky" } else { " - LB RB Tabs" });
+    }
+    true
+}
 fn panel_hint(source: &str, out: &mut String) {
     out.clear();
+    if menu_footer(source, out) { return; }
     let text = match source {
         "UP DOWN SELECT - LEFT RIGHT CHANGE" => "DPAD/LS UP DOWN SELECT - LEFT RIGHT CHANGE",
         "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA" => {
@@ -110,36 +140,18 @@ fn panel_hint(source: &str, out: &mut String) {
         }
         "UP DOWN SELECT - ENTER CHOOSE" => "DPAD/LS SELECT - A CHOOSE",
         "ŠIPKY VÝBĚR - ENTER ZVOLIT" => "DPAD/LS VÝBĚR - A ZVOLIT",
-        "UP DOWN SELECT - ENTER CHOOSE | F1 HELP" => "DPAD/LS SELECT  A CHOOSE  X HELP  L3 MAP",
-        "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT | F1 NÁPOVĚDA" => {
-            "DPAD/LS VÝBĚR  A POTVRDIT  X NÁPOVĚDA  L3 MAPA"
-        }
-        "ESC RESUME - F10 SOUND - F11 CAMERA | L ČEŠTINA" =>
-            "B RESUME | LB SOUND | RB CAMERA | Y ČEŠTINA",
-        "ESC POKRAČOVAT F10 ZVUK F11 KAMERA | L ENGLISH" =>
-            "B ZPĚT | LB ZVUK | RB KAMERA | Y ENGLISH",
-        "ENTER TOGGLE - F10 OR ESC CLOSE" => "A TOGGLE - B CLOSE",
-        "ENTER PŘEPNOUT - F10 NEBO ESC ZAVŘÍT" => "A PŘEPNOUT - B ZAVŘÍT",
-        "F11 OR ESC CLOSE" => "B CLOSE",
-        "F11 NEBO ESC ZAVŘÍT" => "B ZAVŘÍT",
         "Enter importovat - Esc zrušit" => "A importovat - B zrušit",
         "Esc zrušit" => "B zrušit",
         "Enter nebo Esc zpět" => "A nebo B zpět",
         _ => source,
     };
-    if text.starts_with("D DIFFICULTY: ") || text.starts_with("D OBTÍŽNOST: ") {
-        out.push_str("VIEW ");
-        out.push_str(&text[2..]);
-        if let Some(i) = out.find(" | V/") { out.replace_range(i+3..i+5, ""); }
-        return;
-    }
     for (i, word) in text.split(' ').enumerate() {
         if i != 0 {
             out.push(' ');
         }
         out.push_str(match word {
-            "ENTER" => "A",
-            "ESC" => "B",
+            "ENTER" | "Enter" => "A",
+            "ESC" | "Esc" => "B",
             "F11" if text.ends_with(" F11") => "A",
             _ => word,
         });
@@ -333,25 +345,20 @@ mod tests {
         assert_eq!(rows[5], "A START HERE - B CLOSE THE MAP");
     }
     #[test]
-    fn pause_shortcuts_keep_the_action_rows_and_width() {
+    fn menu_footers_name_controller_buttons_and_tabs() {
         let mut hints = Hints::default();
-        for [help, menu, difficulty] in [
-            ["UP DOWN SELECT - ENTER CHOOSE | F1 HELP",
-             "ESC RESUME - F10 SOUND - F11 CAMERA | L ČEŠTINA",
-             "D DIFFICULTY: NORMAL | V/RIGHT VIBRATION: OFF"],
-            ["NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT | F1 NÁPOVĚDA",
-             "ESC POKRAČOVAT F10 ZVUK F11 KAMERA | L ENGLISH",
-             "D OBTÍŽNOST: NORMÁLNÍ | V/VPRAVO VIBRACE: NELZE"],
+        for (keys, pad) in [
+            ("UP DOWN Select - LEFT RIGHT Change - ESC Back", "DPAD/LS Select and change - B Back - LB RB Tabs"),
+            ("UP DOWN Select - ENTER Choose - ESC Resume", "DPAD/LS Select - A Choose - B Resume - LB RB Tabs"),
+            ("LEFT RIGHT Change - ENTER Apply - ESC Back", "DPAD/LS Change - A Apply - B Back - LB RB Tabs"),
+            ("UP DOWN Change - ENTER Apply - ESC Cancel", "DPAD/LS Change - A Apply - B Cancel"),
+            ("NAHORU DOLŮ Výběr - VLEVO VPRAVO Změna - ESC Zpět", "DPAD/LS Výběr a změna - B Zpět - LB RB Záložky"),
+            ("NAHORU DOLŮ Výběr - ENTER Potvrdit - ESC Pokračovat", "DPAD/LS Výběr - A Potvrdit - B Pokračovat - LB RB Záložky"),
+            ("ESC Cancel", "B Cancel"),
+            ("Press Enter again to start over.", "Press A again to start over."),
         ] {
-            let input = [menu, help, menu, difficulty].map(String::from);
-            let rows = hints.panel(&input, true, 1);
-            assert_eq!(rows[0], menu);
-            assert!(rows[1].contains("X ") && rows[1].contains("L3 MAP"));
-            for key in ["B ", "LB ", "RB ", "Y "] { assert!(rows[2].contains(key)); }
-            assert!(rows[3].starts_with("VIEW ") && !rows[3].contains("V/"));
-            assert!(rows.iter().all(|l| l.chars().count() <= 48));
-            hints.controls_card(["X", "Y"]);
-            assert_eq!(hints.panel(&input, true, 1)[0], menu);
+            let input = ["ENTER PARK", keys].map(String::from);
+            assert_eq!(hints.panel(&input, true, 1), ["ENTER PARK", pad]);
             assert_eq!(hints.panel(&input, false, 1), input);
         }
     }

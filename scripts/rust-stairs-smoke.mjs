@@ -101,12 +101,12 @@ async function materialSettingsAndRecovery(){
   const frozen=s=>({clock:s.progress.clock,walker:s.game.walker,car:s.game.car,elapsed:s.game.elapsed,steps:s.physics.scene.steps});
   const held=frozen(before),generation=before.graphics.generation;
   const customFile=join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  await call({op:'pause_menu',action:'toggle'});await ui.settings('Graphics','Surfaces');
   let s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(s.settings.graphics.material_controls.ready,'actual material controls unavailable');
   const original=structuredClone(s.settings.graphics.source_inputs);
   for(const on of [!start,start]){
-    await ui.item('settings',1);s=await call({op:'status'});
+    await ui.row('CloseRelief');s=await call({op:'status'});
     assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
     assert.equal(s.settings.graphics.material_controls.close_relief,on);
     assert.equal(JSON.parse(readFileSync(customFile,'utf8')).closeRelief,on,'Source closeRelief not persisted');
@@ -114,7 +114,7 @@ async function materialSettingsAndRecovery(){
     assert.deepEqual(inputs,original,'close relief changed another quality consumer');assert.deepEqual(frozen(s),held,'surface settings moved body or Source clock');
     await shot('granite-relief-'+(on?'on':'off')+'-eye','eye',-.6);
   }
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
+  await ui.game('settings');
   s=await call({op:'status'});assert(s.pause_menu.state.open&&s.game.paused);
   await call({op:'gpu_destroy'});const until=Date.now()+90000;
   for(;;){s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'bounded same-source granite recovery');await sleep(30);}
