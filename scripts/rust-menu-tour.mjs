@@ -19,6 +19,7 @@ const {checkIn} = await import('./game-lock.mjs');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const main = dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8'}).trim());
 const {values: o} = parseArgs({options: {
+  'shop-levels': {type: 'boolean'},
   out: {type: 'string'}, bin: {type: 'string'}, size: {type: 'string', default: '1600x1000'}, map: {type: 'string'},
   czech: {type: 'boolean', default: false}, quick: {type: 'boolean', default: false}, life: {type: 'boolean', default: false}, levels: {type: 'boolean', default: false},
 }});
@@ -32,9 +33,12 @@ verifyScene(set, main, options);
 const slot = await checkIn('game', 'rust-menu-tour.mjs');
 await waitForMachine();
 const [width, height] = o.size.split('x');
-const {port, args} = await sceneLaunch({save, place: {at: [50.0715, 14.4045, 243]}, hour: 13, quality: 'ultra', set, options, width, height});
+const shop = o['shop-levels'];
+const place = shop ? {at: [50.076325, 14.450636, 342]} : {at: [50.0715, 14.4045, 243]};
+const {port, args} = await sceneLaunch({save, place, hour: shop ? 22 : 13, quality: 'ultra', set, options, width, height});
 await slot.take();
-const child = spawn(set.game, args, {windowsHide: true, env: {...process.env, NO_COLOR: '1', RUST_LOG: pictureLog()}});
+const child = spawn(set.game, args, {windowsHide: true, env: {...process.env, NO_COLOR: '1', RUST_LOG: pictureLog(),
+  ...(shop ? {SOP_LOCAL_LIGHT:'on', SOP_PROBE_GI:'1', SOP_EMISSIVE_VOXELS:'1', SOP_WINDOW_SPILL:'1', SOP_WINDOW_SHADOWS:'1'} : {})}});
 let log = '', s;
 for (const io of [child.stdout, child.stderr]) io.on('data', d => { log += d; });
 const until = Date.now() + 420_000, took = [];
@@ -94,7 +98,59 @@ try {
   await wait('the street', s => s.ready && s.graphics.ready && s.ground_ready && s.physics?.ready && s.physics.r2_ready && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9, 240_000);
   for (let left = 240; left > 0;) { left -= (await call({op: 'step', dt: 1 / 60, input: {}, count: Math.min(left, 60)})).batch?.completed ?? 0; await delay(20); }
   if (o.czech) { await open(); await ui.item('pause', 6); await ui.close('pause'); }
-  if (!o.levels) await step('pictures of every page', async () => {
+  if (shop) await step('night shop quality ladder', async () => {
+    const advance = async count => {
+      while (count > 0) {
+        const reply = await call({op:'step', dt:1/60, input:{}, count:Math.min(count,30)});
+        count -= reply.batch?.completed ?? 0;
+        await delay(50);
+      }
+    };
+    for (const [i,tier] of ['ultra','high','medium','low','lowest','high'].entries()) {
+      console.log('Checking', tier);
+      if (i) {
+        await open(); await ui.settings('Levels'); await ui.row('Level:'+tier); await ui.row('Apply');
+        await wait(tier, () => level() === tier && !s.settings.graphics.manual_preset.pending);
+        if (s.pointer_ui.panel !== 'none') await ui.close(s.pointer_ui.panel);
+        await wait('play', s => !s.game.paused && s.pointer_ui.panel === 'none');
+      }
+      for (const view of ['eye','overhead']) {
+        await call({op:'view', view});
+        await advance(30);
+        if (view === 'eye') {
+          const turn = (90-place.at[2])*Math.PI/180 - (await call({op:'status'})).game.walker.h;
+          await call({op:'orbit',yaw:Math.atan2(Math.sin(turn),Math.cos(turn)),pitch:-.46});
+        }
+        await advance(120);
+        const name = i+'-'+tier+'-'+view;
+        const deadline = Date.now()+90000;
+        for (;;) {
+          s = await call({op:'status'});
+          const c = s.close_facades;
+          if (!s.streaming.required_missing && (view === 'overhead' || !c ||
+              (!c.pending_jobs && c.visible_walls >= Math.min(c.high_walls,c.considered_interest)))) break;
+          assert(Date.now()<deadline, name+' did not finish loading');
+          await advance(12);
+          await delay(100);
+        }
+        await advance(12);
+        await shot(name);
+        s = await call({op:'status'});
+        const light=s.indirect_light;
+        console.log(name, JSON.stringify(light), 'walls', s.close_facades?.visible_walls);
+        writeFileSync(join(out,name+'-status.json'),JSON.stringify(s));
+        assert.equal(s.streaming.required_missing,0);
+        assert.equal(s.game.view,view);
+        assert.equal(light.requested,true);
+        const full = ['ultra','high'].includes(tier);
+        assert.equal(light.active,view==='eye' && (full || tier==='medium'));
+        assert.equal(light.window_resources.atlas,full);
+        if (view==='eye' || !full) assert.equal(light.window_resources.shadows,full);
+        assert(!log.includes('uncaptured GPU error'));
+      }
+    }
+  });
+  if (!shop && !o.levels) await step('pictures of every page', async () => {
     await open(); await shot('game');
     await ui.item('pause', 3); await ui.ready('weather'); await shot('weather'); await ui.back('weather');
     await ui.ready('pause'); await ui.item('pause', 2); await ui.ready('saves'); await shot('saves'); await ui.back('saves');
@@ -115,7 +171,7 @@ try {
     }
     await ui.close('help'); await wait('play', s => s.pointer_ui.panel === 'none' && !s.game.paused);
   });
-  if (!o.quick) {
+  if (!shop && !o.quick) {
     await step('Ultra to Low with one Apply', async () => {
       await open(); await ui.settings('Levels'); assert.equal(level(), 'ultra');
       await ui.row('Level:low'); await shot('level-picked'); s = await call({op: 'status'}); assert.equal(level(), 'ultra', 'picked only');

@@ -77,6 +77,8 @@ pub mod sky_composition;
 pub mod sky_textures;
 mod frame_uniform;
 pub mod source_scene;
+#[cfg(not(target_arch = "wasm32"))]
+mod solstice;
 pub mod source_host;
 pub mod source_viewpoint;
 pub mod source_material_assets;

@@ -91,6 +91,9 @@ pub(crate) struct Page {
     source: Weak<Source>,
 }
 impl Page {
+    pub(crate) fn voxel_walls(&self) -> impl Iterator<Item = Arc<Complete>> + '_ {
+        self.ranges.iter().flat_map(|r| &r.walls).filter_map(|w| w.owner.upgrade())
+    }
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }

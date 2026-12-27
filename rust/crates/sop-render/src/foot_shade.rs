@@ -15,11 +15,11 @@ pub fn shader() -> String {
     let end = source
         .find("struct Output")
         .expect("shared source resource declarations");
-    format!(
+    crate::sun_shadows::material_shader(&format!(
         "{}\n{}",
         &source[..end],
         include_str!("../../../shaders/native_foot_shade.wgsl")
-    )
+    ))
 }
 /// A linear exact charge receipt. Only its actual current renderer owner can
 /// authorize release; a tile ticket by itself survives device reset.

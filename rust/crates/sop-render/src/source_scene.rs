@@ -2,6 +2,8 @@
 crate::antialiasing::visit::fields!(ReadySourceScene; world, station_glass, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
 #[path="lamp_shadows/posed.rs"]
 pub(crate) mod lamp_posed;
+#[path="lamp_shadows/window.rs"]
+pub(crate) mod window_shadow;
 use crate::{
     CameraUniform, Renderer,
     actors::Actor,
@@ -675,6 +677,8 @@ impl ReadySourceScene {
     }
 }
 pub struct ReadySourceTarget {
+    #[cfg(not(target_arch="wasm32"))]
+    solstice: Option<crate::solstice::Gi>,
     #[cfg(not(target_arch="wasm32"))]
     identity:Arc<()>,
     renderer: Arc<()>,
@@ -1528,6 +1532,11 @@ impl TargetPreparation {
             }
             None => None,
         };
+        #[cfg(not(target_arch="wasm32"))]
+        let solstice = (std::env::var("SOP_SOLSTICE_GI").as_deref() == Ok("1")
+            && depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
+            && self.device.limits().max_compute_invocations_per_workgroup >= 64)
+            .then(|| crate::solstice::Gi::new(&self.device, [extent.width, extent.height], samples, &depth_view, &color_view));
         let mirror=self.mirror.as_ref().map(|token|crate::source_mirror::TargetPreparation::new(&self.device,token.clone(),[extent.width,extent.height],samples)).transpose()?;
         let validation = validation.pop();
         let oom = oom.pop();
@@ -1538,6 +1547,8 @@ impl TargetPreparation {
             "source target preparation failed: {validation:?} {oom:?}"
         );
         Ok(PreparedTarget{target:ReadySourceTarget {
+            #[cfg(not(target_arch="wasm32"))]
+            solstice,
             #[cfg(not(target_arch="wasm32"))]
             identity:Arc::new(()),
             renderer: Arc::clone(&self.lighting_owner),
@@ -1620,6 +1631,8 @@ impl Renderer {
     ) -> Result<DrawStats> {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
+        #[cfg(not(target_arch="wasm32"))]
+        let gi_camera = camera;
         let source = self
             .source_scene
             .as_ref()
@@ -2074,6 +2087,9 @@ impl Renderer {
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        if packet.street_lamps.is_some_and(|i| i.uniform.selected[3] >= 60) {
+            self.encode_window_shadow(&mut encoder, &mut stats)?;
+        }
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
             t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::River);
         }
@@ -2973,6 +2989,11 @@ impl Renderer {
         // RIVER_MIRROR.waterDrawn for the next frame's gate: the open or still
         // water drew in this scene (surface.ts onBeforeRender of 'water').
         if let Some(w)=&self.mapped_water{w.river().note_water(water.is_some()&&stats.mapped_water_open_draws+stats.mapped_water_quiet_draws>0);}
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(gi) = &target.solstice {
+            gi.draw(&mut encoder, &self.queue, gi_camera, target.extent.aspect(),
+                target.resolve.as_ref().unwrap_or(&target.color));
+        }
         // Source post reads the finished linear HDR scene (after weather/volumes)
         // and its stored depth; the GTAO (Custom ambient shading) reads that
         // final depth, then bloom reads the shaded colour, all before the

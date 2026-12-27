@@ -11990,6 +11990,10 @@ impl App {
             value["indirect_light"] = serde_json::json!({
                 "requested": self.local_light.requested(),
                 "active": self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.street_indirect_active()),
+                "window_resources": self.gpu.as_ref().map(|gpu| {
+                    let (atlas, shadows) = gpu.renderer.window_lighting_resources();
+                    serde_json::json!({"atlas":atlas,"shadows":shadows})
+                }),
                 "local_reflections": self.local_light.local_reflections,
             });
             value["scripted_queue_poll"] = serde_json::json!(&self.scripted_queue_poll);

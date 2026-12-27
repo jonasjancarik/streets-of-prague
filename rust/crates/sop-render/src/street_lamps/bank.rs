@@ -252,7 +252,7 @@ impl Ready {
             if layer == 2 && maps.bounce.is_some() && self.status.on <= 0.005 {
                 continue;
             }
-            let view = t.create_view(&Default::default());
+            let view = t.create_view(&wgpu::TextureViewDescriptor {mip_level_count:Some(1),..Default::default()});
             let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Source low/high/open/near additive pools"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

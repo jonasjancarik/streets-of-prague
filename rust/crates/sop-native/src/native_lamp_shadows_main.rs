@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use sop_app::persistence::preferences::Lang;
+use sop_app::persistence::graphics::Tier;
 use sop_render::car_environment::frame::titles::{Banner, Title};
 use std::time::{Duration, Instant};
 
@@ -319,9 +320,21 @@ impl App {
             for (i,c) in chosen.into_iter().enumerate(){if let Some((c,weight))=c {slots[i]=sop_render::lamp_shadows::close::aim(c,weight,roi,ground)?;ordinals[i]=c.ordinal as i32;rows[i]=c.row;}}
         }
         let mut input = input.with_shadows(level, eye)?.with_close(slots,roi,ordinals,now,self.scene_epoch,rows)?;
+        let tier = self.graphics_settings.inputs().tier;
+        let detailed = matches!(tier, Tier::High | Tier::Ultra);
+        let indirect = self.local_light.bounce && self.local_light.probe_gi
+            && (detailed || tier == Tier::Medium);
+        // Auto can keep the previous lamp map across a tier change.
+        // Use the effective tier as well as the renderer’s actual map size.
+        if !detailed {
+            gpu.renderer.release_window_lighting();
+        }
         if let Some((eye, _)) = eye {
             if active {
-                input.night_lighting(self.local_light.lamps, self.local_light.bounce && self.local_light.probe_gi);
+                input.night_lighting(self.local_light.lamps && tier != Tier::Lowest, indirect);
+                if detailed && indirect && let Some(light) = self.lighting_state {
+                    gpu.renderer.prepare_emissive_voxels(&mut input, &light, self.scene_epoch);
+                }
             } else if self.local_light.bounce
                 && let (Some(light), Some(stream)) = (self.lighting_state, &self.streaming)
             {
@@ -331,7 +344,7 @@ impl App {
                 });
                 gpu.renderer.prepare_street_bounce(
                     &mut input, eye, &light, (self.scene_epoch, stream.joined()),
-                    self.local_light.probe_gi, facades,
+                    indirect, facades,
                     |gather| { self.runtime.spawn_blocking(gather); },
                 );
             }

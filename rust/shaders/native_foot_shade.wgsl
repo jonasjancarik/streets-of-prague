@@ -25,7 +25,7 @@ struct FootShadeOutput {
   let lit=step(hour,array(22.5,26.,31.)[u32(band)])*light.control.z;
   // Keep the paving visible behind the light. The falloff across the
   // window and its jambs arrives in the same channel as the closing band.
-  return vec4(vec3(1.,.74,.45),near*near*.12*lit);
+  return vec4(vec3(1.,.74,.45),near*near*.12*lit*(1.-window_ground(input.world).y));
  }
  return vec4(colour,max(input.alpha,0.));
 }

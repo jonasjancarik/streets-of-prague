@@ -8,6 +8,51 @@ import { measure, pairs, report, startup } from './rust-compare-report.mjs';
 import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
 
+test('modelled shop captures hold the camera at the display', () => {
+  const args = ['--baseline','game','--candidate','game','--emissive-voxels','--shop-view','--hours','22'];
+  assert.throws(() => plan(args));
+  const { settings } = plan([...args,'--spot','bistro-sun']);
+  assert(settings.shopView);
+  assert.equal(settings.laps,0);
+  assert(plan([...args,'--spot','bistro-wide','--window-spill']).settings.windowSpill);
+  assert(plan([...args,'--spot','bistro-wide','--window-shadows']).settings.windowShadows);
+  assert.throws(() => plan([...args,'--spot','bistro-wide','--window-shadows','--window-spill']));
+  assert.throws(() => plan([...args,'--spot','bistro-wide','--window-spill','--control']));
+  assert.throws(() => plan(['--baseline','game','--candidate','game','--window-spill']));
+});
+
+test('emissive voxel comparison isolates native night lighting and supports A/A', () => {
+  const args = ['--baseline','game','--candidate','game','--emissive-voxels','--hours','22'];
+  const { settings } = plan(args);
+  assert(settings.emissiveVoxels && !settings.voxelControl);
+  assert(plan(['--baseline','game','--control','--hours','22','--emissive-voxels']).settings.voxelControl);
+  assert.throws(() => plan([...args,'--solstice-gi']));
+  assert.throws(() => plan([...args,'--views','overhead']));
+  const build = {hash:'same'};
+  assert.doesNotMatch(report({settings, builds:{baseline:build,candidate:build},runs:[],comparisons:[],complete:false}),/A\/A control/);
+});
+
+test('full renderer controls require the eye camera first and exclude the screen experiment', () => {
+  const args = ['--baseline','game','--candidate','lab','--solstice-full','unlit','--hours','22'];
+  assert.deepEqual(plan([...args,'--full-only']).runs, [{ hour: 22, role: 'candidate' }]);
+  assert.throws(() => plan([...args,'--solstice-gi']));
+  assert.throws(() => plan([...args,'--views','overhead']));
+  assert.throws(() => plan([...args.slice(0,4),'--full-only']));
+});
+
+test('Solstice compares the same live scene with candidate-only GI', () => {
+  const args = ['--baseline','game','--candidate','game','--solstice-gi'];
+  const { settings } = plan(args);
+  assert.deepEqual(plan([...args, '--reverse']).runs.map(r => r.role), ['candidate', 'baseline']);
+  assert.equal(settings.solsticeGi, true);
+  assert.throws(() => plan(['--baseline','game','--control','--solstice-gi']), /candidate/);
+  const build = { hash: 'same' };
+  const summary = report({ settings, builds: { baseline: build, candidate: build },
+    runs: [], comparisons: [], complete: false });
+  assert.match(summary, /Solstice screen GI on candidate only/);
+  assert.doesNotMatch(summary, /A\/A control/);
+});
+
 test('idle world reuse cannot hold a picture for unrequested tram rails', () => {
   const ticket = { tile: [53, 65], generation: 43 };
   const spare = { ticket, required: false, cpu_required: false, gpu_requested: false, gpu_reserved_bytes: 0 };

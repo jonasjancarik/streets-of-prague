@@ -65,7 +65,7 @@ impl Input {
     }
 
     pub fn indirect_active(&self) -> bool {
-        matches!(self.uniform.selected[3], 3..=5)
+        matches!(self.uniform.selected[3], 3..=5 | 12..=13 | 28..=29 | 60..=61)
     }
 }
 

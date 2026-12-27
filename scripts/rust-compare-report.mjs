@@ -55,7 +55,8 @@ export function measure(trace, window, settings) {
     } else streak = 0;
   }
   const steps = frames.at(-1).completed_world_steps - frames[0].completed_world_steps;
-  assert(steps > 0 && distance >= settings.laps * 2.5, 'walk did not advance');
+  if (settings.shopView) assert(steps > 0 && distance < .1, 'Shop camera moved or simulation stopped');
+  else assert(steps > 0 && distance >= settings.laps * 2.5, 'walk did not advance');
   const gpu = (trace.source_gpu_samples ?? []).filter(f => f.frame > first.frame && f.frame < last.frame);
   const usable = !trace.dropped_gpu_samples && trace.metadata.gpu_timing?.[0] &&
     !trace.metadata.gpu_timing[3] && gpu.length >= .95 * frames.length;
@@ -79,7 +80,7 @@ export function pairs(runs) {
     for (const x of a.windows) {
       const y = b.windows.find(w => w.view === x.view);
       assert(y, 'missing comparison view');
-      const drift = Math.abs(y.distance / x.distance - 1);
+      const drift = x.distance < .1 && y.distance < .1 ? 0 : Math.abs(y.distance / x.distance - 1);
       const offset = Math.hypot(x.first.x - y.first.x, x.first.y - y.first.y);
       const reason = offset > 0.6 || drift > .15 ? 'different walking paths'
         : x.first.cars !== y.first.cars || x.last.cars !== y.last.cars ? 'different parking census' : null;
@@ -92,16 +93,20 @@ export function pairs(runs) {
 }
 
 export function report({ settings, builds, runs, comparisons, complete }) {
-  const control = builds.baseline.hash === builds.candidate.hash &&
+  const control = (!settings.emissiveVoxels || settings.voxelControl) && !settings.solsticeFull && !settings.solsticeGi && builds.baseline.hash === builds.candidate.hash &&
     builds.baseline.shopTextures === builds.candidate.shopTextures;
   const lines = [
-    settings.startupFrames ? '# Native startup comparison' : '# Native walking comparison',
+    settings.startupFrames ? '# Native startup comparison' : settings.shopView ? '# Native stationary shop comparison' : '# Native walking comparison',
     '',
-    [settings.weather, settings.reflections && 'wet surfaces ' + settings.reflections,
+    [settings.weather, settings.windowShadows ? 'Pane lighting on both sides, dynamic window shadows on candidate at eye height' :
+      settings.windowSpill ? 'Emissive voxels on both sides, painted pool versus pane lighting at eye height' :
+      settings.emissiveVoxels && (settings.voxelControl ? 'Native GI on both sides' : 'Native GI on both sides, emissive voxels on candidate at eye height'),
+      settings.solsticeFull && 'Solstice full renderer (' + settings.solsticeFull + ') with simplified assets. Unequal workloads.',
+      settings.solsticeGi && 'Solstice screen GI on candidate only', settings.reflections && 'wet surfaces ' + settings.reflections,
       settings.ao && 'ambient shading ' + settings.ao, settings.trams && 'trams on', settings.river && 'river services on'].filter(Boolean).join(' · '),
     '',
-    `${settings.spot}, ${settings.quality}, ${settings.size}, ${settings.mode} mode. ${control ? 'A/A control with identical binaries.' : 'A/B comparison.'}`,
-    !complete ? '**Incomplete run.**' : settings.mode === 'quick' ? 'Preliminary results from a single pair per hour.' : 'Pairs alternate order. Check the spread and an unchanged build before interpreting small differences.',
+    `${settings.spot}, ${settings.quality}, ${settings.size}, ${settings.mode} mode. ${settings.fullOnly ? 'Candidate only.' : control ? 'A/A control with identical binaries.' : 'A/B comparison.'}`,
+    !complete ? '**Incomplete run.**' : settings.solsticeFull ? 'These walking samples exclude virtual mesh construction. Check the candidate log for scene preparation time.' : settings.mode === 'quick' ? 'Preliminary results from a single pair per hour.' : 'Pairs alternate order. Check the spread and an unchanged build before interpreting small differences.',
   ];
   if (!settings.startupFrames) lines.push('',
     '| Run | Hour | View | Metres | FPS | Frame p50 / p95 / p99 / max (ms) | CPU mean (ms) | GPU encoder mean (ms) | Held / longest (ms) |',
@@ -120,7 +125,7 @@ export function report({ settings, builds, runs, comparisons, complete }) {
       lines.push(`| ${r.name} | ${backend} | ${seconds(r.startup?.gpuMs)} | ${seconds(r.startup?.frameMs)} | ${seconds(r.startup?.readyMs)} | ${r.usedShopTextures ? 'yes' : 'no'} |`);
     }
   }
-  lines.push('', '## Candidate relative to baseline', '');
+  if (comparisons.length) lines.push('', '## Candidate relative to baseline', '');
   for (const p of comparisons) {
     if (p.startupPercent != null) {
       lines.push(`- ${p.hour}h (${p.baseline}, ${p.candidate}) — ${ms(p.startupPercent)}% change in time to a running world`);

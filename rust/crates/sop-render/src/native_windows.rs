@@ -48,7 +48,7 @@ pub(crate) fn shell_shader() -> String {
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32+crate::roof_fittings::BYTES;
 // Includes the shared sun and local lamp code in all three assembly copies.
-const ROOF_ASSEMBLY_BYTES: usize = 328 * 1024;
+const ROOF_ASSEMBLY_BYTES: usize = 304 * 1024 + 3 * crate::street_lamps::WGSL.len();
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=ROOF_ASSEMBLY_BYTES+std::mem::size_of::<crate::roof_fittings::Shapes>()+2*std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
 pub(crate) const ROOF_TILES: &str = include_str!("../../../shaders/roof_tiles.wgsl");
 /// What roof coverings are made of: the façades' scanned materials, and how zinc, copper,

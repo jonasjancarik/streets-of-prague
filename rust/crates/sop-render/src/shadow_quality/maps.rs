@@ -84,6 +84,11 @@ impl Publication<'_> {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         a.lamps.size = a.lamps.textures[0].width();
         a.lamps.bounce = None;
+        a.lamps.emission = None;
+        a.lamps.window_view = None;
+        if a.lamps.textures[2].mip_level_count() < 2 {
+            a.lamps.clear_window_lighting();
+        }
         r.shadow_quality = ready.wanted;
         r.shadow_inputs = ready.wanted_inputs;
         retired
@@ -292,7 +297,7 @@ impl RawMaps {
                         height: wanted.lamp_extent(i)[1],
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: crate::street_lamps::levels(i,wanted.lamp_size()),
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba16Float,
@@ -324,7 +329,7 @@ fn clear_maps(encoder:&mut wgpu::CommandEncoder,sun:&Option<wgpu::Texture>,lamps
         }
         if let Some(ts) = &lamps {
             for t in ts {
-                let view = t.create_view(&Default::default());
+                let view = t.create_view(&wgpu::TextureViewDescriptor {mip_level_count:Some(1),..Default::default()});
                 let _p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Source staged lamps clear"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -279,8 +279,17 @@ impl State {
         self.wait = Some("failed_source_or_preflight");
         Ok(())
     }
-    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<&str>{
-        self.failed.iter().any(|(epoch,ticket,spacing,clutter)|*epoch==self.epoch&&*spacing==target&&*clutter==roof_clutter&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
+    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,protected:impl Fn(Ticket)->bool)->Option<&str>{
+        // The same worker also upgrades landmarks, passages and physics.
+        // A failed optional replacement can leave a perfectly usable page.
+        self.failed.iter().any(|(epoch,ticket,spacing,clutter)| {
+            *epoch==self.epoch && *spacing==target && *clutter==roof_clutter
+                && cache.resident(ticket.tile).is_some_and(|r| {
+                    r.ticket==*ticket && (r.required() || protected(*ticket))
+                        && r.payload.as_ref().is_none_or(|p| p.world.render_spacing!=target
+                            || !crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter,roof_clutter))
+                })
+        }).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
     }
     /// A retained fully prepared candidate still owns replacement/Cache credit,
     /// but its blocking CPU task has joined before candidate becomes Some.

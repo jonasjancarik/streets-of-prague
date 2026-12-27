@@ -27,6 +27,13 @@ export function plan(args) {
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
     quality: string, map: string, assets: string, weather: string, reflections: string, ao: string, fov: string,
     trams: { type: 'boolean' }, river: { type: 'boolean' }, 'gpu-backend': string, 'startup-only': { type: 'boolean' },
+    'solstice-gi': { type: 'boolean' },
+    'emissive-voxels': { type: 'boolean' },
+    'window-spill': { type: 'boolean' },
+    'window-shadows': { type: 'boolean' },
+    'shop-view': { type: 'boolean' },
+    'solstice-full': string, 'full-only': { type: 'boolean' },
+    reverse: { type: 'boolean' },
   } });
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
   const mode = o.mode ?? 'quick', spot = o.spot ?? 'borivojova', quality = o.quality ?? 'high';
@@ -38,7 +45,7 @@ export function plan(args) {
   assert(views.every(v => ['eye','overhead'].includes(v)) && new Set(views).size === views.length, 'Invalid views');
   const places = read(join(root, 'scripts/rust-look-spots.json'));
   assert(Object.hasOwn(places, spot), `Unknown spot ${spot}`);
-  const order = mode === 'quick' ? 'AB' : 'ABBA';
+  const order = mode === 'quick' ? (o.reverse ? 'BA' : 'AB') : (o.reverse ? 'BAAB' : 'ABBA');
   const runs = hours.flatMap(hour => [...order].map(c => ({ hour, role: c === 'A' ? 'baseline' : 'candidate' })));
   const weather = o.weather ?? 'clear';
   assert(['clear','cloudy','rain','storm','mist','snow'].includes(weather), 'Invalid weather');
@@ -50,8 +57,39 @@ export function plan(args) {
     'gpu-backend': sceneBackend(o['gpu-backend']),
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   const fov = walkingLens(o.fov ?? places[spot].fov);
+  if (o['window-shadows']) {
+    assert(o['shop-view'] && !o.control && !o['window-spill'], 'Compare window shadows separately from window spill');
+    settings.windowShadows = true;
+  }
+  if (o['window-spill']) {
+    assert(o['shop-view'] && !o.control, 'Window spill requires a modelled shop comparison');
+    settings.windowSpill = true;
+  }
+  if (o['shop-view']) {
+    assert(o['emissive-voxels'] && /^(bistro|books|pharmacy)-/.test(spot),
+      'Use --shop-view with --emissive-voxels and a modelled shop preset');
+    settings.shopView = true;
+    settings.laps = 0;
+  }
+  if (o['emissive-voxels']) {
+    assert(!startupFrames && !o['solstice-full'] && !o['solstice-gi'] && views.includes('eye'),
+      'Emissive voxels require a street walk with native GI');
+    settings.emissiveVoxels = true;
+    settings.voxelControl = Boolean(o.control);
+  }
+  assert(!o['full-only'] || o['solstice-full'], '--full-only requires --solstice-full');
+  if (o['solstice-full']) {
+    assert(!o.control && !startupFrames && !o['solstice-gi'] && views[0] === 'eye');
+    assert(['lit','no-gi','unlit','clusters','voxels','diffuse'].includes(o['solstice-full']));
+    settings.solsticeFull = o['solstice-full'];
+    if (o['full-only']) settings.fullOnly = true;
+  }
+  if (o['solstice-gi']) {
+    assert(!o.control, 'Supply a candidate binary for Solstice GI');
+    settings.solsticeGi = true;
+  }
   if (fov !== undefined) settings.fov = fov;
-  return { o, settings, place: places[spot], runs };
+  return { o, settings, place: places[spot], runs: settings.fullOnly ? runs.filter(r => r.role === 'candidate') : runs };
 }
 
 function snapshot(s) {
@@ -129,18 +167,62 @@ async function driveViews(call, ctx) {
       await call({ op: 'orbit', yaw: Math.atan2(Math.sin(turn), Math.cos(turn)), pitch: place.pitch ?? -.06, fov: settings.fov });
     }
     await delay(2500);
+    if (view === 'eye' && ctx.fullReady) {
+      const deadline = Date.now() + 120000;
+      while (!ctx.fullReady()) {
+        assert(Date.now() < deadline, 'Full Solstice never drew a frame');
+        await delay(250);
+      }
+      await delay(1600);
+    }
     const settled = () => waitFor(call, s => ready(s, view), view + ' fronts and population');
-    const readyState = await settled();
+    let readyState = await settled();
+    if (settings.windowShadows) {
+      const deadline = Date.now() + 90000;
+      for (;;) {
+        await delay(2400);
+        const next = await settled();
+        if (next.parking.live.accepted === readyState.parking.live.accepted &&
+            (view !== 'eye' || snapshot(next).light.active)) break;
+        assert(Date.now() < deadline, 'Shop census or lighting did not settle');
+        readyState = next;
+      }
+    }
     if (view === 'eye' && settings.fov !== undefined) {
       assert(Math.abs(readyState.camera?.fov - settings.fov) < .01, 'This build did not apply the requested walking lens');
     }
     const shot = name + '-' + view + '.png';
     await call({ op: 'capture', path: join(out, shot) });
     await delay(1000);
+    if (settings.emissiveVoxels && !settings.shopView) {
+      // The first steps can cross a streaming boundary. Exercise the path
+      // before timing it, retaining all readiness checks on the measured lap.
+      const warm = await settled();
+      await walk(call, { ...snapshot(warm), h: warm.game.walker.h }, heading, 1);
+      await delay(1200);
+    }
     const s = await settled(), first = snapshot(s);
     first.h = s.game.walker.h;
-    const last = await walk(call, first, heading, settings.laps);
+    if (settings.shopView) await delay(7000);
+    const last = settings.shopView ? snapshot(await settled()) : await walk(call, first, heading, settings.laps);
     windows.push({ view, first, last, shot });
+    if (settings.shopView && view === 'eye') {
+      await call({ op: 'orbit', yaw: 0, pitch: -.58, fov: settings.fov });
+      await delay(1300);
+      await call({ op: 'capture', path: join(out, name + '-sill.png') });
+      if (settings.windowShadows) {
+        await call({ op: 'orbit', yaw: .55, pitch: -.58, fov: settings.fov });
+        await delay(1200);
+        await call({ op: 'capture', path: join(out, name + '-side.png') });
+        await call({ op: 'view', view: 'third' });
+        const third = await waitFor(call, state => ready(state, 'third'), 'third-person shadow check');
+        const turn = heading - third.game.walker.h;
+        const side = settings.spot === 'bistro-sun' ? 1.65 : .45;
+        await call({ op: 'orbit', yaw: Math.atan2(Math.sin(turn), Math.cos(turn)) + side, pitch: -.58 });
+        await delay(1800);
+        await call({ op: 'capture', path: join(out, name + '-third.png') });
+      }
+    }
     write(join(out, name + '-windows.json'), windows);
     console.log(`  ${view} frames ${first.frame}–${last.frame}, ${first.cars} parked, ${first.walls} detailed fronts`);
   }
@@ -159,6 +241,16 @@ async function run(ctx) {
   const [width,height] = settings.size.split('x');
   const { port, args } = await sceneLaunch({ save, metrics, place, hour, set, options: settings, width, height, quality: settings.quality });
   const child = spawn(build.path, args, { cwd: root, windowsHide: true, env: { ...process.env,
+    ...(settings.emissiveVoxels ? {
+      SOP_PROBE_GI: '1', SOP_SOLSTICE_GI: '0', SOP_LOCAL_LIGHT: 'on', SOP_FULL: 'off',
+      SOP_EMISSIVE_VOXELS: settings.windowShadows || settings.windowSpill || (!settings.voxelControl && ctx.role === 'candidate') ? '1' : '0',
+      SOP_WINDOW_SPILL: settings.windowSpill && ctx.role === 'baseline' ? '0' : '1',
+      SOP_WINDOW_SHADOWS: settings.windowShadows && ctx.role === 'candidate' ? '1' : '0',
+    } : {}),
+    ...(settings.solsticeFull ? { SOP_SOLSTICE_GI: '0', SOP_LAB_HOUR: String(hour),
+      SOP_PROBE_GI: ctx.role === 'candidate' ? '0' : '1',
+      SOP_FULL: ctx.role === 'candidate' ? settings.solsticeFull : 'off' } : {}),
+    ...(settings.solsticeGi ? { SOP_SOLSTICE_GI: ctx.role === 'candidate' ? '1' : '0' } : {}),
     NO_COLOR: '1', RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', ended = false, failure;
   for (const io of [child.stdout, child.stderr]) io.on('data', chunk => { log += chunk; });
@@ -178,6 +270,10 @@ async function run(ctx) {
         if (ended) throw failure ?? Error('Game exited during startup: ' + log.slice(-500));
         await delay(100, undefined, { signal: deadline });
       }
+      if (settings.solsticeFull && ctx.role === 'candidate') ctx.fullReady = () => {
+        if (ended) throw Error(log.slice(-900));
+        return log.includes('Solstice full frame');
+      };
       windows = await driveViews(call, ctx);
       await call({ op: 'shutdown' });
     }
@@ -190,7 +286,39 @@ async function run(ctx) {
     writeFileSync(join(out, name + '.log'), log);
   }
   assert.deepEqual(buildStamp(build.path), build, 'Binary or shop textures changed during run');
+  if (settings.solsticeGi) assert.equal(log.includes('Solstice screen GI active'), ctx.role === 'candidate',
+    'Solstice activation mismatch in ' + name);
   const trace = read(metrics);
+  assert(!log.includes('uncaptured GPU error'), 'Invalid GPU commands in ' + name);
+  if (settings.emissiveVoxels) {
+    const active = settings.windowShadows || settings.windowSpill || (!settings.voxelControl && ctx.role === 'candidate');
+    const eye = windows.find(w => w.view === 'eye');
+    assert(eye.first.light.active && eye.last.light.active, 'Native bounce inactive');
+    const updates = log.split('\n').filter(l => l.includes('Emissive voxels updated')).map(l => JSON.parse(l).fields);
+    assert.equal(updates.some(f => f.emitters > 0), active, 'Voxel activation mismatch in ' + name);
+    if (settings.windowShadows) {
+      assert(updates.some(f => f.pavement_peak > 0), 'No lit glass in ' + name);
+      assert.equal(log.includes('Window shadow drawn'), ctx.role === 'candidate', 'Shadow pass mismatch in ' + name);
+    }
+    if (settings.windowSpill) {
+      assert.equal(updates.some(f => f.glass_triangles > 0), ctx.role === 'candidate', 'Glass geometry mismatch in ' + name);
+      if (ctx.role === 'candidate' && settings.spot.startsWith('bistro-') && hour === 22) {
+        assert(updates.some(f => f.pavement_peak > 0), 'No light from the bistro panes');
+      }
+    }
+    if (active && settings.shopView) {
+      const trade = { bistro: 'noodle', books: 'book', pharmacy: 'pharmacy' }[settings.spot.split('-')[0]];
+      assert(updates.some(f => f[trade + '_goods'] > 0), 'Missing modelled merchandise for ' + trade);
+    }
+  }
+  if (settings.solsticeFull && ctx.role === 'candidate') {
+    const fields = log.split('\n').filter(l => l.includes('"message":"Solstice full ')).map(l => JSON.parse(l).fields);
+    assert(fields.some(f => f.mode === settings.solsticeFull && f.clusters > 0 && f.pages > 0), 'Missing virtual scene');
+    for (const w of windows) assert(fields.some(f => {
+      const frame = Number(f.frame?.match(/Some\((\d+)\)/)?.[1]);
+      return frame >= w.first.frame && frame <= w.last.frame && f.clusters > 0;
+    }), 'No Solstice geometry during ' + w.view);
+  }
   assert.equal(trace.metadata.data_built, ctx.inputs.map.built, 'Unexpected map edition');
   return { name, role: ctx.role, hour, adapter: trace.metadata.adapter, present: trace.metadata.present, startup: startup(trace, settings),
     usedShopTextures: log.includes('using prebuilt shop textures'),
@@ -205,6 +333,7 @@ async function main() {
   const inputs = verifyScene(set, shared, settings);
   const baseline = buildStamp(o.baseline);
   const builds = { baseline, candidate: o.control ? baseline : buildStamp(o.candidate) };
+  if (settings.emissiveVoxels) assert.deepEqual(builds.baseline, builds.candidate, 'Use the same binary for the voxel comparison');
   const result = { settings, builds, set, inputs, place, started: new Date().toISOString(), runs: [], comparisons: [], complete: false };
   if (o['dry-run']) { console.log(JSON.stringify({ ...result, plan: runs }, null, 2)); return; }
   const out = resolve(o.out ?? join(root, 'docs/evidence', 'rust-compare-' + Date.now()));
@@ -221,12 +350,14 @@ async function main() {
     save();
     await slot.take();
     for (const [i, spec] of runs.entries()) {
+      // Another build can consume the map reservation while we queue or walk.
+      if (settings.emissiveVoxels) await waitForMachine();
       const name = (i + 1) + '-' + spec.role;
       console.log(`${name} ${spec.hour}h`);
       assert.deepEqual(verifyScene(set, shared, settings), inputs, 'Scene data changed');
       const record = await run({ ...spec, name, out, build: builds[spec.role], settings, place, set, inputs });
       result.runs.push(record);
-      result.comparisons = pairs(result.runs);
+      if (!settings.solsticeFull) result.comparisons = pairs(result.runs);
       save();
     }
     assert.deepEqual(verifyScene(set, shared, settings), inputs, 'Scene data changed');
