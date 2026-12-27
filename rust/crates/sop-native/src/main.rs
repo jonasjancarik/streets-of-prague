@@ -10432,7 +10432,7 @@ impl App {
         }
         let transit_view=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),250.);
         let transit_quality=self.model_quality();
-        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
+        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25),self.progress.clock.t){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
         Self::apply_camera_jitter(self.camera_jitter,self.camera.as_mut().filter(|_|shake_view));
         self.eye_error = None;
@@ -10517,7 +10517,9 @@ impl App {
             }
         }
         if self.game.view==View::Eye&&let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()){
-            match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;let pitch=self.game.orbit_pitch;let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
+            match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;
+                let desk=v.manual.as_ref().is_some_and(|d| d.t15.is_some());
+                let pitch=(self.game.orbit_pitch-if desk {0.142}else{0.}).clamp(-1.54,1.54);let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
         }
         // Source upgrades can replace a Scene ticket while an unrelated car
         // still awaits presentation support. Publish the matching bench/static

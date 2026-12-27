@@ -442,7 +442,7 @@ impl State {
                 }
             }
             if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].clear();self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
-            if o.service.can_start_duty(v.id) && hud.decision.is_none() && self.takeover.is_none() {
+            if o.service.can_start_duty(v.id) && hud.decision.is_none() && self.takeover.is_none() && self.takeover_requested.is_none() {
                 self.rows[11].clear();
                 self.rows[11].push_str(hud.text("J START DUTY  /  9  ", "J NASTOUPIT DO SLUŽBY  /  9  "));
                 self.rows[11].push_str(line.headsign(o.service.front(v)));
@@ -1284,6 +1284,7 @@ pub(super) fn refresh(
     detail: bool,
     few_reach:f64,
     dt: f64,
+    clock: f64,
 ) -> Result<()> {
     let Some(owner) = owner else { return Ok(()) };
     if renderer.trams_admission(&owner.models).is_ok() {
@@ -1297,6 +1298,7 @@ pub(super) fn refresh(
             detail,
             few_reach,
             dt,
+            clock,
         )?;
     }
     Ok(())

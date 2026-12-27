@@ -147,6 +147,7 @@ impl Pictures {
         detail: bool,
         reach: f64,
         dt: f64,
+        clock: f64,
     ) -> Result<bool> {
         ensure!(
             self.owns(source) && self.published < u64::MAX,
@@ -228,6 +229,14 @@ impl Pictures {
                     glam::DMat4::from_translation(glam::dvec3(xy[0], (hf + hb) / 2., -xy[1]))
                         * glam::DMat4::from_rotation_y(heading)
                         * glam::DMat4::from_rotation_z(pitch);
+                let instruments = v.manual.as_ref().and_then(|d|d.t15.map(|ctl| {
+                    let warning=d.duty.as_ref().is_some_and(|run|run.warning>0.);
+                    let flags = u32::from(d.doors) | (u32::from(warning)<<1)
+                        | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
+                        | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
+                        | (u32::from(d.duty.is_some())<<5) | (u32::from(d.locked)<<6);
+                    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32]
+                })).unwrap_or_default();
                 let mut push = |draw, surface, matrix: glam::DMat4| -> Result<()> {
                     ensure!(
                         self.rows.len() < MAX_INSTANCES,
@@ -242,6 +251,7 @@ impl Pictures {
                         surface,
                         model: matrix.to_cols_array_2d(),
                         opening: row.opening as f32,
+                        instruments: if surface==Surface::Cab {instruments} else {[0.;4]},
                         destination,
                     });
                     Ok(())

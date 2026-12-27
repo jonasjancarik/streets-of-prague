@@ -142,6 +142,7 @@ mod tests {
                     surface: Surface::Body,
                     model: matrix.to_cols_array_2d(),
                     opening: 0.,
+                    instruments: [0.;4],
                     destination: 0,
                 })
                 .collect();

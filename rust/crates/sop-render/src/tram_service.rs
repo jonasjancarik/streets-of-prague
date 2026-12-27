@@ -52,6 +52,7 @@ pub struct Instance {
     pub surface: Surface,
     pub model: [[f64; 4]; 4],
     pub opening: f32,
+    pub instruments: [f32;4],
     pub destination: usize,
 }
 #[repr(C)]
@@ -126,6 +127,7 @@ impl Frame {
                 i.id <= u64::from(u32::MAX)
                     && i.destination < 2
                     && i.route < source.metadata.labels.len()
+                    && i.instruments.iter().all(|v| v.is_finite())
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
                 "tram actual pose fields"
@@ -217,12 +219,12 @@ impl Frame {
                     } as f32,
                     0.,
                 ],
-                text: [
+                text: if i.surface==Surface::Cab { i.instruments } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
                     0.,
                     0.,
-                ],
+                ] },
             };
             range.end += 1;
         }
@@ -366,7 +368,7 @@ pub fn shader() -> Result<String> {
         ),
         crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
-        include_str!("tram_service.wgsl")
+        concat!(include_str!("tram_service/instruments.wgsl"),"\n",include_str!("tram_service.wgsl"))
     ))
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
@@ -489,12 +491,13 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX,
             mapped_at_creation: true,
         });
+        let cab_ranges;
         {
             let mut mapped = vertices.get_mapped_range_mut(..).context("map tram geometry")?;
             let body = bytemuck::cast_slice(&source.vertices);
             mapped.slice(..body.len()).copy_from_slice(body);
             let mut desk = vec![bytemuck::Zeroable::zeroed(); cab::VERTICES];
-            cab::fill(&mut desk);
+            cab_ranges=cab::fill(&mut desk);
             mapped.slice(body.len()..).copy_from_slice(bytemuck::cast_slice(&desk));
         }
         vertices.unmap();
@@ -657,7 +660,8 @@ impl Renderer {
             shell_depth,
             geometry: std::array::from_fn(|i| {
                 if i >= cab::DESK {
-                    return cab::range(i, source.vertices.len() as u32);
+                    let (first,count) = cab_ranges[i-cab::DESK];
+                    return (source.vertices.len() as u32 + first,count);
                 }
                 let d = &source.metadata.draws[i];
                 (d.first, d.count)
@@ -751,7 +755,7 @@ mod tests {
     }
     #[test]
     fn coherent_tram_shader_is_valid_without_a_device() {
-        let s = super::shader().unwrap();
+        for s in [super::shader().unwrap(), include_str!("tram_service/mirrors.wgsl").to_owned()] {
         let m = wgpu::naga::front::wgsl::parse_str(&s)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
         wgpu::naga::valid::Validator::new(
@@ -760,6 +764,7 @@ mod tests {
         )
         .validate(&m)
         .unwrap();
+        }
     }
 }
 
