@@ -49,6 +49,8 @@ fn cab_colour(p:vec2f,c:vec3f,n:vec3f,info:vec3f,flags:u32,tag:u32)->vec3f{
             return select(select(back,red,held),select(back,red,emergency),p.x>.82);
         }
         if p.x>.09 && p.x<.91 && p.y>.872 && p.y<.956 && fract((p.x-.09)*7.317)<.83 {
+            let door=u32((p.x-.09)*7.317);
+            if (flags & (128u << door))!=0u {return red;}
             return select(select(green*.68,amber,open||locked),red,blink);
         }
         return back;

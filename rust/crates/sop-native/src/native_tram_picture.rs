@@ -234,9 +234,16 @@ impl Pictures {
                     let flags = u32::from(d.doors) | (u32::from(warning)<<1)
                         | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
                         | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
-                        | (u32::from(d.duty.is_some())<<5) | (u32::from(d.locked)<<6);
+                        | (u32::from(d.duty.is_some())<<5) | (u32::from(d.locked)<<6)
+                        | (u32::from(d.duty.as_ref().map_or(0, |r| r.obstructed))<<7);
                     [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32]
                 })).unwrap_or_default();
+                // Each 15T section has a forward and aft portal. During
+                // closure the simulation clock owns the six leaf positions.
+                let [forward_door, aft_door] = v.manual.as_ref().and_then(|d| d.duty.as_ref())
+                    .filter(|r| r.closing > 0. && part < 3)
+                    .map(|r| [r.strokes[2*part]/0.8, r.strokes[2*part+1]/0.8])
+                    .unwrap_or([row.opening;2]);
                 let mut push = |draw, surface, matrix: glam::DMat4| -> Result<()> {
                     ensure!(
                         self.rows.len() < MAX_INSTANCES,
@@ -250,7 +257,8 @@ impl Pictures {
                         draw,
                         surface,
                         model: matrix.to_cols_array_2d(),
-                        opening: row.opening as f32,
+                        opening: forward_door as f32,
+                        aft_opening: aft_door as f32,
                         instruments: if surface==Surface::Cab {instruments} else {[0.;4]},
                         destination,
                     });

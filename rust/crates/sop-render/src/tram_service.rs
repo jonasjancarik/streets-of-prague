@@ -17,7 +17,8 @@ pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const DRAWS: usize = cab::NEEDLE + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
-const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES
+const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES;
+const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
     + (cab::VERTICES * size_of::<sop_world::models::tram_service::Vertex>()) as u64;
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
@@ -54,6 +55,7 @@ pub struct Instance {
     pub surface: Surface,
     pub model: [[f64; 4]; 4],
     pub opening: f32,
+    pub aft_opening: f32,
     pub instruments: [f32;4],
     pub destination: usize,
 }
@@ -79,13 +81,13 @@ fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQ
     let vertices=(source.vertices.len()+cab::VERTICES).checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
     let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
     let upload=vertices.checked_add(texture_bytes(source.images.len())).context("tram actual upload invoice")?;
-    let resident=upload.checked_add(pose + mirrors::TARGET_BYTES).context("tram actual resident invoice")?;
+    let resident=upload.checked_add(pose + mirrors::TARGET_BYTES + CAMERA_BYTES).context("tram actual resident invoice")?;
     ensure!(resident<=GPU_LIMIT,"tram GPU family byte bound");
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
         cpu_bytes:cab::VERTICES*size_of::<sop_world::models::tram_service::Vertex>()+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
-        resident_gpu:resident,recurring_gpu:POSE_BYTES,upload_gpu:upload,
+        resident_gpu:resident,recurring_gpu:POSE_BYTES + CAMERA_BYTES,upload_gpu:upload,
     })
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -130,6 +132,7 @@ impl Frame {
                     && i.destination < 2
                     && i.route < source.metadata.labels.len()
                     && i.instruments.iter().all(|v| v.is_finite())
+                    && (0. ..=1.).contains(&i.aft_opening)
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
                 "tram actual pose fields"
@@ -219,7 +222,7 @@ impl Frame {
                             }
                         }
                     } as f32,
-                    0.,
+                    i.aft_opening,
                 ],
                 text: if i.surface==Surface::Cab { i.instruments } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
@@ -450,7 +453,7 @@ impl Renderer {
         if mode==crate::road_pose::Mode::Storage{
             ensure!(l.max_storage_buffers_per_shader_stage>=1&&l.max_storage_buffer_binding_size>=POSE_BYTES&&l.max_buffer_size>=POSE_BYTES,"tram storage pose limits");
         }else{
-            ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu-mirrors::TARGET_BYTES)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
+            ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu-mirrors::TARGET_BYTES-CAMERA_BYTES)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
             let frame=pose_layout_entries(mode);let camera=crate::camera_layout_entries();let portable=crate::shared_atmosphere::layout_entries_portable();let storage=crate::shared_atmosphere::layout_entries();
             let atmosphere=if crate::shadow_quality::portable::needed(&self.device){&portable[..]}else{&storage[..]};
             let environment=self.car_environment()?.material_layout_entries(&[]);
@@ -640,7 +643,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
-        frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes();
+        frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes() + CAMERA_BYTES;
         frame.status.texture_bytes = texture_bytes(source.images.len())+poses.texture_bytes()+mirrors::TARGET_BYTES;
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
         let mirrors = mirrors::Mirrors::prepare(self, scene.sample_count()).await?;

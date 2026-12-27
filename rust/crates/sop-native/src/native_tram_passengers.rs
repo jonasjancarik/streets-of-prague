@@ -61,6 +61,33 @@ fn waiting_people(
     }
 }
 
+fn thresholds(service: &Service, v: &sop_core::trams::Actor) -> [Part; 6] {
+    // Door centres in the 31.4 m 15T body bank. Other models use one
+    // boarding point per section as before.
+    let positions = [13.175, 7.375, 1.55, -1.95, -7.475, -13.275];
+    let parts = if v.on_duty() { positions.map(|offset| service.path_at(v, v.station + offset)) }
+        else { std::array::from_fn(|i| v.parts[i % 3]) };
+    parts.map(|p| Part {
+        x: p.x + p.angle.sin() * 1.6,
+        y: p.y - p.angle.cos() * 1.6,
+        angle: p.angle,
+    })
+}
+
+fn occupied(doors: &[Part; 6], crowd: &NativeCrowd) -> u8 {
+    let mut mask = 0;
+    for (_, [x, y], _, _) in crowd.tram_candidates() {
+        for (i, p) in doors.iter().enumerate() {
+            let (s, c) = p.angle.sin_cos();
+            let (dx, dy) = (x - p.x, y - p.y);
+            if (dx * c + dy * s).abs() < 0.83 && (dx * s - dy * c).abs() < 0.48 {
+                mask |= 1 << i;
+            }
+        }
+    }
+    mask
+}
+
 impl Passengers {
     pub fn new(lines: &[Arc<Line>], budget: &GraphBudget) -> Result<Self> {
         let count = lines.iter().map(|l| l.halts.len()).sum::<usize>();
@@ -239,11 +266,14 @@ impl Passengers {
             if active!=Some(id)||!service.driven(id)||service.actor(id).is_none_or(|v|v.speed>0.3)||self.at_vehicle(service,id).is_none(){self.open_requested=None;}
             else if crowd.tram_available()>=7{self.open(service,id,crowd,random)?;}
         }
+        let obstruction = active.and_then(|id| service.actor(id))
+            .filter(|v| v.manual.as_ref().and_then(|d| d.duty.as_ref()).is_some_and(|r| r.closing > 0.))
+            .map_or(0, |v| occupied(&thresholds(service, v), crowd));
         if let Some(id) = active.filter(|id| service.driven(*id))
             && let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
                 d.locked = self.vehicle == Some(id);
                 if let Some(run) = &mut d.duty {
-                    if self.step_dt.is_none() { run.closing = (run.closing - dt).max(0.); }
+                    if run.closing > 0. && self.step_dt.is_none() { run.advance_doors(dt, obstruction); }
                     d.locked |= run.closing > 0.;
                 }
         }
@@ -254,15 +284,7 @@ impl Passengers {
             .actor(id)
             .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
         let duty = v.on_duty();
-        // Centres of the six passenger portals in the 31.4 m 15T body bank.
-        let positions = [13.175, 7.375, 1.55, -1.95, -7.475, -13.275];
-        let parts = if duty { positions.map(|offset| service.path_at(v, v.station + offset)) }
-            else { std::array::from_fn(|i| v.parts[i % 3]) };
-        let doors = parts.map(|p| Part {
-            x: p.x + p.angle.sin() * 1.6,
-            y: p.y - p.angle.cos() * 1.6,
-            angle: p.angle,
-        });
+        let doors = thresholds(service, v);
         let doors = &doors[..if duty {6} else {3}];
         if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
         else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
@@ -344,7 +366,7 @@ impl Passengers {
                     if self.leaving == 0 && (self.boarding.is_empty() || self.timer >= 25.) {
                         if !run.exchanged { run.served += 1; }
                         run.exchanged = true;
-                        run.closing = 0.8;
+                        run.close_doors();
                         self.close(service, crowd)?;
                     } else {
                         run.warning = 3.;

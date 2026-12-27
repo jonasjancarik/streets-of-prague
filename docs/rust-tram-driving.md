@@ -9,7 +9,10 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
 
 * Use **X** at a platform to serve passengers. Press **X** again for the
   three-second departure warning. The warning repeats if boarding is still
-  in progress. Traction stays locked through the closing stroke.
+  in progress. During closure each portal checks for people independently.
+  An obstruction reverses the affected door. Its indicator turns red and the
+  card gives the door number, counting from the front. Traction stays locked
+  until all six doors are closed.
 * Hold **W** for power, release to coast and hold **S** to brake. **Space**
   applies emergency braking and **Q** rings the bell.
 * Stop with the front within nine metres of the target. The card shows
