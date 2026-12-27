@@ -256,11 +256,13 @@ impl Route {
 #[derive(Clone, Copy, Default)]
 pub struct Controls {
     pub movement: f64,
+    pub wet: f64,
     pub turn: f64,
     pub brake: bool,
     pub aim: Option<(f64, f64)>,
 }
 pub struct Drive {
+    pub t15: Option<super::t15::Controller>,
     pub route: Route,
     pub options: Vec<OptionTurn>,
     pub preference: i8,
@@ -299,6 +301,7 @@ impl Drive {
             return Err(NetworkError::Invalid("tram open initial route"));
         }
         let mut drive = Self {
+            t15: None,
             route,
             options: Vec::with_capacity(3),
             preference: 0,
@@ -414,20 +417,28 @@ impl Drive {
         }
         self.turning = turn;
         if self.locked {
+            if let Some(c) = &mut self.t15 {
+                c.park();
+            }
             *speed = 0.;
             self.extend(*station, net)?;
             return Ok(None);
         }
-        let a = if ctl.brake {
-            -3.2
-        } else if ctl.movement > 0. {
-            1.25 * (1. - 0.6 * *speed / 19.)
-        } else if ctl.movement < 0. {
-            -1.5
+        if let Some(c) = &mut self.t15 {
+            c.wet = ctl.wet;
+            *speed = c.step(*speed, dt, ctl.movement, ctl.brake);
         } else {
-            -0.12
-        };
-        *speed = (*speed + a * dt).clamp(0., 19.);
+            let a = if ctl.brake {
+                -3.2
+            } else if ctl.movement > 0. {
+                1.25 * (1. - 0.6 * *speed / 19.)
+            } else if ctl.movement < 0. {
+                -1.5
+            } else {
+                -0.12
+            };
+            *speed = (*speed + a * dt).clamp(0., 19.);
+        }
         let mut travel = *speed * dt;
         let hit = gap(&self.route, *station + HALF, 6. + travel);
         let mut wait = None;

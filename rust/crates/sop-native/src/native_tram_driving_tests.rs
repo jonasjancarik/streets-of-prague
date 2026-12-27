@@ -38,6 +38,7 @@ fn actual_driver(){
     let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);
     for (a,b) in before.into_iter().zip(after.parts){assert!((a.x-b.x).hypot(a.y-b.y)<1e-8);assert!((a.angle-b.angle).sin().abs()<1e-8);}
     let eye=owner.driver_eye(&Flat).unwrap().unwrap();assert!(eye.into_iter().all(f64::is_finite));
+    assert!(after.manual.as_ref().unwrap().t15.is_some());
     let initial=after.station;let fixed=1./60.;let mut switches=0;
     // At a platform a prior wait remains visible to the other tram until
     // gapToTram actually runs again. Use real IDs and unmodified track poses.
@@ -62,6 +63,7 @@ fn actual_driver(){
         owner.step(&clock,fixed,[-4364.306406795208,2322.3117727721074],430.,&Empty,false,&mut||{draws+=1;random.draw()}).unwrap();
     }
     let actor=owner.service.actor(id).unwrap();assert!(actor.station>initial+20.&&actor.speed>0.2,"actual manual track must advance under normal throttle");
+    assert_eq!(actor.manual.as_ref().unwrap().t15.unwrap().handle,1.);
     let at=[actor.parts[1].x,actor.parts[1].y];let source=serde_json::to_value(actor).unwrap();let mut input=crate::native_physics::actors::Inputs::default();
     assert_eq!(owner.prepare_physics(clock.t,&Flat,&|x,y,_|(x-at[0]).abs()<16.&&(y-at[1]).abs()<16.,&mut input,0).unwrap(),None);
     assert_eq!(input.iter().filter(|p|matches!(p.key,crate::native_physics::actors::Key::Tram(key)if key.id()==id)).count(),3);

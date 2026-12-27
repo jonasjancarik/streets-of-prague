@@ -1,5 +1,32 @@
 # Native manual tram driving
 
+## Line 9 · Škoda 15T prototype
+
+In the native game board a **15T on line 9** with E and take over with F.
+Switch to first person. Hold W for traction, release to coast, hold S for
+service braking or press Space for emergency braking. The lever moves
+continuously. The small ticks on the cab dial represent 5 km/h each.
+The HUD shows speed, controller demand and grade in percent. The switch
+and door controls are unchanged. This still uses the free-drive takeover
+(including the theft consequence) and does not enforce a scheduled route.
+
+The [controller](../rust/crates/sop-core/src/trams/t15.rs) uses estimated
+forces and a fixed loaded mass. It blends electric and mechanical braking,
+limits wheel force with weather wetness and adds a separate rail brake
+under emergency demand. The native physics snapshots provide the rise
+between the rear and front sections. Without both heights the track is
+assumed level. The existing speed ceiling and gap protection still apply.
+Inspect `trams.runtime.manual.t15` in diagnostics for the handle, force
+components in newtons, grade as a ratio and adhesion limit flag.
+Acceleration there is the drive model output before obstacle correction.
+
+The [provisional desk](../rust/crates/sop-render/src/tram_service/cab.rs)
+uses the front section's driver anchor. Only the lever and speed needle
+move. Buttons are placeholders. Cab geometry is omitted from compact views.
+Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
+
+## Shared controls
+
 Ordinary **E** boards the genuine scheduled tram. **F** takes that same Source
 `TramId` off its timetable, releases its actual driver through the shared Crowd,
 leaves PID and reports the Source theft crime. **W/S/Space** accelerate, brake

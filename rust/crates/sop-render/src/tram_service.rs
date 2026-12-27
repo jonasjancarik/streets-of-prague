@@ -10,11 +10,11 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::{mem::size_of, ops::Range, sync::Arc};
-use wgpu::util::DeviceExt;
+pub mod cab;
 mod lights;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = 80;
+const DRAWS: usize = cab::NEEDLE + 1;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
@@ -32,6 +32,7 @@ pub enum Surface {
     Fleet,
     Driver,
     Roof,
+    Cab,
 }
 impl Surface {
     // trams.ts sets castShadow on each section. tramStreet.ts swaps the
@@ -71,7 +72,7 @@ pub struct PreparationQuote {
     pub upload_gpu:u64,
 }
 fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQuote>{
-    let vertices=source.vertices.len().checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
+    let vertices=(source.vertices.len()+cab::VERTICES).checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
     let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
     let upload=vertices.checked_add(texture_bytes(source.images.len())).context("tram actual upload invoice")?;
     let resident=upload.checked_add(pose).context("tram actual resident invoice")?;
@@ -79,7 +80,7 @@ fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQ
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
-        cpu_bytes:size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
+        cpu_bytes:cab::VERTICES*size_of::<sop_world::models::tram_service::Vertex>()+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
         resident_gpu:resident,recurring_gpu:POSE_BYTES,upload_gpu:upload,
     })
 }
@@ -164,6 +165,7 @@ impl Frame {
                         && s.driver.is_some()
                         && i.draw == source.metadata.driver_draws[(i.id % 2) as usize]
                 }
+                Surface::Cab => i.part == 0 && i.kind == 0 && (cab::DESK..DRAWS).contains(&i.draw),
                 Surface::Roof => i.part == 0 && i.draw == source.metadata.roof_draw,
             };
             ensure!(draw && i.draw < DRAWS, "tram Source geometry/material ownership");
@@ -473,13 +475,21 @@ impl Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let environment = self.car_environment()?;
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let vertices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("complete5-kind Source tram geometry"),
-                contents: bytemuck::cast_slice(&source.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tram bodies and driver instruments"),
+            size: ((source.vertices.len()+cab::VERTICES)*size_of::<sop_world::models::tram_service::Vertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        {
+            let mut mapped = vertices.get_mapped_range_mut(..).context("map tram geometry")?;
+            let body = bytemuck::cast_slice(&source.vertices);
+            mapped.slice(..body.len()).copy_from_slice(body);
+            let mut desk = vec![bytemuck::Zeroable::zeroed(); cab::VERTICES];
+            cab::fill(&mut desk);
+            mapped.slice(body.len()..).copy_from_slice(bytemuck::cast_slice(&desk));
+        }
+        vertices.unmap();
         let poses=crate::road_pose::Bank::new_padded(&self.device,"retained actual tram poses",POSE_BYTES,mode)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("actual Source Canvas tram labels"),
@@ -636,6 +646,9 @@ impl Renderer {
             fleet,
             shell_depth,
             geometry: std::array::from_fn(|i| {
+                if i >= cab::DESK {
+                    return cab::range(i, source.vertices.len() as u32);
+                }
                 let d = &source.metadata.draws[i];
                 (d.first, d.count)
             }),

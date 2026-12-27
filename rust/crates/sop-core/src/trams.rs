@@ -7,6 +7,7 @@ use crate::{
 };
 pub mod board;
 pub mod manual;
+pub mod t15;
 mod spatial;
 use std::{mem::size_of, sync::Arc};
 pub const SECTION: f64 = 10.2;
@@ -546,6 +547,10 @@ impl Service {
         }
         let origin = self.lines[line].clone();
         let v = self.actor_mut(id).unwrap();
+        let mut drive = drive;
+        if v.kind == Kind::T15 && origin.reference == "9" {
+            drive.t15 = Some(t15::Controller::default());
+        }
         v.manual = Some(drive);
         v.station = start;
         v.dwell = 0.;
@@ -668,6 +673,9 @@ impl Service {
         };
         if let Some(d) = v.manual.as_mut() {
             d.locked = false;
+            // Unoccupied vehicles use the existing rolling model: the last
+            // sampled cab grade must not accelerate them indefinitely.
+            d.t15 = None;
             if v.speed > 0.2 {
                 d.coasting = true;
                 if self.rolling.len() == self.rolling.capacity() {

@@ -5636,7 +5636,7 @@ impl App {
         }
         if !contacts_resume&&!tours_resume&&initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
             let seen=|p:[f64;2]|(p[0]-centre[0]).hypot(p[1]-centre[1])<=radius;
-            trams.controls=sop_core::trams::manual::Controls{movement:self.input.throttle,turn:self.input.steer,brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag))};
+            trams.controls=sop_core::trams::manual::Controls{wet:self.progress.weather.conditions().wet,movement:self.input.throttle,turn:self.input.steer,brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag))};
             if let Some(crowd)=&mut self.city_crowd{
                 let protected=traffic.mounted_riders()+motion.mounted_riders();let waiting=trams.ride.vehicle.is_some_and(|id|self.stop_waiting.waiting_for_tram(id));
                 let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,waiting,&mut random,&mut|p|{

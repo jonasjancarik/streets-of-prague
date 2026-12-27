@@ -355,6 +355,15 @@ impl State {
             if o.driving(){
                 self.rows[1].push_str(if hud.touch {hud.text("DRIVING","ŘÍZENÍ")} else if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
                 let d=v.manual.as_ref()?;
+                if let Some(c) = d.t15 {
+                    let mode = if d.locked { hud.text("DOORS", "DVEŘE") }
+                        else if c.emergency { hud.text("EMERGENCY", "NOUZOVÁ BRZDA") }
+                        else if c.handle > 0. { hud.text("POWER", "TAH") }
+                        else if c.handle < 0. { hud.text("BRAKE", "BRZDA") }
+                        else if v.speed > 0. { hud.text("COAST", "VÝBĚH") }
+                        else { hud.text("HOLD", "STÁNÍ") };
+                    let _ = write!(self.rows[0], "   15T   {mode} {:.0}%   {:+.1}%", c.handle.abs()*100., c.grade*100.);
+                }
                 let junction=crate::native_transit_input::junction(d.junction,d.options.len());
                 hud.tram_controls(&mut self.rows[2],junction,o.passengers.at.is_some(),
                     o.passengers.vehicle.is_some()||o.passengers.open_pending());

@@ -52,12 +52,13 @@ impl Pictures {
         budget: &GraphBudget,
     ) -> Result<Self> {
         ensure!(
-            source.metadata.kinds.iter().all(|k| k
+            source.metadata.kinds.iter().enumerate().all(|(index, k)| k
                 .sections
                 .iter()
                 .map(|s| 2 + s.displays.len() + usize::from(s.numbers.is_some()))
                 .sum::<usize>()
                 + 2
+                + if index == kind(Kind::T15) { 3 } else { 0 }
                 <= 32),
             "tram retained per-kind pose bound"
         );
@@ -247,6 +248,19 @@ impl Pictures {
                 };
                 if detailed {
                     push(spec.body, Surface::Body, rigid)?;
+                    if part == 0 && v.rider
+                        && let Some(control) = v.manual.as_ref().and_then(|d| d.t15)
+                        && let Some(seat) = spec.driver
+                    {
+                        use sop_render::tram_service::cab;
+                        use glam::{DMat4, dvec3};
+                        let eye = rigid * DMat4::from_translation(dvec3(seat[0]+0.1, seat[1]+0.78, seat[2]));
+                        push(cab::DESK, Surface::Cab, eye)?;
+                        push(cab::LEVER, Surface::Cab, eye * DMat4::from_translation(cab::PIVOT.into())
+                            * DMat4::from_rotation_z(-0.48 * control.handle))?;
+                        push(cab::NEEDLE, Surface::Cab, eye * DMat4::from_translation(cab::DIAL.into())
+                            * DMat4::from_rotation_x((v.speed * 3.6 / 5. - 8.) * 0.27))?;
+                    }
                     push(spec.glass, Surface::Glass, rigid)?;
                     for d in &spec.displays {
                         push(*d, Surface::Display, rigid)?
