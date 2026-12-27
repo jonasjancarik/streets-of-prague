@@ -503,6 +503,13 @@ impl Cohort {
         }
         Ok(None)
     }
+    /// Whether the trees, shelters and signs are still as every recipe found them. While a
+    /// group waits for its ground, a vehicle may knock down the shelter it was planned round.
+    pub fn undisturbed(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> bool {
+        self.homes.iter().zip(&self.recipes).all(|(t, r)| {
+            r.as_ref().is_some_and(|r| cache.resident(t.tile).filter(|p| p.ticket == *t).and_then(|p| p.payload.as_ref()).is_some_and(|p| r.stamp.matches(index, *t, p)))
+        })
+    }
     pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
         ensure!(
             self.ready() && self.map.ptr_eq(&Arc::downgrade(index)),

@@ -123,8 +123,9 @@ class Ground:
         u, v = u - a, v - b
         return float((h[b, a] * (1 - u) + h[b, a + 1] * u) * (1 - v) + (h[b + 1, a] * (1 - u) + h[b + 1, a + 1] * u) * v)
 
-    def indoors(self, x, y):
-        """Whether the point lies in a house, which is more than a roof or a small pavilion over stairs."""
+    def indoors(self, x, y, low=False):
+        """Whether the point lies in a house, which is more than a roof or a small pavilion over stairs.
+        With low, those count too."""
         ox, oy = self.meta["origin"]
         size = self.meta["tile"]
         i, j = int((x + ox) // size), int((y + oy) // size)
@@ -133,20 +134,20 @@ class Ground:
                 if (a, b) not in self.houses:
                     raw = (self.dir / "tiles" / f"{a}_{b}.json").read_bytes()
                     tile = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-                    self.houses[a, b] = [h["rings"] for h in tile["buildings"] if h["h"] > 5.5 and h["minh"] < 2.5 and h["kind"] not in ("roof", "tent")]
-                if any(sum(within(ring, x, y) for ring in rings) % 2 for rings in self.houses[a, b]):
+                    self.houses[a, b] = [(h["rings"], h["h"] > 5.5 and h["kind"] not in ("roof", "tent")) for h in tile["buildings"] if h["minh"] < 2.5]
+                if any(sum(within(ring, x, y) for ring in rings) % 2 for rings, house in self.houses[a, b] if house or low):
                     return True
         return False
 
-    def pavement(self, x, y):
+    def pavement(self, x, y, far=80.0, low=False):
         """The nearest place in the open, a step away from every house."""
         ring = [(math.cos(i * math.pi / 8), math.sin(i * math.pi / 8)) for i in range(16)]
-        for r in np.arange(1.0, 80.0, 0.5):
+        for r in np.arange(1.0, far, 0.5):
             for c, s in ring:
                 p, q = x + c * r, y + s * r
-                if not self.indoors(p, q) and not any(self.indoors(p + a * 1.4, q + b * 1.4) for a, b in ring[::2]):
+                if not self.indoors(p, q, low) and not any(self.indoors(p + a * 1.4, q + b * 1.4, low) for a, b in ring[::2]):
                     return np.array([p, q])
-        return np.array([x, y])
+        return None
 
 
 def within(ring, x, y):
@@ -524,6 +525,9 @@ def station(uid, members, ways, levels, tracks, platforms, ground, lines, fix, r
             v["leads"] = "shop" if n in shut else "door" if ground.indoors(*v["at"]) else "street"
             if v["leads"] == "door":
                 v["out"] = ground.pavement(*v["at"])
+            # Stairs that end in a low hall drawn with walls let people out beside it.
+            elif beside := fix.get("nodes", {}).get(n, {}).get("beside"):
+                v["out"] = ground.pavement(*v["at"], low=True) if beside is True else np.add(v["at"], beside)
     for n, z in solve_heights(st, report, shut).items():
         st["nodes"][n]["z"] = fix.get("nodes", {}).get(n, {}).get("z", z)
     for ref, h in st["halls"].items():
@@ -618,7 +622,7 @@ def pack(st, street):
             o["name"] = v["name"]
             o["street"] = street.get(v["name"], "")
             o["leads"] = v["leads"]
-            if "out" in v:
+            if v.get("out") is not None:
                 o["out"] = at(v["out"])
         if v["kind"] == "edge":
             o["hall"], o["side"] = v["hall"], v["side"]

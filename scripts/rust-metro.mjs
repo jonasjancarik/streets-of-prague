@@ -163,7 +163,9 @@ try {
   if (o.measure) {
     await Promise.race([new Promise((r) => child.once('exit', r)), delay(20_000)]);
     // Longer than a string may be, so its rows are read one by one.
-    const file = readFileSync(join(out, 'metrics.json')), frames = rows(file, 'frames'), gpu_samples = rows(file, 'gpu_samples').concat(rows(file, 'source_gpu_samples')), last = frames.at(-1).at_ms;
+    const file = readFileSync(join(out, 'metrics.json')), frames = rows(file, 'frames'), gpu_samples = rows(file, 'gpu_samples').concat(rows(file, 'source_gpu_samples'));
+    if (!frames.length) throw Error('no frame was shown, so nothing was measured; is the screen on?');
+    const last = frames.at(-1).at_ms;
     const q = (v, k) => v.length ? v[Math.min(v.length - 1, Math.floor(v.length * k))].toFixed(1) : '-';
     rmSync(join(out, 'metrics.json')); // hundreds of megabytes
     let most = 0;

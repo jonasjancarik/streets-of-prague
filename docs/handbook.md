@@ -4097,7 +4097,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   plays in real time and writes frame times and memory.
   An exit `leads` to the `street` by open stairs, through the `door` of a house, or only into a
   `shop` or station hall. The generator decides from the map's buildings, and for a door it also
-  stores the nearest open pavement as `out`.
+  stores the nearest open pavement as `out`. `beside` on a node in `metro_overrides.json` does the same for
+  stairs that end in a low hall the game draws with walls.
   A style in `metro_styles.json` is a `form` (`trivault`, `vault` or `box`) with finishes for
   `wall`, `pillar`, `ceiling` and `floor`. `rows` are the courses of the wall behind the track,
   `kind#colour:metres` from the platform up, and `bands` upright strips in front of it, repeated

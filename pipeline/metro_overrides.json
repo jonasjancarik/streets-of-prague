@@ -25,6 +25,14 @@
           -12.6
         ],
         "why": "the passage would run over the flight from the platform"
+      },
+      "U106S1E2": {
+        "beside": [-7.5, 0],
+        "why": "the stairs end in a low hall that the game draws with walls"
+      },
+      "U106S1E3": {
+        "beside": true,
+        "why": "the stairs end in a low hall that the game draws with walls"
       }
     }
   },
@@ -221,6 +229,14 @@
           -8
         ],
         "why": "the lift stands behind the end of the platform, between the tracks"
+      }
+    }
+  },
+  "U115": {
+    "nodes": {
+      "U115S1E3": {
+        "beside": true,
+        "why": "the stairs end in a low hall that the game draws with walls"
       }
     }
   }

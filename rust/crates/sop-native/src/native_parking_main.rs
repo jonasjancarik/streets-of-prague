@@ -428,6 +428,11 @@ impl App {
         }
         if cohort.ready() {
             self.parking.previous=None;
+            if live && !cohort.undisturbed(stream.index(), &stream.cache) {
+                self.parking.cold=None;self.parking.needed=None;self.parking.live_mode=false;self.parking.clear_claims(stream);
+                self.parking.wait=Some("street changed while parking was prepared");
+                return Ok(false);
+            }
             if live {
                 // If this group's missing ground is already being cooked, let
                 // that job finish before publishing. No job means no delay.

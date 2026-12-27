@@ -253,14 +253,28 @@ impl State {
         let Some((part, echo)) = drawn.get(&place.s.desc.id) else { return false };
         let site = Site::of(&place.s.desc, reference);
         let (vp, eye) = site.matrix(camera, aspect);
-        let holes = holes(&place.s, vp, eye);
-        let Some(e) = place.s.exits.iter().filter(|e| e.opening.len() > 2).min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye))) else { return false };
+        // Where the street slopes, a hole farther up it may lie above the eye. It can't be looked
+        // into, and to the seam such an eye would be one underground.
+        let mut holes = holes(&place.s, vp, eye);
+        holes.retain(|o| o[0].z < eye.z - 0.05);
+        let Some(e) = place.s.exits.iter().filter(|e| e.opening.len() > 2 && e.opening[0].z < eye.z - 0.05).min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye))) else { return false };
         if holes.is_empty() || e.at.distance(eye) > if top { 220. } else { 90. } { return false; }
         let stand = e.threshold();
         let v = draw::View { vp, eye, player: stand, yaw: 0., top, cut: 2.3, time: 0., day: *day, graded: 1., exposure: mesh::adapt_near(&place.s, &place.light, stand, day), fade: 0., city: Some(city), openings: &holes, own: &[] };
         queue.submit([painter.draw(device, queue, out, size, &v, Some((&place.s, &[part][..], echo)), &[], &[])]);
         true
     }
+}
+/// Metres a person could walk from a point in a direction before something stops them.
+fn open_ahead(world: &GroundView<'_>, support: &sop_core::support::Support, x: f64, y: f64, h: f64) -> f64 {
+    let (dy, dx) = h.sin_cos();
+    let mut r = 0.4;
+    while r < 20. {
+        let (x, y) = (x + dx * r, y + dy * r);
+        if !world.ready(x, y) || sop_core::play::foot_blocked(&support.view(world), x, y) { break; }
+        r += 0.4;
+    }
+    r
 }
 impl Figure {
     fn new(source: &sop_world::models::avatar::PreparedAvatar, kind: u8, seed: u32) -> Result<Self> {
@@ -775,8 +789,9 @@ impl App {
     fn place_metro_walker(&mut self, target: [f64; 2]) -> Result<bool> {
         let Some(mvp) = &self.mvp else { return Ok(false) };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        // The door of a house can be some way from the stairs inside it.
-        for r in [0., 0.5, 1., 1.6, 2.4, 3.4, 5., 7., 9., 12., 15., 19., 24., 30.] {
+        // The door of a house can be some way from the stairs inside it. A spot shut in on
+        // all sides, such as a hollow between walls, serves only when there is no other.
+        for shut in [false, true] { for r in [0., 0.5, 1., 1.6, 2.4, 3.4, 5., 7., 9., 12., 15., 19., 24., 30.] {
             for j in 0..if r > 0. { 12 } else { 1 } {
                 let (dy, dx) = (j as f64 * std::f64::consts::FRAC_PI_6).sin_cos();
                 let (x, y) = (target[0] + dx * r, target[1] + dy * r);
@@ -784,6 +799,7 @@ impl App {
                 let mut support = sop_core::support::Support::default();
                 support.track(&world, x, y);
                 if support.level.unwrap_or(0) != 0 || sop_core::play::foot_blocked(&support.view(&world), x, y) { continue; }
+                if !shut && !(0..8).any(|k| open_ahead(&world, &support, x, y, f64::from(k) * std::f64::consts::FRAC_PI_4) > 4.) { continue; }
                 self.game.walker.x = x;
                 self.game.walker.y = y;
                 self.game.walker.vx = 0.;
@@ -794,8 +810,20 @@ impl App {
                 self.native_follow.reset().map_err(|e| anyhow::anyhow!("metro follow: {e:?}"))?;
                 return Ok(true);
             }
-        }
+        } }
         Ok(false)
+    }
+    /// The way somebody looks when they come out: ahead, unless a wall stands right there.
+    fn open_view(&self, ahead: f64) -> f64 {
+        const FAR: f64 = 18.;
+        let Some(mvp) = &self.mvp else { return ahead };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let w = &self.game.walker;
+        let room = |h: f64| open_ahead(&world, &self.game.walker_support, w.x, w.y, h).min(FAR);
+        if room(ahead) > 8. { return ahead; }
+        (0..24).map(|k| ahead + f64::from(k) * std::f64::consts::PI / 12.)
+            .map(|h| (h, room(h).min(room(h + 0.12)).min(room(h - 0.12)) + 5. * (h - ahead).cos()))
+            .max_by(|a, b| a.1.total_cmp(&b.1)).map_or(ahead, |b| b.0)
     }
     /// Loads the street over the station the player is going to.
     pub(super) fn tick_metro_walk_arrival(&mut self, dt: f64) -> Result<()> {
@@ -883,7 +911,7 @@ impl App {
         // Out of a house its wall lies behind, whichever way the stairs inside turned.
         let (x, y) = (self.game.walker.x - threshold[0], self.game.walker.y + threshold[2]);
         let (look, pitch) = if door && x.hypot(y) > 1. { (y.atan2(x), 0.) } else { (f64::from(look), f64::from(pitch)) };
-        self.game.walker.h = look;
+        self.game.walker.h = self.open_view(look);
         self.game.orbit_yaw = 0.;
         self.game.orbit_pitch = pitch;
         self.metro_walk.live = None;
