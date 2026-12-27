@@ -25,7 +25,7 @@ export function plan(args) {
   const { values: o } = parseArgs({ args, options: {
     baseline: string, candidate: string, control: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
     mode: string, out: string, spot: string, hours: string, views: string, size: string,
-    quality: string, map: string, assets: string, weather: string, reflections: string, ao: string, fov: string,
+    quality: string, map: string, assets: string, 'baseline-assets': string, weather: string, reflections: string, ao: string, fov: string,
     trams: { type: 'boolean' }, river: { type: 'boolean' }, 'gpu-backend': string, 'startup-only': { type: 'boolean' },
     'solstice-gi': { type: 'boolean' },
     'emissive-voxels': { type: 'boolean' },
@@ -38,6 +38,9 @@ export function plan(args) {
   assert(o.baseline && Boolean(o.candidate) !== Boolean(o.control), 'Supply --baseline PATH and either --candidate PATH or --control');
   const mode = o.mode ?? 'quick', spot = o.spot ?? 'borivojova', quality = o.quality ?? 'high';
   const size = o.size ?? '1600x900', views = (o.views ?? 'eye,overhead').split(',');
+  if (o['baseline-assets']) {
+    assert(!o.control && !o['emissive-voxels'], 'Use one asset set for same-build comparisons');
+  }
   const hours = (o.hours ?? '14').split(',').map(h => h.trim() ? Number(h) : NaN);
   assert(['quick','thorough'].includes(mode), 'Use --mode quick or thorough');
   assert(['lowest','low','medium','high','ultra'].includes(quality) && /^[1-9]\d*x[1-9]\d*$/.test(size), 'Invalid quality or size');
@@ -58,16 +61,16 @@ export function plan(args) {
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   const fov = walkingLens(o.fov ?? places[spot].fov);
   if (o['window-shadows']) {
-    assert(o['shop-view'] && !o.control && !o['window-spill'], 'Compare window shadows separately from window spill');
+    assert(o['emissive-voxels'] && o['shop-view'] && !o.control && !o['window-spill'], 'Compare window shadows separately from window spill');
     settings.windowShadows = true;
   }
   if (o['window-spill']) {
-    assert(o['shop-view'] && !o.control, 'Window spill requires a modelled shop comparison');
+    assert(o['emissive-voxels'] && o['shop-view'] && !o.control, 'Window spill requires a modelled shop comparison');
     settings.windowSpill = true;
   }
   if (o['shop-view']) {
-    assert(o['emissive-voxels'] && /^(bistro|books|pharmacy)-/.test(spot),
-      'Use --shop-view with --emissive-voxels and a modelled shop preset');
+    assert((o['emissive-voxels'] || o['baseline-assets']) && !startupFrames && /^(bistro|books|pharmacy)-/.test(spot),
+      'Use --shop-view with --emissive-voxels or --baseline-assets and a modelled shop preset');
     settings.shopView = true;
     settings.laps = 0;
   }
@@ -177,13 +180,13 @@ async function driveViews(call, ctx) {
     }
     const settled = () => waitFor(call, s => ready(s, view), view + ' fronts and population');
     let readyState = await settled();
-    if (settings.windowShadows) {
+    if (settings.windowShadows || ctx.editions) {
       const deadline = Date.now() + 90000;
       for (;;) {
         await delay(2400);
         const next = await settled();
         if (next.parking.live.accepted === readyState.parking.live.accepted &&
-            (view !== 'eye' || snapshot(next).light.active)) break;
+            (!settings.windowShadows || view !== 'eye' || snapshot(next).light.active)) break;
         assert(Date.now() < deadline, 'Shop census or lighting did not settle');
         readyState = next;
       }
@@ -194,7 +197,7 @@ async function driveViews(call, ctx) {
     const shot = name + '-' + view + '.png';
     await call({ op: 'capture', path: join(out, shot) });
     await delay(1000);
-    if (settings.emissiveVoxels && !settings.shopView) {
+    if ((settings.emissiveVoxels || ctx.editions) && !settings.shopView) {
       // The first steps can cross a streaming boundary. Exercise the path
       // before timing it, retaining all readiness checks on the measured lap.
       const warm = await settled();
@@ -331,10 +334,19 @@ async function main() {
   const bank = resolve(o.map ?? defaultBank(shared));
   const set = { bank, data: join(bank, 'praha_now'), assets: resolve(o.assets ?? join(root, 'public')), ao: settings.ao };
   const inputs = verifyScene(set, shared, settings);
+  // Castle geometry and light maps are versioned with each renderer.
+  const baselineSet = o['baseline-assets'] ? { ...set, assets: resolve(o['baseline-assets']) } : set;
+  const skyline = () => [baselineSet, set].map(({assets}) => ({
+    assets, geometry: fileHash(join(assets, 'hradcany-horizon.glb')), lights: fileHash(join(assets, 'hradcany-lights.webp')),
+  }));
+  const editions = baselineSet === set ? null : skyline();
+  if (editions) {
+    assert.deepEqual(verifyScene(baselineSet, shared, settings), inputs, 'Baseline scene inputs differ');
+  }
   const baseline = buildStamp(o.baseline);
   const builds = { baseline, candidate: o.control ? baseline : buildStamp(o.candidate) };
   if (settings.emissiveVoxels) assert.deepEqual(builds.baseline, builds.candidate, 'Use the same binary for the voxel comparison');
-  const result = { settings, builds, set, inputs, place, started: new Date().toISOString(), runs: [], comparisons: [], complete: false };
+  const result = { settings, builds, set, editions, inputs, place, started: new Date().toISOString(), runs: [], comparisons: [], complete: false };
   if (o['dry-run']) { console.log(JSON.stringify({ ...result, plan: runs }, null, 2)); return; }
   const out = resolve(o.out ?? join(root, 'docs/evidence', 'rust-compare-' + Date.now()));
   mkdirSync(dirname(out), { recursive: true });
@@ -351,16 +363,19 @@ async function main() {
     await slot.take();
     for (const [i, spec] of runs.entries()) {
       // Another build can consume the map reservation while we queue or walk.
-      if (settings.emissiveVoxels) await waitForMachine();
+      await waitForMachine();
       const name = (i + 1) + '-' + spec.role;
       console.log(`${name} ${spec.hour}h`);
-      assert.deepEqual(verifyScene(set, shared, settings), inputs, 'Scene data changed');
-      const record = await run({ ...spec, name, out, build: builds[spec.role], settings, place, set, inputs });
+      const current = spec.role === 'baseline' ? baselineSet : set;
+      if (editions) assert.deepEqual(skyline(), editions, 'Skyline assets changed');
+      assert.deepEqual(verifyScene(current, shared, settings), inputs, 'Scene data changed');
+      const record = await run({ ...spec, name, out, build: builds[spec.role], settings, place, set: current, inputs, editions });
       result.runs.push(record);
       if (!settings.solsticeFull) result.comparisons = pairs(result.runs);
       save();
     }
     assert.deepEqual(verifyScene(set, shared, settings), inputs, 'Scene data changed');
+    if (editions) assert.deepEqual(skyline(), editions, 'Skyline assets changed');
     result.complete = true;
     save();
   } catch (e) {

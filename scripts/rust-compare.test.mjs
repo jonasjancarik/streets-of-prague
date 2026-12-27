@@ -8,6 +8,16 @@ import { measure, pairs, report, startup } from './rust-compare-report.mjs';
 import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
 
+test('different skyline editions can compare default shop views without enabling experiments', () => {
+  const args = ['--baseline','rc','--candidate','next','--baseline-assets','rc/public','--shop-view','--spot','bistro-wide'];
+  const { settings } = plan(args);
+  assert(settings.shopView && !settings.emissiveVoxels);
+  assert.equal(settings.laps, 0);
+  for (const flag of ['--emissive-voxels','--window-spill','--window-shadows','--startup-only']) {
+    assert.throws(() => plan([...args, flag]));
+  }
+});
+
 test('modelled shop captures hold the camera at the display', () => {
   const args = ['--baseline','game','--candidate','game','--emissive-voxels','--shop-view','--hours','22'];
   assert.throws(() => plan(args));
