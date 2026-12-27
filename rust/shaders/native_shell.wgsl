@@ -45,10 +45,11 @@ fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
  // party walls and producer row masks stay bare; accepted close masks replace
  // these base triangles after their complete paid packet publishes.
  let modules=b>.5;
+ let overhead=(u32(frame.parameters.z)&4u)!=0u;
  var diffuse=input.color.rgb;
  var n=normalize(input.geometry_normal);
  if(modules){diffuse=module_at(input,f,b,dx,dy,false);}
- else{
+ else if(!overhead){
   var texel=vec3(.5);
   if frame.parameters.y>.5 && (width<.11 || abs(n.y)<.15){
    texel=textureSampleGrad(plaster,plaster_sampler,f.xy*.5,dx.xy*.5,dy.xy*.5).rgb;
@@ -61,17 +62,34 @@ fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
   diffuse=bare_wall(diffuse,f,width,texel.r-.5);
  }
  // Rain wets the whole wall, and what splashes up from the pavement soaks its foot.
- diffuse=grime(diffuse,f,width)*mix(1.,.84-.26*(1.-smoothstep(.08+.05*sin(f.x*2.3),.4+.07*sin(f.x*3.7)+.04*sin(f.x*9.1),f.y)),frame.parameters.x);
+ if(overhead){
+  diffuse*=mix(1.,.84,frame.parameters.x)*mix(.68,1.,smoothstep(0.,1.4,f.y));
+ }else{
+  diffuse=grime(diffuse,f,width)*mix(1.,.84-.26*(1.-smoothstep(.08+.05*sin(f.x*2.3),.4+.07*sin(f.x*3.7)+.04*sin(f.x*9.1),f.y)),frame.parameters.x);
+ }
  let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
- let wall=diffuse;if(modules){diffuse=window_behind(input,f,b,wall,width);}
- var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,wall,nw,dwx,dwy,dx.x,dy.x);}
+ var glow=vec3(0.);
+ if(modules){
+  if(overhead){
+   // A few pixels per window. Keep the atlas and occupied rooms, skip
+   // parallax interiors, reflected shop strips and individual glass normals.
+   if(light.control.w>.005){
+    let st=storey(f);let ground=f.y<st.x;
+    let cell=floor(vec2(f.x/f.z*b,(f.y-st.x)/st.y));
+    glow=window_lamp(f,cell,ground)*glass_part(diffuse,input.color.rgb,ground)*.35;
+   }
+  }else{
+   let wall=diffuse;
+   diffuse=window_behind(input,f,b,wall,width);
+   glow=window_glow(input,f,b,wall,nw,dwx,dwy,dx.x,dy.x);
+  }
+ }
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);
  let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
  let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
- if(atmosphere.fog_control.z<.5){return rgba;}
- return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+ return skyline_fog(rgba,input.world,-input.view_position.z);
 }

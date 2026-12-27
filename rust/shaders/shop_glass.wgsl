@@ -138,7 +138,9 @@ fn shop_pane(input:Output,f:vec4<f32>)->Pane{
  let share=clamp(mirror_fresnel(dot(view,n),.15),0.,1.);
  let grey=vec3(.42,.40,.37);
  let sun=light.radiance.rgb*(max(dot(n,normalize(transforms.sun_position.xyz-transforms.sun_target.xyz)),0.)*source_sun_visibility(input.world,n));
- let night=source_lamp_light(input.world,n,true);
+ // The display already emits through this pane. Reflecting its own diffuse
+ // spill as a broad streetlamp glint washes out the goods behind the glass.
+ let night=source_lamp_diffuse(source_lamp_field(input.world,n,true,true,false),n);
  let lit=(sun+(light.sky.rgb+light.ground.rgb)*.5*input.sky)*.3183*.75+night*.6+vec3(1.,.74,.45)*(.20*open*light.control.z);
  // A street lamp has no place of its own here, so it lends the pane a broad glint.
  let glint=night*(share*.8);

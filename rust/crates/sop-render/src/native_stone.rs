@@ -591,12 +591,21 @@ impl GpuStoneChunk {
         self.vertices.size() + self.attributes.size() + self.indices.size()
     }
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, detailed: bool) {
+        self.draw_for_view(pass, detailed, true);
+    }
+    pub(crate) fn draw_for_view<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, detailed: bool, models: bool) {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         if detailed {
             pass.set_vertex_buffer(1, self.attributes.slice(..));
         }
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..self.count, 0, 0..1);
+        // A close page may still mask its street parents after the camera
+        // switches. Shell vertices are the complete, ordered triangle list.
+        if !models && self.family == sop_world::facade_route::FacadeFamily::Shell {
+            pass.draw(0..self.count, 0..1);
+        } else {
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.count, 0, 0..1);
+        }
     }
     pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
         sop_world::chunks::Chunk {

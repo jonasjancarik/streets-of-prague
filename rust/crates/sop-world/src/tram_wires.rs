@@ -729,16 +729,17 @@ struct Seg {
     bx: f64,
     by: f64,
 }
-fn segments(lines: &[Vec<Point>]) -> Vec<Seg> {
-    let mut out = Vec::new();
+fn segments(lines: &[Vec<Point>], rings: bool) -> Vec<Seg> {
+    let mut out = Vec::with_capacity(lines.iter().map(Vec::len).sum());
     for pts in lines {
+        let mut add = |[ax, ay]: Point, [bx, by]: Point| out.push(Seg { ax, ay, bx, by });
         for w in pts.windows(2) {
-            out.push(Seg {
-                ax: w[0][0],
-                ay: w[0][1],
-                bx: w[1][0],
-                by: w[1][1],
-            });
+            add(w[0], w[1]);
+        }
+        // Survey polygons commonly omit their repeated closing point. On a
+        // long block the missing edge can be the entire street-facing wall.
+        if rings && pts.len() >= 3 && pts.first() != pts.last() {
+            add(pts[pts.len() - 1], pts[0]);
         }
     }
     out
@@ -1188,9 +1189,11 @@ pub(crate) fn prepare_surveyed(
         }
     }
 
-    let mut tracks = segments(rails);
-    if !rails.is_empty() { tracks.extend(segments(nearby)); }
-    let walls = segments(&source.outlines);
+    let mut tracks = segments(rails, false);
+    if !rails.is_empty() { tracks.extend(segments(nearby, false)); }
+    // The native fitting pass reads footprint rings. The original Source
+    // comparison path takes the same open polylines as wires.ts.
+    let walls = segments(&source.outlines, fittings);
     let mut placed: Vec<Point> = Vec::new();
     for pts in rails {
         if (b.cancel)() {
@@ -1320,6 +1323,30 @@ pub fn linear_rgb(hex: u32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_span_attaches_to_the_last_side_of_a_building() {
+        let mut tile = Source {
+            bounds: [-20., -10., 20., 40.],
+            tram: vec![vec![[0., 0.], [0., 30.]]],
+            deck_rails: None,
+            outlines: vec![vec![[9., 0.], [16., 0.], [16., 30.], [9., 30.]]],
+            roads: Vec::new(),
+        };
+        let build = |source: &Source| {
+            prepare_surveyed(source, |_, _| 0., |_, _| 0., || false, MAX_WORK, &[], &NoDecks, true)
+                .unwrap().0
+        };
+        let open = build(&tile);
+        assert_eq!((open.counts.spans, open.counts.rosettes, open.counts.poles), (1, 1, 1));
+        assert!(open.standing[0].x < 0.);
+        tile.outlines[0].push([9., 0.]);
+        let closed = build(&tile);
+        assert_eq!(open.wires, closed.wires);
+        assert_eq!(open.poles, closed.poles);
+        assert_eq!(segments(&tile.outlines, true).len(), 4);
+        assert_eq!(segments(&[vec![[0., 0.], [1., 1.], [2., 0.]]], false).len(), 2);
+    }
+
     #[test]
     fn prototypes_have_source_vertex_counts() {
         assert_eq!(pole_prototype().len(), POLE_VERTICES);

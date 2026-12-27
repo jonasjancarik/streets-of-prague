@@ -137,11 +137,18 @@ fn dx12_paint_widths_match_specialized_draws() {
             cases[i].0
         );
         for j in 0..i {
-            // Both specialized entries use a 12 cm strip in court_paint.wgsl.
-            // Every other pairing should produce distinct geometry here.
-            let pair = (cases[j].0, cases[i].0);
-            let same_width = matches!(pair, (CourtPaint, ParkingPaint) | (ParkingPaint, CourtPaint));
-            assert_eq!(images[2 * j] == images[2 * i], same_width, "paint widths {pair:?}");
+            // Both the court and the parking bay use a 12 cm stripe.
+            // Every other pair must still have distinct screen coverage.
+            let shared_width = matches!(
+                (cases[j].0, cases[i].0),
+                (CourtPaint, ParkingPaint) | (ParkingPaint, CourtPaint)
+            );
+            assert_eq!(
+                images[2 * j] == images[2 * i],
+                shared_width,
+                "unexpected coverage for {:?} and {:?}",
+                cases[j].0, cases[i].0
+            );
         }
     }
 }

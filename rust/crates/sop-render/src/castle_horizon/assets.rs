@@ -13,10 +13,10 @@ pub struct Prepared {
 impl Prepared {
     pub fn decode(glb: &[u8], lights: &[u8], tower: &[u8]) -> Result<Self> {
         ensure!(
-            lights.len() == 68_786
+            lights.len() == 68_978
                 && crate::canonical_hash::sha256(lights)
                     == crate::canonical_hash::digest(
-                        b"917f13ea0210333693a51d659779cd5c11e1796bfd8bfbafa34d6ca59d758e9f"
+                        b"e75eb2bcaa7df7168f2ad5bfc23bfb6213e5053fc45c59fdb2b665783d9cbf15"
                     ),
             "authentic Hradcany night photograph length/SHA"
         );

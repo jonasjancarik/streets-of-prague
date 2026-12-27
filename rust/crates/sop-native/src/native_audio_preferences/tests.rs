@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn fullscreen_defaults_on_and_remembers_the_desktop_toggle() {
+    let mut session = loaded(Store::default());
+    assert!(session.fullscreen());
+    for on in [false, true] {
+        session.save_fullscreen(on);
+        session = loaded(session.store.inner);
+        assert_eq!(session.fullscreen(), on);
+    }
+}
+
+#[test]
 fn remember_measured_load_stages_without_replacing_other_times_on_io_failure(){
     use sop_app::load_progress::{Progress,Stage,START};
     let mut store=Store::default();

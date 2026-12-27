@@ -470,6 +470,11 @@ mod tests {
         #[cfg(not(target_arch="wasm32"))]
         {
             let active = crate::car_probe::installed_shader(source.into()).unwrap();
+            assert_eq!(
+                active.contains(include_str!("car_probe/lamps.wgsl")),
+                module.global_variables.iter().any(|(_, g)| g.name.as_deref() == Some("lamp_close")),
+                "{name}: reflect close lamps only where the depth atlas is bound"
+            );
             for (at, _) in active.match_indices("car_coat(").filter(|(at, _)| !active[..*at].ends_with("fn ")) {
                 let call = active[at..].split(';').next().unwrap();
                 assert!(call.contains(",in.world)") || call.contains(",i.world)"), "{name}: probe skipped {call}");

@@ -105,7 +105,10 @@ fn tiny(value: serde_json::Value) -> (Arc<MapIndex>, Memory) {
     (index, Memory(files))
 }
 fn minimal() -> serde_json::Value {
-    serde_json::json!({"i":0,"j":0,"box":[0,0,20,20],"rails":[]})
+    serde_json::json!({
+        "i":0,"j":0,"box":[0,0,20,20],"roads":{},"areas":{},
+        "buildings":[],"walls":[],"rails":[]
+    })
 }
 #[test]
 fn optional_source_fallback_and_fractional_scalars_are_not_rewritten() {
@@ -195,10 +198,10 @@ fn actual_source_ujezd_offers_preserve_lot_kerb_order_and_prepaid_output() {
         4 * 1024 * 1024,
     )
     .unwrap();
-    // Original Source slots() on this SAME existing full captured tile/graph:
-    // 230 mapped-lot offers followed by72 kerb offers,284 inside its own box.
-    // These are pre-constructor offers, not accepted cars or an ID ceiling.
-    assert_eq!((offers.lot_count, offers.slots.len()), (230, 302));
+    // DriveGraph.add + parking.ts slots() on this tile, with offsets taken
+    // from the surveyed carriageway middle. 230 lots precede 61 kerb offers.
+    // This precedes both car construction and the pavement fallback.
+    assert_eq!((offers.lot_count, offers.slots.len()), (230, 291));
     let b = receipt.bounds();
     assert_eq!(
         offers
@@ -209,7 +212,7 @@ fn actual_source_ujezd_offers_preserve_lot_kerb_order_and_prepaid_output() {
                 && s.point[1] >= b[1]
                 && s.point[1] < b[3])
             .count(),
-        284
+        273
     );
     assert!(offers.slots[..offers.lot_count].iter().all(|s| s.lot));
     assert!(offers.slots[offers.lot_count..].iter().all(|s| !s.lot));
@@ -217,6 +220,11 @@ fn actual_source_ujezd_offers_preserve_lot_kerb_order_and_prepaid_output() {
     assert_eq!(first.point[0], -64.23);
     assert!((first.point[1] - 190.78264150943397).abs() < 1e-10);
     assert_eq!(first.heading, std::f64::consts::FRAC_PI_2);
+    let last = offers.slots.last().unwrap();
+    assert!((last.point[0] - 72.98139817323967).abs() < 1e-10);
+    assert!((last.point[1] + 62.911111953887215).abs() < 1e-10);
+    assert!((last.heading - 1.6233793884058383).abs() < 1e-10);
+    assert!(last.with_traffic && !last.bay);
     assert!(
         sop_world::parking_inputs::offers::prepare(receipt.inputs(), batch.edges(), 0).is_err()
     );
@@ -293,9 +301,10 @@ fn actual_cold_job_accounts_receipt_and_cache_retirement_drops_it() {
     cache.reconcile([]).unwrap();
     assert!(lifetime.retired());
     assert_eq!(cache.counts().cpu_bytes, 0);
-    // Unknown/malformed optional parking is kept as an error, not empty proof.
+    // Rails are mandatory for the tile itself. A malformed parking-only
+    // field must still give an error receipt while the tile stays usable.
     let mut malformed = minimal();
-    malformed["rails"] = serde_json::Value::Null;
+    malformed["sections"] = serde_json::json!([{"code":"x".repeat(4097),"category":"RES","spaces":1,"polys":[]}]);
     let (index, source) = tiny(malformed);
     let prepared = immediate(TileBytes::fetch(&source, &index, TileId(0, 0)))
         .unwrap()
@@ -317,6 +326,7 @@ fn accepted_recipe_witness_does_not_keep_retired_world_or_retarget_replacement()
     }
     let (index, source) = tiny(minimal());
     let prepared = page(&index, &source);
+    assert!(prepared.world.standing.is_some(), "{:?}", prepared.world.standing_error);
     let mut cache = Cache::new(Budget::default()).unwrap();
     let demand = Demand { cpu_required: false, gpu_requested: true, tile: TileId(0, 0), priority: 0, required: true };
     cache.reconcile([demand]).unwrap();

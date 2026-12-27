@@ -143,5 +143,10 @@ fn tram_finished(i:TramOutput,kind:u32,own:bool,n0:vec3<f32>,v:vec3<f32>,fine:f3
  lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,s.f0*s.gloss,s.shine,light_in.direct);
  let nv=clamp(dot(n,v),0.,1.);let edge=pow(1.-nv,5.);
  lit+=tram_mirror(n,v,s.soft,i.world)*(s.f0+(vec3(max(.7-s.soft*.13,.08))-s.f0)*edge)*seen;
+ // The red tail lenses occupy only a few pixels even on the nearest
+ // articulated car. Keep their coloured light in the reflected pass too.
+ // Only emissive red lens material qualifies, never the red body paint.
+ let tail=kind==10u && i.glow>1.45 && i.c.r>4.*max(i.c.g,i.c.b);
+ if tail {lit+=i.c*vec3(3.,.4,0.)*(i.glow*lamp_frame.control.y);}
  return lit+i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);
 }

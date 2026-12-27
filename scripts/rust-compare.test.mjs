@@ -5,8 +5,79 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildStamp, plan } from './rust-compare.mjs';
 import { measure, pairs, report, startup } from './rust-compare-report.mjs';
-import { pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
+import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
+
+test('different skyline editions can compare default shop views without enabling experiments', () => {
+  const args = ['--baseline','rc','--candidate','next','--baseline-assets','rc/public','--shop-view','--spot','bistro-wide'];
+  const { settings } = plan(args);
+  assert(settings.shopView && !settings.emissiveVoxels);
+  assert.equal(settings.laps, 0);
+  for (const flag of ['--emissive-voxels','--window-spill','--window-shadows','--startup-only']) {
+    assert.throws(() => plan([...args, flag]));
+  }
+});
+
+test('modelled shop captures hold the camera at the display', () => {
+  const args = ['--baseline','game','--candidate','game','--emissive-voxels','--shop-view','--hours','22'];
+  assert.throws(() => plan(args));
+  const { settings } = plan([...args,'--spot','bistro-sun']);
+  assert(settings.shopView);
+  assert.equal(settings.laps,0);
+  assert(plan([...args,'--spot','bistro-wide','--window-spill']).settings.windowSpill);
+  assert(plan([...args,'--spot','bistro-wide','--window-shadows']).settings.windowShadows);
+  assert.throws(() => plan([...args,'--spot','bistro-wide','--window-shadows','--window-spill']));
+  assert.throws(() => plan([...args,'--spot','bistro-wide','--window-spill','--control']));
+  assert.throws(() => plan(['--baseline','game','--candidate','game','--window-spill']));
+});
+
+test('emissive voxel comparison isolates native night lighting and supports A/A', () => {
+  const args = ['--baseline','game','--candidate','game','--emissive-voxels','--hours','22'];
+  const { settings } = plan(args);
+  assert(settings.emissiveVoxels && !settings.voxelControl);
+  assert(plan(['--baseline','game','--control','--hours','22','--emissive-voxels']).settings.voxelControl);
+  assert.throws(() => plan([...args,'--solstice-gi']));
+  assert.throws(() => plan([...args,'--views','overhead']));
+  const build = {hash:'same'};
+  assert.doesNotMatch(report({settings, builds:{baseline:build,candidate:build},runs:[],comparisons:[],complete:false}),/A\/A control/);
+});
+
+test('full renderer controls require the eye camera first and exclude the screen experiment', () => {
+  const args = ['--baseline','game','--candidate','lab','--solstice-full','unlit','--hours','22'];
+  assert.deepEqual(plan([...args,'--full-only']).runs, [{ hour: 22, role: 'candidate' }]);
+  assert.throws(() => plan([...args,'--solstice-gi']));
+  assert.throws(() => plan([...args,'--views','overhead']));
+  assert.throws(() => plan([...args.slice(0,4),'--full-only']));
+});
+
+test('Solstice compares the same live scene with candidate-only GI', () => {
+  const args = ['--baseline','game','--candidate','game','--solstice-gi'];
+  const { settings } = plan(args);
+  assert.deepEqual(plan([...args, '--reverse']).runs.map(r => r.role), ['candidate', 'baseline']);
+  assert.equal(settings.solsticeGi, true);
+  assert.throws(() => plan(['--baseline','game','--control','--solstice-gi']), /candidate/);
+  const build = { hash: 'same' };
+  const summary = report({ settings, builds: { baseline: build, candidate: build },
+    runs: [], comparisons: [], complete: false });
+  assert.match(summary, /Solstice screen GI on candidate only/);
+  assert.doesNotMatch(summary, /A\/A control/);
+});
+
+test('idle world reuse cannot hold a picture for unrequested tram rails', () => {
+  const ticket = { tile: [53, 65], generation: 43 };
+  const spare = { ticket, required: false, cpu_required: false, gpu_requested: false, gpu_reserved_bytes: 0 };
+  const s = { static_tram: { projection: { rails: { tiles: [
+    { ticket, ready: false }, { ready: true }, { error: 'unavailable' },
+  ] } } } };
+  assert.equal(pendingRailPictures(s), 1);
+  const check = changes => pendingRailPictures({ ...s,
+    physics: { io: { cpu_admission: { coarse_pending: [{ ...spare, ...changes }] } } },
+  });
+  assert.equal(check({ ticket: structuredClone(ticket) }), 0);
+  for (const change of [{ ticket: { ...ticket, generation: 44 } }, { ticket: null }, { required: true },
+    { cpu_required: true }, { gpu_requested: true }, { gpu_requested: undefined }, { gpu_reserved_bytes: 1 },
+    { upload_part: 0 }]) assert.equal(check(change), 1);
+});
 
 test('picture runs can confirm the private port with quiet inherited logging', () => {
   assert.equal(pictureLog('warn'), 'warn,sop_native::test_server=info');
@@ -23,6 +94,12 @@ function temporary(t) {
 const args = ['--baseline','one','--candidate','two'];
 const { settings, place } = plan(args);
 
+test('a temporary walking lens is opt-in and validated before the game queue', () => {
+  assert.equal(settings.fov, undefined);
+  for (const fov of ['8', '19.5', '80']) assert.equal(plan([...args, '--fov', fov]).settings.fov, Number(fov));
+  for (const bad of ['', 'NaN', '7.9', '80.01']) assert.throws(() => plan([...args, '--fov', bad]), /walking lens/);
+});
+
 test('one camera batch per build, AB for quick and ABBA per hour for thorough', () => {
   assert.deepEqual(settings.views, ['eye','overhead']);
   assert.deepEqual(plan(args).runs.map(r => r.role), ['baseline','candidate']);
@@ -34,6 +111,24 @@ test('one camera batch per build, AB for quick and ABBA per hour for thorough', 
   assert.throws(() => plan([...args,'--views','unknown']));
   assert.throws(() => plan([...args,'--hours','24']));
   assert.equal(plan(['--baseline','one','--control']).runs.length, 2);
+});
+
+test('Újezd tram junction is a named night run with street-only shading', () => {
+  const { settings, place } = plan([...args, '--spot','ujezd-vitezna', '--hours','22', '--ao','street']);
+  assert.deepEqual(place.at, [50.0811585, 14.4043845, 87]);
+  assert.equal(settings.ao, 'street');
+  assert.deepEqual(settings.hours, [22]);
+});
+
+test('Újezd portraits keep their pitch and use a named lens unless overridden', () => {
+  for (const [spot, fov, pitch] of [['ujezd-melnicka', 62, -.133], ['kinskych-tele', 19.2, .075]]) {
+    const run = [...args, '--spot', spot, '--size', '864x1151'];
+    const named = plan(run);
+    assert.equal(named.settings.fov, fov);
+    assert.equal(named.place.pitch, pitch);
+    assert.equal(plan([...run, '--fov', '35']).settings.fov, 35);
+    assert.equal(plan(run).settings.fov, fov);
+  }
 });
 
 test('scripted and live sessions share the scene, only live collects timings', async t => {
@@ -54,6 +149,42 @@ test('scripted and live sessions share the scene, only live collects timings', a
   for (const cmd of [still, live]) assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'auto');
   assert(still.includes('--scripted') && !still.includes('--metrics-out'));
   assert(live.includes('--metrics-out') && !live.includes('--scripted') && !live.includes('--test-render-hz'));
+});
+
+test('GI comparisons repeat the whole set once when streaming changes on the same tick', async () => {
+  let enabled = true, wanted = 21;
+  const call = async cmd => {
+    if (cmd.op === 'probe_gi') enabled = cmd.enabled;
+    return { game: { elapsed: 10 }, camera: { eye: [3, 5, 6] }, streaming: { wanted, fine_ready: 18 },
+      indirect_light: { active: enabled, requested: enabled } };
+  };
+  const labels = [];
+  await compareStreetGi(call, label => { labels.push(label); wanted = 20; });
+  assert.deepEqual(labels, ['off', 'off', 'on']);
+  assert(enabled);
+  await assert.rejects(compareStreetGi(call, () => ({ streaming: { wanted: 21, fine_ready: 18 } })), /both GI attempts/);
+  assert(enabled);
+});
+
+test('GI comparisons stay on the same tick, restore the requested field and detect fallback', async () => {
+  for (const [trial, mode] of [[undefined, 3], ['solari', 6], ['ddgi', 7], ['solari', 9], ['ddgi', 8]]) {
+    let light = { active: true, requested: true, ...(trial ? { reference: false, [trial]: { mode } } : {}) };
+    let elapsed = 2;
+    const call = async ({ op, enabled, reference = false }) => {
+      if (op === 'status') return { game: { elapsed }, camera: { eye: [3, 5, 6] }, indirect_light: light };
+      assert.equal(op, 'probe_gi');
+      const current = !enabled ? 1 : !reference ? mode : mode >= 8 ? mode - 4 : 3;
+      light = { active: enabled, requested: enabled, ...(trial ? { reference, [trial]: { mode: current } } : {}) };
+    };
+    const seen = [];
+    await compareStreetGi(call, label => seen.push(label), trial);
+    assert.deepEqual(seen, trial ? ['off', 'reference', 'on'] : ['off', 'on']);
+    assert.equal(light.active, true);
+    assert(!light.reference);
+    await assert.rejects(compareStreetGi(call, () => { elapsed++; }, trial), /scene changed/);
+    assert.equal(light.active, true);
+    if (!trial) await assert.rejects(compareStreetGi(call, assert.fail, 'solari'), /fell back/);
+  }
 });
 
 test('pictures and comparisons can pin the graphics backend', async t => {
@@ -104,6 +235,7 @@ test('startup-only comparisons stop after a fixed recording without any walking 
   const { settings: options, runs } = plan([...args, '--startup-only', '--trams', '--river', '--mode', 'thorough']);
   const { args: cmd } = await sceneLaunch({ save: dir, metrics: join(dir, 'metrics.json'), place, hour: 14,
     set, options, quality: 'high', width: '1600', height: '900' });
+  assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'auto');
   assert.equal(cmd[cmd.indexOf('--frames') + 1], '900');
   assert.equal(cmd[cmd.indexOf('--present') + 1], 'fifo');
   assert(cmd.includes('--trams') && cmd.includes('--boats') && !cmd.includes('--scripted'));
@@ -136,7 +268,8 @@ test('startup-only results require complete, correctly sized recordings and a ru
 test('night comparisons pass the same weather, reflection, AO and tram choices to both builds', async t => {
   const dir = temporary(t);
   const { settings: options, runs } = plan([...args, '--weather','rain', '--hours','22',
-    '--reflections','mirror', '--ao','1', '--trams']);
+    '--reflections','mirror', '--ao','1', '--trams', '--gpu-backend', 'vulkan']);
+  assert.throws(() => plan([...args, '--gpu-backend','fake']), /gpu-backend/);
   assert.throws(() => plan([...args, '--reflections','oops']));
   assert.throws(() => plan([...args, '--ao','0']));
   assert.throws(() => plan([...args, '--weather','fog']));
@@ -149,6 +282,7 @@ test('night comparisons pass the same weather, reflection, AO and tram choices t
     assert.equal(data.weather.kind, 'rain');
     assert.equal(data.clock, 86400 + 22*3600);
     assert.equal(cmd[cmd.indexOf('--reflections') + 1], 'mirror');
+    assert.equal(cmd[cmd.indexOf('--gpu-backend') + 1], 'vulkan');
     assert.equal(cmd[cmd.indexOf('--ao') + 1], '1');
     assert(cmd.includes('--trams'));
   }

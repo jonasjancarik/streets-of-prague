@@ -159,3 +159,59 @@ pub fn prepare(
     ensure!(out.len() == count, "parking exact pavement offer count");
     Ok(out)
 }
+
+// A narrow one-way lane alongside a tram island also gets tagged residential.
+// There is no reason to infer a row on the footway just because the lane is
+// narrow. Measure from its centre line, before the guessed parking offset.
+pub(super) fn alongside_tram(rails: &[super::Rail], [x, y, heading]: [f64; 3]) -> bool {
+    let (sin, cos) = heading.sin_cos();
+    rails.iter().filter(|r| r.kind.as_deref() == Some("tram")).any(|r| {
+        r.pts.windows(2).any(|p| {
+            let dx = p[1][0] - p[0][0];
+            let dy = p[1][1] - p[0][1];
+            let length_sq = dx * dx + dy * dy;
+            let along = dx * cos + dy * sin;
+            // Within about 20 degrees in either direction and no farther
+            // than a traffic lane plus a narrow boarding island.
+            length_sq > 1e-6
+                && along * along >= 0.94 * 0.94 * length_sq
+                && offers::segment_distance([x, y], p[0], p[1]) < 4.75
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{alongside_tram, offers};
+    use crate::parking_inputs::Rail;
+
+    #[test]
+    fn melnicka_side_lane_follows_the_tracks() {
+        let mut track = Rail {
+            kind: Some("tram".into()),
+            pts: vec![[-4355.03, 2241.63], [-4364.32, 2322.43]],
+        };
+        let lane = [[-4353.22, 2264.78], [-4359.11, 2317.74], [-4359.86, 2325.21]];
+        for station in [5., 16., 22., 28., 34., 40., 54.] {
+            let point = offers::line_at(&lane, station);
+            assert!(alongside_tram(std::slice::from_ref(&track), point));
+            track.pts.reverse();
+        }
+    }
+
+    #[test]
+    fn crossing_distant_and_non_tram_rails_leave_the_lane_alone() {
+        let rail = |kind: &str, a, b| Rail {
+            kind: Some(kind.into()),
+            pts: vec![a, b],
+        };
+        let tracks = [
+            rail("tram", [0., -5.], [0., 5.]),
+            rail("tram", [-6., 5.], [6., 5.]),
+            rail("tram", [8., 0.], [20., 0.]),
+            rail("tram", [0., 0.], [0., 0.]),
+            rail("rail", [-2., 1.], [2., 1.]),
+        ];
+        assert!(!alongside_tram(&tracks, [0., 0., 0.]));
+    }
+}

@@ -1,5 +1,6 @@
 //! Source map/roofClutter.ts, cold decoration only; no roof/support/rigid authority.
 mod ipr;
+mod plaska;
 pub(super) mod fittings;
 pub(super) mod spots;
 use spots::{GAP, Spot};
@@ -281,6 +282,7 @@ fn blocked(
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
+    world: &crate::bounded::World,
     ground:&dyn Fn(f64,f64)->f64,
     sky:&mut SkyFn<'_>,
     vertices: &[Vertex],
@@ -289,7 +291,7 @@ pub(super) fn prepare(
     hidden: &[u32],
     flat_hidden:&[u32],
     available: usize,
-    size:[f64;2],origin:[f64;2],pitched:bool,cancel:&dyn Fn()->bool,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<(Vec<StoneChunk>, Stats)> {
     let n = vertices.len() / 3;
     ensure!(n == codes.len(), "roof clutter actual input count");
@@ -315,9 +317,11 @@ pub(super) fn prepare(
         work: 0,
         stats: Stats::default(),
     };
-    ipr::append(&mut out,vertices,codes,flat_hidden,size,origin,pitched)?;
+    let pitched = world.render_roof_clutter;
+    ipr::append(&mut out, vertices, codes, flat_hidden, world.index.size, world.index.origin, pitched)?;
     let flat_end=out.vertices.len();
     if pitched {
+    plaska::append(world, &mut out, vertices, hidden)?;
     let kept = |t: usize| hidden.binary_search(&(t as u32)).is_err();
     let material = |t: usize| codes[t] & 15;
     let mut order = Vec::new();

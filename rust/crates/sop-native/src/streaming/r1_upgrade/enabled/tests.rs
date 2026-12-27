@@ -130,6 +130,45 @@ fn collision_cook_visual_replacement_requires_exact_old_and_new_sources() {
     assert_eq!(recipe.restore(next).unwrap().owned_bytes_without_world().unwrap(), bytes);
 }
 
+#[test]
+#[ignore = "full Prague landmark and survey files"]
+fn first_landmark_waits_for_exact_visual_update_at_st_nicholas() -> Result<()> {
+    use sop_world::ground_quality::Spacing;
+    let files = Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+    let assets = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let id = TileId(51, 64);
+    let target = Some(Spacing { fine: 2., flat: 8. });
+    let build = |spacing: Option<Spacing>, model: bool| -> Result<PreparedTile> {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, id))?
+            .with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_roof_clutter(true);
+        if let Some(s) = spacing {
+            bytes = bytes.with_ground_spacing(s)?;
+        }
+        if model {
+            ready(bytes.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], &[]))?;
+        }
+        bytes.build_r1(index.clone(), Some(sources.clone()), None, || false)
+    };
+    let initial = build(None, false)?;
+    assert!(defer_first_landmark(&initial, target, true));
+    assert!(defer_first_landmark(&initial, None, false));
+    let visual = build(target, false)?;
+    assert!(!visual.world.landmarks.attempted);
+    assert!(!defer_first_landmark(&visual, target, true));
+    let updated = build(target, true)?;
+    assert_eq!(updated.world.landmarks.replacements.len(), 1);
+    assert!(!defer_first_landmark(&updated, None, false));
+    let ir = |p: &PreparedTile| p.physics.as_ref().unwrap().as_ref().unwrap().clone();
+    assert!(ir(&initial).same_geometry(&ir(&visual)));
+    assert!(!ir(&visual).same_geometry(&ir(&updated)));
+    Ok(())
+}
+
 // Keep the shared geometry receipts independent. The native worker also
 // captures terrain topology, receives its own temporary loan and cooks with
 // source-specific limits before handing retained shapes to the live scene.

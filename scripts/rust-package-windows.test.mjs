@@ -83,6 +83,9 @@ test('release source rejects filtered lockfile bytes even when Git reports clean
   const f=releaseSourceFixture(), lock=join(f.root,'rust/Cargo.lock');
   f.git('config','core.autocrlf','true');
   writeFileSync(lock,readFileSync(lock,'utf8').replaceAll('\n','\r\n'));
+  // Refresh the index after changing the checkout size. Any changed blob
+  // still fails the clean-status assertion as a staged modification.
+  f.git('add','rust/Cargo.lock');
   assert.equal(f.git('status','--porcelain=v1'),'');
   assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/Cargo.lock checkout bytes/);
 });
@@ -133,7 +136,9 @@ test('Native build identity authenticates one bounded canonical record without e
 });
 test('full Praha checks the combined stop identity independently of file names', () => {
   assert.throws(() => requireFullStopMetadata('7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf'), /combined bus and tram/);
-  requireFullStopMetadata('951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888');
+  // The full Windows package pins the December edition of the combined bank.
+  assert.throws(() => requireFullStopMetadata('951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888'), /combined bus and tram/);
+  requireFullStopMetadata('662561d2a1ac1e42aeb9c65ca81161108e9c03c78eb287808d75f506ac0917dc');
 });
 
 test('full play cannot silently shed a family, bank or presentation group', () => {

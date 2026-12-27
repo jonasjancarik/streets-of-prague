@@ -13,9 +13,111 @@ pub(super) struct Tiles {
     pub len: usize,
 }
 
+// Full-city routes may keep up to 81 CPU worlds for terrain receivers,
+// constructors and actors. Only 49 of them can be images. The parking
+// registry still has 49 homes. Preserve the existing set when it fits.
+// On overflow, re-evaluate the entire set without hidden CPU-only rows.
+// This cannot depend on the order in which the map workers finished.
+fn parking_homes<T>(
+    cache: &Cache<T>,
+    protected: impl Fn(TileId) -> bool,
+    nearby: impl Fn(TileId) -> Result<bool>,
+) -> Result<[Option<TileId>; 49]> {
+    'select: for include_spares in [true, false] {
+        let mut keep = [None; 49];
+        let mut len = 0;
+        for r in cache.residents().filter(|r| r.payload.is_some()) {
+            let id = r.ticket.tile;
+            let pinned = protected(id);
+            if !include_spares && !pinned && !r.gpu_requested() && r.gpu_bytes == 0 {
+                continue;
+            }
+            if pinned || nearby(id)? {
+                if len == keep.len() {
+                    continue 'select;
+                }
+                keep[len] = Some(id);
+                len += 1;
+            }
+        }
+        return Ok(keep);
+    }
+    anyhow::bail!("Source parking needs more than 49 protected or pictured World owners")
+}
+
+// The ranked ring can fill all 49 slots before a late caster, a new
+// landmark owner or a turn is known. A full ring needs the same treatment
+// as memory pressure. Defer only speculative pictures. Never drop a CPU
+// claim or any independent owner, including a previously shown page.
+fn defer_preload(
+    demand: &mut Vec<Demand>,
+    pressure: bool,
+    overflow: usize,
+    protected: impl Fn(TileId) -> bool,
+) -> usize {
+    if !pressure && overflow == 0 {
+        return 0;
+    }
+    let mut deferred = 0;
+    demand.retain_mut(|row| {
+        if row.required || !row.gpu_requested || row.priority < super::view_distance::PREFETCH_PRIORITY
+            || protected(row.tile)
+        {
+            return true;
+        }
+        deferred += 1;
+        row.gpu_requested = false;
+        row.cpu_required
+    });
+    deferred
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_kinskych_ring_yields_preloads_before_they_become_parking_owners() -> Result<()> {
+        let root = std::env::var_os("SOP_PRAGUE_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = sop_world::MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
+        let coverage = sop_world::streaming::Coverage::new(&index);
+        let camera = sop_world::streaming::StreetView {
+            eye: [-4354.650498889082, 2198.3997701367184],
+            heading: std::f64::consts::FRAC_PI_2, spread: 40_f64.to_radians(),
+            distance: 1000, tile: 250., origin: [17313.84, 13069.33],
+        };
+        let mut rows = Vec::with_capacity(super::super::CPU_WORLDS);
+        let mut all = ViewTiles::default();
+        super::super::view_distance::State::add(&coverage, camera, &mut all, &mut rows, super::super::CPU_WORLDS)?;
+        assert_eq!(all.len(), 67);
+        rows.sort_unstable_by_key(|r| (!r.required, r.priority, r.tile));
+        let cone = rows.partition_point(|r| r.required);
+        assert_eq!(cone, 23);
+        let excess = rows.len() - 49;
+        rows.truncate(49);
+        assert_eq!(defer_preload(&mut rows, false, 0, |_| false), 0);
+        let shown = rows[cone].tile;
+        rows[cone+1].cpu_required = true;
+        let donor = rows[cone+1].tile;
+        rows[cone+2].priority = 1900; // independent shadow request
+        let mut pressure = rows.clone();
+        let defer = |rows: &mut Vec<Demand>, low, overflow| {
+            defer_preload(rows, low, overflow, |tile| tile == shown)
+        };
+        assert_eq!(defer(&mut rows, false, excess), 49 - cone - 2);
+        assert_eq!(defer(&mut pressure, true, 0), 49 - cone - 2);
+        for pending in [&rows, &pressure] {
+            assert_eq!(pending.len(), cone + 3);
+            assert!(pending.iter().take(cone).all(|r| r.required && r.gpu_requested));
+            assert!(pending[cone].gpu_requested && pending[cone].tile == shown);
+            assert!(pending[cone+1].cpu_required && pending[cone+1].tile == donor);
+            assert!(!pending[cone+1].gpu_requested);
+            assert!(pending[cone+2].gpu_requested);
+        }
+        Ok(())
+    }
 
     #[test]
     fn geometry_charge_tracks_the_exact_ticket_and_active_materials() {
@@ -73,7 +175,9 @@ mod tests {
     }
     #[test]
     fn actual_overhead_keep_releases_image_intent_without_cutting_independent_owners()->Result<()> {
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let root = std::env::var_os("SOP_PRAGUE_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
         let index=sop_world::MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
         let coverage=sop_world::streaming::Coverage::new(&index);
         let eye=[-4113.663271060548,1523.2575983293332];
@@ -100,6 +204,51 @@ mod tests {
         eprintln!("actual overhead image keep: old={} Source_keep={} complete_with_donors_query_independent={}",images.len,kept.len,complete.len);
         Ok(())
     }
+    #[test]
+    fn parking_overflow_keeps_the_complete_view_and_leaves_ground_donors_live() -> Result<()> {
+        use sop_world::streaming::{Budget, Cache, Demand};
+        // The 1000 m Kinských view requested 57 worlds, including six
+        // overlay-only receivers and several deferred images.
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: super::super::CPU_WORLDS, jobs: 2, cpu_bytes: 256 * 1024, gpu_bytes: 4096,
+        })?;
+        cache.reconcile((0..57).map(|i| Demand {
+            tile: TileId(i, 61), priority: 0, required: i >= 35, cpu_required: i < 10,
+            gpu_requested: i >= 10,
+        }))?;
+        loop {
+            let tickets = cache.requests();
+            if tickets.is_empty() { break; }
+            for t in tickets { assert!(cache.finish(t, Ok(((), 128)))); }
+        }
+        let counts = cache.counts();
+        assert_eq!(counts.collision_ready, 57);
+        let all = parking_homes(&cache, |_| false, |id| Ok(id.0 < 49))?;
+        assert_eq!(all.iter().flatten().count(), 49);
+        assert!(all.contains(&Some(TileId(0, 61))));
+        let kept = parking_homes(&cache, |id| id.0 < 2, |_| Ok(true))?;
+        for i in 0..57 {
+            assert_eq!(kept.contains(&Some(TileId(i, 61))), i < 2 || i >= 10);
+        }
+        assert!(parking_homes(&cache, |id| id.0 < 3, |_| Ok(true)).is_err());
+        assert_eq!(cache.counts().collision_ready, 57);
+        // Keep the previous image during a demand change, until the
+        // renderer retires it. A replacement must not take its last slot.
+        let old = cache.resident(TileId(10, 61)).unwrap().ticket;
+        assert!(cache.coarse_ready(old, 64));
+        cache.reconcile((0..57).rev().map(|i| Demand {
+            tile: TileId(i, 61), priority: 0, required: i >= 35, cpu_required: i <= 10,
+            gpu_requested: i > 10,
+        }))?;
+        assert_eq!(parking_homes(&cache, |id| id.0 < 2, |_| Ok(true))?, kept);
+        drop(cache.retire_render(old)?);
+        let after = parking_homes(&cache, |id| id.0 < 3, |_| Ok(true))?;
+        assert!(after.contains(&Some(TileId(2, 61))));
+        assert!(!after.contains(&Some(old.tile)));
+        assert_eq!(cache.counts().cpu_bytes, counts.cpu_bytes);
+        Ok(())
+    }
+
     #[test]
     fn off_keep_render_retirement_keeps_cpu_and_charges_the_actual_gpu_handoff()->Result<()> {
         use sop_world::streaming::{Budget,Cache,Demand};
@@ -350,51 +499,33 @@ impl Streaming {
         // The view-distance pass runs after support residency and can restore
         // optional off-cone requests. Remove only speculative interest, after
         // identifying independent casters, reflections and replacement owners.
-        if self.memory.pressure() {
-            demand.retain_mut(|row| {
-                if row.required || !row.gpu_requested || row.priority < super::view_distance::PREFETCH_PRIORITY
-                    || tiles.contains(row.tile)
-                    || physics.is_some_and(|p| p.capture_required(row.tile))
-                    || self.cache.resident(row.tile).is_some_and(|r|
-                        self.required_gpu.protected(r.ticket)
-                        || self.initial_source_upload_required(physics,r.ticket)
-                        || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket)))
-                {
-                    return true;
-                }
-                self.view_distance.deferred += 1;
-                row.gpu_requested = false;
-                row.cpu_required
-            });
-        }
+        self.view_distance.deferred += defer_preload(
+            demand, self.memory.pressure(), self.view_distance.deferred,
+            |tile| tiles.contains(tile)
+                || physics.is_some_and(|p| p.capture_required(tile))
+                || self.cache.resident(tile).is_some_and(|r|
+                    self.required_gpu.protected(r.ticket)
+                    || self.initial_source_upload_required(physics,r.ticket)
+                    || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))),
+        );
         let mut retiring = None;
         let ground = match overlay_ground::Plan::prepare(
             &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
         ) {
             Ok(plan) => plan,
-            // A speculative image can have its own rail receivers. Defer
-            // only unallocated, unprotected images and recompute the entire
-            // union. Retained pages still require their original receivers.
+            // The camera ring may request an image for a CPU-only receiver.
+            // Keep every draw owner, physics prerequisite and paid image.
             Err(error) if overlay_ground::capacity_error(&error) => {
                 let deferred = overlay_ground::defer_unallocated(
                     &self.cache, demand, tiles.slice(),
+                    |id| physics.is_some_and(|p| p.capture_required(id))
+                        || self.cache.resident(id).is_some_and(|r| self.required_gpu.protected(r.ticket)),
                 );
                 self.view_distance.deferred += deferred;
                 let retry = if deferred == 0 { Err(error) } else {
                     overlay_ground::Plan::prepare(
                         &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
                     )
-                };
-                let retry = match retry {
-                    Err(error) if overlay_ground::capacity_error(&error)
-                        && self.cache.tile_limit()>49
-                        && (demand.iter().any(|d| d.cpu_required && !d.required && !d.gpu_requested)
-                            || self.constructor_tickets[0].is_some() || self.constructor_source_bounds().is_some()) => {
-                        overlay_ground::Plan::with_support(
-                            &self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice(),
-                        )
-                    }
-                    other => other,
                 };
                 match retry {
                     Ok(plan) => plan,
@@ -690,14 +821,18 @@ impl Streaming {
     }
     pub(crate) fn parking_semantic_keep(&self,renderer:&Renderer,circles:&[([f64;2],f64)]) -> Result<[Option<TileId>;49]> {
         let protected=self.collect_render_union(renderer,None,None)?;
-        let mut keep=[None;49];let mut len=0;
-        for resident in self.cache.residents().filter(|r|r.payload.is_some()) {
-            let id=resident.ticket.tile;
-            let mut wanted=protected.contains(id)||self.retains_platform(id);
-            for &(point,radius) in circles { wanted|=self.coverage.source_keeps_tile(id,point,radius)?; }
-            if wanted { anyhow::ensure!(len<keep.len(),"Source parking semantic keep exceeds existing49 World owners");keep[len]=Some(id);len+=1; }
-        }
-        Ok(keep)
+        parking_homes(
+            &self.cache,
+            |id| protected.contains(id) || self.retains_platform(id),
+            |id| {
+                for &(point, radius) in circles {
+                    if self.coverage.source_keeps_tile(id, point, radius)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            },
+        )
     }
     pub(crate) fn required_upload_pending(&self) -> bool {
         self.required_gpu.uploading_replacement(self.upgrades.render_pin())

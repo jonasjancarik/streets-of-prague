@@ -164,6 +164,7 @@ mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
+mod native_street_cars;
 
 impl native_vehicle_lights::PeerView {
     fn pose(self,p:&crate::native_traffic::Pose)->bool {
@@ -497,6 +498,9 @@ struct Options {
     /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
     #[arg(long)]
     dpr:Option<f64>,
+    /// Temporary walking camera lens in vertical degrees (8–80). Leaves saved settings alone.
+    #[arg(long, value_parser=native_desktop::eye_fov)]
+    eye_fov: Option<f64>,
     /// Source ?headingup experiment. Turn the overhead map with the vehicle.
     #[arg(long,alias="headingup")]
     heading_up:bool,
@@ -646,7 +650,8 @@ struct Options {
     motion_blur:String,
     /// Custom ambient shading (Source GTAO + denoise): `tier` follows the Custom
     /// setting (Source default off), or Source `?ao=off|on|1|2|3` for one run.
-    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3"])]
+    /// `street` uses light ambient shading on foot and in chase or driver views.
+    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3","street"])]
     ao:String,
     /// What the wet streets reflect (Source `?reflections=`): `tier` follows the
     /// saved setting (Source default `lights`); `mirror` is the Full mirror.
@@ -730,6 +735,9 @@ struct Options {
     /// Resume a source slot from the explicit profile (for example auto).
     #[arg(long, requires = "save_dir")]
     resume: Option<String>,
+    /// Start in a window for this session without changing the saved preference.
+    #[arg(long)]
+    windowed: bool,
     #[arg(long, default_value_t = 1280)]
     width: u32,
     #[arg(long, default_value_t = 800)]
@@ -781,6 +789,11 @@ fn parse_graphics_choice(value:&str)->Result<sop_app::persistence::graphics::Cho
         .ok_or_else(||"expected auto, ultra, high, medium, low, lowest or custom".to_owned())
 }
 impl Options {
+    fn interactive_display(&self) -> bool {
+        !self.scripted && self.test_port.is_none() && self.frames == 0
+            && self.capture.is_none() && self.metrics_out.is_none()
+    }
+
     fn initial_session_random(&self) -> sop_core::random::SessionRandom {
         let rng = self.test_session_seed.map_or_else(Default::default, |seed|
             sop_core::random::SessionRandom::from_seed(seed).expect("validated session seed"));
@@ -1427,6 +1440,7 @@ struct App {
     cockpit_refusal: Option<native_vehicle_eye::Error>,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
+    local_light: native_lamp_shadows_main::LocalLight,
     visibility_loss: f64,
     /// Typed Source post controls (settings/UI owner writes; render reads).
     mist_tune: native_mist_tune::Mist,
@@ -3748,6 +3762,13 @@ impl App {
             self.statistics.edit(edit);
         }
         match action {
+            Action::SaveGraphicsMode(on) => {
+                let receipt = self.audio_preferences.set_enhanced_graphics(on);
+                if receipt == native_audio_preferences::Persistence::Stored {
+                    self.settings_panel.expose_graphics_mode(sop_render::graphics_mode::enhanced(), on);
+                }
+                self.settings_receipt = Some(receipt);
+            }
             Action::Edit(Edit::ManualQuality(choice)) => self.apply_level(choice),
             Action::CancelLevel => { self.cancel_level(); }
             Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
@@ -7985,6 +8006,7 @@ impl App {
             "city presentation owners disagree"
         );
         let camera = view.camera.context("city render camera absent")?;
+        let cars = native_street_cars::CarView::new(view.peers, camera, view.width, view.height, view.street);
         let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
         if !view.held {
             let _gather = native_cpu_phase("city_car_instances");
@@ -7994,7 +8016,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
             {
-                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
+                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !cars.pose(p) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
@@ -8026,7 +8048,7 @@ impl App {
                     wheel_picture: p.wheel_picture.map(Into::into),
                 });
             }
-            for p in parking.into_iter().flat_map(|r| r.parked_instances(view.peers)) {
+            for p in parking.into_iter().flat_map(|r| r.parked_instances(&cars)) {
                 if source_id == Some(p.id) || !p.class.ordinary()
                     || view.player.is_some_and(|player| player.id() == p.id)
                 {
@@ -8071,7 +8093,7 @@ impl App {
             if gpu.renderer.near_city_drivers_ready() {
                 if !view.held{driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {
-                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
+                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !cars.pose(p) {
                         continue;
                     }
                     anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");
@@ -8128,6 +8150,12 @@ impl App {
     }
 
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>, all_street_chunks:bool) -> Result<()> {
+        self.draw_capture(path, clean, feedback, all_street_chunks, self.photo_overlays())
+    }
+    // A reference shot can omit overlays while retaining normal capture diagnostics,
+    // the same camera and the same weather as the live street.
+    fn draw_capture(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>,
+        all_street_chunks: bool, overlays: sop_render::source_scene::SourceOverlays) -> Result<()> {
         anyhow::ensure!(!self.manual_quality_pending(),"manual Quality transaction retains accepted canvas; capture after publication or rollback");
         if self.metro_walk.hides_city() && self.metro_station_shown() { return self.capture_metro_walk(path, clean, feedback); }
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
@@ -8203,7 +8231,7 @@ impl App {
         let overhead = self.source_overhead_history()?;
         if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view_with_overhead(page_view, overhead);}
         let metro_joins = self.metro_joins();
-        let overlays = if clean {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()};
+        let overlays = if clean {sop_render::source_scene::SourceOverlays::None} else {overlays};
         let metro_look = (self.metro_reference(), &self.metro_day(), self.game.view, overlays);
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
@@ -8260,7 +8288,7 @@ impl App {
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
-            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean || metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 target,
                 OutputAttachment {
@@ -8398,6 +8426,7 @@ impl App {
             serde_json::json!({"area":scene.index.area,"built":scene.index.built,"tile":[scene.tile.i,scene.tile.j],"box":scene.tile.r#box,"terrain_triangles":scene.terrain_triangles,"building_triangles":scene.building_triangles})
         };
         record["all_street_chunks"]=all_street_chunks.into();
+        record["hud_omitted"]=(!overlays.hud()).into();
         record["photo"]=self.photo_status();
         record["metro_trip"]=self.metro_trip_status();record["police"]=self.police_status();record["player_air"]=self.player_air_status();record["medical"]=self.medical_status();record["refuse"]=self.refuse_status();record["heavy_roads"]=self.heavy_road_status();record["fire"]=self.fire_status();
         record["lane_assist"]=self.lane_assist.status();record["satnav"]=self.satnav_status();record["navigation_map"]=self.navigation_map_status();record["navigation_line"]=self.navigation_line.status();record["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);record["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));record["navigation_indicators"]=self.navigation_indicators_status();
@@ -9475,8 +9504,17 @@ impl App {
         if state == ElementState::Pressed && !repeat {
             let key=action_key;
             if self.options.developer_controls && !from_pad && self.developer_key(key) {return;}
-            if self.options.developer_pistol && key==KeyCode::F9 && !self.game.paused {
-                self.toggle_developer_pistol();
+            if key == KeyCode::F9 && !from_pad && !self.game.paused {
+                let shift = self.keyboard_keys.contains(&KeyCode::ShiftLeft)
+                    || self.keyboard_keys.contains(&KeyCode::ShiftRight);
+                if self.options.developer_pistol && !shift {
+                    self.toggle_developer_pistol();
+                } else {
+                    self.local_light.toggle_probe_gi();
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
                 return;
             }
             if self.pistol.armed && key==KeyCode::KeyF && !self.game.paused {
@@ -10454,7 +10492,7 @@ impl App {
                 match result {
                     Ok(Some(mut frame)) => {
                         frame.camera.fov = native_desktop::seat_or_walking_fov(
-                            walking_eye, self.audio_preferences.first_person().fov,
+                            walking_eye, self.audio_preferences.first_person().fov, self.options.eye_fov,
                         );
                         self.camera = Some(frame.camera);
                         if let Some(([x,y], heading)) = self.presentation_motion.walker()
@@ -10767,8 +10805,14 @@ impl App {
             let viewport=[gpu.config.width,gpu.config.height].map(|n|(f64::from(n)/dpr).round() as u32);
             gpu.renderer.destination_edges(goals,camera,viewport);
         }
-        let notice=self.ticket_notice.picture();
+        let gi_notice = self.local_light.notice(
+            self.pause_menu.status().language,
+            self.game.view != View::Overhead && self.options.source_atmosphere
+                && gpu.renderer.street_indirect_active(),
+        );
+        let notice = self.ticket_notice.picture();
         let district_title=if self.game.paused || self.photo.active() {None}
+            else if gi_notice.is_some() {gi_notice}
             else if notice.is_some() {notice}
             else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()};
@@ -12025,6 +12069,16 @@ impl App {
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
+            value["graphics_mode"] = serde_json::json!(if sop_render::graphics_mode::enhanced() { "enhanced" } else { "classic" });
+            value["indirect_light"] = serde_json::json!({
+                "requested": self.local_light.requested(),
+                "active": self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.street_indirect_active()),
+                "window_resources": self.gpu.as_ref().map(|gpu| {
+                    let (atlas, shadows) = gpu.renderer.window_lighting_resources();
+                    serde_json::json!({"atlas":atlas,"shadows":shadows})
+                }),
+                "local_reflections": self.local_light.local_reflections,
+            });
             value["scripted_queue_poll"] = serde_json::json!(&self.scripted_queue_poll);
             value["recovery"] = self.recovery.status(&self.random);
             value["tally"] = serde_json::json!({"wrecked":self.wrecked,"busted":self.police.arrest.as_ref().map_or(0,|a|a.busted),"wasted":self.recovery.wasted});
@@ -12919,8 +12973,21 @@ impl App {
                 self.game.view = view;
                 self.game.camera.fresh = true;
             }
-            Command::Orbit { yaw, pitch } => {
-                if yaw.is_finite() && pitch.is_finite() {
+            Command::ProbeGi { enabled } => {
+                if self.local_light.requested() != enabled {
+                    self.local_light.toggle_probe_gi();
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
+            }
+            Command::Orbit { yaw, pitch, fov } => {
+                if fov.is_some_and(|degrees| !native_desktop::valid_eye_fov(degrees)) {
+                    error = Some("eye field of view outside 8 to 80 degrees".into());
+                } else if yaw.is_finite() && pitch.is_finite() {
+                    if fov.is_some() {
+                        self.options.eye_fov = fov;
+                    }
                     self.game.orbit(yaw, pitch);
                     self.native_follow.looked();
                 } else {
@@ -12965,9 +13032,10 @@ impl App {
                     error = Some("placement is outside safe ground".into());
                 }
             }
-            Command::Capture { path, all_street_chunks } => {
+            Command::Capture { path, all_street_chunks, hide_hud } => {
                 self.refresh(0.);
-                if let Err(e) = self.capture_frame_sink(Path::new(&path),false,None,all_street_chunks) {
+                let overlays = if hide_hud { sop_render::source_scene::SourceOverlays::None } else { self.photo_overlays() };
+                if let Err(e) = self.draw_capture(Path::new(&path),false,None,all_street_chunks,overlays) {
                     error = Some(format!("{e:#}"));
                 }
             }
@@ -13091,9 +13159,12 @@ impl ApplicationHandler<Event> for App {
         self.suspended = false;
         self.observe_visibility();
         if self.window.is_none() {
+            let fullscreen = self.options.interactive_display() && !self.options.windowed
+                && self.audio_preferences.fullscreen();
             match event_loop.create_window(
                 Window::default_attributes()
                     .with_title("Streets of Prague — loading tile")
+                    .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
                     .with_inner_size(PhysicalSize::new(self.options.width, self.options.height)),
             ) {
                 Ok(window) => {
@@ -14549,7 +14620,10 @@ impl ApplicationHandler<Event> for App {
                 drop(world_phase);
                 let close_phase=stream_phase("stream_close");
                 let close_eye=self.camera.map(|c|self.model_eye(c));
-                let close_quality=self.model_quality();
+                let close_quality = native_close_facades::Request::for_view(
+                    self.model_quality(),
+                    self.game.view != sop_core::play::View::Overhead && !self.photo.active(),
+                );
                 let close_active=self.game.view!=sop_core::play::View::Overhead || self.render_models();
                 if let(Some(stream),Some(gpu),Some(eye))=(&mut self.streaming,&mut self.gpu,close_eye){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.taxi.riding()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),eye,close_quality,close_active,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 drop(close_phase);
@@ -15711,6 +15785,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             },
         },
     );
+    let enhanced = options.stream && options.source_atmosphere && audio_preferences.enhanced_graphics();
+    sop_render::graphics_mode::initialize(enhanced);
     let armed=options.developer_pistol&&audio_preferences.developer_pistol();
     audio_preferences.launch_graphics(options.graphics,options.water);
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
@@ -16020,6 +16096,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         cockpit_refusal: None,
         eye_error: None,
         lighting_state: None,
+        local_light: native_lamp_shadows_main::LocalLight::from_env(),
         visibility_loss: 0.,
         mist_tune,
         driving_tune,
@@ -16058,6 +16135,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
+    if app.options.stream && app.options.source_atmosphere && app.options.save_dir.is_some() {
+        app.settings_panel.expose_graphics_mode(enhanced, enhanced);
+    }
     if let Some(on)=app.statistics.configure(app.options.go,app.audio_preferences.statistics_enabled()){
         app.statistics.launched(app.launched);
         app.statistics.observe(&mut app.progress.wallet);
@@ -16190,6 +16270,18 @@ mod startup_tests {
         assert!(!controller_guide_available(hud, true, None, false));
         let fine = PassengerHud { decision: Some(0.), ..hud };
         assert!(!controller_guide_available(fine, false, None, false));
+    }
+
+    #[test]
+    fn fullscreen_startup_excludes_capture_and_test_sessions() {
+        let mut options = Options::try_parse_from(["sop-native"]).unwrap();
+        assert!(options.interactive_display() && !options.windowed);
+        options.test_port = Some(5787);
+        assert!(!options.interactive_display());
+        options.test_port = None;
+        options.frames = 1;
+        assert!(!options.interactive_display());
+        assert!(Options::try_parse_from(["sop-native", "--windowed"]).unwrap().windowed);
     }
 
     #[test]

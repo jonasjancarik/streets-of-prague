@@ -17,6 +17,9 @@
 //   --gpu-backend auto   match native play, or pin dx12 or vulkan
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
+//   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
+//   --no-hud          omit interface overlays from the PNG without changing live settings
+//   --compare-gi      capture off and on at eye height, plus original probes on a trial build
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one
@@ -24,7 +27,7 @@
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --river           with boats, ferries, the funicular and helicopters
-//   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
+//   --ao 1            ambient shading for this run: off, 1, 2, 3 or street (default as set)
 //   --quality ultra   the graphics setting: auto, lowest, low, medium, high or ultra. Usually auto, as in
 //                     the game; but a scripted run counts as a slow one and is turned down after
 //                     some minutes, so a tour has ultra
@@ -45,7 +48,7 @@
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { defaultBank, pictureLog, sceneLaunch, verifyScene, waitForMachine } from './rust-scene.mjs';
+import { compareStreetGi, defaultBank, sceneBackend, pendingRailPictures, pictureLog, sceneLaunch, verifyScene, waitForMachine, walkingLens } from './rust-scene.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -59,16 +62,23 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
 const main = dirname(common);
 const { values: o } = parseArgs({ options: {
-  'gpu-backend': { type: 'string' },
   out: { type: 'string' }, spots: { type: 'string' }, at: { type: 'string' }, name: { type: 'string', default: 'spot' },
   views: { type: 'string', default: 'eye,third,overhead' }, hours: { type: 'string', default: '13' },
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
-  pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
+  pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, fov: { type: 'string' },
+  life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
-  map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' },
+  map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' }, 'no-hud': { type: 'boolean' },
+  'compare-gi': { type: 'boolean' }, 'gpu-backend': { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
+
+o['gpu-backend'] = sceneBackend(o['gpu-backend']);
+if (o['compare-gi']) {
+  if (!o.tour && !o.views.split(',').includes('eye')) throw Error('--compare-gi needs the eye view');
+  o['no-hud'] = true;
+}
 
 const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json'), 'utf8'));
 const places = o.at
@@ -78,6 +88,7 @@ const places = o.at
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
       return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
+for (const place of places) place.fov = walkingLens(o.fov ?? place.fov);
 const usualBank = resolve(o.map ?? defaultBank(main));
 const game = `sop-native${process.platform === 'win32' ? '.exe' : ''}`;
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night', game)) ? join(root, '.night', game) : join(main, 'rust/target/release', game)));
@@ -115,6 +126,7 @@ async function look(place, hour, slot, set, tour, again = false) {
   const { port, args } = await sceneLaunch({ save, place, hour, quality, set, options: o, width, height });
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
+    ...(o['compare-gi'] ? { SOP_PROBE_GI: '1' } : {}),
     RUST_LOG: pictureLog() } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
@@ -187,9 +199,7 @@ async function look(place, hour, slot, set, tour, again = false) {
     let last = '', since = Date.now(), calm = 0, idle = since;
     const start = since;
     for (;;) {
-      const t = s.streaming, rails = s.static_tram?.projection?.rails?.tiles ?? [], now = Date.now();
-      const left = rails.filter((r) => !r.ready && !r.error).length;
-      // Tiles kept for collisions alone never become fine, so wait for the work and not the count.
+      const t = s.streaming, left = pendingRailPictures(s), now = Date.now();
       calm = t?.pending_jobs || left ? 0 : calm + 1;
       if (!t || calm > 3) return;
       // After a move the last rails may never come; the ground alone is worth the long wait.
@@ -258,15 +268,32 @@ async function look(place, hour, slot, set, tour, again = false) {
       if (view !== 'overhead') {
         const turn = (90 - facing - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
-        await call({ op: 'orbit', yaw, pitch: Number(pitch ?? -0.06) });
+        await call({ op: 'orbit', yaw, pitch: Number(pitch ?? -0.06), fov: place.fov });
         s = await step(24);
         shown.push(`${stop ? `${name} ` : ''}${view} ${await fronts(`${name}-${view}`)}`);
+        if (view === 'eye' && place.fov !== undefined && !(Math.abs(s.camera?.fov - place.fov) < .01)) {
+          throw Error('This build did not apply the requested walking lens');
+        }
       }
+      const capture = async (label) => {
+        await call({ op: 'capture', path: join(out, `${label}.png`), hide_hud: o['no-hud'] });
+        if (!o['no-hud']) return;
+        const frame = JSON.parse(readFileSync(join(out, `${label}.json`), 'utf8'));
+        if (!frame.hud_omitted) throw Error('This build did not omit the HUD');
+        return frame;
+      };
       for (const begun = Date.now(); ; s = await step(6)) {
-        try { await call({ op: 'capture', path: join(out, `${name}-${view}.png`) }); break; } catch (e) {
+        try {
+          await capture(`${name}-${view}`);
+          break;
+        } catch (e) {
           if (!/preparing/.test(e.message) || Date.now() - begun > 40_000) throw e;
         }
         await delay(250);
+      }
+      if (view === 'eye' && o['compare-gi']) {
+        const trial = process.env.SOP_SOLARI === '1' ? 'solari' : process.env.SOP_DDGI === '1' ? 'ddgi' : undefined;
+        await compareStreetGi(call, mode => capture(`${name}-eye-gi-${mode}`), trial);
       }
     }
     } catch (e) {

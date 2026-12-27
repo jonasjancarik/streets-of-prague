@@ -291,14 +291,14 @@ impl GroundMirrorUniform {
 
 /// The ground hook every Source ground shader carries (webgpu.ts keeps
 /// mirrorOf in every ground graph too). Default: the sky only.
-pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
+pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32,n:vec3<f32>)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
 /// mirrorOf: the sky under what the mirror drew, wavering with the ripples.
 /// Needs road_noise and asphalt_frame (time .control.x, rain .weather.w).
 pub const GROUND_MIRROR: &str = r#"struct GroundMirror{matrix:mat4x4<f32>,control:vec4<f32>,night:vec4<f32>};
 @group(2) @binding(0) var<uniform> ground_mirror:GroundMirror;
 @group(2) @binding(1) var ground_mirror_map:texture_2d<f32>;
 @group(2) @binding(2) var ground_mirror_sampler:sampler;
-fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{
+fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32,n:vec3<f32>)->vec4<f32>{
  if(ground_mirror.control.x<.5){return vec4(0.,0.,0.,-1.);}
  let p=vec2(w.x,-w.z);let time=asphalt_frame.control.x;
  let o=(vec2(road_noise(p*3.+vec2(time*.7)),road_noise(p*3.+vec2(17.)-vec2(time*.6)))-vec2(.5))*(asphalt_frame.weather.w*.1+.02)+lean*.35;
@@ -340,12 +340,45 @@ pub fn ground_light(assembled: &str) -> Result<String> {
     ))
 }
 
+/// Use the same launch choice for the ground shader and the light streak pass.
+pub fn wet_gloss() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| crate::graphics_mode::feature("SOP_WET_GLOSS"))
+}
+
 /// Swap the plain hook for the mirror reading in an assembled ground shader
 /// whose group 2 is the ground mirror layout.
 pub fn ground_shader(code: &str) -> Result<String> {
+    ground_shader_variant(code, wet_gloss())
+}
+
+pub(crate) fn ground_shader_variant(code: &str, gloss: bool) -> Result<String> {
     ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
     ensure!(!code.contains("@group(2) @binding(0)"), "ground shader group 2 already used");
-    Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1))
+    if !gloss {
+        return Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1));
+    }
+    let mirror = GROUND_MIRROR.replace(
+        "textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.)",
+        "wet_reflection(q,film,n)",
+    );
+    ensure!(mirror != GROUND_MIRROR, "wet reflection lookup moved");
+    Ok(code.replacen(GROUND_PLAIN, &(mirror + include_str!("wet_gloss.wgsl")), 1))
+}
+
+#[test]
+fn wet_gloss_validates_both_asphalt_variants() {
+    let base = crate::native_asphalt::shader().unwrap();
+    for gloss in [false, true] {
+        let code = ground_shader_variant(&base, gloss).unwrap();
+        assert_eq!(code.contains("fn wet_reflection("), gloss);
+        let module = wgpu::naga::front::wgsl::parse_str(&code)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        ).validate(&module).unwrap();
+    }
 }
 
 #[cfg(test)]

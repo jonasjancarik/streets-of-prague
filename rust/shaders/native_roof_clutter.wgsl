@@ -139,7 +139,7 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>,s:
   }else if f.w>12.5&&f.w<13.5{c=rc_solar(f,wp);}
   else if f.w>2.5&&f.w<4.5{c=rc_sheet(c,s,wp,n,step(3.5,f.w),w);}
   else{
-   let clay=(f.w>.5&&f.w<1.5)||(f.w<1.5||f.w>2.5)&&max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>=.08;
+   let clay=(f.w>.5&&f.w<1.5)||((f.w<1.5||f.w>2.5)&&max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>=.08);
    if clay{c=lm_beaver(c,s,wp,n,w);}else{c=lm_tiles(c,s,wp,n,w,true);}
    c=rc_weather(c,base,s,n,select(0.,smoothstep(-2.6,-.2,s.y),own),select(0.,1.,f.w>.5&&f.w<1.5&&roof_weather.value.z<.5));
   }
@@ -185,6 +185,5 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>,s:
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(sun_seen))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
  let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,n.y>.15),1.),vec4(0.));
- if(atmosphere.fog_control.z<.5){return rgba;}
- return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+ return skyline_fog(rgba,input.world,-input.view_position.z);
 }

@@ -21,6 +21,7 @@ pub struct Panel {
     beacon: bool,
     bus_doors: bool,
     pistol: bool,
+    gi_shortcut: Option<&'static str>,
     context: Option<Context>,
     lines: [String; ROWS],
     /// "CONTROLLER - ON FOOT", for the pad's own chart.
@@ -37,6 +38,7 @@ impl Default for Panel {
             beacon: false,
             bus_doors: false,
             pistol: false,
+            gi_shortcut: None,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
             pad_title: String::with_capacity(64),
@@ -254,6 +256,9 @@ impl Panel {
             "F10 SOUND SETTINGS    F11 FIRST-PERSON SETTINGS",
             "F10 NASTAVENÍ ZVUKU    F11 PRVNÍ OSOBA",
         ));
+        if let Some(key) = self.gi_shortcut {
+            self.lines[13].push_str(key);
+        }
         self.lines[more::FOOTER_ROW].push_str(t("ALT ENTER FULLSCREEN    ESC BACK", "ALT ENTER CELÁ OBRAZOVKA    ESC ZPĚT"));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
     }
@@ -439,6 +444,8 @@ impl crate::App {
                 && self.player_vehicle.city_id().is_some()
                 && sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car);
             self.controls_help.pistol=self.pistol.armed;
+            self.controls_help.gi_shortcut = (context.streaming && self.options.source_atmosphere)
+                .then_some(if self.options.developer_pistol { "    SHIFT+F9 GI" } else { "    F9 GI" });
             self.controls_help.open(self.game.paused, context, beacon, doors);
             self.game.paused = true;
         } else {

@@ -38,6 +38,12 @@ The separate `rust/` workspace launches into a bounded Újezd third-person walki
 and Physical driving MVP. From PowerShell at the repository root, run
 `./scripts/rust.ps1 run -p sop-native --release`. With a regular Rust installation on
 other platforms, enter `rust/` and run `cargo run -p sop-native --release`.
+
+Desktop play starts in borderless full screen. The in-game full-screen button
+saves your choice when a save profile is active. Pass `--windowed` for one
+launch in a window. Scripted runs, test sessions, captures, frame-limited
+runs and metrics collection use the requested window size.
+
 Map data stays shared with the existing game. See [Stage 2 controls, packaging,
 test API and acceptance evidence](rust-stage2.md). Pass `--foundation` after Cargo's
 separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution and
@@ -63,6 +69,23 @@ night and daylight reflected from nearby sunlit façades by day. Overhead and
 photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
+
+On the graphics branch, open **Escape → Display → Graphics options → Graphics mode**
+in a native streamed game with a save profile. Choose **Classic** (the default)
+or **Enhanced (experimental)**, press **Apply**, then restart the game with the
+same profile. The menu shows which mode is in use and which will start next.
+Backing out before Apply discards the selection. Both modes use the same saves
+and graphics level. Level changes still apply during play.
+
+Enhanced adds local reflections where car probes are available, wet pavement
+highlights, district lamp colours, more detailed distant façades and indirect
+lighting. High and Ultra can use emissive shop windows and moving shadows
+at street level. Medium keeps simpler bounce. Low and Lowest skip the extra
+bounce. Overhead skips street GI. **F9** toggles the extra bounce for the
+session. It does not change the stored mode or allocate an atlas in Classic.
+Explicit per-effect launch overrides still take precedence for comparisons.
+See [Native lighting and reflections](graphics-reflections.md) for the
+Újezd × Vítězná scenes and current limits.
 
 Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
 Display > Graphics level picks a level and changes it once, on Apply. See the
@@ -111,7 +134,7 @@ models and maps untouched. The fixture names correspond to these loaders.
 
 #### Native pictures and comparisons
 
-`node scripts/rust-look.mjs --out docs/evidence/street --spots borivojova@14 --views eye,overhead --quality high --life`
+`node scripts/rust-look.mjs --out docs/evidence/street --spots ujezd-vitezna@14 --views eye,overhead --quality high --life`
 takes both pictures in one load. Specify `--bin PATH` for a particular build.
 Pictures and comparisons use the game's `--gpu-backend auto` selection.
 Use `--gpu-backend dx12` to reproduce older Windows runs or
@@ -142,7 +165,7 @@ Pick a named street with parked cars and two clear metres ahead. Use `--map`
 for a folder containing `praha_now` and service banks, and `--assets` for the
 public folder. `--dry-run` verifies inputs and displays the plan without launching.
 Both picture and comparison runs accept `--weather`, `--reflections none|lights|mirror`,
-`--ao off|1|2|3` and `--trams`. Both sides of a comparison use the same options.
+`--ao off|1|2|3|street` and `--trams`. Both sides of a comparison use the same options.
 
 `--startup-only` skips the walk and pictures. It records 900 frames per
 launch at FIFO presentation, with the same quick or thorough ordering.

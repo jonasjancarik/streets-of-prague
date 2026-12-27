@@ -67,7 +67,7 @@ impl crate::Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: kit.cut.as_entire_binding(),
+                        resource: windows.material_frame_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,

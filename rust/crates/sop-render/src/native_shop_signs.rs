@@ -16,14 +16,10 @@ pub const PREPARATION_BYTES: u64 = 12 * 1024 * 1024;
 pub const PREPARATION_PAYLOAD_BYTES: u64 =
     shop_signs::GPU_BYTES + shop_signs::BASE_BYTES as u64 + 4;
 pub fn shader() -> String {
-    let source = crate::native_windows::sun_shader();
-    let source = crate::native_display::layers::arrayed(&source);
-    let at = source
-        .find("@fragment fn fs_windows")
-        .expect("source native windows fragment seam");
+    let source = crate::native_windows::material_prefix();
     format!(
         "{}\n{}",
-        &source[..at],
+        crate::native_display::layers::arrayed(&source),
         concat!(include_str!("../../../shaders/facade_gloss.wgsl"),include_str!("../../../shaders/shop_light.wgsl"),include_str!("../../../shaders/shop_goods.wgsl"),include_str!("../../../shaders/shop_kit.wgsl"),include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
     )
 }

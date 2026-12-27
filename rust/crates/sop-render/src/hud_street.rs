@@ -194,7 +194,7 @@ pub(super) fn card(
         _=>return None,
     };
     let verb=&rest[..split];
-    let controls=if speed.is_some(){action}else{&rest[split+3..]};
+    let controls=if speed.is_some() || (button_key=="E" && matches!(verb,"INTERACT"|"AKCE")) {action}else{&rest[split+3..]};
     let save=lines.get(4).map_or("",AsRef::as_ref);
     // Folding controls removes the Ready row. A notice in its place
     // must not be interpreted as a keyboard shortcut.
@@ -251,6 +251,9 @@ pub(super) fn card(
         p.text("km/h",face,x+6.,88.,dim);
     }
     p.text(wallet,face,34.,68.+wallet_offset,dim);
+    if task.is_empty() && extra>0 && turn!=Some(5) {
+        p.rect([34.,111.+task_offset,right-34.,1.],INK,0.18);
+    }
     if !task.is_empty() {
     p.rect([34.,80.+task_offset,right-34.,2.],INK,0.15);
     p.rect([34.,94.+task_offset,badge,17.],INK,0.75);
@@ -354,15 +357,24 @@ pub(super) fn card(
     let guided=button_key=="X" && matches!(prefix,0|7) && guide.is_some_and(|g|
         g.paint(&mut p,right,if prompt {pw}else{0.},if status {body.width(save)}else{0.}));
     let top=h-if save.is_empty(){44.}else{68.};
+    // Keep a single lower-right edge when status strings change. The text
+    // and hit boxes retain the original column offsets for every shortcut.
+    let keyboard=button_key=="E";
+    let left=w-28.-body.width(controls).max(body.width(save)).ceil();
+    if keyboard {
+        let height=if save.is_empty(){30.}else{54.};
+        p.rect([left-12.,top-5.,w-left-4.,height],PAPER,0.86);
+        if !save.is_empty(){p.rect([left,top+21.,w-left-28.,1.],INK,0.18);}
+    }
     for (i,text) in [controls,save].into_iter().enumerate(){
         if text.is_empty() || (guided && (i==0 || !status)){continue;}
         let y=top+24.*i as f32;
-        let x=w-28.-body.width(text).ceil();
-        p.rect([x-10.,y-2.,w-6.-x,24.],PAPER,0.8);
-        p.text(text,body,x,y+15.,INK);
+        let x=if keyboard{left}else{w-28.-body.width(text).ceil()};
+        if !keyboard {p.rect([x-10.,y-2.,w-6.-x,24.],PAPER,0.8);}
+        p.text(text,body,x,y+15.,if keyboard && i==1 && !status{dim}else{INK});
         let skip=line(3+i).chars().count()-text.chars().count();
         measure(text,&mut advances[3+i][skip..]);
-        bounds[i]=[x,y,w-28.,y+20.];
+        bounds[i]=[x,y,x+body.width(text).ceil(),y+20.];
     }
     Some(Card{right,bottom:16.+height,controls:bounds,task_offset,wallet_offset,turn,occupied_rows:6+extra+((task_offset+nav_height) as usize).div_ceil(20)})
 }

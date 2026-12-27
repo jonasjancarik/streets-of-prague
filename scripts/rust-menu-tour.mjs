@@ -2,10 +2,11 @@
 // controller, takes a picture of each and changes the graphics level.
 //   node scripts/rust-menu-tour.mjs --out DIR [--bin PATH] [--size 1600x1000] [--czech] [--quick | --levels] [--life]
 // --quick takes the pictures only, --levels leaves them out. --life adds people and traffic.
+// --mode-cycle --life checks Classic, Enhanced, all levels, then Classic in a fresh --out directory.
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -19,11 +20,26 @@ const {checkIn} = await import('./game-lock.mjs');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const main = dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8'}).trim());
 const {values: o} = parseArgs({options: {
+  'shop-levels': {type: 'boolean'},
+  'mode-cycle': {type: 'boolean'}, 'mode-phase': {type: 'string'},
   out: {type: 'string'}, bin: {type: 'string'}, size: {type: 'string', default: '1600x1000'}, map: {type: 'string'},
   czech: {type: 'boolean', default: false}, quick: {type: 'boolean', default: false}, life: {type: 'boolean', default: false}, levels: {type: 'boolean', default: false},
 }});
 if (!o.out) throw Error('needs --out DIR');
-const out = resolve(o.out), save = join(out, `.save-${process.pid}`);
+// Three real process starts. Keep the profile under the evidence directory
+// and exercise only the pointer controls to change the renderer preference.
+if (o['mode-cycle']) {
+  const args = process.argv.slice(1).filter(a => a !== '--mode-cycle');
+  for (const phase of ['initial', 'enhanced', 'restored']) {
+    execFileSync(process.execPath, [...args, '--mode-phase', phase], {stdio:'inherit'});
+  }
+  process.exit(0);
+}
+const phase = o['mode-phase'];
+if (phase) assert(['initial','enhanced','restored'].includes(phase));
+const out = resolve(o.out, phase || '.'), save = phase ? resolve(o.out, 'mode-profile') : join(out, `.save-${process.pid}`);
+if (phase === 'initial') assert(!existsSync(save), 'Use a fresh output directory for --mode-cycle');
+mkdirSync(out, {recursive:true});
 mkdirSync(save, {recursive: true});
 const bank = resolve(o.map ?? defaultBank(main));
 const set = {name: '', game: resolve(o.bin ?? join(root, '.night/sop-native.exe')), bank, assets: join(root, 'public'), data: join(bank, 'praha_now')};
@@ -32,9 +48,14 @@ verifyScene(set, main, options);
 const slot = await checkIn('game', 'rust-menu-tour.mjs');
 await waitForMachine();
 const [width, height] = o.size.split('x');
-const {port, args} = await sceneLaunch({save, place: {at: [50.0715, 14.4045, 243]}, hour: 13, quality: 'ultra', set, options, width, height});
+const shop = Boolean(phase || o['shop-levels']);
+const place = shop ? {at: [50.076325, 14.450636, 342]} : {at: [50.0715, 14.4045, 243]};
+// Only seed a new profile. Relaunches must read the player's stored level.
+const quality = phase && phase !== 'initial' ? 'auto' : 'ultra';
+const {port, args} = await sceneLaunch({save, place, hour: shop ? 22 : 13, quality, set, options, width, height});
 await slot.take();
-const child = spawn(set.game, args, {windowsHide: true, env: {...process.env, NO_COLOR: '1', RUST_LOG: pictureLog()}});
+const child = spawn(set.game, args, {windowsHide: true, env: {...process.env, NO_COLOR: '1', RUST_LOG: pictureLog(),
+  ...(shop && !phase ? {SOP_LOCAL_LIGHT:'on', SOP_PROBE_GI:'1', SOP_EMISSIVE_VOXELS:'1', SOP_WINDOW_SPILL:'1', SOP_WINDOW_SHADOWS:'1'} : {})}});
 let log = '', s;
 for (const io of [child.stdout, child.stderr]) io.on('data', d => { log += d; });
 const until = Date.now() + 420_000, took = [];
@@ -94,7 +115,93 @@ try {
   await wait('the street', s => s.ready && s.graphics.ready && s.ground_ready && s.physics?.ready && s.physics.r2_ready && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9, 240_000);
   for (let left = 240; left > 0;) { left -= (await call({op: 'step', dt: 1 / 60, input: {}, count: Math.min(left, 60)})).batch?.completed ?? 0; await delay(20); }
   if (o.czech) { await open(); await ui.item('pause', 6); await ui.close('pause'); }
-  if (!o.levels) await step('pictures of every page', async () => {
+  if (phase) await step('graphics mode ' + phase, async () => {
+    const enhanced = phase === 'enhanced';
+    const initial = enhanced ? 'enhanced' : 'classic';
+    const target = enhanced ? 'Classic' : 'Enhanced';
+    const key = join(save, 'kv-' + Buffer.from('graphicsMode').toString('hex') + '.json');
+    s = await call({op:'status'});
+    assert.equal(s.graphics_mode, initial);
+    assert.equal(s.indirect_light.requested, enhanced);
+    assert.equal(s.indirect_light.local_reflections, enhanced);
+    assert.equal(s.indirect_light.window_resources.atlas, enhanced);
+    const quality = level();
+    assert.equal(quality, phase === 'restored' ? 'high' : 'ultra');
+    await open();
+    await ui.settings('Graphics', 'GraphicsMode');
+    await shot('mode');
+    if (phase !== 'restored') {
+      await ui.row(target);
+      await shot('selected');
+      await ui.back('settings');
+      await ui.row('GraphicsMode');
+      assert.equal(existsSync(key) ? readFileSync(key,'utf8') : 'classic', initial);
+      await ui.row(target);
+      await ui.row('Apply');
+      await shot('applied');
+      assert.equal(readFileSync(key,'utf8'), target.toLowerCase());
+      s = await call({op:'status'});
+      assert.equal(s.graphics_mode, initial);
+      assert.equal(level(), quality);
+    }
+    await ui.close('settings');
+    await wait('play after mode selection', s => !s.game.paused && s.pointer_ui.panel === 'none');
+  });
+  const classic = phase === 'initial' || phase === 'restored';
+  if (shop) await step(classic ? 'classic shop' : 'night shop quality ladder', async () => {
+    const advance = async count => {
+      while (count > 0) {
+        const reply = await call({op:'step', dt:1/60, input:{}, count:Math.min(count,30)});
+        count -= reply.batch?.completed ?? 0;
+        await delay(50);
+      }
+    };
+    const levels = classic ? [level()] : ['ultra','high','medium','low','lowest','high'];
+    for (const [i,tier] of levels.entries()) {
+      console.log('Checking', tier);
+      if (i) {
+        await open(); await ui.settings('Levels'); await ui.row('Level:'+tier); await ui.row('Apply');
+        await wait(tier, () => level() === tier && !s.settings.graphics.manual_preset.pending);
+        if (s.pointer_ui.panel !== 'none') await ui.close(s.pointer_ui.panel);
+        await wait('play', s => !s.game.paused && s.pointer_ui.panel === 'none');
+      }
+      for (const view of ['eye','overhead']) {
+        await call({op:'view', view});
+        await advance(30);
+        if (view === 'eye') {
+          const turn = (90-place.at[2])*Math.PI/180 - (await call({op:'status'})).game.walker.h;
+          await call({op:'orbit',yaw:Math.atan2(Math.sin(turn),Math.cos(turn)),pitch:-.46});
+        }
+        await advance(120);
+        const name = i+'-'+tier+'-'+view;
+        const deadline = Date.now()+90000;
+        for (;;) {
+          s = await call({op:'status'});
+          const c = s.close_facades;
+          if (!s.streaming.required_missing && (view === 'overhead' || !c ||
+              (!c.pending_jobs && c.visible_walls >= Math.min(c.high_walls,c.considered_interest)))) break;
+          assert(Date.now()<deadline, name+' did not finish loading');
+          await advance(12);
+          await delay(100);
+        }
+        await advance(12);
+        await shot(name);
+        s = await call({op:'status'});
+        const light=s.indirect_light;
+        console.log(name, JSON.stringify(light), 'walls', s.close_facades?.visible_walls);
+        writeFileSync(join(out,name+'-status.json'),JSON.stringify(s));
+        assert.equal(s.streaming.required_missing,0);
+        assert.equal(s.game.view,view);
+        assert.equal(light.requested,!classic);
+        const full = !classic && ['ultra','high'].includes(tier);
+        assert.equal(light.active,!classic && view==='eye' && (full || tier==='medium'));
+        assert.equal(light.window_resources.atlas,full);
+        if (view==='eye' || !full) assert.equal(light.window_resources.shadows,full);
+        assert(!log.includes('uncaptured GPU error'));
+      }
+    }
+  });
+  if (!shop && !o.levels) await step('pictures of every page', async () => {
     await open(); await shot('game');
     await ui.item('pause', 3); await ui.ready('weather'); await shot('weather'); await ui.back('weather');
     await ui.ready('pause'); await ui.item('pause', 2); await ui.ready('saves'); await shot('saves'); await ui.back('saves');
@@ -115,7 +222,7 @@ try {
     }
     await ui.close('help'); await wait('play', s => s.pointer_ui.panel === 'none' && !s.game.paused);
   });
-  if (!o.quick) {
+  if (!shop && !o.quick) {
     await step('Ultra to Low with one Apply', async () => {
       await open(); await ui.settings('Levels'); assert.equal(level(), 'ultra');
       await ui.row('Level:low'); await shot('level-picked'); s = await call({op: 'status'}); assert.equal(level(), 'ultra', 'picked only');
@@ -178,6 +285,6 @@ try {
   writeFileSync(join(out, 'menu-tour.log'), log); writeFileSync(join(out, 'menu-tour.txt'), took.join('\n'));
   if (child.exitCode === null) await Promise.race([new Promise(r => child.once('exit', r)), delay(5000)]);
   if (child.exitCode === null) child.kill();
-  try { rmSync(save, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}); } catch {}
+  if (!phase) try { rmSync(save, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}); } catch {}
 }
 process.exit(process.exitCode ?? 0);

@@ -66,6 +66,9 @@ impl Ground for Reference {
     fn height(&self, _: f64, _: f64) -> f64 {
         99.
     }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        visit(1, self.height(x, y));
+    }
     fn terrain_height(&self, _: f64, _: f64) -> f64 {
         self.height
     }
@@ -81,7 +84,19 @@ fn view() -> View {
         eye: [0., 20., 0.],
         radius: 500.,
         now_ms: 0.,
-        clock_t: 43200.,
+    }
+}
+impl State {
+    fn update(
+        &mut self, graph: &DriveGraph, index: &Arc<MapIndex>, ground: &impl Ground,
+        view: View, emit: &mut impl FnMut(&Placed),
+    ) -> anyhow::Result<Status> {
+        self.gather(graph, index, ground, view)?;
+        self.draw(ground, 43200. + view.now_ms / 1000., |p| {
+            emit(&p);
+            Ok(())
+        })?;
+        Ok(self.status())
     }
 }
 #[test]
@@ -135,7 +150,6 @@ fn actual_source_surveyed_heads_use_offset_raw_geometry_not_ai_lane_and_forget_r
     for i in 1..=4 {
         let mut v = view();
         v.now_ms = f64::from(i);
-        v.clock_t += f64::from(i);
         s.update(&g, &index, &ground, v, &mut |_| {}).unwrap();
     }
     let allocs = COUNT.with(|n| n.replace(None)).unwrap();
@@ -311,6 +325,8 @@ fn missing_road_height_tunnel_and_ped_phase_are_explicit_and_resume_without_rero
     let mut raised = State::new(source, &index, &bridge).unwrap();
     raised.sync_graph(&bridge, 1).unwrap();
     ground.ready = true;
+    // At the approach the deck is within the climb limit above terrain.
+    ground.height = 98.;
     let mut emitted = 0;
     raised
         .update(&bridge, &index, &ground, view(), &mut |p| {

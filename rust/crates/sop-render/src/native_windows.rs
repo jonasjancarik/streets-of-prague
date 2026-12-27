@@ -17,6 +17,8 @@ use wgpu::util::DeviceExt;
 pub const WGSL: &str = concat!(
     include_str!("../../../shaders/native_windows.wgsl"),
     "\n",
+    include_str!("../../../shaders/native_skyline.wgsl"),
+    "\n",
     include_str!("../../../shaders/street_mirror.wgsl"),
     "\n",
     include_str!("../../../shaders/pane_mirror.wgsl"),
@@ -26,14 +28,27 @@ pub const WGSL: &str = concat!(
     include_str!("../../../shaders/native_windows_fragment.wgsl"),
 );
 pub fn sun_shader()->String{
-    // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
+    // Bit 1 disables look. Bit 2 selects the overhead atlas. Bit 3 keeps
+    // contrast in the skyline above the street haze.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
     crate::sun_shadows::material_shader(WGSL)
+}
+/// Other wall materials share the atlas and lighting functions, but have
+/// their own fragment entries. Omit fs_windows before assembling them.
+pub(crate) fn material_prefix() -> String {
+    let (prefix, _) = WGSL.split_once("@fragment fn fs_windows")
+        .expect("source window fragment seam");
+    crate::sun_shadows::material_shader(prefix)
+}
+pub(crate) fn shell_shader() -> String {
+    let mut code = material_prefix();
+    code.push_str(include_str!("../../../shaders/native_shell.wgsl"));
+    code
 }
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32+crate::roof_fittings::BYTES;
 // Includes the shared sun and local lamp code in all three assembly copies.
-const ROOF_ASSEMBLY_BYTES: usize = 328 * 1024;
+const ROOF_ASSEMBLY_BYTES: usize = 304 * 1024 + 3 * crate::street_lamps::WGSL.len();
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=ROOF_ASSEMBLY_BYTES+std::mem::size_of::<crate::roof_fittings::Shapes>()+2*std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
 pub(crate) const ROOF_TILES: &str = include_str!("../../../shaders/roof_tiles.wgsl");
 /// What roof coverings are made of: the façades' scanned materials, and how zinc, copper,
@@ -46,7 +61,7 @@ const ROOF_SKIN: &str = concat!(
     include_str!("../../../shaders/roof_skin.wgsl"),
 );
 pub fn roof_shader() -> Result<String> {
-    let source = sun_shader();
+    let source = material_prefix();
     let tail = include_str!("../../../shaders/native_roof_clutter.wgsl");
     let fittings = include_str!("../../../shaders/native_roof_fittings.wgsl");
     ensure!(3 * (source.len() + ROOF_TILES.len() + ROOF_SKIN.len() + tail.len() + fittings.len() + 4) <= ROOF_ASSEMBLY_BYTES,
@@ -68,6 +83,10 @@ pub struct WindowUniform {
 impl WindowUniform{
     fn set_flag(&mut self, bit:u8, on:bool) {
         self.parameters[2]=f32::from((self.parameters[2] as u8 & !bit) | if on {bit} else {0});
+    }
+    fn set_view(&mut self, models: bool, skyline: bool) {
+        self.set_flag(4, !models);
+        self.set_flag(8, models && skyline);
     }
     fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
         self.parameters[1]=f32::from(c.close_relief);
@@ -92,7 +111,9 @@ impl NativeWindowFrame {
         self.stone=self.stone.with_look(c.look);self.uniform=self.uniform.with_ground_controls(c);self
     }
     pub(crate) fn set_roof_quality(&mut self,detail:bool,clutter:bool){self.uniform.set_flag(1,detail);self.roof_weather[1]=f32::from(!detail);self.roof_weather[2]=f32::from(!clutter);}
-    pub(crate) fn set_street_facades(&mut self, models:bool){self.uniform.set_flag(4,!models);}
+    pub(crate) fn set_street_facades(&mut self, models: bool) {
+        self.uniform.set_view(models, crate::atmosphere::skyline::enabled());
+    }
     pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
         self.uniform.parameters[3] = input.bare();
@@ -378,7 +399,7 @@ impl ReadyNativeWindow {
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         },stone.shadow_quality());
         let roof_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source roof clutter coverings"),source:wgpu::ShaderSource::Wgsl(roof_source.into())},stone.shadow_quality());
-        let shell_source=format!("{}\n{}",sun_shader(),include_str!("../../../shaders/native_shell.wgsl"));
+        let shell_source = shell_shader();
         let shell_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())},stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
@@ -910,12 +931,14 @@ mod material_control_tests{
             assert_eq!(after.parameters[2]<1.5,look);assert_eq!(after.parameters[1]>0.5,close);
             if look&&close{assert_eq!(bytemuck::bytes_of(&after),bytemuck::bytes_of(&before));}
             let mut view=after;
-            view.set_flag(4,true);
+            view.set_view(true, true);
+            assert_eq!(view.parameters[2], after.parameters[2] + 8.);
+            view.set_view(false, true);
             view=view.with_ground_controls(c);
             view.set_flag(1,room>0.);
             assert_eq!(view.parameters[2],after.parameters[2]+4.);
             assert_eq!(view.parameters[2] as u32 & 2 == 0, look);
-            view.set_flag(4,false);
+            view.set_view(true, false);
             assert_eq!(bytemuck::bytes_of(&view),bytemuck::bytes_of(&after));
         }}}
     }

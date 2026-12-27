@@ -20,11 +20,7 @@ const LABELS: [&str; 3] = [
 const ALL: [usize; 3] = [METALS, FINISH, PAINT];
 
 pub(crate) fn shader(slots: &[usize]) -> String {
-    let mut code = crate::native_windows::sun_shader();
-    let at = code
-        .find("@fragment fn fs_windows")
-        .expect("source window fragment seam");
-    code.truncate(at);
+    let mut code = crate::native_windows::material_prefix();
     code.push_str(crate::native_stone::tags::SHADER);
     for slot in slots {
         code.push('\n');

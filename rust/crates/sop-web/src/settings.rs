@@ -655,6 +655,7 @@ impl<S: Storage> Settings<S> {
                 Edit::ManualQuality(_) | Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::CancelLevel
+            | Action::SaveGraphicsMode(_)
             | Action::Consumed
             | Action::Ignored => Applied::default(),
         }
@@ -791,6 +792,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Roofs => "Roofs",
                 sop_app::settings::Page::Population=>"Population",
                 sop_app::settings::Page::Quality=>"Quality",
+                sop_app::settings::Page::GraphicsMode=>"GraphicsMode",
                 sop_app::settings::Page::Image=>"Image",
                 sop_app::settings::Page::Effects=>"Effects",
             } },

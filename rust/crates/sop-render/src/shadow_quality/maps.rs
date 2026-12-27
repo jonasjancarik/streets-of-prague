@@ -84,6 +84,11 @@ impl Publication<'_> {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         a.lamps.size = a.lamps.textures[0].width();
         a.lamps.bounce = None;
+        a.lamps.emission = None;
+        a.lamps.window_view = None;
+        if a.lamps.textures[2].mip_level_count() < 2 {
+            a.lamps.clear_window_lighting();
+        }
         r.shadow_quality = ready.wanted;
         r.shadow_inputs = ready.wanted_inputs;
         retired
@@ -99,7 +104,7 @@ impl Renderer {
         let a=self.shared_atmosphere.as_ref().context("actual retained shadow maps absent")?;
         let depth=|t:&wgpu::Texture|u64::from(t.width())*u64::from(t.height())*u64::from(t.depth_or_array_layers())*4;
         let bytes=if q.sun_size!=a.sun_shadows.size{depth(&a.sun_shadows.texture)}else{0}
-            +if q.lamp_size!=a.lamps.size{a.lamps.textures.iter().map(|t|depth(t)*2).sum()}else{0}
+            +if q.lamp_size!=a.lamps.size{a.lamps.textures.iter().map(|t|depth(t)*2).sum::<u64>()+crate::street_lamps::lighting_reserve(a.lamps.size)}else{0}
             +if a.lamps.close.allocated()!=(q.lamp_level>=3){depth(&a.lamps.close.texture)}else{0};
         Ok(usize::try_from(bytes)?)
     }
@@ -254,7 +259,7 @@ impl RawMaps {
     pub(crate) fn allocated_bytes(&self)->u64{
         self.sun.as_ref().map_or(0,|t|u64::from(t.width())*u64::from(t.height())*4)
             +self.close.as_ref().map_or(0,|t|u64::from(t.width())*u64::from(t.height())*u64::from(t.depth_or_array_layers())*4)
-            +self.lamps.as_ref().map_or(0,|ts|ts.iter().map(|t|u64::from(t.width())*u64::from(t.height())*8).sum())
+            +self.lamps.as_ref().map_or(0,|ts|ts.iter().map(|t|u64::from(t.width())*u64::from(t.height())*8).sum::<u64>()+crate::street_lamps::lighting_reserve(ts[0].width()))
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn clear(&self,encoder:&mut wgpu::CommandEncoder){clear_maps(encoder,&self.sun,&self.lamps,&self.close);}
@@ -292,7 +297,7 @@ impl RawMaps {
                         height: wanted.lamp_extent(i)[1],
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: crate::street_lamps::levels(i,wanted.lamp_size()),
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba16Float,
@@ -324,7 +329,7 @@ fn clear_maps(encoder:&mut wgpu::CommandEncoder,sun:&Option<wgpu::Texture>,lamps
         }
         if let Some(ts) = &lamps {
             for t in ts {
-                let view = t.create_view(&Default::default());
+                let view = t.create_view(&wgpu::TextureViewDescriptor {mip_level_count:Some(1),..Default::default()});
                 let _p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Source staged lamps clear"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {

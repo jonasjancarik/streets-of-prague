@@ -22,6 +22,19 @@ use std::sync::{
 };
 mod passage_neighbors;
 
+// The first landmark replaces surveyed walls and changes their colliders.
+// A spacing or roof update must reproduce all existing collision geometry.
+// Keep the first model pending for the normal landmark pass on the new ticket.
+fn defer_first_landmark(
+    tile: &PreparedTile,
+    spacing: Option<sop_world::ground_quality::Spacing>,
+    roof_clutter: bool,
+) -> bool {
+    matches!(&tile.physics, Ok(Some(_)))
+        && !tile.world.landmarks.attempted
+        && (tile.world.render_spacing != spacing || tile.world.render_roof_clutter != roof_clutter)
+}
+
 fn unfinished_opening(tile:&PreparedTile)->bool {
     tile.world.source_ground && !tile.world.passages.pending_ground_neighbors().is_empty()
 }
@@ -266,8 +279,17 @@ impl State {
         self.wait = Some("failed_source_or_preflight");
         Ok(())
     }
-    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<&str>{
-        self.failed.iter().any(|(epoch,ticket,spacing,clutter)|*epoch==self.epoch&&*spacing==target&&*clutter==roof_clutter&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
+    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,protected:impl Fn(Ticket)->bool)->Option<&str>{
+        // The same worker also upgrades landmarks, passages and physics.
+        // A failed optional replacement can leave a perfectly usable page.
+        self.failed.iter().any(|(epoch,ticket,spacing,clutter)| {
+            *epoch==self.epoch && *spacing==target && *clutter==roof_clutter
+                && cache.resident(ticket.tile).is_some_and(|r| {
+                    r.ticket==*ticket && (r.required() || protected(*ticket))
+                        && r.payload.as_ref().is_none_or(|p| p.world.render_spacing!=target
+                            || !crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter,roof_clutter))
+                })
+        }).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
     }
     /// A retained fully prepared candidate still owns replacement/Cache credit,
     /// but its blocking CPU task has joined before candidate becomes Some.
@@ -411,7 +433,8 @@ impl Work {
                 "R1 upgrade map owner changed"
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
-            let bytes=bytes.with_ground_work(self.ground_work).with_worker_budget(self.budget).with_roof_clutter(self.key.roof_clutter).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
+            let bytes=bytes.with_ground_work(self.ground_work).with_worker_budget(self.budget).with_roof_clutter(self.key.roof_clutter).with_overhead_windows(crate::streaming::overhead_windows())
+                .with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
             let bytes=if let Some(spacing)=self.key.spacing{bytes.with_ground_spacing(spacing)?}else{bytes};
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
@@ -1221,7 +1244,14 @@ impl Streaming {
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
             let passage = !required_phase && pending;
-            let rank = (passage, distance(r.ticket.tile));
+            // The cache keeps old views and shadow casters around. Among
+            // optional jobs, draw a missing landmark in the current street
+            // view before refreshing the surrounding blocks. Never reorder
+            // a required phase, an unfinished passage or a job in flight.
+            let visible = !required_phase && !passage && landmark_needed
+                && !p.world.landmarks.attempted
+                && self.view_distance.current.is_some_and(|view| view.drawn(r.ticket.tile, false));
+            let rank = (passage, visible, distance(r.ticket.tile));
             if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
                 selected_rank = Some(rank);
                 world_only = ground_only;
@@ -1242,6 +1272,7 @@ impl Streaming {
         };
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
+        let defer_landmark = cold_landmark && defer_first_landmark(selected_tile, self.ground_spacing, self.roof_clutter);
         let Some((pins, neighbors)) = ground_neighbors(
             &self.cache, selected_tile,
             !world_only && renderer.native_landmarks_ready() && self.landmark_assets.is_some(),world_only,
@@ -1466,7 +1497,8 @@ impl Streaming {
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
         let facades = self.facades.clone();let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;
-        let landmark_assets=self.landmark_assets.clone().filter(|_|!world_only&&renderer.native_landmarks_ready());
+        let landmark_assets = self.landmark_assets.clone()
+            .filter(|_| !world_only && !defer_landmark && renderer.native_landmarks_ready());
         let proxy = proxy.clone();
         let scratch = source.inner.country_scratch(&self.cache, old.tile);
         runtime.spawn(async move {

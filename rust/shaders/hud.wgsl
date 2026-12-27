@@ -18,6 +18,10 @@ struct Output {
     if normal.x<0. {
         out.style=3u;
         out.local=vec2(-normal.x-1.,normal.z);
+    } else if normal.x>5.5 {
+        // The clipped start menu stores pixel distances from both slanted edges.
+        out.style=5u;
+        out.local=vec2(normal.x-7.,normal.z);
     } else if normal.x>3.5 {
         // Menu discs and pill ends: a hard circle with one smoothed pixel.
         out.style=4u;
@@ -36,6 +40,8 @@ struct Output {
     let pixel=max(fwidth(reach),1e-5);
     if in.style==3u {
         alpha*=textureSampleLevel(glyphs,linear_filter,in.local,0.).r;
+    } else if in.style==5u {
+        alpha*=smoothstep(-.65,.65,min(in.local.x,in.local.y));
     } else if in.style==1u {
         alpha*=clamp((length(in.local)*0.70710678-0.45)/0.55,0.,1.);
     } else if in.style==2u {

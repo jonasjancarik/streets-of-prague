@@ -45,8 +45,19 @@ impl Uniform {
     }
 }
 #[cfg(not(target_arch="wasm32"))]
-pub(crate) fn filter_mode(soft: bool) -> f32 {
-    if soft { 3. } else { 2. }
+pub(crate) fn filter_mode(soft: bool, street: bool) -> f32 {
+    if !soft {
+        return 2.;
+    }
+    // Existing Ultra on overhead and mobile. The desktop trial uses the same
+    // texture, sampler and uniforms, including in secondary views.
+    static PLANE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if street && cfg!(any(windows, target_os = "linux"))
+        && *PLANE.get_or_init(|| std::env::var("SOP_SHADOW_PLANE").as_deref() == Ok("1"))
+    {
+        return 4.;
+    }
+    3.
 }
 
 // main.ts fits the camera every frame but refreshes the map on a wall

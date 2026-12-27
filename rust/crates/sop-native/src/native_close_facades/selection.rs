@@ -2,6 +2,45 @@
 use anyhow::{Result, ensure};
 use sop_world::{bounded::World, building_close::Source, streaming::Ticket};
 use std::sync::Arc;
+
+pub(crate) struct Range {
+    pub reach: f64,
+    pub keep: f64,
+    pub limit: usize,
+    pub extend_authored: bool,
+}
+
+impl Range {
+    fn cutoff(&self, detail: f64, visible: bool) -> f64 {
+        let cap = if self.extend_authored {
+            self.reach
+        } else {
+            detail
+        };
+        if visible {
+            self.keep.min(cap + self.keep - self.reach)
+        } else {
+            self.reach.min(cap)
+        }
+    }
+}
+
+#[test]
+fn extended_fronts_keep_the_same_release_margin() {
+    let mut range = Range {
+        reach: 84.,
+        keep: 92.,
+        limit: 54,
+        extend_authored: false,
+    };
+    assert_eq!(range.cutoff(42., false), 42.);
+    assert_eq!(range.cutoff(42., true), 50.);
+    assert_eq!(range.cutoff(f64::INFINITY, false), 84.);
+    range.extend_authored = true;
+    assert_eq!(range.cutoff(42., false), 84.);
+    assert_eq!(range.cutoff(42., true), 92.);
+}
+
 pub(crate) type Interest = (f64, Ticket, u32, Arc<Source>, Arc<World>);
 pub(crate) struct View<'a> {
     pub ticket: Ticket,
@@ -45,19 +84,14 @@ fn outside(bounds: &[[f32; 3]; 2], eye: [f64; 3], radius: f64) -> bool {
         f64::from(bounds[0][i]) - eye[i] > radius || eye[i] - f64::from(bounds[1][i]) > radius
     })
 }
-#[allow(
-    clippy::too_many_arguments,
-    reason = "same validated Native near selection inputs"
-)]
 pub(crate) fn collect<'a>(
     views: impl Iterator<Item = View<'a>>,
     eye: [f64; 3],
     active: bool,
-    reach: f64,
-    keep: f64,
-    limit: usize,
+    range: Range,
     mut visible: impl FnMut(Ticket, u32) -> bool,
 ) -> Result<(Vec<Interest>, usize)> {
+    let limit = range.limit;
     ensure!(
         limit <= sop_world::building_close::MAX_SOURCE_WALLS,
         "close existing selection quota"
@@ -65,7 +99,7 @@ pub(crate) fn collect<'a>(
     let mut interests = Vec::new();
     interests.try_reserve_exact(sop_world::building_close::MAX_SOURCE_WALLS)?;
     let mut total = 0;
-    let far = reach.max(keep);
+    let far = range.reach.max(range.keep);
     let radius = far.next_up().next_up();
     for view in views {
         if !active {
@@ -82,8 +116,7 @@ pub(crate) fn collect<'a>(
                 continue;
             }
             let old = visible(view.ticket, w.id);
-            let far = w.detail_reach();
-            if distance <= if old { keep.min(far + keep - reach) } else { reach.min(far) } {
+            if distance <= range.cutoff(w.detail_reach(), old) {
                 total += 1;
                 let score = distance - if old { 3. } else { 0. };
                 let at = interests
@@ -97,13 +130,16 @@ pub(crate) fn collect<'a>(
                     if interests.len() == limit {
                         interests.pop();
                     }
-                    interests.insert(at, (
-                        score,
-                        view.ticket,
-                        w.id,
-                        Arc::clone(view.source),
-                        Arc::clone(view.world),
-                    ));
+                    interests.insert(
+                        at,
+                        (
+                            score,
+                            view.ticket,
+                            w.id,
+                            Arc::clone(view.source),
+                            Arc::clone(view.world),
+                        ),
+                    );
                 }
             }
         }
@@ -118,8 +154,12 @@ fn wall_box_never_rejects_an_eligible_face() {
         id: 1,
         bounds: [[-37.25, 5., -129.], [-35., 7., -120.]],
         normal: [1., 0., 0.],
-        input: Vec::new(), parents: Vec::new(), links: Vec::new(),
-        shops: Vec::new(), plaques: Vec::new(), foot: Vec::new(),
+        input: Vec::new(),
+        parents: Vec::new(),
+        links: Vec::new(),
+        shops: Vec::new(),
+        plaques: Vec::new(),
+        foot: Vec::new(),
     };
     let mut rejected = 0;
     for x in 0..55 {

@@ -26,9 +26,10 @@ impl Resources {
   crate::shared_atmosphere::AtmosphereBytes{lamps:self.lamp_texture_bytes(),sun_shadows:self.sun_texture_bytes()+4,lamp_close:self.close_texture_bytes(),..crate::shared_atmosphere::AtmosphereBytes::SOURCE}
  }
  /// Retained maps plus unchanged uniforms/caster buffers and bounded writes.
- pub const fn gpu_allowance_bytes(self)->u64{
+ pub fn gpu_allowance_bytes(self)->u64{
   self.quality.gpu_allowance_bytes()-self.quality.sun_texture_bytes()-self.quality.lamp_texture_bytes()-self.quality.close_texture_bytes()
     +self.sun_texture_bytes()+self.lamp_texture_bytes()+self.close_texture_bytes()
+    -if self.inputs==Inputs::Absent{crate::street_lamps::lighting_reserve(self.quality.lamp_size)}else{0}
  }
  /// Whole fixed material resident bill. The caller separately prepays the
  /// existing material upload overlap and its actual target/actor resources.
@@ -36,7 +37,9 @@ impl Resources {
   use anyhow::Context;
   self.quality.validate()?;
   let bytes=crate::source_material_assets::Prepared::gpu_bound().checked_sub(crate::shared_atmosphere::AtmosphereBytes::SOURCE.total())
-   .and_then(|b|b.checked_add(self.atmosphere().total())).context("Source material GPU bound overflow")?;
+   .and_then(|b|b.checked_add(self.atmosphere().total()))
+   .and_then(|b|b.checked_add(crate::street_lamps::lighting_reserve(self.lamp_size())))
+   .context("Source material GPU bound overflow")?;
   Ok(usize::try_from(bytes)?)
  }
  pub(crate) fn check_gpu_credit<T>(self,previous:Self,cache:&sop_world::streaming::Cache<T>,gpu:&sop_world::streaming::TemporaryGpu)->anyhow::Result<()>{
@@ -45,7 +48,7 @@ impl Resources {
  }
  pub fn replacement_bytes(self,next:Self)->u64{
   (if self.sun_size()!=next.sun_size(){next.sun_texture_bytes()}else{0})
-  +(if self.lamp_size()!=next.lamp_size(){next.lamp_texture_bytes()}else{0})
+  +(if self.lamp_size()!=next.lamp_size(){next.lamp_texture_bytes()+crate::street_lamps::lighting_reserve(next.lamp_size())}else{0})
   +(if self.close()!=next.close(){next.close_texture_bytes()}else{0})
  }
 }
@@ -61,9 +64,10 @@ mod tests {
   assert_eq!(active.atmosphere(),crate::shared_atmosphere::AtmosphereBytes::SOURCE);
   assert_eq!(active.sun_texture_bytes()+4+active.lamp_texture_bytes()+active.close_texture_bytes(),102_760_456);
   assert_eq!(absent.sun_texture_bytes()+4+absent.lamp_texture_bytes()+absent.close_texture_bytes(),44);
-  assert_eq!(active.material_gpu_bytes().unwrap()-absent.material_gpu_bytes().unwrap(),102_760_412);
+  let extra=crate::street_lamps::lighting_reserve(q.lamp_size);
+  assert_eq!(active.material_gpu_bytes().unwrap()-absent.material_gpu_bytes().unwrap(),102_760_412+extra as usize);
   eprintln!("active_material={} absent_material={} atmosphere_active={:?} atmosphere_absent={:?} upload_overlap={} unchanged_gpu_allowance_tail={}",active.material_gpu_bytes().unwrap(),absent.material_gpu_bytes().unwrap(),active.atmosphere(),absent.atmosphere(),crate::source_material_assets::Prepared::upload_overlap_bound(),absent.gpu_allowance_bytes());
-  assert_eq!(absent.replacement_bytes(active),102_760_448); // fallback/close already real owners
+  assert_eq!(absent.replacement_bytes(active),102_760_448+extra); // fallback/close already real owners
   assert_eq!(active.replacement_bytes(absent),36);
   assert_eq!(absent.replacement_bytes(absent),0);
   for sun in [512,1024,2048,4096,8192]{for lamp in [1024,2048]{for level in 0..=3{

@@ -12,6 +12,7 @@ pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
             }]
 }
 pub mod pipeline_builds;
+pub mod graphics_mode;
 use crate::pipeline_builds::PipelineBuild as _;
 pub mod render_resolution;
 mod roof_fittings;
@@ -77,6 +78,8 @@ pub mod sky_composition;
 pub mod sky_textures;
 mod frame_uniform;
 pub mod source_scene;
+#[cfg(not(target_arch = "wasm32"))]
+mod solstice;
 pub mod source_host;
 pub mod source_viewpoint;
 pub mod source_material_assets;
@@ -121,6 +124,8 @@ mod native_wires;
 mod signal_head_wiring;
 pub mod signal_heads;
 pub mod simple_people;
+mod sphere_frustum;
+pub use sphere_frustum::SphereFrustum;
 pub mod stop_signs;
 pub mod road_signs;
 mod metro_prepare;
@@ -1488,7 +1493,6 @@ impl Renderer {
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
-            + self.landmark_uniform_bytes()
             + self.land_use_bytes()+ self.static_tram_buffer_bytes()+self.mapped_water_buffer_bytes()
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)

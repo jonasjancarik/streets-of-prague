@@ -382,6 +382,47 @@ mod tests {
     }
 
     #[test]
+    fn reflected_view_keeps_crowns_above_the_main_camera_and_behind_it() -> anyhow::Result<()> {
+        use crate::source_mirror::{MirrorFrame, ViewInput};
+        let source = PreparedTrees::prepare()?;
+        let mut blocks = Blocks::new()?;
+        let mut trees = [Packed::zeroed(); ROWS * 3];
+        for tree in &mut trees {
+            tree.kind[0] = 8;
+            tree.matrix = Mat4::from_translation(Vec3::new(500., 4., 80.)).to_cols_array();
+        }
+        let eye = Vec3::new(0., 1.6, 0.);
+        let target = Vec3::new(0., -3., -10.);
+        let perspective = Mat4::perspective_rh(40f32.to_radians(), 1., 0.1, 200.);
+        let main = perspective * Mat4::look_at_rh(eye, target, Vec3::Y);
+        let mirror = MirrorFrame::new(ViewInput {
+            eye: eye.as_dvec3().to_array(),
+            target: target.as_dvec3().to_array(),
+            up: [0., 1., 0.],
+            fov: 40.,
+            near: 0.1,
+        }, [800, 800], 0.)?;
+        let behind = Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1., 0.5, 120.)
+            * Mat4::look_at_rh(eye, eye + Vec3::Z, -Vec3::Y);
+        trees[ROWS].matrix = Mat4::from_translation(Vec3::new(0., 12., -25.)).to_cols_array();
+        trees[ROWS * 2].matrix = Mat4::from_translation(Vec3::new(0., 4., 20.)).to_cols_array();
+        blocks.rebuild(&trees, &source);
+        let shown = |projection: &[[f32; 4]; 4]| {
+            let mut ranges = Vec::new();
+            draw_ranges(
+                &blocks, &trees, 0..trees.len() as u32, source.parts()[8].bounds,
+                projection, |_| false, |r| ranges.push(r),
+            );
+            ranges
+        };
+        let i = ROWS as u32;
+        assert!(shown(&main.to_cols_array_2d()).is_empty());
+        assert_eq!(shown(&mirror.view_projection), [i..i + 1]);
+        assert_eq!(shown(&behind.to_cols_array_2d()), [2 * i..2 * i + 1]);
+        Ok(())
+    }
+
+    #[test]
     fn cached_and_direct_crowns_emit_identical_ranges() -> anyhow::Result<()> {
         let source = PreparedTrees::prepare()?;
         for (i, part) in source.parts().iter().enumerate() {

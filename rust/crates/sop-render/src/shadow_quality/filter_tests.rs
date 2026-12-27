@@ -19,8 +19,9 @@ const STAGES: &str = r#"
   return vec4<f32>(f32((i<<1u)&2u)*2.-1., f32(i&2u)*2.-1., .25, 1.);
 }
 @fragment fn fs_main(@builtin(position) pos:vec4<f32>)->@location(0) vec4<f32>{
-  let p=vec3<f32>(pos.x/32.-1.,1.-pos.y/32.,.5);
-  return vec4<f32>(vec3<f32>(source_sun_visibility(p,vec3<f32>(0.,1.,0.))),1.);
+  // 20 cm per texel with the receiver about 28 m behind the caster.
+  let p=vec3<f32>((pos.x-32.)*.2,(32.-pos.y)*.2,.27*1399.5);
+  return vec4<f32>(vec3<f32>(source_sun_visibility(p,vec3<f32>(0.,0.,-1.))),1.);
 }
 "#;
 
@@ -158,12 +159,12 @@ fn dx12_uniform_filter_matches_specialized_receivers() {
     const BYTES: usize = 64 * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: (6 * BYTES) as u64,
+        size: (7 * BYTES) as u64,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let high_mode = crate::sun_shadows::filter_mode(false);
-    let soft_mode = crate::sun_shadows::filter_mode(true);
+    let high_mode = crate::sun_shadows::filter_mode(false, true);
+    let soft_mode = crate::sun_shadows::filter_mode(true, false);
     for (i, (pipeline, mode)) in [
         (&high, 1.),
         (&ultra, 1.),
@@ -171,12 +172,16 @@ fn dx12_uniform_filter_matches_specialized_receivers() {
         (&shared, soft_mode),
         (&shared, high_mode),
         (&shared, 0.),
+        (&shared, 4.),
     ]
     .into_iter()
     .enumerate()
     {
         let control = crate::sun_shadows::Uniform {
-            matrix: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            // The filter measures blockers in metres. At identity the half
+            // map covers only 1 m, less than the 1.6 m search radius.
+            matrix: glam::Mat4::from_scale(glam::Vec3::new(1. / 6.4, 1. / 6.4, 1. / 1399.5))
+                .to_cols_array_2d(),
             control: [-0.0004, 0.4, 2. / 64., mode],
         };
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -251,6 +256,12 @@ fn dx12_uniform_filter_matches_specialized_receivers() {
     assert!(frames[0].contains(&0) && frames[0].iter().any(|&v| v > 0 && v < 255));
     assert!(frames[0] == frames[2] && frames[1] == frames[3] && frames[0] == frames[4]);
     assert!(frames[5].iter().all(|v| *v == 255));
+    for row in frames[6].chunks_exact(64 * 4) {
+        let light = |x: usize| row[4 * x];
+        assert!((0..16).all(|x| light(x) == 0));
+        assert!((16..48).any(|x| (1..255).contains(&light(x))));
+        assert!((48..64).all(|x| light(x) == 255));
+    }
     eprintln!(
         "DX12 High, Ultra, High {BYTES} bytes per frame exact. Two fixed compiles {old:?}, shared {new:?}"
     );

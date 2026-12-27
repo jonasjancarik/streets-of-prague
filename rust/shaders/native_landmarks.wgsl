@@ -46,7 +46,7 @@ fn landmark_finish(s:vec4<f32>, world:vec3<f32>, n:vec3<f32>)->f32{
 }
 @group(1) @binding(0) var landmark_atlas:texture_2d<f32>;
 @group(1) @binding(1) var landmark_sampler:sampler;
-struct LandmarkCut {value:vec4<f32>};
+struct LandmarkCut {value:vec4<f32>,parameters:vec4<f32>};
 @group(1) @binding(2) var<uniform> landmark_cut:LandmarkCut;
 struct LandmarkStyle {value:vec4<u32>};
 @group(1) @binding(3) var<uniform> landmark_style:LandmarkStyle;
@@ -68,5 +68,6 @@ fn lm_roof(color:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if(input.world.y>landmark_cut.value.y&&distance(input.world.xz,landmark_cut.value.xz)<landmark_cut.value.w){discard;}
  var normal=normalize(input.normal);if input.color.g>.5&&!front{normal=-normal;}
  color*=landmark_finish(input.finish,input.world,normal);
- return source_apply_fog(vec4(source_lambert(color,normal,input.world)+lm_glass(input.wear_local.xy,input.world,normal),input.color.r),input.view_depth);
+ let rgba=vec4(source_lambert(color,normal,input.world)+lm_glass(input.wear_local.xy,input.world,normal),input.color.r);
+ return skyline_mix(rgba,input.world,input.view_depth,landmark_cut.parameters.z,source_atmosphere.fog_control,source_atmosphere.fog_color.rgb);
 }

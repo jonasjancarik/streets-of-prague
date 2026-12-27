@@ -42,6 +42,11 @@ mod landmarks;
 mod tram_turn;
 mod worker_pool;
 use tram_turn::{TRAM_REACH, tram_way};
+
+pub(crate) fn overhead_windows() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| sop_render::graphics_mode::feature("SOP_OVERHEAD_WINDOWS"))
+}
 #[cfg(feature = "rapier-physics")]
 pub(crate) use worker_pool::{WorkerRoom, retained_limit};
 #[cfg(all(test, feature = "rapier-physics"))]
@@ -1041,8 +1046,8 @@ impl Streaming {
             .is_ok_and(|mut tiles|tiles.any(|t|(self.placement.target!=Some(b)||!self.placement.ready(t)) && self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
     }
     fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
-        // Fresh requests below never apply a render-spacing override. Country
-        // generation retains its existing full worker/scope recipe.
+        // Constructor support uses ordinary ground. A later funded IR
+        // lookahead may also prepare the requested visual spacing.
         let source_ground=self.shell_request==sop_world::building_shell::Request::Requested
             ||self.signs_requested&&self.sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some());
         worker_pool::source_budget(source_ground,false,false,self.facades.is_some(),self.source.inner.dynamic_country().is_some())
@@ -1454,6 +1459,17 @@ impl Streaming {
                             }) && home
                         }))
             }).cloned();
+            // A funded lookahead already runs the full generated builder.
+            // Prepare requested ground detail once, alongside the unmodified
+            // collision input. Never change mandatory captures, private
+            // donors or the ordinary, smaller fallback job.
+            let initial_spacing = if warm && donor.is_none()
+                && self.cache.resident(ticket.tile).is_some_and(|r| r.gpu_requested())
+            {
+                self.ground_spacing
+            } else {
+                None
+            };
             let staged=if !cold && !capture && !warm && retry_permit.is_none(){
                 permit.as_ref().and_then(|loan| self.donors.take(ticket.tile, ground_work, &index, loan))
             }else{None};
@@ -1514,11 +1530,15 @@ impl Streaming {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?.with_scratch(scratch)?)}else{None};
                     let attempts=crate::streaming::download_retry::Attempts::default();
                 let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,ticket.tile).await?}else{TileBytes::fetch(&attempts.input(&*source),&index,ticket.tile).await?};
-                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
+                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_overhead_windows(overhead_windows())
+                        .with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
                     if let Some(scope)=&country{bytes.fetch_shell(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,shell_request).await;}else if source_worker{bytes.fetch_shell_reusing(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,shell_request,map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}else{bytes.fetch_shell(&attempts.input(&*source),&index,shell_request).await;}
                     if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.
                     if let Some(scope)=&country{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index).await;}else if source_worker{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::Capped(&source)),&index).await;}else{bytes.fetch_ground_relief(&attempts.input(&*source),&index).await;}
+                    if capture && let Some(spacing) = initial_spacing {
+                        bytes = bytes.with_ground_spacing(spacing)?;
+                    }
                     if capture && let (Some(assets), Some(context)) = (initial_models, &sources) {
                         let overlap = sop_world::streaming::checked_bytes([
                             bytes.landmark_input_bytes()?, 16 * 1024 * 1024,
@@ -3621,7 +3641,7 @@ impl Streaming {
      &mut self,
      epoch: u64,
      eye: [f64; 3],
-     street:sop_app::persistence::graphics::Street,
+     street:crate::native_close_facades::Request,
      active: bool,
      walker: Option<[f64; 2]>,
      physics: &mut crate::native_physics_main::State,
@@ -4185,7 +4205,7 @@ mod tests {
             rows.extend((0..CPU_WORLDS-count).map(row));
             let original=rows.len();
             assert!(add(&mut rows,49).is_err());
-            // A 66th home or a second row requesting an image for a
+            // One home beyond the CPU budget or a second image request for a
             // support-only ticket must refuse before any mutation.
             for extra in [row(original),Demand{cpu_required:false,gpu_requested:true,..row(original-1)}] {
                 rows.push(extra);
@@ -4195,7 +4215,8 @@ mod tests {
             }
             add(&mut rows,CPU_WORLDS).unwrap();
             assert_eq!(rows.iter().filter(|d| d.required).count(),49);
-            assert_eq!(rows.iter().filter(|d| d.cpu_required && !d.gpu_requested).count(),16);
+            // The extra CPU slots cover both the constructor and the tram query.
+            assert_eq!(rows.iter().filter(|d| d.cpu_required && !d.gpu_requested).count(), CPU_WORLDS - 49);
             let mut cache=Cache::<()>::new(Budget{tiles:CPU_WORLDS,..Default::default()}).unwrap();
             let pictures=rows.iter().filter(|d|d.required).map(|d|d.tile).collect::<Vec<_>>();
             cache.reconcile_render_union(rows,&pictures).unwrap();

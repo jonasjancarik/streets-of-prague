@@ -213,7 +213,7 @@ impl Renderer {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
-    fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats, matrix: [[f32;4];4])->Result<()> {
+    pub(super) fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats, matrix: [[f32;4];4])->Result<()> {
         let source = self.source_scene.as_ref().unwrap();
         let shared = self.shared_atmosphere.as_ref().unwrap();
         if let (Some(cars), Some(pipeline)) = (&self.city_cars, &source.shadow_traffic) {

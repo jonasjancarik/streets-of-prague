@@ -122,6 +122,30 @@ const ALL_PAGES: [(Page, Row); 9] = [
     (Page::Shadows, Row::SunSize), (Page::Materials, Row::MaterialLook), (Page::Roofs, Row::RoofDetail),
     (Page::Population, Row::CrowdDensity), (Page::Image, Row::Antialiasing), (Page::Effects, Row::Glow),
 ];
+#[test]
+fn graphics_mode_is_opt_in_and_apply_is_independent_of_quality() {
+    let mut p = at(Page::Main, Row::Graphics);
+    p.expose_graphics_mode(false, false);
+    p.input(Key::Activate, full());
+    select(&mut p, Row::GraphicsMode);
+    p.input(Key::Activate, full());
+    assert_eq!(p.selected(), Row::Classic);
+    select(&mut p, Row::Enhanced);
+    assert_eq!(p.input(Key::Activate, full()), Action::Consumed);
+    assert_eq!(p.selected(), Row::Apply);
+    p.back();
+    p.input(Key::Activate, full());
+    assert_eq!(p.selected(), Row::Classic);
+    select(&mut p, Row::Enhanced);
+    p.input(Key::Activate, full());
+    assert_eq!(p.input(Key::Activate, full()), Action::SaveGraphicsMode(true));
+    p.expose_graphics_mode(false, true);
+    assert!(shown(&mut p, full(), Row::Enhanced).contains("Next launch"));
+    select(&mut p, Row::Classic);
+    p.input(Key::Activate, full());
+    assert_eq!(p.input(Key::Activate, full()), Action::SaveGraphicsMode(false));
+}
+
 /// A host that can apply everything.
 fn full() -> Snapshot {
     Snapshot {

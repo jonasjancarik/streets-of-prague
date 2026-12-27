@@ -218,28 +218,32 @@ fn seed(row: Row) -> f64 {
         f64::from(row.id)
     }
 }
-fn colour(source: &Prepared, row: Row) -> [f32; 3] {
-    let key = match row.kind {
+fn palette_key(row: Row, districts: bool) -> &'static str {
+    match row.kind {
         2 | 8 => "GAS",
         4 => "FLOOD",
-        7 => {
-            if hash_seed(seed(row)) < 0.7 {
-                "WARM"
-            } else {
-                "SODIUM"
-            }
-        }
+        7 => if hash_seed(seed(row)) < 0.7 { "WARM" } else { "SODIUM" },
         _ => {
-            if hash_seed(seed(row)) < 0.55 {
-                "WARM"
-            } else if hash_seed(seed(row)) < 0.85 {
-                "SODIUM"
+            // The survey records fittings but no bulb temperature. Give arm
+            // lamps in a 200 m neighbourhood the same generation of optics.
+            // Use map positions, so streaming and camera changes cannot change it.
+            let r = if districts && row.kind == 0 {
+                let [x, y] = row.point.map(|v| (v / 200.).floor());
+                hash_seed(128. * x + y)
             } else {
-                "NEUTRAL"
-            }
+                hash_seed(seed(row))
+            };
+            if r < 0.55 { "WARM" } else if r < 0.85 { "SODIUM" } else { "NEUTRAL" }
         }
-    };
-    source.metadata().palette[key].map(|n| n as f32)
+    }
+}
+
+fn lamp_districts() -> bool {
+    static DISTRICTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DISTRICTS.get_or_init(|| sop_render::graphics_mode::feature("SOP_LAMP_DISTRICTS"))
+}
+fn colour(source: &Prepared, row: Row) -> [f32; 3] {
+    source.metadata().palette[palette_key(row, lamp_districts())].map(|n| n as f32)
 }
 fn model(row: Row) -> Option<u8> {
     match row.kind {
@@ -287,10 +291,11 @@ fn matrix(p: Placed) -> Model {
     }
 }
 // The last row of an affine transform is implicit on the GPU. Use its
-// three spare words only for close electric optics, never for physics.
-fn visible_model(source: &Prepared, p: Placed, close: bool) -> Model {
+// three spare words for electric lens colour, never for physics.
+fn visible_model(source: &Prepared, p: Placed, close: bool, street: bool) -> Model {
     let mut out = matrix(p);
-    if close && matches!(model(p.row), Some(0 | 4 | 5)) {
+    let m = model(p.row);
+    if (close && m == Some(4)) || (street && matches!(m, Some(0 | 5))) {
         for (axis, component) in out.matrix.iter_mut().zip(colour(source, p.row)) {
             axis[3] = component;
         }
@@ -873,9 +878,12 @@ impl State {
                 });
                 #[cfg(feature="rapier-physics")] if self.post_is_down(*row){continue;}
                 if let Some(m) = model(*row) {
+                    // Retain the suspended shade and curved glass down the street.
+                    // Leave at least eight slots for nearby fittings.
+                    let reach = if m == 5 && close < 12 { 90. } else { 40. };
                     let detailed = street
                         && (row.point[0] - view.point[0]).hypot(row.point[1] - view.point[1])
-                            <= 40.
+                            <= reach
                         && close < 20
                         && source.models.mesh(m, true).is_some();
                     let c = colour(&source.models, *row);
@@ -893,11 +901,20 @@ impl State {
                         "lamp Source model cap"
                     );
                     let local=self.parts[part].len()as u32;
-                    #[cfg(test)] reference[part].push(visible_model(&source.models,placed,detailed));
+                    #[cfg(test)] reference[part].push(visible_model(&source.models,placed,detailed,street));
                     self.parts[part].push(PartRow{placed:u16::try_from(self.placed.len()-1).context("lamp same-gather placed ordinal")?,ground:placed.z});
                     if scale==1.&&m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
                     let (si, co) = placed.angle.sin_cos();
+                    // Both levels of detail emit from the actual glass. The
+                    // transparent pass supplies only a faint atmospheric haze.
+                    let (diameter, gain, optics) = if street && matches!(m, 0 | 5) {
+                        (1.8, 1., 1.)
+                    } else if detailed {
+                        (4. * 0.56, 1.05, 0.)
+                    } else {
+                        (4., 2., 0.)
+                    };
                     let info = &source.models.mesh(m, false).unwrap().info;
                     for g in &info.glows {
                         ensure!(self.glows.len() < 8000, "lamp Source halo cap");
@@ -906,13 +923,13 @@ impl State {
                                 (row.point[0] + g[0] * co + g[2] * si) as f32,
                                 (placed.z + g[1]*scale) as f32,
                                 (-row.point[1] - g[0] * si + g[2] * co) as f32,
-                                if detailed { 4. * 0.56 } else { 4. },
+                                diameter,
                             ],
                             colour: [
-                                c[0] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                c[1] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                c[2] * k.glow as f32 * if detailed { 1.05 } else { 2. },
-                                0.,
+                                c[0] * k.glow as f32 * gain,
+                                c[1] * k.glow as f32 * gain,
+                                c[2] * k.glow as f32 * gain,
+                                optics,
                             ],
                         });
                     }
@@ -923,7 +940,7 @@ impl State {
                 *n = p.len() as u32;
                 for row in p{
                     let placed=*self.placed.get(usize::from(row.placed)).context("lamp part current placed ordinal")?;
-                    self.models.push(visible_model(&source.models,Placed{z:row.ground,..placed},mesh.info.close));
+                    self.models.push(visible_model(&source.models,Placed{z:row.ground,..placed},mesh.info.close,street));
                 }
             }
             #[cfg(test)] {
@@ -1070,6 +1087,20 @@ mod posts_tests;
 #[cfg(test)]
 mod city_view_tests {
     use super::*;
+    #[test]
+    fn nearby_arm_lamps_share_optics_without_recolouring_other_fittings() {
+        let east = Row { id: 1001, point: [-4354.12, 2293.02], kind: 0 };
+        let west = Row { id: 64577, point: [-4375.1, 2333.2], kind: 0 };
+        assert_eq!(palette_key(east, false), "NEUTRAL");
+        assert_eq!(palette_key(west, false), "WARM");
+        assert_eq!(palette_key(east, true), "SODIUM");
+        assert_eq!(palette_key(east, true), palette_key(west, true));
+        for kind in 1..=9 {
+            let other = Row { kind, ..east };
+            assert_eq!(palette_key(other, true), palette_key(other, false));
+        }
+    }
+
     #[test]
     fn smoothed_centre_follows_actor_and_invalidates_on_scene_change() {
         let mut state = State::new().unwrap();

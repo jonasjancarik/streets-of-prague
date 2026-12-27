@@ -48,7 +48,19 @@ impl App{
   if self.graphics_settings.inputs().probe&&let(Some(stream),Some(gpu))=(&self.streaming,&self.gpu){
    let working=gpu.renderer.car_probe_capture_anchor();stream.set_probe_interest(self.scene_epoch,&mvp.world.index,Some(view.point),working)?;
    // Missing requested content holds accepted cubes and the warmup clock.
-   if !self.auto_quality_pending()&&stream.probe_interest_ready(self.scene_epoch,view.point,working,&gpu.renderer).unwrap_or(false){packet.probe=Some(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),true)?);}
+   if !self.auto_quality_pending()&&stream.probe_interest_ready(self.scene_epoch,view.point,working,&gpu.renderer).unwrap_or(false){
+       let mut input = sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),true)?;
+       if self.local_light.local_reflections && !self.photo.active()
+           && self.game.view != sop_core::play::View::Overhead
+       {
+           let facades = stream.cache.residents().filter_map(|r| {
+               let shell = r.payload.as_ref()?.shell.as_ref().ok()?.as_ref()?;
+               Some(shell.close.as_ref().ok()?.as_ref())
+           });
+           input = input.with_street(gpu.renderer.car_probe_starts_cube(), facades);
+       }
+       packet.probe = Some(input);
+   }
   }
   // fitShadow uses the retained overhead orientation in street views too.
   let up=if self.photo.active() && camera.up[0].hypot(camera.up[2])>0.5 {

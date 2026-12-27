@@ -2,6 +2,8 @@
 crate::antialiasing::visit::fields!(ReadySourceScene; world, station_glass, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
 #[path="lamp_shadows/posed.rs"]
 pub(crate) mod lamp_posed;
+#[path="lamp_shadows/window.rs"]
+pub(crate) mod window_shadow;
 use crate::{
     CameraUniform, Renderer,
     actors::Actor,
@@ -680,6 +682,8 @@ impl ReadySourceScene {
     }
 }
 pub struct ReadySourceTarget {
+    #[cfg(not(target_arch="wasm32"))]
+    solstice: Option<crate::solstice::Gi>,
     #[cfg(not(target_arch="wasm32"))]
     identity:Arc<()>,
     renderer: Arc<()>,
@@ -1553,6 +1557,11 @@ impl TargetPreparation {
             }
             None => None,
         };
+        #[cfg(not(target_arch="wasm32"))]
+        let solstice = (std::env::var("SOP_SOLSTICE_GI").as_deref() == Ok("1")
+            && depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
+            && self.device.limits().max_compute_invocations_per_workgroup >= 64)
+            .then(|| crate::solstice::Gi::new(&self.device, [extent.width, extent.height], samples, &depth_view, &color_view));
         let mirror=self.mirror.as_ref().map(|token|crate::source_mirror::TargetPreparation::new(&self.device,token.clone(),[extent.width,extent.height],samples)).transpose()?;
         let validation = validation.pop();
         let oom = oom.pop();
@@ -1563,6 +1572,8 @@ impl TargetPreparation {
             "source target preparation failed: {validation:?} {oom:?}"
         );
         Ok(PreparedTarget{target:ReadySourceTarget {
+            #[cfg(not(target_arch="wasm32"))]
+            solstice,
             #[cfg(not(target_arch="wasm32"))]
             identity:Arc::new(()),
             renderer: Arc::clone(&self.lighting_owner),
@@ -1645,6 +1656,8 @@ impl Renderer {
     ) -> Result<DrawStats> {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
+        #[cfg(not(target_arch="wasm32"))]
+        let gi_camera = camera;
         let source = self
             .source_scene
             .as_ref()
@@ -1911,7 +1924,7 @@ impl Renderer {
         let landmark_kit=if landmarks {
             let kit=self.native_landmarks.as_ref().context("authored landmark pipeline missing")?;
             kit.check(self)?;
-            packet.native_windows.as_ref().context("authored landmark requires actual Source cutaway frame")?.check(&camera,&packet.lighting)?;
+            windows.context("authored landmark requires the shared window frame")?;
             for model in self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks){model.check()?;}
             Some(kit)
         }else{None};
@@ -2000,7 +2013,6 @@ impl Renderer {
                 model.update_dial(&self.queue,packet.lighting.dial_minute(),&mut stats);
             }
         }
-        if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,self.from_stairs,&mut stats);}
@@ -2100,6 +2112,9 @@ impl Renderer {
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        if packet.street_lamps.is_some_and(|i| i.uniform.selected[3] >= 60) {
+            self.encode_window_shadow(&mut encoder, &mut stats)?;
+        }
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
             t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::River);
         }
@@ -2585,7 +2600,7 @@ impl Renderer {
                             facade_state = Some(state);
                         }
                         if typed && chunk.family == sop_world::facade_route::FacadeFamily::Display {shop_glass.push(chunk);}
-                        chunk.draw(&mut pass, typed);
+                        chunk.draw_for_view(&mut pass, typed, self.world_view.0);
                         stats.world_draws += 1;
                         if is_board {stats.frontage_board_draws+=1;}
                         if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
@@ -2999,6 +3014,11 @@ impl Renderer {
         // RIVER_MIRROR.waterDrawn for the next frame's gate: the open or still
         // water drew in this scene (surface.ts onBeforeRender of 'water').
         if let Some(w)=&self.mapped_water{w.river().note_water(water.is_some()&&stats.mapped_water_open_draws+stats.mapped_water_quiet_draws>0);}
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(gi) = &target.solstice {
+            gi.draw(&mut encoder, &self.queue, gi_camera, target.extent.aspect(),
+                target.resolve.as_ref().unwrap_or(&target.color));
+        }
         // Source post reads the finished linear HDR scene (after weather/volumes)
         // and its stored depth; the GTAO (Custom ambient shading) reads that
         // final depth, then bloom reads the shaded colour, all before the
@@ -3148,6 +3168,12 @@ impl Renderer {
             stats.upload_calls += uploads.1;
             *uploads = (0, 0);
         }
+        if let Some(shared) = &self.shared_atmosphere {
+            shared.lamps.submitted_indirect.store(
+                packet.street_lamps.is_some_and(|lamp| lamp.indirect_active()),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         stats.total_cpu_ms = elapsed(start);
         Ok(stats)
     }
@@ -3197,10 +3223,13 @@ impl SecondaryTarget<'_>{
   if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,&probe.capture_environment,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
   t.draw(p,environment,self.shared,d);
  }
- fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
+ fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats,vp:&[[f32;4];4]){
   #[cfg(not(target_arch="wasm32"))]
-  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trees{t.draw_probe(p,d,&rows[0].one);}return;}
-  t.draw(p,d);
+  if let Some(probe)=self.probe{
+   if let Some(rows)=&probe.pipelines.trees{t.draw_reflected(p,d,vp,Some(&rows[0].one));}
+   return;
+  }
+  t.draw_reflected(p,d,vp,None);
  }
 }
 
@@ -3212,7 +3241,7 @@ impl Renderer {
   let mut next=*probe.state.lock().unwrap();
   if !probe.queue_ready(self)?{
    // One namespace-disable write may follow the outstanding full batch. Its
-   //48B is prepaid by the fixed off-binding Queue carve, whose upload was ACKed
+   // uniform is prepaid by the fixed off-binding Queue carve, whose upload was ACKed
    //before full preparation. Further pending frames cannot write again.
    if next.is_reset()&&next.uniform!=*probe.uploaded.lock().unwrap(){return Ok(Some(crate::car_probe::Advance{next,camera:None,families:None,lamp:Default::default(),sun:crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}}));}
    return Ok(None);
@@ -3224,7 +3253,14 @@ impl Renderer {
   // the matching matrix BEFORE this frame's main sun preparation changes it.
   let atmosphere=self.shared_atmosphere.as_ref().context("Source probe atmosphere")?;
   let sun=atmosphere.sun_shadows.last.lock().unwrap().map_or(crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]},|last|last.uniform);
-  let mut lamp=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|l|l.uniform);lamp.control[1]=0.;
+  let mut lamp=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|l|l.uniform);
+  // Pools were rendered before this pass. Reuse their colours and ordinary
+  // shadows, leaving screen-local posed shadow filtering to the primary view.
+  if packet.car_probe.is_some_and(|i|i.local) {
+   lamp.roi[3]=0.;
+  } else {
+   lamp.control[1]=0.;
+  }
   let families=if let Some(face)=camera{
    let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
    let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;
@@ -3317,7 +3353,7 @@ impl Renderer {
     if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
     facade_state=Some(state);
    }
-   chunk.draw(&mut pass,typed);facades+=1;typed_draws+=u64::from(typed);d.triangles+=u64::from(chunk.count)/3;
+   chunk.draw_for_view(&mut pass,typed,self.world_view.0);facades+=1;typed_draws+=u64::from(typed);d.triangles+=u64::from(chunk.count)/3;
   }
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   // Lamps (lamps.ts models, close lanterns, knocked posts; no banners or
@@ -3355,7 +3391,7 @@ impl Renderer {
   // them from probe capture, just like every other road-car mesh.
   if !secondary.is_probe()&&let Some(drivers)=&self.near_city_drivers{drivers.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
-  if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d,&vp);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Accepted Source overview signal cues also join MIRROR_LAYER. Preserve
   // the primary view's visibility and the probe's private lamp-off uniform.
   if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signal_cues(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -3402,7 +3438,7 @@ impl Renderer {
   // Zero is still the cleared fallback. Publish the filter with the same
   // matrix, bias and texel radius for main, mirror and car probe receivers.
   #[cfg(not(target_arch="wasm32"))]
-  { input.uniform.control[3]=crate::sun_shadows::filter_mode(self.shadow_quality.soft); }
+  { input.uniform.control[3]=crate::sun_shadows::filter_mode(self.shadow_quality.soft,self.world_view.0); }
   // Source PEOPLE_SHADOWS.street follows model detail even when figures
   // are enlarged for an overhead camera (Custom above or tilted Photo).
   input.people_simple=packet.people_simple&&!self.world_view.0;

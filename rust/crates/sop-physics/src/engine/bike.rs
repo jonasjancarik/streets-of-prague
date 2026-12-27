@@ -71,6 +71,7 @@ pub(super) struct Bike {
     roll_impulse: f64,
     fall: Option<Fall>,
     had_ground: bool,
+    stand_time: f64,
     recovering: u16,
     was_driven: bool,
     landing: Option<sop_core::physical::Landing>,
@@ -218,6 +219,7 @@ impl Bike {
             roll_impulse: 0.,
             fall: if source_loose{car.two_wheel().and_then(|s|s.fell)}else{None},
             had_ground: false,
+            stand_time: 0.,
             recovering: 0,
             was_driven: false,
             landing: None,
@@ -292,6 +294,36 @@ impl Bike {
         }
         if self.tires.apply(self.vehicle.controller_mut(), tires.for_solve(dt))? {
             backend.world.wake_up(self.body(), true);
+        }
+        // A leaning bicycle's wheel springs keep nudging it sideways even on
+        // level ground. Let the stand take the load after both tyres settle.
+        // Keep the dynamic body in the solver so a collision can wake it.
+        let parked = self.profile.kind() == Kind::Bike && controls.is_none()
+            && source_tip.is_none() && self.fall.is_none() && self.recovering == 0;
+        if self.stand_time >= 0.6 {
+            if parked && backend.world.bodies[self.body()].is_sleeping() {
+                return Ok(());
+            }
+            backend.world.wake_up(self.body(), true);
+            self.stand_time = 0.;
+        }
+        let body = &backend.world.bodies[self.body()];
+        // The suspension still has vertical velocity between solver steps.
+        let velocity = body.linvel();
+        if parked && self.had_ground && velocity.x * velocity.x + velocity.z * velocity.z < 0.06_f64.powi(2)
+            && velocity.y.abs() < 0.2
+            && body.angvel().length_squared() < 0.04_f64.powi(2)
+            && (body.rotation() * Vector::Y).y > 0.98
+            && self.vehicle.controller().wheels().iter().all(|w| w.raycast_info().is_in_contact)
+        {
+            self.stand_time += dt;
+            if self.stand_time >= 0.6 {
+                backend.world.bodies[self.body()].sleep();
+                self.roll_impulse = 0.;
+                return Ok(());
+            }
+        } else {
+            self.stand_time = 0.;
         }
         let b = &backend.world.bodies[self.body()];
         let forward = b.rotation() * Vector::X;
@@ -583,6 +615,20 @@ mod tests {
         v.update(b, ctl, t, c.two_wheel().unwrap().tipped).unwrap();
         b.step();
         v.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn resting_bicycle_stays_put_until_contact_or_mount() {
+        let (mut b, mut v, mut c) = fixture(Kind::Bike);
+        for _ in 0..300 { step(&mut b, &mut v, &mut c, None); }
+        let h = v.body();
+        assert!(b.world.bodies[h].is_sleeping(), "stand time {}, motion {:?}", v.stand_time, c.external_motion);
+        let p = *b.world.bodies[h].position();
+        for _ in 0..120 { step(&mut b, &mut v, &mut c, None); }
+        assert_eq!(*b.world.bodies[h].position(), p);
+        b.world.bodies[h].apply_impulse(Vector::X * 100., true);
+        step(&mut b, &mut v, &mut c, None);
+        assert!(!b.world.bodies[h].is_sleeping());
+        assert_ne!(*b.world.bodies[h].position(), p);
     }
     #[test]
     fn cycle_chassis_preserves_source_envelope_and_sparse_admission() {

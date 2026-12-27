@@ -188,7 +188,12 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     let road=car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(car);
     let cop=crate::native_physics::ridden::police_profile(car);let medic=crate::native_medical::source_body(id,car);let firefighter=crate::native_fire::source_body(id,car);
     let bare=car.two_wheel().is_some()&&car.cycle_rider().is_none();
-    if !kept&&bare&&!matches!(candidate.intent,Some(Intent::Parked))&&!(contact&&candidate.loose){return Ok(());}
+    // A scene change clears the old roster. A loose bike from that solve
+    // still owes one import even if the contact that woke it has ended.
+    let loose_import = candidate.loose && (contact || car.requires_external_import());
+    if !kept && bare && !matches!(candidate.intent, Some(Intent::Parked)) && !loose_import {
+        return Ok(());
+    }
     if !(car.two_wheel().is_some()||road) {
         return Err(AdmissionError::Fault(anyhow::anyhow!("R2 unsupported road owner {id:?}")));
     }
@@ -220,6 +225,69 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity".into());}
     if i==CAPACITY{return Err("actual_ridden_physics_capacity".into());}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent.map(resolve)}});Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn reset_reimports_a_loose_cycle_even_after_it_loses_contact() {
+    use sop_core::{city_identity::CityIds, driving::ExternalMotion, network::{GraphBudget, GraphLimits}, support::Support};
+
+    struct GroundAt(bool);
+    impl Ground for GroundAt {
+        fn ready(&self, _: f64, _: f64) -> bool { self.0 }
+        fn ready_region(&self, _: [[f64; 2]; 2]) -> bool { self.0 }
+        fn height(&self, _: f64, _: f64) -> f64 { 14. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+
+    // One of the three detached bicycles at the second Újezd travel.
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1).unwrap();
+    let car = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, -4388.32, 2392.22, 1.44765).unwrap();
+    let mut support = Support::default();
+    support.level = Some(0);
+    support.height = Some(14.);
+    let mut v = CityVehicle::from_restored_cycle(&budget, &ids, car, support, "#123456").unwrap();
+    assert!(v.car.cycle_rider().is_none());
+
+    let admit = |v: &CityVehicle, loose, contact, ready| {
+        let mut plan = Plan::default();
+        let mut request = None;
+        let candidate = Candidate { vehicle: v, intent: None, loose };
+        let mut counts = [0; 4];
+        let result = select(&mut plan, &mut counts, candidate, false, contact, &GroundAt(ready), &mut request, None);
+        if !ready {
+            assert!(matches!(result, Err(AdmissionError::Hold("actual_ridden_vehicle_support"))));
+            assert_eq!(request.unwrap().id, v.id());
+            assert!(plan.ids().next().is_none());
+            return false;
+        }
+        result.unwrap();
+        assert!(request.is_none());
+        let Some(p) = plan.values[0] else { return false };
+        assert_eq!(p.id, v.id());
+        assert_eq!(counts, [1, 0, 0, 0]);
+        assert!(matches!(p.intent, Some(Intent::SourceLoose)));
+        true
+    };
+    assert!(!admit(&v, true, false, true));
+    assert!(admit(&v, true, true, true));
+    v.car.origin = [v.car.x, v.car.y, 14.478];
+    v.car.external_motion = Some(ExternalMotion {
+        owner: 3, sequence: 1440, linear_velocity: [0.; 3], angular_velocity: [0.; 3],
+        wheel_rotation: [0.; 4], wheel_steering: [0.; 4], wheel_contact: [true, true, false, false],
+        suspension_length: [0.04, 0.04, 0., 0.], up: 1., sleeping: true, wheel_count: 2,
+    });
+    assert!(!admit(&v, true, false, true));
+    let id = Some(v.id());
+    let stop = v.car.prepare_external_stop(&budget, id, 3, 4, Some(0.478)).unwrap();
+    v.car.apply_external_stop(stop, id, 3, 4).unwrap();
+    assert!(v.car.stopped_external_matches(id, 4));
+    assert!(admit(&v, true, false, true));
+    assert!(!admit(&v, false, false, true));
+    assert!(!admit(&v, true, false, false));
+    // Admission does not claim a readback. The solver still owns that step.
+    assert!(v.car.stopped_external_matches(id, 4));
 }
 
 #[cfg(test)]

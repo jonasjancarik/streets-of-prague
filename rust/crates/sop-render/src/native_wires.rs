@@ -4,6 +4,7 @@ use crate::{Renderer, diagnostics::DrawStats, source_scene::SourceProfile, tram_
 use anyhow::{Context, Result, ensure};
 use sop_world::streaming::Ticket;
 use std::sync::Arc;
+mod highlights;
 
 struct Scene {
     token: Arc<()>,
@@ -23,6 +24,7 @@ pub struct WireStatus {
     pub buffer_bytes: u64,
     pub festive: bool,
     pub garland_segments: usize,
+    pub glint_beams: usize,
 }
 impl ReadyNativeWires {
     fn check(&self, renderer: &Renderer) -> Result<()> {
@@ -219,6 +221,18 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Use the same accepted car and tram beams as the projected road light.
+    pub fn wire_headlights(
+        &mut self, eye: Option<[f64; 3]>, dark: f64,
+        cars: &[crate::street_lamps::Pool], trams: &[crate::street_lamps::Pool],
+    ) {
+        let Some(wires) = &mut self.native_wires else { return };
+        let bytes = wires.bank.set_beams(&self.queue, || {
+            if dark <= 0.005 || (cars.is_empty() && trams.is_empty()) { return None; }
+            Some(highlights::nearest(eye?, dark as f32, cars, trams))
+        });
+        if bytes != 0 { self.record_upload(bytes, 1); }
+    }
     pub fn set_wire_wear(&mut self, wear: f32) -> Result<()> {
         self.check_native_wires_source()?;
         if let Some(wires) = &mut self.native_wires {
@@ -233,6 +247,7 @@ impl Renderer {
             buffer_bytes: wires.bank.buffer_bytes(),
             festive: wires.bank.festive(),
             garland_segments: wires.bank.segment_count(),
+            glint_beams: wires.bank.glint_beams(),
         })
     }
     pub fn retained_native_wire_buffer_bytes(&self) -> u64 {

@@ -8,7 +8,13 @@ use wgpu::naga::{self, Binding, ScalarKind, ShaderStage, TypeInner};
 fn sources() -> Vec<(&'static str, Result<String>)> {
     let ground = [
         ("asphalt", crate::native_asphalt::shader()),
+        ("lab reflection wet street", crate::native_asphalt::shader()
+            .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
         ("pavement", crate::native_pavement::shader()),
+        ("lab reflection wet mosaic", crate::native_pavement::shader()
+            .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
+        ("lab reflection wet setts", crate::native_setts::shader()
+            .and_then(|code| crate::source_mirror::ground_shader_variant(&code, true))),
         ("setts", crate::native_setts::shader()),
         ("land use", crate::land_use::shader()),
         ("tram track", crate::static_tram::shader(false)),
@@ -20,6 +26,7 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
     ];
     let fronts = [
         ("windows", Ok(crate::native_windows::sun_shader())),
+        ("wall shell", Ok(crate::native_windows::shell_shader())),
         ("roofs", crate::native_windows::roof_shader()),
         ("stone", Ok(crate::native_stone::sun_shader())),
         ("masonry", Ok(crate::native_masonry::shader())),
@@ -36,7 +43,10 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
         ("road signs", crate::road_signs::shader()),
         ("standing trees", crate::standing_trees::shader()),
         ("tram wires", crate::tram_wires::shader(Some(PROFILE))),
+        ("lab reflection tram wires", crate::tram_wires::wire_shader(Some(PROFILE), true)),
         ("umbrellas", crate::umbrellas::shader(true)),
+        ("rain and snow", crate::precipitation::seed_shader(false)),
+        ("rain and snow with vertex seeds", crate::precipitation::seed_shader(true)),
     ];
     let traffic = [
         ("near cars", crate::city_cars::near::shader(Some(PROFILE))),
@@ -53,6 +63,15 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
     all.extend(fronts);
     all.extend(street);
     all.extend(traffic);
+    #[cfg(not(target_arch="wasm32"))]
+    for (name, source) in [
+        ("lab reflection near vehicles", crate::city_cars::near::shader(Some(PROFILE))),
+        ("lab reflection saloon", Ok(crate::formed_sedan::shader(PROFILE))),
+        ("lab reflection trams", crate::tram_service::shader()),
+    ] {
+        all.push((name, source.and_then(|s| crate::car_probe::installed_shader(s.into())
+            .map(|code| code.into_owned()))));
+    }
     use crate::source_post::{Module, module_source};
     let grade = crate::grade::WGSL;
     all.extend([
@@ -139,7 +158,7 @@ fn build(
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &attributes,
     })];
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let _pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: None,
         layout: None,
         vertex: wgpu::VertexState {

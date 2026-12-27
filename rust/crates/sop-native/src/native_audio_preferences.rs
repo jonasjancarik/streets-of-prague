@@ -390,6 +390,29 @@ where
         };
         self.persistence(outcome)
     }
+    pub(super) fn fullscreen(&self) -> bool {
+        self.store.get_item("fullscreen").ok().flatten().as_deref() != Some("off")
+    }
+
+    pub(super) fn save_fullscreen(&mut self, on: bool) {
+        if self.store.set_item("fullscreen", if on { "on" } else { "off" }).is_err() {
+            tracing::warn!("Could not save fullscreen preference");
+        }
+    }
+
+    pub fn enhanced_graphics(&self) -> bool {
+        self.store.get_item("graphicsMode").ok().flatten().as_deref() == Some("enhanced")
+    }
+
+    pub fn set_enhanced_graphics(&mut self, on: bool) -> Persistence {
+        let value = if on { "enhanced" } else { "classic" };
+        let outcome = match self.store.set_item("graphicsMode", value) {
+            Ok(()) => PersistenceOutcome::Stored,
+            Err(_) => PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
+    }
+
     pub fn statistics_enabled(&self)->bool {
         self.store.get_item("telemetry").ok().flatten().as_deref()==Some("on")
     }

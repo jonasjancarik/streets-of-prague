@@ -69,6 +69,15 @@ pub(crate) struct Ready {
     blocks: visibility::Blocks,
     upload: std::sync::Mutex<[bool;2]>,
 }
+// The main camera alone has a street occlusion sweep. Every other pass
+// must test the same world bounds against its own projection.
+#[derive(Clone, Copy)]
+enum View<'a> {
+    Main(crate::source_scene::MainView<'a>),
+    Shadow(&'a [[f32; 4]; 4]),
+    Reflected(&'a [[f32; 4]; 4]),
+}
+
 impl Ready {
     fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
@@ -93,14 +102,16 @@ impl Ready {
         stats: &mut crate::diagnostics::DrawStats,
         main: crate::source_scene::MainView<'_>,
     ) {
-        self.draw_mode_with(pass, stats, None, None, Some(main));
+        self.draw_mode_with(pass, stats, View::Main(main), None);
     }
-    pub(crate) fn draw<'a>(
+    pub(crate) fn draw_reflected<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         stats: &mut crate::diagnostics::DrawStats,
+        projection: &[[f32; 4]; 4],
+        probe: Option<&'a wgpu::RenderPipeline>,
     ) {
-        self.draw_mode_with(pass, stats, None, None, None);
+        self.draw_mode_with(pass, stats, View::Reflected(projection), probe);
     }
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
@@ -109,13 +120,21 @@ impl Ready {
         projection: &[[f32; 4]; 4],
     ) {
         let before = stats.standing_tree_draws;
-        self.draw_mode_with(pass, stats, Some(projection), None, None);
+        self.draw_mode_with(pass, stats, View::Shadow(projection), None);
         stats.sun_shadow_vegetation_draws += stats.standing_tree_draws - before;
     }
-    #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,None,Some(pipeline),None);}
-    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,sun:Option<&[[f32;4];4]>,probe:Option<&'a wgpu::RenderPipeline>,main:Option<crate::source_scene::MainView<'_>>){
-        let shadow = sun.is_some();
+    fn draw_mode_with<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut crate::diagnostics::DrawStats,
+        view: View<'_>,
+        probe: Option<&'a wgpu::RenderPipeline>,
+    ) {
+        let shadow = matches!(view, View::Shadow(_));
+        let (matrix, main) = match view {
+            View::Main(main) => (main.matrix, Some(main)),
+            View::Shadow(p) | View::Reflected(p) => (p, None),
+        };
         if !shadow && probe.is_none() {
             let [solid,total]=*self.root_counts.lock().unwrap();
             if total>0 {
@@ -169,17 +188,15 @@ impl Ready {
                 pass.draw_indexed(first..first + count, 0, range);
                 stats.standing_tree_draws += 1;
             };
-            if let Some(view) = main && !self.frame.status.detail && matches!(part.kind, 0 | 1 | 6 | 7) {
+            if !shadow && !self.frame.status.detail && matches!(part.kind, 0 | 1 | 6 | 7) {
                 // From above, whole map tiles fall outside the picture first, then
                 // single crowns of those that cross its edge.
                 for (kind, range, bounds) in &self.frame.chunks {
-                    if *kind == part.kind && bounds.is_none_or(|b| sop_world::chunks::bounds_visible(b, glam::Mat4::from_cols_array_2d(view.matrix))) {
-                        visibility::draw_ranges(&self.blocks, &self.frame.packed, range.clone(), part.bounds, view.matrix, |_| false, &mut draw);
+                    if *kind == part.kind && bounds.is_none_or(|b| sop_world::chunks::bounds_visible(b, glam::Mat4::from_cols_array_2d(matrix))) {
+                        visibility::draw_ranges(&self.blocks, &self.frame.packed, range.clone(), part.bounds, matrix, |_| false, &mut draw);
                     }
                 }
-            } else if let Some(matrix) = sun.or_else(|| main.map(|v| v.matrix))
-                && !matches!(part.kind, 4 | 5)
-            {
+            } else if !matches!(part.kind, 4 | 5) {
                 // Street sweep results are valid only in the main view.
                 // In particular a tree behind the eye can cast into view.
                 let sweep = main.filter(|_| self.frame.status.detail && (part.kind < 4 || part.kind > 8));

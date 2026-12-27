@@ -61,8 +61,9 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  // Close up the same stones again, turned and finer, so the grain stays sharp
  // and the four metres of the scan do not repeat.
  var grain=scan.rgb;let close=(1.-smoothstep(.0025,.009,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
+ let grain_dx=dpdx(p);let grain_dy=dpdy(p);
  if(close>0.){
-  let m=mat2x2<f32>(.61,.79,-.79,.61);let g=textureSampleGrad(asphalt_scan,asphalt_sampler,m*p/1.31,m*dpdx(p)/1.31,m*dpdy(p)/1.31).rgb;
+  let m=mat2x2<f32>(.61,.79,-.79,.61);let g=textureSampleGrad(asphalt_scan,asphalt_sampler,m*p/1.31,m*grain_dx/1.31,m*grain_dy/1.31).rgb;
   let back=transpose(m)*(g.gb-vec2(.5));grain=mix(grain,vec3(grain.r*.5+g.r*.5+(g.r-.5)*.35,(grain.gb-vec2(.5))*.7+back*1.1+vec2(.5)),close);
  }
  var stones=vec2(0.);var shown=0.;

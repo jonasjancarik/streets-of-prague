@@ -146,7 +146,7 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
 #[allow(clippy::too_many_arguments)]
 pub async fn load_streamed_with_native_shell_work<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request,ground_work:sop_world::ground_work::Profile)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     load_streamed_from_index(Arc::new(MapIndex::fetch(data).await?), data,assets,at,
-        facades,prepare_bins,capture_physics,standing,shell,ground_work).await
+        facades,prepare_bins,capture_physics,standing,shell,ground_work,false).await
 }
 
 /// Reuse the launch owner's authenticated map for both the seed and later
@@ -156,6 +156,7 @@ pub async fn load_streamed_from_index<D:AssetSource,A:AssetSource,C:AssetSource>
     index: Arc<MapIndex>, data:&D, assets:&A, at:[f64;2], facades:Option<&C>,
     prepare_bins:bool, capture_physics:bool, standing:sop_world::standing_trees::Request,
     shell:sop_world::building_shell::Request, ground_work:sop_world::ground_work::Profile,
+    overhead_windows: bool,
 ) -> Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -200,7 +201,9 @@ pub async fn load_streamed_from_index<D:AssetSource,A:AssetSource,C:AssetSource>
         None
     };
     let catalogue_owner = catalogue.as_ref().and_then(|r| r.as_ref().ok()).cloned();
-    let bytes=bytes.with_ground_work(ground_work);
+    // The home tile is itself a render page. Match the later streaming workers
+    // before installing the wall masks, including when we start in the street.
+    let bytes=bytes.with_ground_work(ground_work).with_overhead_windows(overhead_windows);
     let mut tile = if capture_physics {
         bytes.build_r1(index, Some(Arc::new(sources)), catalogue_owner, || false)?
     } else {
@@ -473,7 +476,11 @@ pub enum Command {
     Orbit {
         yaw: f64,
         pitch: f64,
+        /// Optional vertical degrees for the walking camera. Omission preserves the lens.
+        fov: Option<f64>,
     },
+    /// Same session-only switch as F9. Repeatable for a fixed-camera comparison.
+    ProbeGi { enabled: bool },
     /// Test-only placement, validated against the same collision/ground data.
     Place {
         x: f64,
@@ -485,6 +492,9 @@ pub enum Command {
     },
     Capture {
         path: String,
+        /// Omit the HUD and minimap from this picture only.
+        #[serde(default)]
+        hide_hud: bool,
         /// Diagnostic reference using the same view without building occlusion.
         #[serde(default)]
         all_street_chunks: bool,
@@ -608,6 +618,17 @@ pub enum BusKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next
 #[cfg(test)]
 mod scripted_wait_protocol_tests {
     use super::*;
+    #[test]
+    fn scripted_capture_leaves_the_hud_in_place_unless_requested() {
+        for (request, expected) in [
+            (r#"{"op":"capture","path":"scene.png"}"#, false),
+            (r#"{"op":"capture","path":"scene.png","hide_hud":true}"#, true),
+        ] {
+            let Command::Capture {hide_hud, all_street_chunks, ..} = serde_json::from_str(request).unwrap() else { panic!() };
+            assert_eq!(hide_hud, expected);
+            assert!(!all_street_chunks);
+        }
+    }
     #[test]
     fn scripted_wait_transport_is_explicit_and_old_requests_stay_full() {
         for (raw,expected,drive) in [

@@ -42,13 +42,21 @@ fn two_pulses_per_side_keep_strict_source_edges() {
 }
 mod types;
 mod local_light;
+mod emissive;
+pub(crate) use emissive::{levels, lighting_reserve};
 pub use types::*;
 pub(crate) fn map_usage(layer: usize) -> wgpu::TextureUsages {
     let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
     if layer == 2 { usage | wgpu::TextureUsages::COPY_DST } else { usage }
 }
 pub(crate) struct Maps {
-    pub(crate) bounce: Option<local_light::Key>,
+    pub(crate) emission: Option<emissive::Key>,
+    pub(crate) window_shadow: Option<crate::source_scene::window_shadow::Shadow>,
+    pub(crate) window_view: Option<crate::source_scene::window_shadow::View>,
+    pub(crate) bounce: Option<local_light::Cache>,
+    // Status can gather the next street view before its lights are composed.
+    // Keep only the mode of the last submitted main picture for the UI.
+    pub(crate) submitted_indirect: std::sync::atomic::AtomicBool,
     pub size:u32,
     pub uniform: wgpu::Buffer,
     pub textures: [wgpu::Texture; 4],
@@ -58,6 +66,12 @@ pub(crate) struct Maps {
     pub close:crate::lamp_shadows::posed::Maps,
 }
 impl Maps {
+    pub(crate) fn clear_window_lighting(&mut self) {
+        self.emission = None;
+        self.window_view = None;
+        self.window_shadow = None;
+    }
+
     pub fn new(r: &crate::Renderer) -> Result<Self> {
         let resources=r.shadow_resources();let size=resources.lamp_size();
         let l = r.device.limits();
@@ -95,7 +109,7 @@ impl Maps {
                     height: resources.lamp_extent(i)[1],
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
+                mip_level_count: levels(i, size),
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba16Float,
@@ -110,7 +124,11 @@ impl Maps {
             ..Default::default()
         });
         let maps = Self {
+            emission: None,
+            window_shadow: None,
+            window_view: None,
             bounce: None,
+            submitted_indirect: Default::default(),
             size,uniform,
             close:crate::lamp_shadows::posed::Maps::new(r)?,
             textures,
@@ -124,7 +142,7 @@ impl Maps {
                 label: Some("Source lamp cold black fallback"),
             });
         for t in &maps.textures {
-            let view = t.create_view(&Default::default());
+            let view = t.create_view(&wgpu::TextureViewDescriptor {mip_level_count:Some(1),..Default::default()});
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Source lamp initial wipe"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

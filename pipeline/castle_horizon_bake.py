@@ -33,6 +33,10 @@ def bake(cache):
             az = math.radians(angle)
             eye = Vector((radius*math.sin(az), radius*math.cos(az), height))
             aim = Vector((0, 0, 71))
+            # The 165 degree camera sees the top of St Nicholas before the
+            # palace. The foreground is removed from the atlas during packing.
+            # Clip it before both colour and depth so it cannot hide the ridge.
+            camera.data.clip_start = 1020 if angle == 165 else .1
             camera.location = eye
             camera.rotation_euler = (aim-eye).to_track_quat("-Z", "Y").to_euler()
             bpy.context.view_layer.update()

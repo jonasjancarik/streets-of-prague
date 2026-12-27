@@ -295,12 +295,8 @@ fn pinned_nearby(digest: &[u8;32]) -> Option<&'static [u8]> {
     bank.get(begin..begin+bytes)
 }
 fn scratch_bound(s: &tram_wires::Source) -> Result<usize, Error> {
-    let segments = s
-        .tram
-        .iter()
-        .chain(&s.outlines)
-        .map(|p| p.len().saturating_sub(1))
-        .sum::<usize>();
+    // One segment per footprint point covers the implicit closing edge.
+    let segments = s.tram.iter().chain(&s.outlines).map(Vec::len).sum::<usize>();
     let mut contacts = 0usize;
     let mut spans = 0usize;
     for r in &s.tram {

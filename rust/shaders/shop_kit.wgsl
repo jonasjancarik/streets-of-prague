@@ -146,6 +146,15 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
  }
  var rgb=albedo*lit*keep+shine+glow;
  if(goods){rgb=goods_lit(k.colour,k.rough,k.metal,ao,n,GoodsAt(input.world,n0,out,f.x,open));}
+ // The display contents bypass the street diffuse pass. Sample at the
+ // opening and keep the shop's existing direct lamps and reflections.
+ if(lamp_frame.selected.w>=12 && open>0. && (goods || (inside && (id>=17 || id==9)))){
+  let spill=voxel_spill(input.world+out*.4,n)*lamp_frame.control.y;
+  // The metre grid cannot see the gaps between goods. Use the model's
+  // occlusion and geometric normal to limit fill from the opening.
+  let exposed=ao*smoothstep(.35,.95,ao)*smoothstep(-.45,.65,dot(n0,out)+.35*n0.y);
+  rgb+=select(albedo,k.colour,goods)*spill*(.12*open*exposed*(1.-k.metal));
+ }
  let rgba=max(vec4(rgb,1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);

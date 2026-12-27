@@ -6,9 +6,23 @@ import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { sceneStamp } from './rust-test-assets.mjs';
 
 export const defaultBank = main => join(main, '.codex-attachments/native-beta-1fc762a18d6a');
+
+// Earlier native builds also report rail work on idle worlds kept for
+// possible CPU reuse. No image or neighbouring ground is requested for
+// those tickets. Unknown owners and different generations must still wait.
+export function pendingRailPictures(s) {
+  const idle = s.physics?.io?.cpu_admission?.coarse_pending ?? [];
+  const rails = s.static_tram?.projection?.rails?.tiles ?? [];
+  return rails.filter(r => !r.ready && !r.error && !idle.some(t =>
+    t.required === false && t.cpu_required === false && t.gpu_requested === false &&
+    t.gpu_reserved_bytes === 0 && t.upload_part == null &&
+    t.ticket?.generation != null && t.ticket.tile && isDeepStrictEqual(t.ticket, r.ticket)
+  )).length;
+}
 
 // The private server announces its assigned port at INFO. Keep that one
 // message even when the desktop has RUST_LOG=warn or off.
@@ -17,16 +31,79 @@ export function pictureLog(filter = process.env.RUST_LOG) {
   return base + ',sop_native::test_server=info';
 }
 
+// Vertical degrees for a single walking camera. An omitted lens keeps the game's setting.
+export function walkingLens(value) {
+  if (value === undefined) return undefined;
+  const fov = Number(value);
+  if (!(fov >= 8 && fov <= 80)) throw Error('Expected a walking lens from 8 to 80 degrees');
+  return fov;
+}
+
+export function sceneBackend(value = 'auto') {
+  if (!['dx12', 'vulkan', 'auto'].includes(value)) throw Error('Use --gpu-backend dx12, vulkan or auto');
+  return value;
+}
+
+// Scripted pictures only. A light switch takes effect on a redraw. Never step
+// to force a new picture because doing that advances the traffic as well.
+export async function compareStreetGi(call, capture, trial) {
+  const status = () => call({ op: 'status' });
+  const start = await status();
+  const first = start.indirect_light;
+  if (!first?.active || !first.requested) throw Error('No active street GI to compare');
+  const field = first.solari ?? first.ddgi;
+  if (trial && ![6, 7, 8, 9].includes(first[trial]?.mode)) throw Error(`${trial} fell back to the original lighting`);
+  if (field && first.reference !== false) throw Error('The trial needs support for the original probe reference');
+  const check = s => {
+    if (s.game.elapsed !== start.game.elapsed || !isDeepStrictEqual(s.camera, start.camera)
+        || s.streaming?.required_missing || s.streaming?.failed) {
+      throw Error('The scene changed during the GI comparison');
+    }
+  };
+  // Streamed detail and the parked bank can settle even on a frozen tick.
+  // Repeat only a changing set and replace the entire set in the same game.
+  const scene = s => [s.streaming?.wanted, s.streaming?.fine_ready,
+    s.close_facades?.visible_walls, s.parking?.live?.accepted];
+  const labels = field ? ['off', 'reference', 'on'] : ['off', 'on'];
+  const pictures = async expected => {
+    for (const label of labels) {
+      const enabled = label !== 'off', reference = label === 'reference';
+      await call({ op: 'probe_gi', enabled, reference });
+      for (const begin = Date.now(); ; ) {
+        const s = await status(), light = s.indirect_light;
+        check(s);
+        if (!isDeepStrictEqual(expected, scene(s))) return false;
+        const mode = (light.solari ?? light.ddgi)?.mode;
+        if (light.requested === enabled && light.active === enabled && Boolean(light.reference) === reference
+            && (!enabled || !field || mode === (reference ? (field.mode >= 8 ? field.mode - 4 : 3) : field.mode))) break;
+        if (Date.now() - begin > 10000) throw Error('GI switch did not reach ' + label);
+        await delay(80);
+      }
+      const frame = await capture(label);
+      const after = await status();
+      check(after);
+      if (!isDeepStrictEqual(expected, scene(after))) return false;
+      if (frame?.streaming && (frame.streaming.wanted !== expected[0]
+          || frame.streaming.fine_ready !== expected[1] || frame.close_facades?.visible_walls !== expected[2])) return false;
+    }
+    return true;
+  };
+  try {
+    if (await pictures(scene(start))) return;
+    await delay(350);
+    const settled = await status();
+    check(settled);
+    if (!await pictures(scene(settled))) throw Error('The streamed set changed during both GI attempts');
+  } catch (error) {
+    await call({ op: 'probe_gi', enabled: true }).catch(() => {});
+    throw error;
+  }
+}
+
 export function verifyScene(set, main, options) {
   const local = join(set.bank, 'praha_now');
   set.departures = existsSync(join(local, 'bus-timetable-0.json')) ? local : join(main, 'public/data/praha_now');
   return sceneStamp(set, { ...options, departures: set.departures });
-}
-
-// Match native play unless a comparison needs a specific driver path.
-export function gpuBackend(value = 'auto') {
-  if (!['auto', 'dx12', 'vulkan'].includes(value)) throw Error('Expected --gpu-backend auto, dx12 or vulkan');
-  return value;
 }
 
 const freePort = () => new Promise((done, reject) => {
@@ -34,7 +111,7 @@ const freePort = () => new Promise((done, reject) => {
 });
 
 export async function sceneLaunch({ save, place, hour, quality, set, options: o, width, height, metrics }) {
-  const backend = gpuBackend(o['gpu-backend']);
+  const backend = sceneBackend(o['gpu-backend']);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
   // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.

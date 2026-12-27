@@ -638,9 +638,33 @@ fn ground_walls(house: &[usize], walls: &[Wall], vertices: &mut [Vertex], attrs:
     }
     Ok(())
 }
+struct Frontage {
+    side: super::frontage::Side,
+    corner: bool,
+    eaves: Option<f64>,
+}
+
+// A gable can extend a storey above the main cornice. Sample the wall
+// across its width, then let long façades outweigh short returns.
+fn eaves_height(width: f64, mut height: impl FnMut(f64) -> f64) -> f64 {
+    let mut samples = [0.1, 0.3, 0.5, 0.7, 0.9].map(|u| height(u * width));
+    samples.sort_unstable_by(f64::total_cmp);
+    samples[2]
+}
+
+fn common_eaves(fronts: &mut [(f64, f64, usize)]) -> f64 {
+    fronts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left = fronts.iter().map(|f| f.1).sum::<f64>() * 0.5;
+    for &(height, width, _) in fronts.iter() {
+        left -= width;
+        if left <= 0. { return height; }
+    }
+    unreachable!("nonempty group of positive wall widths")
+}
+
 /// Puts every house on one level (frontage.rs) and says which of its walls have shops.
 #[allow(clippy::too_many_arguments)]
-fn stand(world: &World, input: &Inputs, vertices: &mut [Vertex], attrs: &mut [[f32; 4]], walls: &mut [Wall], owners: &[usize], stats: &mut Stats) -> Result<HashMap<usize, (super::frontage::Side, bool)>> {
+fn stand(world: &World, input: &Inputs, vertices: &mut [Vertex], attrs: &mut [[f32; 4]], walls: &mut [Wall], owners: &[usize], stats: &mut Stats) -> Result<HashMap<usize, Frontage>> {
     use super::frontage::{self, Side, Standing};
     let streets = frontage::Streets::new(world);
     let mut houses = std::collections::BTreeMap::<usize, Vec<usize>>::new();
@@ -667,6 +691,8 @@ fn stand(world: &World, input: &Inputs, vertices: &mut [Vertex], attrs: &mut [[f
             matches!(s.side, Side::Street(_))
                 && list.iter().zip(&group).any(|(&k, o)| matches!(o.side, Side::Street(_)) && (walls[i].nx * walls[k].nx + walls[i].nz * walls[k].nz).abs() < 0.8)
         });
+        // Separate terraces and different construction types retain their own grid.
+        let mut fronts = std::collections::BTreeMap::<_, Vec<_>>::new();
         for ((&i, level), s) in list.iter().zip(frontage::levels(&group)).zip(&group) {
             let w = &mut walls[i];
             let by = level - w.base;
@@ -677,7 +703,23 @@ fn stand(world: &World, input: &Inputs, vertices: &mut [Vertex], attrs: &mut [[f
             }
             w.top -= by;
             w.base = level;
-            out.insert(w.tris[0], (if s.side == Side::Back { Side::Back } else { best }, corner));
+            let t = w.tris[0];
+            out.insert(t, Frontage { side: if s.side == Side::Back { Side::Back } else { best }, corner, eaves: None });
+            let width = w.to - w.from;
+            let style_id = attrs[t * 3][3].floor() as usize;
+            if s.grounded && style_id < 5 && width >= 2. && attrs[t * 3][2] > 0. {
+                charge(&mut stats.work, 15 * w.tris.len() as u64)?;
+                let eaves = eaves_height(width, |x| top_at(attrs, w, x));
+                if eaves.is_finite() && eaves >= style().ground[style_id] + style().storey[style_id] {
+                    fronts.entry((level.to_bits(), style_id)).or_default().push((eaves, width, t));
+                }
+            }
+        }
+        for fronts in fronts.values_mut() {
+            let height = common_eaves(fronts);
+            for &(_, _, t) in fronts.iter() {
+                out.get_mut(&t).unwrap().eaves = Some(height);
+            }
         }
     }
     Ok(out)
@@ -773,12 +815,13 @@ pub(super) fn place_with_cancel(
         let w = f64::from(attrs[t * 3][3]);
         let whole = w.floor();
         let s = whole as usize % 5;
-        let top = wall
+        let Frontage { side, corner, eaves } = shops.remove(&t).expect("standing wall");
+        let top = eaves.unwrap_or_else(|| wall
             .tris
             .iter()
             .flat_map(|t| attrs[t * 3..t * 3 + 3].iter())
             .map(|p| f64::from(p[1]))
-            .fold(0., f64::max);
+            .fold(0., f64::max));
         let room = top - style().ground[s] - style().cornice[s];
         let count = rnd(room / style().storey[s]);
         let scale = if count >= 1. {
@@ -821,7 +864,6 @@ pub(super) fn place_with_cancel(
         let trade = hash(r * 13., 5.3);
         // A main street has them in whole rows, a quiet one here and there, most at its corners.
         use super::frontage::Side;
-        let (side, corner) = shops.remove(&t).unwrap_or((Side::Unknown, false));
         let (odds, whole_rows) = match side {
             Side::Back => (0., 0.),
             Side::Unknown => (0.3, 0.3),
@@ -1009,7 +1051,17 @@ pub(super) fn place_with_cancel(
     // The roof height lookup and shell surfaces are independent of these
     // decoration chunks. Only a full visual preparation can publish them.
     ensure!(!cancel(), "cancelled shell roof preparation");
-    let (roof,roof_stats)=if support_only || osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w,field),&vertices,codes,&roof_walls,&hidden,bare_roofs.as_deref().unwrap_or(&flat_hidden),roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
+    let (roof, roof_stats) = if support_only || osm.is_some() {
+        (Vec::new(), super::roof_clutter::Stats::default())
+    } else {
+        super::roof_clutter::prepare(
+            world,
+            &|x,y| world.mapped_fence_height(x,y),
+            &mut |v,a,w| input.detail_sky(world,v,a,w,field),
+            &vertices, codes, &roof_walls, &hidden,
+            bare_roofs.as_deref().unwrap_or(&flat_hidden), roof_room, cancel,
+        )?
+    };
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats,yards))
@@ -1027,6 +1079,17 @@ fn party_plaster(c: [f32; 3]) -> [f32; 3] {
         own + (warm - own) * grey
     })
 }
+#[test]
+fn vinohrady_gable_does_not_add_a_storey_to_one_bay() {
+    let street = eaves_height(22., |_| 17.63);
+    let side = eaves_height(23., |x| if (2.5..6.).contains(&x) { 19.10 } else { 17.63 });
+    let mut fronts = [(19.44, 4.8, 0), (side, 23., 1), (street, 22., 2)];
+    assert_eq!(common_eaves(&mut fronts), 17.63);
+    assert_eq!(side, street);
+    fronts.reverse();
+    assert_eq!(common_eaves(&mut fronts), 17.63);
+}
+
 #[test]
 fn party_walls_are_plaster_and_not_shade() {
     let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;

@@ -41,12 +41,13 @@ impl Quality {
         lamp_texture_bytes(self.lamp_size)
     }
     pub const fn close_texture_bytes(self)->u64{crate::lamp_shadows::close::texture_bytes(self.lamp_level>=3)}
-    pub const fn gpu_allowance_bytes(self) -> u64 {
+    pub fn gpu_allowance_bytes(self) -> u64 {
         crate::sun_shadows::GPU_ALLOWANCE_BYTES - crate::sun_shadows::TEXTURE_BYTES
             + self.sun_texture_bytes()
             + crate::lamp_shadows::GPU_ALLOWANCE_BYTES -crate::lamp_shadows::close::ATLAS_BYTES+self.close_texture_bytes()
             - crate::street_lamps::MAP_BYTES
             + self.lamp_texture_bytes()
+            + crate::street_lamps::lighting_reserve(self.lamp_size)
     }
 }
 pub const fn lamp_texture_bytes(size: u32) -> u64 {

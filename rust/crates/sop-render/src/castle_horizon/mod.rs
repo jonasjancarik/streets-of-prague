@@ -22,7 +22,7 @@ pub const GPU_RETAINED: usize = source::GEOMETRY_BYTES + assets::GPU_BYTES as us
 pub const QUEUE_COLD: usize = source::GEOMETRY_BYTES + assets::BASE_BYTES + tower::GEOMETRY + tower::PIXELS;
 pub const GPU_ALLOWANCE: usize = 2 * GPU_RETAINED + FRAME_BYTES + QUEUE_COLD + MIP_TEMPORARY_BYTES;
 const _: () = assert!(
-    source::GEOMETRY_BYTES == 466420 && GPU_RETAINED == 14447580 + tower::GPU + FRAME_BYTES - 144 && GPU_ALLOWANCE == 39847516 + 2*tower::GPU + 3*(FRAME_BYTES-144) + tower::GEOMETRY + tower::PIXELS + 96
+    source::GEOMETRY_BYTES == 468164 && GPU_RETAINED == 14449324 + tower::GPU + FRAME_BYTES - 144 && GPU_ALLOWANCE == 39852748 + 2*tower::GPU + 3*(FRAME_BYTES-144) + tower::GEOMETRY + tower::PIXELS + 96
 );
 pub const CPU_RETAINED: usize = size_of::<Ready>();
 pub const CPU_COLD: usize = CPU_RETAINED + 3 * include_str!("castle.wgsl").len() + 64 * 1024;
@@ -515,7 +515,12 @@ impl Renderer {
         } else {
             f.visible = [false; 8];
         }
-        bytes[4] = [picture.tint[0], picture.tint[1], picture.tint[2], 0.];
+        let correction = if picture.visible && crate::atmosphere::skyline::enabled() {
+            policy::telephoto_relief(input.camera.fov)
+        } else {
+            0.
+        };
+        bytes[4] = [picture.tint[0], picture.tint[1], picture.tint[2], correction];
         bytes[5..7].copy_from_slice(picture.day.as_chunks::<4>().0);
         bytes[7..9].copy_from_slice(picture.lights.as_chunks::<4>().0);
         if let Some(matrix)=f.binding.tower {tower::stage(&mut bytes,&input,matrix,&bank.lamps);}
