@@ -25,7 +25,7 @@ fn main() {
     let net = desc::network();
     for a in args {
         let (id, views) = a.split_once(':').unwrap_or((&a, "platform,car,ride"));
-        let place = Arc::new(Place::load(desc::by_id(id).expect("station"), &atlas, &|_| None));
+        let place = Arc::new(Place::load(desc::by_id(id).expect("station"), &atlas, &|_, _| None));
         // Every line through here, with this station in the middle of three stops.
         let lines: Vec<Line> = place.s.halls.iter().map(|x| {
             let other: Vec<&str> = net.stations.iter().filter(|s| s.name != place.s.desc.name && s.halls.iter().any(|y| y.line == x.desc.line)).map(|s| s.name.as_str()).collect();
@@ -87,7 +87,7 @@ fn main() {
             let vp = Mat4::perspective_rh(if top { 0.8 } else { 1.13 }, w as f32 / h as f32, 0.05, 500.) * Mat4::look_to_rh(eye, look, Vec3::Z);
             let riding = world.ride.is_some();
             let exposure = if riding { 0.9 } else { mesh::adapt(&place.s, &place.light, world.p, &day) };
-            let v = View { vp, eye, player: world.p, yaw, top, cut: 2.3, time: world.time as f32 % 1000., day, graded: 0.5, exposure, fade: 0., city: None, openings: &[], own: &[] };
+            let v = View { vp, eye, player: world.p, yaw, top, cut: 2.3, time: world.time as f32 % 1000., day, graded: 0.5, exposure, fade: 0., city: None, openings: &[], sun: None, own: &[] };
             let list = world.things();
             let mut models: HashMap<Model, Drawn> = HashMap::new();
             for (m, _) in &list {

@@ -17,6 +17,12 @@
 
 První prototyp měl vlastní rozměry a pořadí vstupů. Dnešní stanice používá polohy a označení PID ze [stations.json](../../rust/crates/sop-metro/data/stations.json).
 
+### Vstupy z ulice
+
+Prohlédnuté 27. 12. 2026 na Wikimedia Commons a Google Street View (září 2024), do repozitáře se nic nepřebírá. Na fotkách je otevřené schodiště asi 4,5 m široké, obložené velkými deskami šedé žuly, s hrubší vnější stranou a světlejší krycí deskou. Nad průchodem je nápis stanice, vedle zelený čtverec se šipkou metra, kamera a reproduktor. Po stěnách běží nerezové madlo, první stupeň má žlutou linku a před schody leží drobná mozaika a rohože.
+
+Model má stejné prvky u všech čtyř vstupů. Směr schodů E3 a E4 dolů (36° a 217°) je podle OpenStreetMap, předtím mířily rovnou k vestibulu. Rozměry stěn, krycích desek a cedulí jsou odhad z fotek, ne zaměření. Chybí keře a bedna na posyp vedle E2.
+
 ## Co je doložené a co dopočítané
 
 | Veličina | Podklad | Rozhodnutí a další ověření |
@@ -59,7 +65,7 @@ Snímky z Wikimedia Commons prohlédnuté 26. 12. 2026. Novější než z roku 2
 | Kolmo přes hranu na protější stěnu | Skladba čoček, směr reliéfu, nápis a pás obkladu |
 | Detail pilíře a lavičky | Materiál, výška soklu, tvar sezení a spáry |
 | Horní a dolní podesta | Šířky, dojezdy, madla, signalizace a osvětlení |
-| Vestibul a přístupy E1–E4 | Rozcestí, skutečné texty cedulí, označovače a změny povrchů |
+| Vestibul a chodby od E1–E4 | Rozcestí, skutečné texty cedulí, označovače a změny povrchů |
 
 ## Jak ověřit výsledek
 

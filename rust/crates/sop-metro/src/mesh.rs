@@ -238,7 +238,9 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
                     let o = if small { mid } else { p.lerp(mid, 0.02) } + n * 0.03;
                     points.push((o, n));
                 }
-                let uv = if q.mat == mat::SHADOW { vec2(u, v) * 2. - 1. } else { vec2(u * a.length(), v * b.length()) };
+                let plan = |d: Vec3| p.truncate().dot(d.truncate().normalize_or(Vec2::X));
+                // Paving in pieces: one pattern runs over all of them.
+                let uv = if n.z > 0.7 && matches!(q.mat, mat::MOSAIC | mat::CLAD | mat::GRATE) { vec2(plan(a), plan(b)) } else if q.mat == mat::SHADOW { vec2(u, v) * 2. - 1. } else { vec2(u * a.length(), v * b.length()) };
                 let n = if q.colour & ROUND != 0 {
                     let (s, c) = ((u - 0.5) * std::f32::consts::FRAC_PI_4).sin_cos();
                     n * c + a.normalize_or(Vec3::X) * s
@@ -259,7 +261,7 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
     // What stands about the stairs in the street has the open sky over it.
     for ((p, n), l) in points.iter().zip(&mut lit) {
         if l.sum.w < 0.3 && s.exits.iter().any(|e| e.opening.len() > 2 && p.z > e.at.z - 0.95 && (*p - e.at).truncate().length_squared() < 400.) && !s.inside(*p) {
-            *l = Lit { sum: glam::Vec4::W * (0.62 + 0.38 * n.z), from: Vec3::Z };
+            *l = Lit { sum: glam::Vec4::W * (0.45 + 0.27 * n.z), from: Vec3::Z };
         }
     }
     let far = crate::bake::share(&points, |(p, n)| near(s, *p, *n));
@@ -270,7 +272,12 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
     }).collect();
     treads(s, &light, &mut mesh);
     for sign in &s.signs {
+        let first = mesh.vertices.len();
         write_sign(sign, atlas, &mut mesh);
+        // Outdoors a sign lies in daylight.
+        if s.exits.iter().any(|e| e.opening.len() > 2 && sign.at.z > e.at.z - 0.6 && (sign.at - e.at).truncate().length_squared() < 400.) && !s.inside(sign.at + sign.right.cross(Vec3::Z) * 0.05) {
+            for v in &mut mesh.vertices[first..] { v.light = [0, 0, 0, half(0.62)]; }
+        }
     }
     for q in s.quads.iter().filter(|q| q.mat == mat::POSTER) {
         bill(&mut mesh, atlas, q.p, q.colour);

@@ -64,6 +64,19 @@ pub mod mat {
     pub const FURROW: u8 = 42;
     /// Ceramic slats laid aslant with dark gaps, turning from field to field.
     pub const SLANT: u8 = 43;
+    /// Sawn granite outdoors: one piece, and walls clad with large slabs of it.
+    pub const HEWN: u8 = 47;
+    pub const CLAD: u8 = 48;
+    /// Concrete with its pebbles washed bare.
+    pub const AGGREGATE: u8 = 49;
+    /// Small cobbles laid in rows.
+    pub const MOSAIC: u8 = 50;
+    /// Bars of a grating over a dark hollow.
+    pub const GRATE: u8 = 51;
+    /// The metro's arrow on a lit square.
+    pub const LOGO: u8 = 52;
+    /// A lamp that burns after dark.
+    pub const NIGHT: u8 = 53;
 }
 pub const RAIL: f32 = 1.1; // floor above rail head
 pub const BED: f32 = 1.42; // floor above ballast
@@ -207,6 +220,8 @@ pub struct Exit {
     pub dir: Vec2,
     pub opening: Vec<Vec3>,
     pub lift: Option<usize>,
+    pub look: Look,
+    pub wall: i8,
 }
 impl Exit {
     /// The last place inside, right at the street.
@@ -848,20 +863,21 @@ pub fn block(out: &mut Vec<Quad>, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour:
 
 impl Station {
     pub fn new(desc: &Desc) -> Self {
-        Self::on_ground(desc, &|_| None)
+        Self::on_ground(desc, &|_, _| None)
     }
-    /// `ground` gives the street's height at an exit where the loaded map has it.
-    pub fn on_ground(desc: &Desc, ground: &dyn Fn(&Node) -> Option<f32>) -> Self {
+    /// `ground` gives the street's height about an exit, by its node, where the loaded map has it.
+    pub fn on_ground(desc: &Desc, ground: &crate::entrance::Ground) -> Self {
         let mut desc = desc.clone();
-        for n in &mut desc.nodes {
+        for (i, n) in desc.nodes.iter_mut().enumerate() {
             if n.kind == Kind::Exit
                 && n.leads != Leads::Shop
-                && let Some(z) = ground(n)
+                && let Some(z) = ground(i, n.at.into())
                 && (z - n.z).abs() < 6.
             {
                 n.z = z;
             }
         }
+        desc.bend();
         let style = &desc.halls[0].style;
         let corridor = [
             paint(mat::FLOOR, style.floor.rgb(0xa9a096)),
@@ -880,6 +896,7 @@ impl Station {
         links(&mut m, &desc);
         m.s.index();
         furnish(&mut m, &desc);
+        crate::entrance::build(&mut m.s, &desc, ground);
         lamps(&mut m);
         m.s.index();
         signs(&mut m.s, &desc);
@@ -1447,7 +1464,7 @@ fn links(m: &mut Make, desc: &Desc) {
         }
         let single = kinds.len() == 1;
         let width = |k: &LaneKind| match k {
-            LaneKind::Stairs => if single { 1.75 } else { 1.2 },
+            LaneKind::Stairs => if single { match desc.nodes[high].entrance.look { Look::Plain => 1.75, Look::Glass => 1.35, _ => 2.1 } } else { 1.2 },
             LaneKind::Moving(_) => 0.52,
         };
         let gap = 0.42;
@@ -1473,11 +1490,13 @@ fn links(m: &mut Make, desc: &Desc) {
         let foot = a + (u * (slack - upper)).extend(0.);
         let head = b - (u * upper).extend(0.);
         let k = m.s.inclines.len();
-        let height = if moving && rise > 8. { 4.2 } else { 2.9 };
+        let vault = moving && rise > 8.;
+        // The stairs of Můstek B lie open to the sky down to their foot.
+        let height = if vault { 4.2 } else if desc.nodes[high].entrance.look == Look::Dark { (rise * 0.95).max(2.9) } else { 2.9 };
         let steps = group.iter().find(|l| l.mode == STAIRS && l.steps != 0).map_or((rise / 0.155).round() as u32, |l| l.steps.unsigned_abs()).max(1);
         let [f, w, t] = m.corridor;
         let _ = f;
-        let section = if height > 4. {
+        let section = if vault {
             arch(half, 1.9, height - 1.9, 14, none, paint(mat::SHELL, 0xe9e6dc), paint(mat::SHELL, 0xe9e6dc))
         } else {
             rect(half, height, none, w, t)
@@ -1495,10 +1514,10 @@ fn links(m: &mut Make, desc: &Desc) {
             let opening = air.faces.iter().find(|f| f.skin.mat == mat::OPENING).map_or(vec![], |f| f.p.clone());
             exit = Some(m.s.exits.len());
             let node = &desc.nodes[high];
-            if !indoors {
+            if !indoors && node.entrance.look == Look::Plain {
                 parapet(&mut m.s, &opening, b, u);
             }
-            m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: b, dir: u, opening, lift: None });
+            m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: b, dir: u, opening, lift: None, look: node.entrance.look, wall: node.entrance.wall });
         }
         m.s.solids.push(air);
         for lane in &lanes {
@@ -1624,7 +1643,7 @@ fn links(m: &mut Make, desc: &Desc) {
                 if is_exit {
                     exit = Some(m.s.exits.len());
                     let node = &desc.nodes[high];
-                    m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: c.extend(at[high].z), dir: face_high, opening: vec![], lift: Some(m.s.lifts.len()) });
+                    m.s.exits.push(Exit { node: high, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: c.extend(at[high].z), dir: face_high, opening: vec![], lift: Some(m.s.lifts.len()), look: Look::Plain, wall: 0 });
                 } else {
                     m.passage((c + face_high * 0.9).extend(at[high].z), at[high], 1.0, Space::Corridor, [none, m.corridor[1]]);
                 }
@@ -1678,7 +1697,7 @@ fn links(m: &mut Make, desc: &Desc) {
         if node.kind == Kind::Exit && !m.s.exits.iter().any(|e| e.node == i) && desc.links.iter().any(|l| desc.node(&l.a) == i || desc.node(&l.b) == i) {
             let to = m.s.ways[i].first().map(|w| at[w.to]).or_else(|| m.s.halls.iter().find_map(|h| h.mouths.iter().find(|m| m.0 == i).map(|m| h.point(m.1.x, m.1.y, h.z[0])))).unwrap_or(at[i] + Vec3::X);
             let dir = (at[i] - to).truncate().normalize_or(Vec2::X);
-            m.s.exits.push(Exit { node: i, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: at[i], dir, opening: vec![], lift: None });
+            m.s.exits.push(Exit { node: i, name: node.name.clone(), street: node.street.clone(), leads: node.leads, at: at[i], dir, opening: vec![], lift: None, look: Look::Plain, wall: 0 });
         }
         // A room where passages meet, unless it stands on a platform.
         let on_platform = m.s.halls.iter().any(|h| {
@@ -1840,6 +1859,10 @@ fn slabs(m: &mut Make) {
 fn h2(d: Vec3) -> Vec2 {
     d.truncate().normalize_or(Vec2::X)
 }
+fn over_hole(edge: &[Vec3], p: Vec2) -> bool {
+    let side = |i: usize| { let (a, b) = (edge[i].truncate(), edge[(i + 1) % edge.len()].truncate()); (b - a).perp_dot(p - a) };
+    (0..edge.len()).all(|i| side(i) > -0.02) || (0..edge.len()).all(|i| side(i) < 0.02)
+}
 fn lamps(m: &mut Make) {
     let mut found: Vec<(Vec3, Vec3, Vec3, f32)> = Vec::new();
     let mut hung: Vec<(Vec3, Vec3, f32, f32, f32, f32, Option<u32>)> = Vec::new();
@@ -1973,6 +1996,8 @@ fn lamps(m: &mut Make) {
         if (m.s.sight(p + a, Vec3::Z, 9.) - up - a.z.abs() * 0.).abs() > 0.6 && along.z.abs() < 0.01 {
             continue;
         }
+        // There is no ceiling over open stairs.
+        if m.s.exits.iter().any(|e| at.z > e.at.z - 0.3 && e.opening.len() > 2 && over_hole(&e.opening, at.truncate())) { continue; }
         m.s.quads.push(Quad { p: [at - a - b, at - a + b, at + a + b, at + a - b], mat: mat::LAMP, colour: 0xfff1d6 });
         m.s.lamps.push(Lamp { at: at - Vec3::Z * 0.03, along: a, colour: colour * half.max(0.8) });
     }
@@ -2537,10 +2562,13 @@ fn slopes(m: &mut Make) {
         let w = i.dir().perp().extend(0.);
         let rise = i.b - i.a;
         let moving = i.lanes.iter().any(|l| l.kind != LaneKind::Stairs);
+        // `entrance` builds the rails of those it knows.
+        let known = i.exit.is_some_and(|e| m.s.exits[e].look != Look::Plain);
+        let (step, front, tread) = if known { (mat::HEWN, 0x73706b, 0x8a8781) } else { (mat::STONE, 0xa79f93, 0xc1b9ac) };
         for (n, lane) in i.lanes.iter().enumerate() {
             // Without escalators beside them, stairs reach from wall to wall.
-            let l = w * if n == 0 && !moving { -i.half } else { lane.v - lane.half };
-            let r = w * if n + 1 == i.lanes.len() && !moving { i.half } else { lane.v + lane.half };
+            let l = w * if n == 0 && (!moving || known && lane.kind == LaneKind::Stairs) { -i.half } else { lane.v - lane.half };
+            let r = w * if n + 1 == i.lanes.len() && (!moving || known && lane.kind == LaneKind::Stairs) { i.half } else { lane.v + lane.half };
             if lane.kind != LaneKind::Stairs {
                 // Comb plates cover the place where the steps turn over.
                 for (o, way) in [(i.a, -1f32), (i.b, 1.)] {
@@ -2555,8 +2583,8 @@ fn slopes(m: &mut Make) {
                 for j in 0..i.steps {
                     let p = i.a + d * j as f32;
                     let up = Vec3::Z * d.z;
-                    m.s.quads.push(Quad { p: [p + r, p + l, p + l + up, p + r + up], mat: mat::STONE, colour: 0xa79f93 });
-                    m.s.quads.push(Quad { p: [p + l + up, p + l + up + run, p + r + up + run, p + r + up], mat: mat::STONE, colour: 0xc1b9ac });
+                    m.s.quads.push(Quad { p: [p + r, p + l, p + l + up, p + r + up], mat: step, colour: front });
+                    m.s.quads.push(Quad { p: [p + l + up, p + l + up + run, p + r + up + run, p + r + up], mat: step, colour: tread });
                     // First and last step of a flight are marked.
                     if j == 0 || j + 1 == i.steps || j % 14 == 0 {
                         let n = run.normalize_or(Vec3::X) * 0.05;
@@ -2567,12 +2595,14 @@ fn slopes(m: &mut Make) {
             }
         }
         // Panels between lanes and along the walls, with a rail on top.
-        let mut edges: Vec<(f32, f32)> = vec![(-i.half, i.lanes[0].v - i.lanes[0].half)];
+        let mut edges: Vec<(f32, f32)> = vec![];
+        // Known stairs reach the wall, which carries their rail.
+        if !(known && moving && i.lanes[0].kind == LaneKind::Stairs) { edges.push((-i.half, i.lanes[0].v - i.lanes[0].half)); }
         for p in i.lanes.windows(2) {
             edges.push((p[0].v + p[0].half, p[1].v - p[1].half));
         }
         let last = i.lanes.last().unwrap();
-        edges.push((last.v + last.half, i.half));
+        if !(known && moving && last.kind == LaneKind::Stairs) { edges.push((last.v + last.half, i.half)); }
         for (a, b) in edges {
             let ext = u * 0.35;
             let (p, q) = (i.a - ext, if i.exit.is_some() { i.b } else { i.b + ext });
@@ -2591,7 +2621,7 @@ fn slopes(m: &mut Make) {
             }
             for v in [a, b] {
                 // Handrail: beside each lane that this edge borders.
-                if (v.abs() - i.half).abs() < 0.01 && moving {
+                if (v.abs() - i.half).abs() < 0.01 && moving || known && !moving {
                     continue;
                 }
                 let c = w * if moving { v + if v == a { 0.05 } else { -0.05 } } else if v < 0. { v + 0.07 } else { v - 0.07 };
@@ -2628,7 +2658,7 @@ fn slopes(m: &mut Make) {
             }
         }
         // Posters along a long escalator tunnel.
-        if moving && i.height > 4. {
+        if moving && i.height > 4. && !known {
             let n = (i.run() / 3.4) as usize;
             for j in 1..n.saturating_sub(1) {
                 for e in [-1f32, 1.] {

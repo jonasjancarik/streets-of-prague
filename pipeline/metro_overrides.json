@@ -42,11 +42,191 @@
   "U1072": {
     "nodes": {
       "U1072N22": {
-        "shift": [
-          -9,
-          0
+        "at": [
+          -56.32,
+          118.45
         ],
-        "why": "the stairs of E8 would cross"
+        "why": "PID's point lies inside the house; the glass roof leans on its front"
+      },
+      "U1072S1E203": {
+        "entrance": {
+          "look": "dark"
+        },
+        "why": "how the entrance looks in photographs"
+      },
+      "U1072S1E204": {
+        "entrance": {
+          "look": "dark"
+        },
+        "why": "how the entrance looks in photographs"
+      },
+      "U1072S1E108": {
+        "at": [
+          -54.02,
+          122.05
+        ],
+        "entrance": {
+          "look": "glass",
+          "wall": 1
+        },
+        "why": "PID's point lies inside the house; the glass roof leans on its front"
+      },
+      "U1072S1E1081": {
+        "at": [
+          -61.34,
+          111.97
+        ],
+        "entrance": {
+          "look": "glass",
+          "wall": 1
+        },
+        "why": "PID's point lies inside the house; the glass roof leans on its front"
+      },
+      "U1072S1E102": {
+        "entrance": {
+          "look": "travertine",
+          "down": 43
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; no photograph found, cladding by its neighbours",
+        "at": [
+          -79.17,
+          41.79
+        ]
+      },
+      "U1072S1E103": {
+        "entrance": {
+          "look": "travertine",
+          "down": 42
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; no photograph found, cladding by its neighbours",
+        "at": [
+          -69.08,
+          38.5
+        ]
+      },
+      "U1072S1E104": {
+        "entrance": {
+          "look": "travertine",
+          "down": 315
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; no photograph found, cladding by its neighbours",
+        "at": [
+          -19.49,
+          39.58
+        ]
+      },
+      "U1072S1E105": {
+        "entrance": {
+          "look": "travertine",
+          "down": 317
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          12.81,
+          63.26
+        ]
+      },
+      "U1072S1E106": {
+        "entrance": {
+          "look": "travertine",
+          "down": 228
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          8.04,
+          106.92
+        ]
+      },
+      "U1072S1E107": {
+        "entrance": {
+          "look": "travertine",
+          "down": 223
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          -4.7,
+          122.39
+        ]
+      },
+      "U1072S1E116": {
+        "entrance": {
+          "look": "travertine",
+          "down": 228
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          188.08,
+          -89.45
+        ]
+      },
+      "U1072S1E117": {
+        "entrance": {
+          "look": "travertine",
+          "down": 222
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          186.3,
+          -69.7
+        ]
+      },
+      "U1072S1E110": {
+        "entrance": {
+          "look": "granite",
+          "down": 33
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; no photograph found, cladding by its neighbours",
+        "at": [
+          120.25,
+          -164.26
+        ]
+      },
+      "U1072S1E111": {
+        "entrance": {
+          "look": "granite",
+          "down": 38
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; no photograph found, cladding by its neighbours",
+        "at": [
+          127.41,
+          -175.18
+        ]
+      },
+      "U1072S1E112": {
+        "entrance": {
+          "look": "granite"
+        },
+        "why": "cladding by its neighbours; photographs show only a part of these stairs"
+      },
+      "U1072S1E113": {
+        "entrance": {
+          "look": "granite"
+        },
+        "why": "cladding by its neighbours; photographs show only a part of these stairs"
+      },
+      "U1072S1E114": {
+        "entrance": {
+          "look": "granite"
+        },
+        "why": "cladding by its neighbours; photographs show only a part of these stairs"
+      },
+      "U1072S1E115": {
+        "entrance": {
+          "look": "granite",
+          "down": 35
+        },
+        "why": "PID's point lies under a house without its arcade on the map: moved to the nearest free pavement; cladding by its neighbours; photographs show only a part of these stairs",
+        "at": [
+          188.48,
+          -126.54
+        ]
+      },
+      "U1072N23": {
+        "at": [
+          -48.05,
+          128.92
+        ],
+        "why": "PID's point lies inside the house; the glass roof leans on its front"
       }
     }
   },
@@ -87,6 +267,34 @@
         "pin": true,
         "source": "https://encyklopedie.praha2.cz/stavba/3692-stanice-metra-namesti-miru",
         "why": "OSM draws the three escalators from the vestibule to the central hall; PID puts both ends at the top"
+      },
+      "U476S1E1": {
+        "entrance": {
+          "look": "granite",
+          "down": 168
+        },
+        "why": "how the entrance looks in photographs; OSM draws the stairs with this heading"
+      },
+      "U476S1E2": {
+        "entrance": {
+          "look": "granite",
+          "down": 77
+        },
+        "why": "how the entrance looks in photographs; OSM draws the stairs with this heading"
+      },
+      "U476S1E3": {
+        "entrance": {
+          "look": "granite",
+          "down": 36
+        },
+        "why": "how the entrance looks in photographs; OSM draws the stairs with this heading"
+      },
+      "U476S1E4": {
+        "entrance": {
+          "look": "granite",
+          "down": 217
+        },
+        "why": "how the entrance looks in photographs; OSM draws the stairs with this heading"
       }
     }
   },

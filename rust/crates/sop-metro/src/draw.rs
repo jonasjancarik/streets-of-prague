@@ -47,6 +47,16 @@ struct Seam {
     edge: [Vec4; 32],
     /// The city's grade: shadows and saturation, lights and contrast, how much of it and of the glow.
     look: [Vec4; 3],
+    /// The way to the sun and how dark its shadows are.
+    sun: Vec4,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Sun {
+    map: Mat4,
+    control: Vec4,
+    count: Vec4,
+    mouths: [Vec4; 8],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -109,6 +119,8 @@ pub struct View<'a> {
     /// The city's depth for this frame, where it is drawn behind the station.
     pub city: Option<(&'a TextureView, u32)>,
     pub openings: &'a [&'a [Vec3]],
+    /// The city's picture of the sun's shadows, the way there from the station's metres and its filter.
+    pub sun: Option<(&'a TextureView, Mat4, f32)>,
     /// Kinds of the full bodies in the picture, by the slot of their pose.
     pub own: &'a [u8],
 }
@@ -169,6 +181,11 @@ pub struct Painter {
     fold: RenderPipeline,
     fold_layout: BindGroupLayout,
     seam: Buffer,
+    sun: Buffer,
+    sun_layout: BindGroupLayout,
+    sun_sampler: Sampler,
+    /// Without the city's shadows, for pictures of the surroundings.
+    no_sun: BindGroup,
     things: Buffer,
     things_bind: BindGroup,
     people: Buffer,
@@ -258,9 +275,12 @@ impl Painter {
             BindGroupLayoutEntry { binding: 5, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2Array, multisampled: false }, count: None }, sampler(6)] });
         let things_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro things"), entries: &[uniform(0, ShaderStages::VERTEX, true, size_of::<Thing>() as u64)] });
         let person_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro people"), entries: &[texture(0, ShaderStages::VERTEX, false), texture(1, ShaderStages::FRAGMENT, true), sampler(2)] });
-        let plain = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout)], immediate_size: 0 });
-        let with_thing = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout), Some(&things_layout)], immediate_size: 0 });
-        let with_person = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout), Some(&person_layout)], immediate_size: 0 });
+        let sun_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro sun"), entries: &[uniform(0, ShaderStages::FRAGMENT, false, size_of::<Sun>() as u64),
+            BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None },
+            BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Comparison), count: None }] });
+        let plain = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout), None, None, Some(&sun_layout)], immediate_size: 0 });
+        let with_thing = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout), Some(&things_layout), None, Some(&sun_layout)], immediate_size: 0 });
+        let with_person = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout), Some(&person_layout), None, Some(&sun_layout)], immediate_size: 0 });
         let make = |layout: &PipelineLayout, vs: &str, fs: &str, buffers: &[Option<VertexBufferLayout>], clear: bool, cull: Option<Face>| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(vs),
@@ -330,7 +350,15 @@ impl Painter {
         let hush = echo(device, &scene_layout, &scene, &common, Vec::new());
         let things_bind = device.create_bind_group(&BindGroupDescriptor { label: Some("metro things"), layout: &things_layout, entries: &[BindGroupEntry { binding: 0, resource: BindingResource::Buffer(BufferBinding { buffer: &things, offset: 0, size: BufferSize::new(size_of::<Thing>() as u64) }) }] });
         let empty = device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: DEPTH, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
+        let sun = buffer("metro sun", size_of::<Sun>() as u64, BufferUsages::UNIFORM);
+        let sun_sampler = device.create_sampler(&SamplerDescriptor { label: Some("metro sun"), compare: Some(CompareFunction::LessEqual), mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() });
+        let dim = device.create_buffer_init(&util::BufferInitDescriptor { label: Some("metro sun"), contents: bytemuck::bytes_of(&Sun::zeroed()), usage: BufferUsages::UNIFORM });
+        let no_sun = sun_bind(device, &sun_layout, &dim, &empty, &sun_sampler);
         Self {
+            sun,
+            sun_sampler,
+            no_sun,
+            sun_layout,
             solid: make(&plain, "vs", "fs", &mesh, false, back),
             clear: make(&plain, "vs", "fs", &mesh, true, back),
             thing_solid: make(&with_thing, "vs_thing", "fs", &mesh, false, back),
@@ -372,7 +400,7 @@ impl Painter {
         // Everybody's layouts are alike, so one pipeline draws them all.
         if kind == PLAYER || self.own.is_none() {
             let kinds = self.own.take().map(|o| o.kinds).unwrap_or_default();
-            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&self.scene_layout), Some(&parts.pose_layout), Some(&parts.material_layout)], immediate_size: 0 });
+            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&self.scene_layout), Some(&parts.pose_layout), Some(&parts.material_layout), Some(&self.sun_layout)], immediate_size: 0 });
             let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some("vs_own"),
                 layout: Some(&layout),
@@ -451,6 +479,7 @@ impl Painter {
                     ..Default::default()
                 });
                 pass.set_bind_group(0, &quiet, &[]);
+                pass.set_bind_group(3, &self.no_sun, &[]);
                 for clear in [false, true] {
                     pass.set_pipeline(if clear { &self.clear } else { &self.solid });
                     for d in parts {
@@ -567,7 +596,20 @@ impl Painter {
         if !rows.is_empty() {
             queue.write_buffer(&self.people, 0, bytemuck::cast_slice(&rows));
         }
-        let mut seam = Seam { undo: v.vp.inverse(), eye: v.eye.extend(v.city.is_some() as u8 as f32), grade: vec4(v.exposure, v.openings.len().min(4) as f32, v.fade, !out.1.is_srgb() as u8 as f32), edge: [Vec4::ZERO; 32], look: [v.day.city.shadow.extend(v.day.city.sat), v.day.city.light.extend(v.day.city.contrast), vec4(v.graded, v.day.city.glow as u8 as f32, 0., 0.)] };
+        let mut seam = Seam { undo: v.vp.inverse(), eye: v.eye.extend(v.city.is_some() as u8 as f32), grade: vec4(v.exposure, v.openings.len().min(4) as f32, v.fade, !out.1.is_srgb() as u8 as f32), edge: [Vec4::ZERO; 32], look: [v.day.city.shadow.extend(v.day.city.sat), v.day.city.light.extend(v.day.city.contrast), vec4(v.graded, v.day.city.glow as u8 as f32, 0., 0.)], sun: Vec4::ZERO };
+        // How a shadow on level paving looks next to the sunlit part, on the finished picture.
+        let direct = scene.day[4].truncate().element_sum() * 2.1 * v.day.city.to_sun.z.max(0.);
+        seam.sun = v.day.city.to_sun.extend(1. - (v.day.share.element_sum() / (v.day.share.element_sum() + direct)).powf(0.55));
+        let mut sun = Sun { map: v.sun.map_or(Mat4::ZERO, |s| s.1), control: vec4(v.sun.map_or(0., |s| s.2), v.sun.is_some() as u8 as f32, v.day.city.wet, v.day.city.snow), ..Sun::zeroed() };
+        if let Some((s, ..)) = station {
+            let mut near: Vec<&Exit> = s.exits.iter().filter(|e| e.opening.len() > 2).collect();
+            near.sort_by(|a, b| a.at.distance_squared(v.eye).total_cmp(&b.at.distance_squared(v.eye)));
+            for (m, e) in sun.mouths.chunks_exact_mut(2).zip(&near) { m.copy_from_slice(&crate::entrance::mouth(e)); }
+            sun.count.x = near.len().min(4) as f32;
+        }
+        queue.write_buffer(&self.sun, 0, bytemuck::bytes_of(&sun));
+        let shadows = v.sun.map_or(&self.empty, |s| s.0);
+        let sun_bind = sun_bind(device, &self.sun_layout, &self.sun, shadows, &self.sun_sampler);
         for (e, o) in seam.edge.chunks_exact_mut(8).zip(v.openings) {
             for (e, p) in e.iter_mut().zip(*o) { *e = p.extend(o.len().min(8) as f32); }
         }
@@ -596,6 +638,9 @@ impl Painter {
             BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&t.glow[0]) },
             BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&t.glow[2]) },
             BindGroupEntry { binding: 6, resource: BindingResource::Sampler(&self.linear) },
+            BindGroupEntry { binding: 7, resource: self.sun.as_entire_binding() },
+            BindGroupEntry { binding: 8, resource: BindingResource::TextureView(shadows) },
+            BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&self.sun_sampler) },
         ] });
         let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("metro") });
         {
@@ -610,6 +655,7 @@ impl Painter {
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: Some(Operations { load: LoadOp::Clear(1.), store: StoreOp::Store }), stencil_ops: None }),
                 ..Default::default()
             });
+            pass.set_bind_group(3, &sun_bind, &[]);
             pass.set_bind_group(0, station.map_or(&self.hush.bind, |s| &s.2.bind), &[]);
             let parts = station.map_or(&[][..], |s| s.1);
             for clear in [false, true] {
@@ -726,6 +772,13 @@ fn glass(scene: &mut Scene, s: &Station) {
         n += 1;
     }
     scene.day[3].w = n as f32;
+}
+fn sun_bind(device: &Device, layout: &BindGroupLayout, sun: &Buffer, shadows: &TextureView, sampler: &Sampler) -> BindGroup {
+    device.create_bind_group(&BindGroupDescriptor { label: Some("metro sun"), layout, entries: &[
+        BindGroupEntry { binding: 0, resource: sun.as_entire_binding() },
+        BindGroupEntry { binding: 1, resource: BindingResource::TextureView(shadows) },
+        BindGroupEntry { binding: 2, resource: BindingResource::Sampler(sampler) },
+    ] })
 }
 fn scene_bind(device: &Device, layout: &BindGroupLayout, scene: &Buffer, common: &Common, all: &Texture, table: &Buffer) -> BindGroup {
     let view = all.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });

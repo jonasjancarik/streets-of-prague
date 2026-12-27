@@ -1031,7 +1031,8 @@ The metro ride uses its overhead cutaway camera.
   directions give, where it leads, the job's spot and the police. A click opens the big
   map; Settings, Minimap, turns it off.
 - **Metro on foot.** All 58 stations can be walked. Where stairs reach the street there is a
-  real hole in the pavement with a low wall and the station's M sign beside it: walk down
+  real hole in the pavement with a low wall and the station's M sign beside it (at Náměstí
+  Míru and Můstek the granite, glass and signs follow photographs): walk down
   and you are inside, walk up any other exit and you come out in that street. Entrances
   inside buildings, and lifts, open with E at the sign. WASD walks, Shift runs, V changes
   between the three cameras. The city above keeps running and one clock drives both.
@@ -4099,6 +4100,15 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   `shop` or station hall. The generator decides from the map's buildings, and for a door it also
   stores the nearest open pavement as `out`. `beside` on a node in `metro_overrides.json` does the same for
   stairs that end in a low hall the game draws with walls.
+  `entrance` on a node says how its stairs look in the street: `look` is `granite`, `travertine`,
+  `dark` (dark granite, yellow rails and a lamp, Můstek B) or `glass` (a glass roof against a
+  house on the side of `wall`), and `down` the heading of the stairs where the passage bends at
+  their foot. `sop-metro/src/entrance.rs` builds the walls, rails, signs and paving, which follow
+  the street's own slope. An entrance without it has a plain low wall. The city's sun shadows
+  fall on all of it, and its walls cast theirs on the pavement (`finish.wgsl`). The view
+  `street<exit>_<metres out>_<aside>_<turn>_<pitch>` of `--example shot` shows one in seconds.
+  Mapped stairs that lead down to a modelled entrance are left off the pavement by their
+  OpenStreetMap id (`METRO` in `sop-world/src/surveyed_stairs/mapped.rs`).
   A style in `metro_styles.json` is a `form` (`trivault`, `vault` or `box`) with finishes for
   `wall`, `pillar`, `ceiling` and `floor`. `rows` are the courses of the wall behind the track,
   `kind#colour:metres` from the platform up, and `bands` upright strips in front of it, repeated

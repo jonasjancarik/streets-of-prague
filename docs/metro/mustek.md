@@ -49,6 +49,22 @@ Vše podle PID 24. 11. – 7. 12. 2026.
 
 Snímky slouží jen k porovnání, do repozitáře se nepřebírají.
 
+### Vstupy z ulice
+
+| Vstup | Podoba v modelu | Podklad |
+|---|---|---|
+| E3 a E4 linky B, Jungmannovo náměstí | Tmavá žula, žluté zábradlí, větrací mřížky, dvouramenná lampa, stojan s plánem, nerezové konce eskalátorů | Fotky z Commons a Street View |
+| E8 schody i eskalátor, Provaznická | Zasklený přístřešek u kamenné stěny, pás s názvem, zelený čtverec se šipkou, žulový sloupek | Street View |
+| E5 až E7, E16, E17 | Otevřené schodiště obložené světlým kamenem. Ve skutečnosti jsou v podloubí domů, které mapa nemá. | Část vstupů na Street View |
+| E12 až E15 | Šedá žula | Street View, část zakrytá stavbou |
+| E2, E3 a E4 linky A, E10, E11 | Obklad podle sousedních vstupů | Fotku jsme nenašli |
+
+Třináct bodů z PID (E2 až E8, E10, E11, E15 až E17) leží uvnitř domů, protože mapa nemá
+podloubí. Schody proto stojí na nejbližším volném chodníku, nejvýš 4 m od bodu, a vedou
+podél domu; polohy a důvod jsou v `pipeline/metro_overrides.json`. Mapa má v domech dál krátké
+průchody, které k původním bodům vedly. Hra kvůli nim vedle některých vstupů kreslí holou zeď
+s otvorem a u E8 vynechává přízemí.
+
 ## Ověření ve hře
 
 - [x] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů (automatický test)

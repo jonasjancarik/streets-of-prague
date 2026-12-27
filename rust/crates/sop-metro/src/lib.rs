@@ -2,6 +2,7 @@
 pub mod bake;
 pub mod draw;
 pub mod desc;
+pub mod entrance;
 pub mod layout;
 pub mod mesh;
 pub mod route;

@@ -52,6 +52,9 @@ impl Budget<'_> {
         Ok(())
     }
 }
+/// Stairs down to the metro, by their ids on OpenStreetMap, which says nothing of their level.
+/// Those that `sop-metro` builds lead below the pavement instead of lying on it.
+const METRO: [&str; 4] = ["24567914>", "248124227>", "248124228>", "305817024>"];
 pub(crate) fn prepare(
     world: &World,
     surveyed: &Prepared,
@@ -72,6 +75,7 @@ pub(crate) fn prepare(
             || edge.level.is_some_and(|l| l != 0)
             || edge.levels.is_some()
             || edge.pts.len() < 2
+            || METRO.iter().any(|id| edge.id.starts_with(id))
         {
             continue;
         }

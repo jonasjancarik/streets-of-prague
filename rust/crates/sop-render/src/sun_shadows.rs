@@ -175,6 +175,15 @@ impl Maps {
         Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,next_uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;5])})
     }
 }
+impl crate::Renderer {
+    /// The city's picture of the sun's shadows with the matrix that belongs to it and its
+    /// filter's reach, for what is drawn over the finished city.
+    pub fn sun_map(&self)->Option<(wgpu::TextureView,[[f32;4];4],f32)>{
+        let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;
+        let last=(*maps.last.lock().unwrap())?;
+        (last.coverage_ready&&last.uniform.control[3]>0.5).then(||(maps.texture.create_view(&Default::default()),last.uniform.matrix,last.uniform.control[2]))
+    }
+}
 impl Uniform {fn zeroed()->Self{Self{matrix:[[0.;4];4],control:[0.;4]}}}
 
 /// Same actual vertex transform/layout, single sampled-depth attachment. No

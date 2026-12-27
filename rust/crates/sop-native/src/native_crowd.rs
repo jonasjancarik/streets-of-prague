@@ -200,6 +200,24 @@ pub use civilian_capacity::{BASE_PEOPLE, TRAM_PEOPLE, FIRE_DRIVER_PEOPLE, MAX_CI
 pub const fn local_capacity(trams: bool, fire: bool) -> usize {
     if fire { MAX_CIVILIANS } else if trams { BASE_PEOPLE + TRAM_PEOPLE } else { BASE_PEOPLE }
 }
+/// A flight of stairs leading under the pavement: its top step, the way down and its size.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stairs {
+    pub at: [f64; 2],
+    pub down: [f64; 2],
+    pub half: f64,
+    pub long: f64,
+    pub slope: f64,
+}
+impl Stairs {
+    /// How far below the pavement a step lies here.
+    fn under(&self, x: f64, y: f64) -> f64 {
+        let [x, y] = [x - self.at[0], y - self.at[1]];
+        let along = x * self.down[0] + y * self.down[1];
+        let aside = (y * self.down[0] - x * self.down[1]).abs();
+        if along > 0. && along < self.long && aside < self.half { along * self.slope } else { 0. }
+    }
+}
 pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
     riders: Option<rider_reservation::Reservation>,
@@ -214,6 +232,8 @@ pub struct NativeCrowd {
     capacity: usize,
     ambient_actors: Vec<CityActorId>,
     poses: Vec<Pose>,
+    /// Metro stairs near the player: whoever walks over one is drawn going down it.
+    pub(crate) stairs: Vec<Stairs>,
     next: Vec<Pose>,
     people: Vec<PersonObstacle>,
     people_dirty: bool,
@@ -354,6 +374,7 @@ impl NativeCrowd {
             capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),street_cycles:Default::default(),source_coverage:None,markets:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
+            stairs: Vec::new(),
             next: Vec::with_capacity(capacity),
             people: Vec::with_capacity(capacity),
             people_dirty: false,
@@ -1124,7 +1145,7 @@ impl NativeCrowd {
                     grave: p.grave,
                     rider_seed: p.rider_seed,
                     transform: Transform {
-                        origin: [p.x, p.y, height + p.z],
+                        origin: [p.x, p.y, height + p.z - self.stairs.iter().map(|s| s.under(p.x, p.y)).fold(0., f64::max)],
                         axes: [[cos, sin, 0.], [-sin, cos, 0.], [0., 0., 1.]],
                     },
                     held: false,

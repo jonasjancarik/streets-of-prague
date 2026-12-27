@@ -6,8 +6,26 @@ struct Seam {
  grade:vec4f,         // exposure, openings, fade to black, 1 = encode here
  edge:array<vec4f,32>, // up to four openings of up to eight corners, counter-clockwise from above; w = how many
  look:array<vec4f,3>, // the city's grade: shadows + saturation, lights + contrast, its share + glow
+ sun:vec4f,           // way to the sun, how dark its shadows are on the paving
 }
 @group(0) @binding(0) var<uniform> seam:Seam;
+// The sun over the street, and the holes in the pavement it falls through.
+struct Sun {
+ map:mat4x4f,            // from the station's metres to the city's picture of shadows
+ control:vec4f,          // the filter's reach, 1 = there is such a picture, wet, snow
+ count:vec4f,            // holes
+ mouths:array<vec4f,8>,  // top step + length; way out, half width, height of the walls
+}
+@group(0) @binding(7) var<uniform> sun:Sun;
+@group(0) @binding(8) var sun_depth:texture_depth_2d;
+@group(0) @binding(9) var sun_sampler:sampler_comparison;
+fn sun_seen(p:vec3f)->f32{
+ if(sun.control.y<0.5){return 1.;}
+ let q=sun.map*vec4f(p,1.);let uv=vec2f(q.x*0.5+0.5,0.5-q.y*0.5);let z=q.z-0.00015;
+ if(any(uv<vec2f(0.))||any(uv>vec2f(1.))||z<0.||z>1.){return 1.;}
+ let d=sun.control.x;
+ return (textureSampleCompareLevel(sun_depth,sun_sampler,uv,z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(-d,-d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(d,-d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(-d,d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(d,d),z))*0.2;
+}
 @group(0) @binding(1) var picture:texture_2d<f32>;
 @group(0) @binding(2) var depth:texture_depth_multisampled_2d;
 @group(0) @binding(3) var city:CITY;
@@ -38,6 +56,36 @@ fn spill(at:vec2f)->vec3f{
  return n*0.018+w*0.03;
 }
 fn encode(c:vec3f)->vec3f{return select(pow(c,vec3f(0.41666))*1.055-0.055,c*12.92,c<=vec3f(0.0031308));}
+// Does a ray from a place meet a box?
+fn meets(q:vec3f,r:vec3f,lo:vec3f,hi:vec3f)->f32{
+ let i=1./select(r,vec3f(1e-5),abs(r)<vec3f(1e-5));
+ let a=(lo-q)*i;let b=(hi-q)*i;let n=min(a,b);let f=max(a,b);
+ return step(max(max(n.x,n.y),max(n.z,0.)),min(f.x,min(f.y,f.z)));
+}
+// The shadow of the walls about the stairs on the street, and the dark along their foot.
+fn fallen(p:vec3f,at:vec2f)->f32{
+ var dark=0.;
+ for(var k=0u;k<u32(sun.count.x);k++){
+  let a=sun.mouths[k*2u];let b=sun.mouths[k*2u+1u];
+  let o=p-a.xyz;let q=vec3f(dot(o.xy,b.xy),dot(o.xy,vec2f(-b.y,b.x)),o.z);
+  if(abs(q.z)>2.5||abs(q.y)>b.z+9.||q.x>9.||q.x< -a.w-9.){continue;}
+  let t=0.42;let y=abs(q.y);
+  let off=max(vec2f(max(q.x-0.35,-a.w-t-q.x),y-b.z-t),vec2f(0.));
+  if(!(q.x>0.35&&y<b.z)){dark=max(dark,0.42*exp(-length(off)*4.5)*step(-0.4,q.z));}
+  let d=seam.sun.xyz;
+  if(d.z>0.05&&seam.sun.w>0.){
+   var s=0.;
+   let r=normalize(vec3f(dot(d.xy,b.xy),dot(d.xy,vec2f(-b.y,b.x)),d.z));
+   for(var i=0u;i<4u;i++){
+    let turn=(fract(52.9829189*fract(dot(floor(at),vec2f(0.06711056,0.00583715))))+f32(i))*1.5708;
+    let g=normalize(r+vec3f(cos(turn),sin(turn),0.)*0.006);let w=q+vec3f(0.,0.,0.02);
+    s+=max(meets(w,g,vec3f(-a.w-t,b.z,-1.),vec3f(0.35,b.z+t,b.w)),max(meets(w,g,vec3f(-a.w-t,-b.z-t,-1.),vec3f(0.35,-b.z,b.w)),meets(w,g,vec3f(-a.w-t,-b.z-t,-1.),vec3f(-a.w,b.z+t,b.w))));
+   }
+   if(s>0.){let k2=seam.sun.w*s*0.25*sun_seen(p+vec3f(0.,0.,0.15));dark=1.-(1.-dark)*(1.-k2);}
+  }
+ }
+ return dark;
+}
 @fragment fn fs(@builtin(position) at:vec4f)->@location(0) vec4f{
  let ij=vec2i(at.xy);
  let s=textureLoad(picture,ij,0);
@@ -72,11 +120,18 @@ fn encode(c:vec3f)->vec3f{return select(pow(c,vec3f(0.41666))*1.055-0.055,c*12.9
    }
    // Unless the city stands in front of the hole.
    if(t>0.&&hit>-0.0005&&wall>t*length(ray)-0.35){through=true;}
-   if(stand>-0.42){beside=true;}
+   // Lamps, plans and paving stand farther off, but never under the street.
+   if(stand>-0.42||stand>-5.&&dot(place-a,n)> -0.3-0.06*max(-stand,0.)){beside=true;}
    if(dot(seam.eye.xyz-a,n)>=0.){below=false;}
   }
   // From above: what is seen down the holes, and the parapets that stand about them.
-  if(!below && !through && !(beside&&own<there)){show=0.;}
+  if(!below && !through && !(beside&&own<there)){
+   show=0.;
+   if(there<1.){
+    // Only the city shows here: it takes the shadow of the walls.
+    return vec4f(0.,0.,0.,fallen(w.xyz/w.w,at.xy)*(1.-seam.grade.z));
+   }
+  }
  }
  var c=curve(rgb,seam.grade.x)*(1.-seam.grade.z);
  if(seam.grade.w>0.5){c=encode(c);}

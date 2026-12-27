@@ -8,7 +8,7 @@ fn line() -> Vec<Line> {
 }
 fn world(id: &str) -> World {
     let atlas = Arc::new(Atlas::new());
-    let place = Arc::new(Place::load(desc::by_id(id).unwrap(), &atlas, &|_| None));
+    let place = Arc::new(Place::load(desc::by_id(id).unwrap(), &atlas, &|_, _| None));
     World::new(place, line(), atlas, 28_800.)
 }
 fn wait(w: &mut World, i: usize, f: impl Fn(&Train) -> bool) {

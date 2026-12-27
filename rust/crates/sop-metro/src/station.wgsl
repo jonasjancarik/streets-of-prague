@@ -27,6 +27,23 @@ struct Place {at:vec4f,axis:vec4f,wall:vec4f}
 const GRANITE=0;const MARBLE=1;const REDSTONE=2;const DARKSTONE=3;const BARE=4;const PLASTER=5;
 const TRACKBED=6;const PAINT=7;const RUBBER=8;const STEEL=9;const WOOD=10;const DIRT=22;const MARKS=23;
 @group(1) @binding(0) var<uniform> thing:Thing;
+// The sun over the street, and the holes in the pavement it falls through.
+struct Sun {
+ map:mat4x4f,            // from the station's metres to the city's picture of shadows
+ control:vec4f,          // the filter's reach, 1 = there is such a picture, wet, snow
+ count:vec4f,            // holes
+ mouths:array<vec4f,8>,  // top step + length; way out, half width, height of the walls
+}
+@group(3) @binding(0) var<uniform> sun:Sun;
+@group(3) @binding(1) var sun_depth:texture_depth_2d;
+@group(3) @binding(2) var sun_sampler:sampler_comparison;
+fn sun_seen(p:vec3f)->f32{
+ if(sun.control.y<0.5){return 1.;}
+ let q=sun.map*vec4f(p,1.);let uv=vec2f(q.x*0.5+0.5,0.5-q.y*0.5);let z=q.z-0.00015;
+ if(any(uv<vec2f(0.))||any(uv>vec2f(1.))||z<0.||z>1.){return 1.;}
+ let d=sun.control.x;
+ return (textureSampleCompareLevel(sun_depth,sun_sampler,uv,z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(-d,-d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(d,-d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(-d,d),z)+textureSampleCompareLevel(sun_depth,sun_sampler,uv+vec2f(d,d),z))*0.2;
+}
 struct V {
  @builtin(position) clip:vec4f,
  @location(0) pos:vec3f,
@@ -178,6 +195,34 @@ fn beam(p:vec3f,n:vec3f)->vec3f{
    }
   }}
   return scene.day[4].rgb*lit*c;
+ }
+ return vec3f(0.);
+}
+// Direct sun on the stairs and on what stands about them: past the walls, then past the city.
+fn sunlight(p:vec3f,n:vec3f)->vec3f{
+ let d=scene.day[3].xyz;let c=dot(n,d);
+ if(c<=0.||d.z<0.03){return vec3f(0.);}
+ for(var i=0u;i<u32(sun.count.x);i++){
+  let a=sun.mouths[i*2u];let b=sun.mouths[i*2u+1u];
+  let o=p-a.xyz;let q=vec3f(dot(o.xy,b.xy),dot(o.xy,vec2f(-b.y,b.x)),o.z);
+  if(abs(q.y)>b.z+6.||q.x>7.||q.x< -a.w-12.||q.z< -9.){continue;}
+  let r=vec3f(dot(d.xy,b.xy),dot(d.xy,vec2f(-b.y,b.x)),d.z);
+  var lit=1.;
+  if(abs(q.y)<b.z+0.03&&q.x<0.36&&(q.x> -a.w-0.02||q.z<0.)&&q.z<b.w){
+   let t=(b.w-q.z)/r.z;let h=q+r*t;let soft=0.006+0.005*t;
+   var side=b.z-abs(h.y);
+   // In front of the walls nothing stands in the way.
+   if(abs(r.y)>1e-4&&q.x+r.x*(sign(r.y)*b.z-q.y)/r.y>0.35){side=1.;}
+   lit=smoothstep(-soft,soft,min(h.x+a.w,side));
+   if(q.z< -0.02){
+    let k=q-r*(q.z/r.z);
+    lit*=smoothstep(-soft,soft,min(min(k.x+a.w,0.02-k.x),b.z-abs(k.y)));
+   }
+   let lintel=min(-0.5,2.4-a.w*0.55);
+   if(q.z<lintel-0.02){lit*=smoothstep(-soft,soft,q.x-r.x*(q.z-lintel)/r.z+a.w);}
+  }
+  if(lit<=0.){return vec3f(0.);}
+  return scene.day[4].rgb*2.1*lit*sun_seen(p+d*(max(b.w+0.1-q.z,0.15)/d.z))*c;
  }
  return vec3f(0.);
 }
@@ -518,6 +563,71 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   n=normalize(n+tu*lie.x+tv*lie.y);
   base*=s.tone*(0.88+0.21*own.x)*(1.-0.6*j);rough=clamp(0.2+0.08*own.y+s.dull*0.3+0.4*j,0.1,0.9);soil=0.6;smear=0.4;
  }
+ case 47u:{ // sawn granite in one piece
+  let s=made(GRANITE,uv+in.edge.w*vec2f(0.37,0.61),0.5,dux,duy);
+  base*=s.tone*(0.86+0.26*noise(in.pos.xy*1.7+in.pos.z));rough=clamp(0.62+s.dull*0.5,0.35,0.9);soil=0.7;
+  n=normalize(n+(tu*s.slope.x+tv*s.slope.y)*0.12);
+ }
+ case 48u:{ // walls and paving of large granite slabs
+  let size=select(vec2f(0.96,0.62),vec2f(0.8,0.5),in.n.z>0.7);let row=floor(uv.y/size.y);
+  let q=vec2f(uv.x+select(0.,row*0.37,in.n.z>0.7),uv.y);let at=floor(q/size);
+  let own=vec2f(rnd(at+3.1),rnd(at+17.7));let j=joint(q,size,0.007,px);
+  let turn=select(1.,-1.,own.y>0.5);
+  let s=made(GRANITE,uv*turn+own*7.,0.3,dux*turn,duy*turn);
+  // Blocks from one quarry differ in tone, and each has its cloudy places.
+  base*=mix(vec3f(1.),s.tone,0.8)*(0.8+0.3*own.x)*(0.9+0.2*noise(uv*2.3+own*9.))*mix(vec3f(1.),vec3f(1.05,1.,0.93),own.y)*(1.-0.72*j);
+  let lie=(own-0.5)*0.014+s.slope*0.09*turn+groove(q,size,0.008,px)*0.6;
+  n=normalize(n+tu*lie.x+tv*lie.y);
+  rough=clamp(0.56+0.12*own.y+s.dull*0.5+0.3*j,0.3,0.95);soil=0.85;
+ }
+ case 49u:{ // concrete with washed pebbles
+  let q=uv/0.016;let cell=floor(q);var d1=9.;var d2=9.;var who=vec2f(0.);var way=vec2f(0.);
+  for(var y=-1;y<2;y++){for(var x=-1;x<2;x++){
+   let g=cell+vec2f(f32(x),f32(y));let o=g+0.5+(vec2f(rnd(g),rnd(g+41.3))-0.5)*0.85-q;let d=length(o);
+   if(d<d1){d2=d1;d1=d;who=g;way=-o;}else if(d<d2){d2=d;}
+  }}
+  let near=1.-smoothstep(0.003,0.011,fine);
+  let gap=1.-smoothstep(0.05,0.22,d2-d1);
+  let tint=rnd(who+7.7);
+  let pebble=mix(mix(vec3f(0.74,0.71,0.66),vec3f(1.2,1.16,1.08),tint),vec3f(0.95,0.68,0.5),step(0.86,rnd(who+2.2)));
+  let size=vec2f(1.9,1.2);let j=joint(uv,size,0.014,px);
+  base*=mix(vec3f(0.92),mix(pebble,vec3f(0.58,0.56,0.53),gap),near)*(0.88+0.24*noise(uv*1.9))*(0.94+0.12*rnd(floor(uv/size)))*(1.-0.7*j);
+  n=normalize(n+(tu*way.x+tv*way.y)*0.85*near*(1.-gap));rough=0.8;soil=1.;shut=1.-0.35*gap*near;
+ }
+ case 50u:{ // small cobbles in rows, each one a little off
+  let w=0.066;let row=floor(uv.y/w);let q=vec2f(uv.x/w+row*0.5+0.18*sin(row*2.4),uv.y/w);let at=floor(q);
+  let own=vec2f(rnd(at),rnd(at+13.1));let e=(fract(q)-0.5)-(own-0.5)*0.12;
+  let near=1.-smoothstep(0.008,0.035,fine);
+  let r=max(abs(e.x),abs(e.y))+0.12*length(e);let gap=smoothstep(0.42,0.5,r);
+  // Bands of darker stone cross the light ones.
+  let band=step(0.86,fract(uv.x/2.2))+step(0.86,fract(uv.y/2.2));
+  let s=made(GRANITE,uv+own*5.,0.4,dux,duy);
+  base*=mix(1.,0.74,min(band,1.))*mix(0.86,mix(0.76+0.4*own.x,0.42,gap),near)*mix(vec3f(1.),s.tone,near)*(0.86+0.26*noise(uv*0.9));
+  n=normalize(n+(tu*e.x+tv*e.y)*1.1*near*smoothstep(0.2,0.45,r)*(1.-gap)+(tu*(own.x-0.5)+tv*(own.y-0.5))*0.1*near);
+  rough=0.72;soil=0.6;shut=1.-0.5*gap*near;
+ }
+ case 51u:{ // a grating: upright bars close together, a hollow under them
+  let x=fract(uv.y/0.034)-0.5;let near=1.-smoothstep(0.004,0.022,max(px.x,px.y));
+  let bar_=1.-smoothstep(0.17,0.21+px.y/0.034,abs(x));let across=1.-smoothstep(0.003,0.004+px.x,abs(fract(uv.x/0.21)-0.5)*0.21);
+  let k=mix(0.4,max(bar_,across*0.8),near);
+  let s=made(STEEL,uv,0.7,dux,duy);
+  base*=mix(0.1,1.,k)*mix(vec3f(1.),s.tone,near);metal=0.5*k;rough=mix(0.95,0.45,k)+s.dull*0.3*near;n=normalize(n+tv*x*1.3*bar_*near);shut=mix(0.25,1.,k);soil=0.4;
+ }
+ case 52u:{ // the metro's sign: M whose middle runs down into an arrow, white on a lit square
+  let half_=in.edge.xy*0.5;let q=(uv-half_)/half_;let m=vec2f(abs(q.x),q.y);
+  let w=2.*fine/(2.*half_.x)+0.012;
+  var d=max(abs(m.x-0.56)-0.105,abs(m.y-0.05)-0.56);
+  let ab=vec2f(0.56-0.02,0.5-(-0.12));let ap=vec2f(m.x,m.y+0.12);
+  let along=clamp(dot(ap,ab)/dot(ab,ab),0.,1.);
+  d=min(d,max(length(ap-ab*along)-0.115,m.y-0.61));
+  d=min(d,max(m.x-0.1,abs(m.y+0.2)-0.2));
+  d=min(d,max(m.y+0.33,m.x*0.83-(m.y+0.76)*0.56));
+  let ink=1.-smoothstep(-w,w,d);
+  let rim_=smoothstep(0.93,0.95,max(m.x,abs(m.y)));
+  base=mix(mix(base,vec3f(0.92),ink),vec3f(0.05),rim_);
+  glow=base*(0.55+1.1*scene.day[1].w);rough=0.22;smear=0.4;
+ }
+ case 53u:{glow=base*4.4*scene.day[1].w;rough=0.3;}
  case 23u:{ // woven cloth, pressed and rubbed
   let q=uv/0.0045;let way=step(0.5,fract((floor(q.x)+floor(q.y))*0.5));let near=1.-smoothstep(0.0007,0.0022,fine);
   let e=(fract(q)-0.5)*near;n=normalize(n+tu*e.x*mix(0.3,1.1,way)+tv*e.y*mix(1.1,0.3,way));
@@ -527,7 +637,7 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  case 24u:{ // car window
   let f=pow(1.-abs(dot(n,v)),4.);alpha=0.3+0.55*f;base=vec3f(0.01);rough=0.05;shine=0.06;
  }
- case 25u:{alpha=smoothstep(0.32,0.68,textureSampleLevel(letters,smooth_,uv,clamp(log2(max(fine*1024.,1.))-0.5,0.,5.)).r);glow=base*0.9;base*=0.2;}
+ case 25u:{alpha=smoothstep(0.32,0.68,textureSampleLevel(letters,smooth_,uv,clamp(log2(max(fine*1024.,1.))-0.5,0.,5.)).r);glow=base*(0.9+0.75*in.light.a*scene.sky.rgb);base*=0.2;}
  case 26u:{let r=max(abs(uv.x),abs(uv.y));if(r>0.96){discard;}glow=base*0.8;}
  case 27u:{let d=max(vec2f(0.),abs(uv)-0.35)/0.65;alpha=0.5*pow(clamp(1.-length(d),0.,1.),1.6);return vec4f(0.,0.,0.,alpha*select(1.,0.7,top));}
  case 28u:{let s=made(RUBBER,uv,0.4,dux,duy);n=normalize(n+(tu*s.slope.x+tv*s.slope.y)*0.08);base*=s.tone;
@@ -585,10 +695,19 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   base=mix(base,mix(base*vec3f(0.34,0.3,0.25),vec3f(0.045,0.039,0.032),0.25),dirt);
   rough=clamp(mix(rough,0.85,dirt*0.8)+smear*s*0.2,0.05,1.);metal*=1.-0.6*dirt;
  }
+ // Rain and snow on what lies under the open sky.
+ if(sun.control.z+sun.control.w>0.&&in.light.a>0.25&&kind!=25u&&kind!=8u){
+  let open=smoothstep(0.25,0.6,in.light.a)*smoothstep(0.1,0.8,in.n.z);
+  let film=sun.control.z*(0.35+0.65*open)*smoothstep(0.25,0.6,in.light.a);
+  base*=1.-0.38*film*(1.-metal);rough=mix(rough,mix(0.35,0.12+0.2*noise(in.pos.xy*1.3),open),film*0.85);shine=mix(shine,0.045,film);
+  let snow=clamp(sun.control.w*1.4-0.4*noise(in.pos.xy*2.1),0.,1.)*open;
+  base=mix(base,vec3f(0.78,0.8,0.84),snow);rough=mix(rough,0.9,snow);metal*=1.-snow;n=normalize(mix(n,normalize(in.n),snow*0.8));
+ }
  // Relief turns the baked light towards or away from the lamps.
  let lead=normalize(in.lead.xyz);
  let turn=mix(1.,(max(dot(n,lead),0.)+0.12)/(max(dot(normalize(in.n),lead),0.)+0.12),in.lead.w*0.85);
- var c=base*(1.-metal*0.8)*(e*turn+beam(p,n))*shut;
+ let direct=select(vec3f(0.),sunlight(p,n),dot(in.n,scene.day[3].xyz)>0.);
+ var c=base*(1.-metal*0.8)*(e*turn+beam(p,n)+direct)*shut;
  if(!top){
   let f0=mix(vec3f(shine),base*1.35,metal);
   let f=f0+(1.-f0)*pow(clamp(1.-dot(n,v),0.,1.),5.)*(1.-rough)*0.8;
@@ -601,6 +720,10 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   if(scene.sky.w>0.5&&rough<0.7){
    // Corners the light hardly reaches mirror less, too.
    room=around_(p,r,rough)*clamp(0.35+dot(e,vec3f(0.33))*1.2,0.,1.);
+  }
+  if(rough<0.75&&direct.y>0.){
+   let h=normalize(scene.day[3].xyz+v);let a2=max(rough*rough,0.01)*max(rough*rough,0.01);let e2=pow(max(dot(n,h),0.),2.)*(a2-1.)+1.;
+   c+=f*direct*min(a2/(e2*e2*4.),30.);
   }
   c+=f*(s*clamp(dot(e,vec3f(0.33))*3.,0.,1.)+room)*shut;
  }else{
@@ -648,7 +771,7 @@ fn unfold(w:f32)->vec3f{
  if(t.a<0.35){discard;}
  if(scene.player.w>0.5 && in.pos.z>scene.player.z+scene.misc.x+0.4){discard;}
  let n=normalize(in.n);
- let e=in.light.rgb+scene.sky.rgb*in.light.a+beam(in.pos,n);
+ let e=in.light.rgb+scene.sky.rgb*in.light.a+beam(in.pos,n)+sunlight(in.pos,n)*0.8;
  let shade=0.5+0.42*n.z+0.12*n.x;
  // Cloth takes the tint, skin and hair hardly.
  let grey=dot(t.rgb,vec3f(0.3,0.6,0.1));

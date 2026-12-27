@@ -21,6 +21,9 @@ pub struct City {
     pub sat: f32,
     pub contrast: f32,
     pub glow: bool,
+    /// Water and snow lying on the street, 0 to 1.
+    pub wet: f32,
+    pub snow: f32,
 }
 impl Default for City {
     /// A clear noon in June.
@@ -29,7 +32,7 @@ impl Default for City {
             zenith: vec3(0.085, 0.158, 0.354), horizon: vec3(0.372, 0.526, 0.742),
             sky: vec3(0.691, 0.844, 1.205), ground: vec3(0.335, 0.286, 0.196), sun: vec3(3.114, 2.791, 2.228),
             to_sun: vec3(0.35, -0.42, 0.84).normalize(), exposure: 0.9, dark: 0., haze: 0.,
-            shadow: vec3(0.98, 1., 1.029), light: vec3(1.016, 1., 0.984), sat: 1.02, contrast: 0.09, glow: true,
+            shadow: vec3(0.98, 1., 1.029), light: vec3(1.016, 1., 0.984), sat: 1.02, contrast: 0.09, glow: true, wet: 0., snow: 0.,
         }
     }
 }

@@ -24,7 +24,7 @@ pub struct Place {
 }
 impl Place {
     /// `ground` gives the pavement's height at an exit where the city has it.
-    pub fn load(d: &desc::Desc, atlas: &Atlas, ground: &dyn Fn(&desc::Node) -> Option<f32>) -> Self {
+    pub fn load(d: &desc::Desc, atlas: &Atlas, ground: &crate::entrance::Ground) -> Self {
         let s = Station::on_ground(d, ground);
         let built = mesh::build(&s, atlas);
         let nav = Nav::new(&s);
@@ -545,7 +545,7 @@ impl World {
         let atlas = self.atlas.clone();
         self.ready = None;
         if let Some(d) = desc::by_name(&name) {
-            self.next = Some(std::thread::spawn(move || Place::load(d, &atlas, &|_| None)));
+            self.next = Some(std::thread::spawn(move || Place::load(d, &atlas, &|_, _| None)));
         }
     }
     /// The station ahead, ready for the graphics card before it is needed.

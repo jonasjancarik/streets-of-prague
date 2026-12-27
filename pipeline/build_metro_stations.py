@@ -622,6 +622,8 @@ def pack(st, street):
             o["name"] = v["name"]
             o["street"] = street.get(v["name"], "")
             o["leads"] = v["leads"]
+            if v.get("entrance"):
+                o["entrance"] = v["entrance"]
             if v.get("out") is not None:
                 o["out"] = at(v["out"])
         if v["kind"] == "edge":

@@ -1,4 +1,5 @@
 //! Pictures of stations without the city: `shot <dir> U476:platform,hall,top …`,
+//! an entrance as `street<exit>_<metres out>_<aside>_<turn>_<pitch>[_<up>]`,
 //! at noon or with `SOP_DAY` = evening, rain or night.
 use glam::{Mat4, Vec3, vec3};
 use sop_metro::{desc, draw::*, layout::*, mesh, sky::{City, Day}, things};
@@ -65,6 +66,13 @@ fn main() {
                 "foot" => { let i = stairs.expect("escalator"); (i.a - (i.dir() * 7.).extend(0.), i.dir().y.atan2(i.dir().x), 0.12, false) }
                 "exit" => { let e = &s.exits[0]; (s.places[s.ways[e.node].first().map_or(e.node, |w| w.to)], e.dir.y.atan2(e.dir.x), 0.15, false) }
                 "gate" => { let (g, n) = s.gates[0]; (g - (n * 4.).extend(0.), n.y.atan2(n.x), 0., false) }
+                // From the street: exit, metres out and aside, turn off the way down, pitch.
+                v if v.starts_with("street") => {
+                    let n: Vec<f32> = v[6..].split('_').map(|x| x.parse().expect("number")).collect();
+                    let e = &s.exits[n[0] as usize];
+                    let back = -e.dir;
+                    (e.at + (e.dir * n[1] + e.dir.perp() * n[2]).extend(n.get(5).copied().unwrap_or(0.)), back.y.atan2(back.x) + n[3].to_radians(), n[4].to_radians(), false)
+                }
                 v if v.starts_with("top") => (if v == "top" { h0.point(0., h0.lane(1), h0.floor(1)) } else { s.places[s.desc.nodes.iter().position(|n| n.id.ends_with(&v[3..])).expect("node")] }, hall, 0., true),
                 v => { let i = s.desc.nodes.iter().position(|n| n.id == format!("{id}{v}")).expect("view or node"); (s.places[i], hall, 0., false) }
             };
@@ -72,7 +80,7 @@ fn main() {
             let eye = if top { p + vec3(0., -22., 34.) } else { p + Vec3::Z * 1.65 };
             let look = if top { (p - eye).normalize() } else { vec3(yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), pitch.sin()) };
             let vp = Mat4::perspective_rh(if top { 0.8 } else { 1.13 }, aspect, 0.05, 500.) * Mat4::look_to_rh(eye, look, Vec3::Z);
-            let view_ = View { vp, eye, player: p, yaw, top, cut: 2.3, time: 1.3, day, graded: 0.5, exposure: { let e = mesh::adapt(&s, light, p, &day); println!("{id} {view} exposure {e:.2}"); e }, fade: 0., city: None, openings: &[], own: &[] };
+            let view_ = View { vp, eye, player: p, yaw, top, cut: 2.3, time: 1.3, day, graded: 0.5, exposure: { let e = if view.starts_with("street") { mesh::adapt_near(&s, light, p, &day) } else { mesh::adapt(&s, light, p, &day) }; println!("{id} {view} exposure {e:.2}"); e }, fade: 0., city: None, openings: &[], sun: None, own: &[] };
             let mut list: Vec<(&Drawn, Thing)> = Vec::new();
             let probe = |p: Vec3| { let l = light.at(&s, p, Vec3::Z, 48); l.sum };
             if train {

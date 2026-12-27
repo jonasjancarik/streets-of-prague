@@ -45,6 +45,32 @@ pub struct Node {
     /// The pavement in front of the house, for an exit through its door.
     #[serde(default)]
     pub out: Option<[f32; 2]>,
+    #[serde(default)]
+    pub entrance: Entrance,
+}
+/// How the stairs look in the street, where that is modelled after photographs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Entrance {
+    pub look: Look,
+    /// On which side a glass house leans on a building: 1 left of whoever comes up, -1 right.
+    pub wall: i8,
+    /// Compass heading of the stairs on the way down, where a passage bends at their foot.
+    pub down: Option<f32>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// A low wall of stone.
+    #[default]
+    Plain,
+    /// Grey granite walls about an open pit.
+    Granite,
+    Travertine,
+    /// Dark granite with yellow rails.
+    Dark,
+    /// A glass roof against a house.
+    Glass,
 }
 /// What lies behind an exit: open sky, the door of a house on a street, or only a shop or a station hall.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -182,6 +208,28 @@ fn hex(s: &str) -> Option<u32> {
     u32::from_str_radix(s.strip_prefix('#')?, 16).ok()
 }
 impl Desc {
+    /// Gives stairs whose heading is known a foot of their own, and a passage from there.
+    pub fn bend(&mut self) {
+        for i in 0..self.nodes.len() {
+            let Some(down) = self.nodes[i].entrance.down else { continue };
+            let top = self.nodes[i].clone();
+            let ways: Vec<usize> = (0..self.links.len()).filter(|&l| { let l = &self.links[l]; matches!(l.mode, STAIRS | ESCALATOR) && (l.a == top.id || l.b == top.id) }).collect();
+            let Some(&l) = ways.first() else { continue };
+            let other = if self.links[l].a == top.id { self.links[l].b.clone() } else { self.links[l].a.clone() };
+            let z = self.nodes[self.node(&other)].z;
+            let (e, n) = down.to_radians().sin_cos();
+            let run = (top.z - z).abs() * if ways.iter().any(|&l| self.links[l].mode == ESCALATOR) { 1.75 } else { 1.95 };
+            let foot = Node { id: format!("{}F", top.id), kind: Kind::Node, at: [top.at[0] + e * run, top.at[1] + n * run], z, name: String::new(), street: String::new(), entrance: Entrance::default(), out: None, ..top };
+            let mut way = Link { id: format!("{}F", self.links[l].id), mode: 1, both: true, steps: 0, time: 0., ..self.links[l].clone() };
+            if way.a == other { way.b = foot.id.clone() } else { way.a = foot.id.clone() }
+            for l in ways {
+                let l = &mut self.links[l];
+                if l.a == other { l.a = foot.id.clone() } else if l.b == other { l.b = foot.id.clone() }
+            }
+            self.links.push(way);
+            self.nodes.push(foot);
+        }
+    }
     pub fn node(&self, id: &str) -> usize {
         self.nodes.iter().position(|n| n.id == id).expect("link names a known node")
     }
