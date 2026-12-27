@@ -18,6 +18,28 @@ const CROSSING_DIGEST: &str = "3476de90b48d19b2000095668193d550cf1ad19d1e0cf7201
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
+/// Where the map's ways into Můstek end inside the houses. `sop-metro` stands these stairs on
+/// the pavement in front, so the short ways to them would only be blind openings.
+const METRO_DOORS:[[f64;2];10]=[
+    [-3060.37,2695.99],[-3046.78,2688.2],[-2965.89,2715.96],[-2970.16,2757.12],[-2987.4,2775.59],
+    [-3032.63,2772.61],[-3039.37,2761.94],[-2850.79,2474.52],[-2790.62,2561.25],[-2794.9,2583.5],
+];
+/// The ways that only lead to these doors: joined pieces under 10 m in all, all of them close by.
+fn blind(paths:&[Path])->Vec<bool>{
+    let far=|a:[f64;2],b:[f64;2]|(a[0]-b[0]).hypot(a[1]-b[1]);
+    let mut group=(0..paths.len()).collect::<Vec<_>>();
+    for i in 0..paths.len(){for j in 0..i{
+        if group[i]!=group[j]&&paths[i].pts.iter().any(|a|paths[j].pts.iter().any(|b|far(*a,*b)<0.3)){
+            let (from,to)=(group[i],group[j]);
+            for g in &mut group{if *g==from{*g=to;}}
+        }
+    }}
+    let of=|g:usize|paths.iter().zip(&group).filter(move|(_,k)|**k==g).map(|(p,_)|p);
+    group.iter().map(|&g|{
+        of(g).flat_map(|p|p.pts.windows(2)).map(|p|far(p[0],p[1])).sum::<f64>()<10.
+            &&METRO_DOORS.iter().any(|d|of(g).flat_map(|p|&p.pts).all(|p|far(*p,*d)<10.))
+    }).collect()
+}
 /// Chodov's shopping centre: 850,000 ceiling faces, more than a tile can hold.
 /// scripts/rust-thin-passages.mjs left 28,000, within 3 cm of them.
 #[cfg(not(target_arch="wasm32"))]
@@ -69,6 +91,36 @@ impl State {
         p.sections.retain(|s|{let[x,y]=s.middle();!under(x,y)});
         if let Some(l)=&mut p.lining{l.leave_out(&under);}
     }
+    /// Closes the blind ways to the metro: gives the walls back what these cut out of them.
+    pub(crate) fn close_metro_doors(&mut self,ipr:&[u8])->Result<()>{
+        let near=|b:[f64;4]|METRO_DOORS.iter().any(|d|d[0]>b[0]-10.&&d[1]>b[1]-10.&&d[0]<b[2]+10.&&d[1]<b[3]+10.);
+        let Some(p)=self.prepared.as_mut().filter(|p|near(p.r#box)&&p.packed.is_none()).and_then(Arc::get_mut)else{return Ok(());};
+        let blind=blind(&p.raw_passages);
+        if !blind.contains(&true){return Ok(());}
+        ensure!(ipr.len()>=8+18*p.ipr_triangles,"metro doors: original IPR");
+        let mut gone=Vec::new();let mut kept=Vec::new();
+        for (path,blind) in std::mem::take(&mut p.raw_passages).into_iter().zip(blind){if blind{gone.push(path);}else{kept.push(path);}}
+        p.raw_passages=kept;
+        let on=|x:f64,y:f64,more:f64|gone.iter().any(|path|path.pts.windows(2).any(|s|{
+            let d=[s[1][0]-s[0][0],s[1][1]-s[0][1]];let q=[x-s[0][0],y-s[0][1]];
+            let t=((q[0]*d[0]+q[1]*d[1])/(d[0]*d[0]+d[1]*d[1]).max(1e-9)).clamp(0.,1.);
+            (q[0]-t*d[0]).hypot(q[1]-t*d[1])<if more>0.{path.w/2.+more}else{0.05}
+        }));
+        let (closed,open):(Vec<_>,Vec<_>)=std::mem::take(&mut p.sections).into_iter().partition(|s|{let[x,y]=s.middle();on(x,y,0.)});
+        p.sections=open;
+        let corner=[p.r#box[0],p.r#box[1]];
+        for mut e in std::mem::take(&mut p.edits){
+            let at=8+18*e.parent as usize;
+            let tri=std::array::from_fn(|v|{let word=|i|f64::from(i16::from_le_bytes([ipr[at+v*6+i],ipr[at+v*6+i+1]]))/100.;[corner[0]+word(0),corner[1]+word(4),word(2)]});
+            if closed.iter().any(|s|crate::osm_buildings::reopen::near(s,tri)){
+                let Some(vertices)=crate::osm_buildings::reopen::cut(&p.sections,tri)? else{continue;};
+                e.vertices=vertices;
+            }
+            p.edits.push(e);
+        }
+        if let Some(l)=&mut p.lining{l.leave_out(&|x,y|on(x,y,1.));}
+        Ok(())
+    }
     pub fn pending_ground_neighbors(&self)->&[TileId]{&self.needed_ground}
     pub fn required_ground_neighbors(&self)->&[TileId]{&self.required_ground}
     pub fn retained_bytes(&self)->usize{self.prepared.as_ref().or(self.pending_ground.as_ref()).map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+(self.needed_ground.capacity()+self.required_ground.capacity())*size_of::<TileId>()+self.error.as_ref().map_or(0,String::capacity)}
@@ -84,7 +136,7 @@ impl State {
 impl Lining {
     fn leave_out(&mut self,under:&dyn Fn(f64,f64)->bool){
         fn keep(all:&mut Vec<f64>,each:usize,wanted:&[bool]){let mut i=0;all.retain(|_|{i+=1;wanted[(i-1)/each]});}
-        let wanted=|position:&[f64]|position.as_chunks::<9>().0.iter().map(|t|!under((t[0]+t[3]+t[6])/3.,(t[1]+t[4]+t[7])/3.)).collect::<Vec<_>>();
+        let wanted=|position:&[f64]|position.as_chunks::<9>().0.iter().map(|t|!under((t[0]+t[3]+t[6])/3.,-(t[2]+t[5]+t[8])/3.)).collect::<Vec<_>>();
         let walls=wanted(&self.position);
         for(all,each)in[(&mut self.position,9),(&mut self.color,9),(&mut self.uv,6),(&mut self.finish,3)]{keep(all,each,&walls);}
         let portals=wanted(&self.portal_position);
@@ -193,4 +245,16 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
         p.data=bytes;
     }
     Ok(Some(prepared))
+}
+#[cfg(test)]
+#[test]
+fn only_the_short_ways_to_the_metro_doors_are_blind(){
+    let way=|pts:&[[f64;2]]|Path{pts:pts.to_vec(),w:3.};
+    let paths=[
+        way(&[[-2971.84,2754.41],[-2969.28,2752.32],[-2968.3,2751.52]]), // to E6
+        way(&[[-3004.36,2682.8],[-3006.81,2684.17]]), // short, but not at any of the doors
+        way(&[[-2865.54,2490.51],[-2888.71,2457.04]]), // an arcade
+        way(&[[-2849.19,2470.8],[-2851.98,2472.56]]),way(&[[-2851.98,2472.56],[-2870.,2490.]]), // a short piece of a long way
+    ];
+    assert_eq!(blind(&paths),[true,false,false,false,false]);
 }

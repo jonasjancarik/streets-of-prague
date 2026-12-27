@@ -836,6 +836,11 @@ at OSM's outline, which can be metres out where upper floors overhang the street
 `scenarios/covered-passage.ts`, `scenarios/josefska-gateway.ts` and
 `scripts/check-passage-openings.mjs`.
 
+In the native game a wall with an opening keeps its facade around it
+(`building_shell/passage_roofs.rs` in `sop-world`), without the deeper windows of the
+close facades. The short ways in the map to stairs that `sop-metro` moved out of the
+houses at Můstek are closed when a tile loads (`METRO_DOORS` in `passages.rs`).
+
 Look down on Seminářská to see the cast lids and storm drains at their survey
 positions. Nearby manholes have worn raised patterns and lifting slots, drain
 grates have a recessed bed between the bars, and small hydrant covers carry an

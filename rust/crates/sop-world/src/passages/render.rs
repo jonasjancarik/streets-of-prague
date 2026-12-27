@@ -31,6 +31,7 @@ impl Prepared {
             .map(|o| o.passage_roof_parents(self))
             .transpose()?
             .unwrap_or(&[]);
+        let wall_parents = roof_owner.map_or(&[][..], |o| o.passage_wall_parents());
         ensure!(
             start + self.ipr_triangles * 3 <= mesh.vertices.len(),
             "passage original parent range"
@@ -76,12 +77,14 @@ impl Prepared {
                     uv: std::array::from_fn(|k| mix(old[0].uv[k], old[1].uv[k], old[2].uv[k])),
                 });
             }
-            if roof_parents.binary_search(&e.parent).is_ok() && mesh.vertices.len() > beginning {
+            let roof = roof_parents.binary_search(&e.parent).is_ok();
+            let wall = wall_parents.binary_search(&e.parent).is_ok();
+            if (roof || wall) && mesh.vertices.len() > beginning {
                 mesh.visibility.push(VisibilityRange {
                     vertices: beginning..mesh.vertices.len(),
                     policy: Visibility {
                         above_only: true,
-                        street_only: true,
+                        street_only: roof,
                         ..Default::default()
                     },
                 });

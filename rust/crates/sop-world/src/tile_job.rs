@@ -1035,6 +1035,7 @@ impl TileBytes {
                 let raised = crate::fuel_canopies::raise(&mut bytes, [tile.r#box[0], tile.r#box[1]], &tile.canopies, &kept);
                 self.passages.leave_out(&raised, &tile.canopies);
             }
+            self.passages.close_metro_doors(&bytes)?;
             original_ipr_digest=Some(crate::asset_hash::sha256(&bytes));
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr_filtered(&ipr, &bytes,&landmarks.parents())?;

@@ -470,7 +470,7 @@ fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<
         Ok((
             Receipt {
                 yards: Vec::new(),
-                passage_roof_parents: Vec::new(),
+                passage_roof_parents: Vec::new(), passage_wall_parents: Vec::new(),
                 passage_artifact: None,
                 source_digest: source.digest,
                 close: Ok(source),

@@ -327,6 +327,7 @@ pub struct Stats {
     pub unprepared_roof_parents:usize,
     pub passage_roof_parents:usize,
     pub passage_roof_triangles:usize,
+    pub passage_wall_parents:usize,
     pub bytes: usize,
     pub preparation_bound: usize,
     pub worker_phase_bound: usize,
@@ -340,7 +341,7 @@ pub struct Prepared {
     pub roof_chunks:Vec<StoneChunk>,
     pub surface_chunks:Vec<StoneChunk>,
     pub surface_parents:Vec<u32>,
-    passage_roof_parents:Vec<u32>,
+    passage_roof_parents:Vec<u32>,passage_wall_parents:Vec<u32>,
     passage_artifact:Option<[u8;32]>,
     pub close:Result<Arc<crate::building_close::Source>,String>,
     pub chunks: Vec<StoneChunk>,
@@ -415,7 +416,7 @@ impl Prepared {
             Receipt {
                 yards:self.yards,
                 close:self.close,
-                passage_roof_parents:self.passage_roof_parents,passage_artifact:self.passage_artifact,
+                passage_roof_parents:self.passage_roof_parents,passage_wall_parents:self.passage_wall_parents,passage_artifact:self.passage_artifact,
                 stats: self.stats,
                 source_digest: self.source_digest,
                 owner: self.owner,
@@ -426,7 +427,7 @@ impl Prepared {
 }
 pub struct Receipt {
     pub yards:Vec<yards::Front>,
-    passage_roof_parents:Vec<u32>,
+    passage_roof_parents:Vec<u32>,passage_wall_parents:Vec<u32>,
     passage_artifact:Option<[u8;32]>,
     pub close:Result<Arc<crate::building_close::Source>,String>,
     pub stats: Stats,
@@ -435,12 +436,14 @@ pub struct Receipt {
 }
 impl Receipt {
     pub fn retained_context_bytes(&self)->usize {
-        size_of::<Self>()+self.passage_roof_parents.capacity()*4+self.close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes+2*size_of::<usize>())
+        size_of::<Self>()+(self.passage_roof_parents.capacity()+self.passage_wall_parents.capacity())*4+self.close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes+2*size_of::<usize>())
     }
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         self.owner.ptr_eq(&Arc::downgrade(index)) && self.owner.strong_count() > 0
     }
     pub(crate) fn passage_roof_parents(&self,source:&crate::passages::Prepared)->Result<&[u32]>{ensure!(self.passage_artifact.is_none_or(|d|d==source.artifact()),"passage roof exact Source artifact");Ok(&self.passage_roof_parents)}
+    /// Walls with a facade of their own about the opening, for views from the street.
+    pub(crate) fn passage_wall_parents(&self)->&[u32]{&self.passage_wall_parents}
     pub(crate) fn join(mut self,other:Self,index:&Arc<MapIndex>,parent_offset:u32,chunk_offset:usize,available:usize)->Result<Self>{
         ensure!(other.passage_roof_parents.is_empty(),"OSM join cannot replace an IPR passage roof owner");
         ensure!(self.owns(index)&&other.owns(index),"same actual building Shell map");
@@ -651,14 +654,16 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
             if roof{surface_chunks.push(chunk);}else{chunks.push(chunk);}
         }
     }
+    // They follow the linked chunks, so close facades keep their numbers.
+    chunks.extend(cut.wall_chunks(&sky[faces.len()..],&mapped,&mut stats.work)?);
     let extra=cut.chunks(&sky[faces.len()..],&mut stats.work)?;surface_chunks.try_reserve_exact(extra.len())?;surface_chunks.extend(extra);
     surface_parents.sort_unstable();surface_parents.dedup();
     if let Ok(source)=&mut close{source.bytes=source.owned_bytes()?;}
     if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
     stats.output_triangles = chunks.iter().chain(&surface_chunks).map(|c| c.indices.len() / 3).sum();
-    stats.eligible_triangles = selected.len()+surface_parents.len()+cut.owners.len();
+    stats.eligible_triangles = selected.len()+surface_parents.len()+cut.owners.len()+cut.walls.len();
     stats.bytes = roof_stats.retained_bytes+size_of::<Prepared>()+2*yards::LIMIT*size_of::<yards::Front>()
-        + (selected.capacity()+surface_parents.capacity()+cut.owners.capacity()) * 4
+        + (selected.capacity()+surface_parents.capacity()+cut.owners.capacity()+cut.walls.capacity()) * 4
         +surface_chunks.capacity()*size_of::<StoneChunk>()+surface_chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()
         + chunks.capacity() * size_of::<StoneChunk>()
         + chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()+close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes);
@@ -670,7 +675,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
         yards,
         roof_chunks,
         surface_chunks,surface_parents,
-        passage_roof_parents:cut.owners,passage_artifact:cut.artifact,
+        passage_roof_parents:cut.owners,passage_wall_parents:cut.walls,passage_artifact:cut.artifact,
         close:close.map(Arc::new),
         chunks,
         parents: selected,
@@ -688,7 +693,7 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
     if source.vertices.is_empty(){
         let bytes=size_of::<Prepared>()+size_of::<crate::building_close::Source>()+2*size_of::<usize>();ensure!(bytes<=available,"genuine empty OSM Shell prepayment");
         let close=crate::building_close::Source::new(&world.index,input.tile,source.metadata_digest(),Vec::new())?;
-        return Ok(Prepared{yards:Vec::new(),roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
+        return Ok(Prepared{yards:Vec::new(),roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_wall_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
     let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(2*1024*1024+crate::building_close::SOURCE_BYTES)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
     let bound=if sky.is_none(){

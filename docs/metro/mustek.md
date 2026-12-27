@@ -62,8 +62,8 @@ Snímky slouží jen k porovnání, do repozitáře se nepřebírají.
 Třináct bodů z PID (E2 až E8, E10, E11, E15 až E17) leží uvnitř domů, protože mapa nemá
 podloubí. Schody proto stojí na nejbližším volném chodníku, nejvýš 4 m od bodu, a vedou
 podél domu; polohy a důvod jsou v `pipeline/metro_overrides.json`. Mapa má v domech dál krátké
-průchody, které k původním bodům vedly. Hra kvůli nim vedle některých vstupů kreslí holou zeď
-s otvorem a u E8 vynechává přízemí.
+průchody, které k původním bodům vedly. Hra je při načtení zacelí (`METRO_DOORS`
+v `sop-world/src/passages.rs`), skutečné pasáže zůstávají.
 
 Zdi, zábradlí eskalátorů a zadní strana schodiště zastaví hráče i chodce. Dolů se jde jen
 otevřeným koncem.

@@ -22,11 +22,11 @@ Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vy
 - Vstupy z ulice na [Náměstí Míru](../docs/metro/namesti-miru.md#vstupy-z-ulice) a [Můstku](../docs/metro/mustek.md#vstupy-z-ulice) jsou přestavěné podle fotek. Kde fotka chybí, je obklad podle sousedních vstupů.
 - Třináct vstupů Můstku vycházelo dovnitř domů. Stojí teď na nejbližším volném chodníku.
 - Zdi těchto vstupů zastaví hráče i chodce, dolů se jde jen otevřeným koncem.
+- Domy s průchodem mají fasádu i kolem otvoru, a to v celé Praze. Dřív hra nechala holý celý kus zdi, do kterého otvor zasáhl. Slepé průchody k původním vstupům Můstku jsou zacelené.
 
 **Co ještě chybí**
 
 - Vstupy ostatních 56 stanic mají jen společnou jednoduchou podobu.
-- Vedle některých vstupů Můstku je holá zeď domu a v Provaznické chybí přízemí. Nejspíš za to můžou krátké průchody v datech mapy, které vedly k původním místům vstupů. Bude potřeba mapu přepočítat.
 - Hra se jednou při rychlém střídání vstupů na víc než minutu zastavila. Počítač měl málo volné paměti, příčina není potvrzená.
 - Verze pro Mac nové vstupy nemá. Její spuštění ikonou a rychlost nikdo neověřil.
 - Větev čeká na sloučení do `rust-rc`.

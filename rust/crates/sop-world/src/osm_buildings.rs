@@ -6,6 +6,7 @@ mod details;
 pub(crate) use details::{Piece, Use};
 mod geometry;
 pub(crate) mod passages;
+pub(crate) mod reopen;
 mod rules;
 mod skeleton;
 use crate::{MapIndex, Vertex, bounded::World, streaming::TileId};
