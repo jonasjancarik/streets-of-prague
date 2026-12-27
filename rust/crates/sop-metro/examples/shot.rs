@@ -9,7 +9,7 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let adapter = rt.block_on(Instance::default().request_adapter(&RequestAdapterOptions { power_preference: PowerPreference::HighPerformance, ..Default::default() })).unwrap();
-    let (d, q) = rt.block_on(adapter.request_device(&Default::default())).unwrap();
+    let (d, q) = rt.block_on(adapter.request_device(&DeviceDescriptor { required_features: adapter.features() & Features::TEXTURE_COMPRESSION_BC, ..Default::default() })).unwrap();
     let format = TextureFormat::Rgba8Unorm;
     let noon = City::default();
     let day = Day::new(match std::env::var("SOP_DAY").as_deref() {
@@ -52,6 +52,7 @@ fn main() {
                 "platform" => (h0.point(-h0.length * 0.28, h0.lane(1), h0.floor(1)), hall + 0.22 * h0.out(1), 0.02, false),
                 "door" => (h0.point(-h0.length * 0.28 + 12., h0.lane(1), h0.floor(1)), hall + 1.3 * h0.out(1), -0.02, false),
                 "car" => (h0.point(-5., h0.gap * 0.5, h0.floor(1)), hall + 0.1, 0.05, false),
+                "machine" => { let (p, n) = s.machines[0]; (p + (n * 1.5).extend(0.) + (n.perp() * 0.5).extend(0.), (-n).y.atan2(-n.x) + 0.25, -0.12, false) }
                 "seat" => (h0.point(-5., h0.gap * 0.5, h0.floor(1)), hall + 0.9, 0.2, false),
                 "front" => (h0.point(h0.length * 0.5 - 3. - 0., h0.lane(1), h0.floor(1)), hall + 2.75 * h0.out(1), -0.05, false),
                 "lift" => { let l = &s.lifts[0]; ((l.at + l.face[0] * 4.).extend(l.z[0]), (-l.face[0]).y.atan2(-l.face[0].x) + 0.2, 0.1, false) }

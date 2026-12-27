@@ -865,3 +865,10 @@ pictures (wood, crusts, peel, leaves) were generated for the game with
 is invented. `assets/shop-goods/art/` holds the shrunk pictures that the models are baked
 from. No scans or photographs from elsewhere are used. Rebuild a trade with
 `blender -b --factory-startup --python-exit-code 1 -P assets/shop-goods/bistro.py`.
+
+## Surfaces of the metro stations
+
+Stone, concrete, plaster, enamel, steel, rubber, wood and dirt in the walkable stations were
+generated for the game with `scripts/generate-art.mjs` from `assets/metro-materials/prompts.json`.
+`assets/metro-materials/pictures/` keeps them, and `assets/metro-materials/pack.py` makes them
+repeat, derives gloss and relief and packs them. No scans or photographs from elsewhere are used.

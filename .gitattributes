@@ -73,3 +73,4 @@ rust/assets/street-road-v1.bin.gz binary
 rust/assets/street-patrol-v1.bin.gz binary
 rust/assets/street-distant-v1.bin.gz binary
 rust/assets/street-forms-v1.json text eol=lf
+rust/assets/metro-materials.bc7 binary

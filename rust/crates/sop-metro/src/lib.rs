@@ -7,6 +7,7 @@ pub mod mesh;
 pub mod route;
 pub mod sky;
 pub mod solid;
+mod stuff;
 pub mod text;
 mod car;
 pub mod things;

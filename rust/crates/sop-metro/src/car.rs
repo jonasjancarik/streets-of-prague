@@ -2,7 +2,7 @@
 //! The inside is lit once per car from its own lamps, with one bounce.
 use crate::bake::{Lit, rgb};
 use crate::layout::*;
-use crate::mesh::{Mesh, bill, vertex, write};
+use crate::mesh::{Mesh, Vertex, bill, rim, vertex, write};
 use crate::text::Atlas;
 use crate::things::*;
 use glam::{Vec2, Vec3, vec2, vec3, vec4};
@@ -122,7 +122,7 @@ impl Shape {
         let mut q = Vec::new();
         block(&mut q, vec3((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z), Vec2::X, hi - lo, mat, colour);
         for q in q {
-            self.quad(q.p, mat, colour, inside, code);
+            self.quad(q.p, mat, q.colour, inside, code);
         }
     }
     fn shade(&mut self, o: Vec3, u: Vec3, v: Vec3, colour: u32, lamp: bool) {
@@ -138,7 +138,7 @@ impl Shape {
                 u * c + v * s
             };
             let (n, m) = (at(i), at(i + 1));
-            self.face([a + n * r, a + m * r, b + m * r, b + n * r], [n, m, m, n], [Vec2::ZERO; 4], mat::PAINT, colour, true, 0);
+            self.face([a + n * r, a + m * r, b + m * r, b + n * r], [n, m, m, n], round(i, r, a.distance(b)), mat::PAINT, colour, true, 0);
         }
     }
     /// A bent tube through several points.
@@ -361,7 +361,7 @@ impl Shape {
                     let low = ((p[i].z + 1.1) / 1.1).clamp(0.12, 1.);
                     Lit { sum: vec4(0., 0., 0., low), from: Vec3::Z * 0.1 }
                 };
-                m.vertices.push(vertex(p[i], n[i], uv[i], q.colour, q.mat, &l, q.code));
+                m.vertices.push(Vertex { edge: rim(q.colour, q.uv[2], 2.5, -1.), ..vertex(p[i], n[i], uv[i], q.colour, q.mat, &l, q.code) });
             }
             let to = if matches!(q.mat, mat::WINDOW | mat::GLASS) { &mut m.clear } else { &mut m.indices };
             to.extend([base, base + 1, base + 2]);

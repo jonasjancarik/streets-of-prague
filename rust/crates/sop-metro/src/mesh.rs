@@ -21,11 +21,14 @@ pub struct Vertex {
     pub light: [u16; 4],
     /// Where the light comes from, and how clearly.
     pub from: [i8; 4],
+    /// Half floats: the size of the thing's side if its borders are edges, how far the floor
+    /// (or on a floor the wall) is, and a number of its own.
+    pub edge: [u16; 4],
 }
 pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<Vertex>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Uint8x4, 4 => Float16x4, 5 => Snorm8x4],
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Uint8x4, 4 => Float16x4, 5 => Snorm8x4, 6 => Float16x4],
 };
 #[derive(Default)]
 pub struct Mesh {
@@ -57,6 +60,23 @@ pub fn vertex(p: Vec3, n: Vec3, uv: Vec2, colour: u32, mat: u8, l: &Lit, flight:
         skin: skin(colour, mat),
         light: [half(l.sum.x), half(l.sum.y), half(l.sum.z), half(l.sum.w)],
         from: pack(l.from.normalize_or(Vec3::Z), (clear * 127.) as i8),
+        edge: [0, 0, half(REACH), 0],
+    }
+}
+/// How far from a floor or wall dirt still gathers.
+const REACH: f32 = 2.5;
+pub fn rim(colour: u32, size: Vec2, near: f32, own: f32) -> [u16; 4] {
+    let size = if colour & SOFT != 0 { size } else { Vec2::ZERO };
+    [half(size.x), half(size.y), half(near), half(own)]
+}
+/// How far a wall's point is above what one can stand on, and a floor's from the next wall.
+fn near(s: &Station, p: Vec3, n: Vec3) -> f32 {
+    if n.z > 0.7 {
+        (0..8).map(|i| s.sight(p + Vec3::Z * 0.15, Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4 + 0.1).extend(0.), REACH)).fold(REACH, f32::min)
+    } else if n.z > -0.5 {
+        s.sight(p + n * 0.06, -Vec3::Z, REACH)
+    } else {
+        REACH
     }
 }
 /// Cuts a convex polygon along lines across one of its texture directions.
@@ -104,6 +124,8 @@ struct Draft {
     colour: u32,
     mat: u8,
     lit: u32,
+    size: Vec2,
+    own: f32,
 }
 /// How far an eye that is used to this place opens: bright halls look bright, not burnt.
 /// The eye in the street and on the way down from it.
@@ -186,7 +208,7 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
                     let w = (q * 500.).round().as_ivec3();
                     *weld.entry((w.x, w.y, w.z, (i as u32) << 6 | j as u32)).or_insert_with(|| {
                         points.push((q + flat * 0.02, n));
-                        drafts.push(Draft { p: q + Vec3::Z * sink, n, uv: vec2(a, b + k.v0), colour, mat: matl, lit: points.len() as u32 - 1 });
+                        drafts.push(Draft { p: q + Vec3::Z * sink, n, uv: vec2(a, b + k.v0), colour, mat: matl, lit: points.len() as u32 - 1, size: Vec2::ZERO, own: 0. });
                         drafts.len() as u32 - 1
                     })
                 })
@@ -197,7 +219,8 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
         }
     }
     // Things made of plain quads. Small ones take one sample of light.
-    for q in &s.quads {
+    for (own, q) in s.quads.iter().enumerate() {
+        let own = ((q.colour as usize + own / 6) * 37 % 101) as f32;
         let (a, b) = (q.p[1] - q.p[0], q.p[3] - q.p[0]);
         let n = a.cross(b).normalize_or(Vec3::Z);
         let mid = (q.p[0] + q.p[2]) * 0.5;
@@ -216,7 +239,11 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
                     points.push((o, n));
                 }
                 let uv = if q.mat == mat::SHADOW { vec2(u, v) * 2. - 1. } else { vec2(u * a.length(), v * b.length()) };
-                drafts.push(Draft { p, n, uv, colour: q.colour, mat: q.mat, lit: points.len() as u32 - 1 });
+                let n = if q.colour & ROUND != 0 {
+                    let (s, c) = ((u - 0.5) * std::f32::consts::FRAC_PI_4).sin_cos();
+                    n * c + a.normalize_or(Vec3::X) * s
+                } else { n };
+                drafts.push(Draft { p, n, uv, colour: q.colour, mat: q.mat, lit: points.len() as u32 - 1, size: vec2(a.length(), b.length()), own });
             }
         }
         for y in 0..nv {
@@ -235,7 +262,12 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
             *l = Lit { sum: glam::Vec4::W * (0.62 + 0.38 * n.z), from: Vec3::Z };
         }
     }
-    mesh.vertices = drafts.iter().map(|d| vertex(d.p, d.n, d.uv, d.colour, d.mat, &lit[d.lit as usize], 0)).collect();
+    let far = crate::bake::share(&points, |(p, n)| near(s, *p, *n));
+    mesh.vertices = drafts.iter().map(|d| {
+        let i = d.lit as usize;
+        let near = if d.n.z.abs() < 0.7 { (far[i] + d.p.z - points[i].0.z).clamp(0., REACH) } else { far[i] };
+        Vertex { edge: rim(d.colour, d.size, near, d.own), ..vertex(d.p, d.n, d.uv, d.colour, d.mat, &lit[i], 0) }
+    }).collect();
     treads(s, &light, &mut mesh);
     for sign in &s.signs {
         write_sign(sign, atlas, &mut mesh);

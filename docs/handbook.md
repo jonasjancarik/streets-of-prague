@@ -4108,6 +4108,11 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   `bumpers` are details that a few stations share, like `track_columns` between the tracks and the
   glass `globes` of Lužiny. The comments in `sop-metro/src/desc.rs`
   describe every key.
+  Surfaces come from eleven generated materials in `rust/assets/metro-materials.*`, packed by
+  `assets/metro-materials/pack.py` as colour against the mean, gloss and relief; the shader
+  `station.wgsl` multiplies them by the station's own colour, picks the stone by that colour and
+  turns every slab its own way. Each vertex knows how far the floor or the next wall is, so dirt
+  gathers at the foot of walls, and the size of a block's side, so its edges catch light and wear.
   Lamps are baked when a station loads; daylight, its colour and the exposure follow the city's
   sky at the moment, so the view up the stairs matches the street.
 - **Parts of town.** `build_districts.py` needs the local OSM extract: it takes the

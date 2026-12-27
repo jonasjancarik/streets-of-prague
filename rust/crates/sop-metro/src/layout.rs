@@ -323,6 +323,10 @@ impl Hall {
         if (v - self.lane(-1)).abs() < (v - self.lane(1)).abs() { -1 } else { 1 }
     }
 }
+/// Set over a colour: the four borders are the edges of a thing, a little round and worn.
+pub const SOFT: u32 = 1 << 24;
+/// Set over a colour: one of the eight sides of a round bar.
+pub const ROUND: u32 = 1 << 25;
 #[derive(Clone, Debug)]
 pub struct Quad {
     pub p: [Vec3; 4],
@@ -695,7 +699,7 @@ pub fn tube(out: &mut Vec<Quad>, a: Vec3, b: Vec3, r: f32, mat: u8, colour: u32)
     let y = d.cross(x);
     let e = |i: i32| { let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos(); (x * c + y * s) * r };
     for i in 0..8 {
-        out.push(Quad { p: [a + e(i), a + e(i + 1), b + e(i + 1), b + e(i)], mat, colour });
+        out.push(Quad { p: [a + e(i), a + e(i + 1), b + e(i + 1), b + e(i)], mat, colour: colour | ROUND });
     }
 }
 pub fn line_colour(line: &str) -> u32 {
@@ -727,6 +731,11 @@ impl Make {
     }
     fn block(&mut self, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour: u32) {
         block(&mut self.s.quads, o, u, size, mat, colour);
+    }
+    /// A block that lies on something: nobody sees it from below.
+    fn lump(&mut self, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour: u32) {
+        self.block(o, u, size, mat, colour);
+        self.s.quads.pop();
     }
     /// A solid thing on the floor: drawn, and walked round.
     fn thing(&mut self, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour: u32) {
@@ -833,7 +842,7 @@ pub fn block(out: &mut Vec<Quad>, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour:
         [o + c, o + a + c, o + a + b + c, o + b + c],
         [o + b, o + a + b, o + a, o],
     ] {
-        out.push(Quad { p, mat, colour });
+        out.push(Quad { p, mat, colour: colour | SOFT });
     }
 }
 
@@ -2132,7 +2141,22 @@ fn furnish(m: &mut Make, desc: &Desc) {
             let v = sf * h.gap * 0.5;
             let rail_z = z - RAIL;
             for side in [-0.7175f32, 0.7175] {
-                m.block(h.point(0., v + side, rail_z - 0.16), h.dir, vec3((half + TUNNEL) * 2., 0.07, 0.16), mat::STEEL, 0x8f8a84);
+                // A bright head on a rusty web and foot.
+                let long = (half + TUNNEL) * 2.;
+                m.block(h.point(0., v + side, rail_z - 0.042), h.dir, vec3(long, 0.07, 0.042), mat::STEEL, 0xa9a49d);
+                m.block(h.point(0., v + side, rail_z - 0.15), h.dir, vec3(long, 0.024, 0.11), mat::TRACKBED, 0x7a5a45);
+                m.block(h.point(0., v + side, rail_z - 0.172), h.dir, vec3(long, 0.14, 0.024), mat::TRACKBED, 0x7a5a45);
+            }
+            // Sleepers sunk in the slab, with the plates and clips that hold the rails.
+            let n = (half / 0.7) as i32;
+            for i in -n..=n {
+                let u = i as f32 * 0.7;
+                let bed = z - BED - 0.01;
+                m.lump(h.point(u, v, bed), h.dir, vec3(0.24, 2.3, 0.075), mat::CONCRETE, 0x6f6960);
+                for side in [-0.7175f32, 0.7175] {
+                    m.lump(h.point(u, v + side, bed + 0.06), h.dir, vec3(0.17, 0.36, 0.045), mat::TRACKBED, 0x6b5445);
+                    for e in [-0.1f32, 0.1] { m.lump(h.point(u, v + side + e, bed + 0.1), h.dir, vec3(0.055, 0.075, 0.07), mat::TRACKBED, 0x57463b); }
+                }
             }
             m.block(h.point(0., v + out * 1.42, rail_z - 0.05), h.dir, vec3((half + TUNNEL) * 2., 0.16, 0.13), mat::PAINT, 0xb8a57a);
             // Cables along the running tunnel walls.

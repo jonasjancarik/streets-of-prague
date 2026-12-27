@@ -3,7 +3,7 @@
 use crate::bake::{Lit, rgb};
 pub use crate::car::{car, furniture};
 use crate::layout::*;
-use crate::mesh::{Mesh, vertex};
+use crate::mesh::{Mesh, Vertex, rim, vertex};
 use glam::{Vec2, Vec3, vec2, vec3, vec4};
 
 pub const CAR: f32 = 19.3;
@@ -50,7 +50,7 @@ impl Kit {
     fn face(&mut self, p: [Vec3; 4], n: [Vec3; 4], uv: [Vec2; 4], mat: u8, colour: u32, s: Shine, code: i8) {
         let base = self.m.vertices.len() as u32;
         for i in 0..4 {
-            self.m.vertices.push(vertex(p[i], n[i], uv[i], colour, mat, &Self::lit(s, p[i], n[i]), code));
+            self.m.vertices.push(Vertex { edge: rim(colour, uv[2], 2.5, -1.), ..vertex(p[i], n[i], uv[i], colour, mat, &Self::lit(s, p[i], n[i]), code) });
         }
         let to = if matches!(mat, mat::WINDOW | mat::GLASS | mat::SHADOW) { &mut self.m.clear } else { &mut self.m.indices };
         to.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -65,7 +65,7 @@ impl Kit {
         let mut q = Vec::new();
         block(&mut q, vec3((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z), Vec2::X, hi - lo, mat, colour);
         for q in q {
-            self.quad(q.p, mat, colour, s, code);
+            self.quad(q.p, mat, q.colour, s, code);
         }
     }
     fn pole(&mut self, a: Vec3, b: Vec3, r: f32, mat: u8, colour: u32, s: Shine) {
@@ -78,9 +78,15 @@ impl Kit {
                 u * c + v * s
             };
             let (n, m) = (at(i), at(i + 1));
-            self.face([a + n * r, a + m * r, b + m * r, b + n * r], [n, m, m, n], [Vec2::ZERO; 4], mat, colour, s, 0);
+            self.face([a + n * r, a + m * r, b + m * r, b + n * r], [n, m, m, n], round(i, r, a.distance(b)), mat, colour, s, 0);
         }
     }
+}
+/// Metres round and along a bar, for the one of its sides.
+pub fn round(i: i32, r: f32, long: f32) -> [Vec2; 4] {
+    let w = r * 0.76;
+    let u = i as f32 * w;
+    [vec2(u, 0.), vec2(u + w, 0.), vec2(u + w, long), vec2(u, long)]
 }
 /// A lift's cabin: its doors towards the lower landing are "left", the upper "right".
 pub fn cabin(turned: bool) -> Mesh {

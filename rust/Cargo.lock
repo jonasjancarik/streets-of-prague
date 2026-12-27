@@ -3291,6 +3291,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam 0.30.9",
+ "image",
  "png",
  "serde",
  "serde_json",

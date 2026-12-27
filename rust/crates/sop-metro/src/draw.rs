@@ -140,6 +140,13 @@ pub const BODIES: usize = 9;
 pub const PLAYER: u8 = 255;
 /// Bytes of the figure's pose; the last three rows hold its light.
 pub const POSE: usize = 5376;
+/// What every picture of a station reads.
+struct Common {
+    letters: TextureView,
+    linear: Sampler,
+    stuff: TextureView,
+    grain: Sampler,
+}
 pub struct Painter {
     own: Option<Own>,
     module: ShaderModule,
@@ -158,7 +165,7 @@ pub struct Painter {
     scene: Buffer,
     hush: Echo,
     linear: Sampler,
-    letters: TextureView,
+    common: Common,
     fold: RenderPipeline,
     fold_layout: BindGroupLayout,
     seam: Buffer,
@@ -247,7 +254,8 @@ impl Painter {
         let sampler = |binding| BindGroupLayoutEntry { binding, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None };
         let scene_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro scene"), entries: &[uniform(0, ShaderStages::VERTEX_FRAGMENT, false, size_of::<Scene>() as u64), texture(1, ShaderStages::FRAGMENT, true), sampler(2),
             BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2Array, multisampled: false }, count: None },
-            uniform(4, ShaderStages::FRAGMENT, false, (PLACES * 48) as u64)] });
+            uniform(4, ShaderStages::FRAGMENT, false, (PLACES * 48) as u64),
+            BindGroupLayoutEntry { binding: 5, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2Array, multisampled: false }, count: None }, sampler(6)] });
         let things_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro things"), entries: &[uniform(0, ShaderStages::VERTEX, true, size_of::<Thing>() as u64)] });
         let person_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro people"), entries: &[texture(0, ShaderStages::VERTEX, false), texture(1, ShaderStages::FRAGMENT, true), sampler(2)] });
         let plain = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_layout)], immediate_size: 0 });
@@ -297,7 +305,7 @@ impl Painter {
             &levels(&atlas.pixels, text::SIDE as usize, 6),
         );
         let linear = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: MipmapFilterMode::Linear, ..Default::default() });
-        let letters = letters.create_view(&Default::default());
+        let common = Common { letters: letters.create_view(&Default::default()), linear: linear.clone(), stuff: crate::stuff::texture(device, queue), grain: crate::stuff::sampler(device) };
         let fold_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("metro echo"), entries: &[
             BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2Array, multisampled: false }, count: None },
             sampler(1), uniform(2, ShaderStages::FRAGMENT, false, 16)] });
@@ -319,7 +327,7 @@ impl Painter {
             fragment: Some(FragmentState { module: &glowing, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(HDR.into())] }),
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
         }));
-        let hush = echo(device, &scene_layout, &scene, &letters, &linear, Vec::new());
+        let hush = echo(device, &scene_layout, &scene, &common, Vec::new());
         let things_bind = device.create_bind_group(&BindGroupDescriptor { label: Some("metro things"), layout: &things_layout, entries: &[BindGroupEntry { binding: 0, resource: BindingResource::Buffer(BufferBinding { buffer: &things, offset: 0, size: BufferSize::new(size_of::<Thing>() as u64) }) }] });
         let empty = device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: DEPTH, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
         Self {
@@ -341,7 +349,7 @@ impl Painter {
             scene,
             hush,
             linear,
-            letters,
+            common,
             fold,
             fold_layout,
             things,
@@ -397,7 +405,7 @@ impl Painter {
         upload(device, m)
     }
     pub fn echo(&self, device: &Device, s: &Station) -> Echo {
-        echo(device, &self.scene_layout, &self.scene, &self.letters, &self.linear, places(s))
+        echo(device, &self.scene_layout, &self.scene, &self.common, places(s))
     }
     /// Takes the next few pictures; a station is finished over several frames.
     pub fn listen(&self, device: &Device, queue: &Queue, e: &mut Echo, station: &Station, parts: &[&Drawn], day: &Day, count: usize) -> Option<CommandBuffer> {
@@ -434,7 +442,7 @@ impl Painter {
                 flights(&mut scene, station);
                 glass(&mut scene, station);
                 let own = device.create_buffer_init(&util::BufferInitDescriptor { label: Some("metro echo"), contents: bytemuck::bytes_of(&scene), usage: BufferUsages::UNIFORM });
-                let quiet = scene_bind(device, &self.scene_layout, &own, &self.letters, &self.linear, &self.hush.all, &self.hush.table);
+                let quiet = scene_bind(device, &self.scene_layout, &own, &self.common, &self.hush.all, &self.hush.table);
                 let view = faces.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), base_array_layer: k as u32, array_layer_count: Some(1), ..Default::default() });
                 let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                     label: Some("metro echo"),
@@ -719,19 +727,21 @@ fn glass(scene: &mut Scene, s: &Station) {
     }
     scene.day[3].w = n as f32;
 }
-fn scene_bind(device: &Device, layout: &BindGroupLayout, scene: &Buffer, letters: &TextureView, linear: &Sampler, all: &Texture, table: &Buffer) -> BindGroup {
+fn scene_bind(device: &Device, layout: &BindGroupLayout, scene: &Buffer, common: &Common, all: &Texture, table: &Buffer) -> BindGroup {
     let view = all.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     device.create_bind_group(&BindGroupDescriptor { label: Some("metro scene"), layout, entries: &[
         BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
-        BindGroupEntry { binding: 1, resource: BindingResource::TextureView(letters) },
-        BindGroupEntry { binding: 2, resource: BindingResource::Sampler(linear) },
+        BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&common.letters) },
+        BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&common.linear) },
         BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&view) },
         BindGroupEntry { binding: 4, resource: table.as_entire_binding() },
+        BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&common.stuff) },
+        BindGroupEntry { binding: 6, resource: BindingResource::Sampler(&common.grain) },
     ] })
 }
-fn echo(device: &Device, layout: &BindGroupLayout, scene: &Buffer, letters: &TextureView, linear: &Sampler, rows: Vec<[Vec4; 3]>) -> Echo {
+fn echo(device: &Device, layout: &BindGroupLayout, scene: &Buffer, common: &Common, rows: Vec<[Vec4; 3]>) -> Echo {
     let side = if rows.is_empty() { 32 } else { FOLD };
     let all = device.create_texture(&TextureDescriptor { label: Some("metro echo"), size: Extent3d { width: side, height: side, depth_or_array_layers: rows.len().max(1) as u32 }, mip_level_count: FOLDS, sample_count: 1, dimension: TextureDimension::D2, format: HDR, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
     let table = device.create_buffer(&BufferDescriptor { label: Some("metro echo"), size: (PLACES * 48) as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-    Echo { bind: scene_bind(device, layout, scene, letters, linear, &all, &table), table, all, rows, done: 0, stale: 0, sky: Day::default() }
+    Echo { bind: scene_bind(device, layout, scene, common, &all, &table), table, all, rows, done: 0, stale: 0, sky: Day::default() }
 }
