@@ -2,7 +2,7 @@
 
 <!-- read_when: building station interiors, metro transfers, passengers or through journeys in native Rust -->
 
-**Postaveno, zbývá doladění · 27. 12. 2026 · Native Rust · větev `codex/metro-3d`; obsahuje `rust-rc`, zpátky do ní ještě sloučená není**
+**Postaveno, zbývá doladění · 27. 12. 2026 · Native Rust · sloučeno do `rust-rc`**
 
 [Metro wiki](../docs/metro/README.md) · [Inventura 58 stanic](../docs/metro/network.md) · [Referenční stanice](../docs/metro/namesti-miru.md)
 
@@ -29,7 +29,6 @@ Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vy
 - Vstupy ostatních 56 stanic mají jen společnou jednoduchou podobu.
 - Hra se jednou při rychlém střídání vstupů na víc než minutu zastavila. Počítač měl málo volné paměti, příčina není potvrzená.
 - Verze pro Mac nové vstupy nemá. Její spuštění ikonou a rychlost nikdo neověřil.
-- Větev čeká na sloučení do `rust-rc`.
 - Karty mají jen stanice z kapitol 1, 3 a 5. Ostatní stanice mají vzhled zapsaný v `pipeline/metro_styles.json`, ale bez karty.
 - Rozměry chodeb, hal a šířky schodišť jsou většinou odhad.
 - Vybavení je modelované v kódu, ne v Blenderu.

@@ -14,6 +14,7 @@
 //   {"measure":8,"input":{"throttle":1}}   with --measure: seconds of real play whose frames are timed
 // --map FOLDER takes another built map with its models and timetables, such as .codex-attachments/native-dec23.
 // --exits needs no plan: it walks out of every exit that has stairs or a door and photographs the street there.
+// --enhanced plays with the Enhanced graphics mode instead of Classic.
 // A step without a name takes no picture. --measure plays in real time with sound and writes frame times
 // (median, p95, p99) and memory instead of pictures. --save DIR keeps the save there and --resume goes on from it.
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
@@ -34,7 +35,7 @@ const main = dirname(common);
 const { values: o } = parseArgs({ options: {
   out: { type: 'string' }, at: { type: 'string' }, plan: { type: 'string' }, hour: { type: 'string', default: '13' }, season: { type: 'string', default: '175' },
   weather: { type: 'string', default: 'clear' }, bin: { type: 'string' }, size: { type: 'string', default: '1600x1000' }, quality: { type: 'string', default: 'ultra' },
-  'gpu-backend': { type: 'string' }, life: { type: 'boolean', default: true }, trams: { type: 'boolean', default: false }, save: { type: 'string' }, map: { type: 'string' }, resume: { type: 'boolean' }, measure: { type: 'boolean' }, exits: { type: 'boolean' },
+  'gpu-backend': { type: 'string' }, life: { type: 'boolean', default: true }, trams: { type: 'boolean', default: false }, save: { type: 'string' }, map: { type: 'string' }, resume: { type: 'boolean' }, measure: { type: 'boolean' }, exits: { type: 'boolean' }, enhanced: { type: 'boolean' },
 } });
 const bank = o.map ? resolve(o.map) : defaultBank(main), out = resolve(o.out), save = o.save ? resolve(o.save) : join(out, `.save-${process.pid}`);
 const set = { game: resolve(o.bin ?? join(root, 'rust/target/release', `sop-native${process.platform === 'win32' ? '.exe' : ''}`)), bank, assets: join(root, 'public'), data: join(bank, 'praha_now') };
@@ -47,6 +48,7 @@ await waitForMachine();
 const kept = join(save, 'kv-736176653a6175746f.json'), before = o.resume && readFileSync(kept);
 const { port, args } = await sceneLaunch({ save, place: { at: o.at.split(',').map(Number) }, hour: Number(o.hour), quality: o.quality, set, options: o, width, height, metrics: o.measure ? join(out, 'metrics.json') : undefined });
 if (before) writeFileSync(kept, before);
+if (o.enhanced) writeFileSync(join(save, `kv-${Buffer.from('graphicsMode').toString('hex')}.json`), 'enhanced');
 await slot.take();
 const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1', RUST_LOG: `${pictureLog()},sop_native=info` } });
 let log = '', s;
