@@ -41,6 +41,7 @@ pub enum Key {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Page {
     Main,
+    GraphicsMode,
     Graphics,
     Shadows,
     Materials,
@@ -53,6 +54,9 @@ pub enum Page {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
+    GraphicsMode,
+    Classic,
+    Enhanced,
     KeepLevel,
     SwitchAuto,
     // Main page.
@@ -219,6 +223,7 @@ impl Edit {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    SaveGraphicsMode(bool),
     Ignored,
     Consumed,
     Edit(Edit),
@@ -385,11 +390,14 @@ struct DisplayKey {
 /// Picked on the page and not started yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Draft {
+    Mode(bool),
     Level(Choice),
     /// A street setting and its position among that row's choices.
     Street(Row, u8),
 }
 pub struct Panel {
+    // The running renderer and the choice stored for the next launch.
+    graphics_mode: Option<(bool, bool)>,
     web_differs: bool,
     touch_drive: Option<bool>,
     statistics: Option<bool>,
@@ -408,6 +416,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            graphics_mode: None,
             web_differs: false,
             touch_drive: None,
             statistics: None,
@@ -445,6 +454,7 @@ fn chip(at: usize, len: usize, step: i8) -> Option<usize> {
 }
 fn order(page: Page) -> &'static [Row] {
     match page {
+        Page::GraphicsMode => &[Row::Classic, Row::Enhanced, Row::Apply, Row::Back],
         Page::Main => &ORDER,
         Page::Graphics => &GRAPHICS_ORDER,
         Page::Shadows => &SHADOW_ORDER,
@@ -462,6 +472,7 @@ fn parent(page: Page) -> Option<(Page, Row)> {
     Some(match page {
         Page::Main => return None,
         Page::Graphics => (Page::Main, Row::Graphics),
+        Page::GraphicsMode => (Page::Graphics, Row::GraphicsMode),
         Page::Quality | Page::SlowOffer => (Page::Main, Row::Levels),
         Page::Shadows => (Page::Graphics, Row::ShadowControls),
         Page::Materials => (Page::Graphics, Row::Surfaces),
@@ -475,6 +486,7 @@ fn opens(row: Row) -> Option<Page> {
     Some(match row {
         Row::Levels => Page::Quality,
         Row::Graphics => Page::Graphics,
+        Row::GraphicsMode => Page::GraphicsMode,
         Row::ShadowControls => Page::Shadows,
         Row::Surfaces => Page::Materials,
         Row::RoofControls => Page::Roofs,
@@ -519,7 +531,28 @@ impl Panel {
             self.cache=None;
         }
     }
+    pub fn expose_graphics_mode(&mut self, active: bool, saved: bool) {
+        self.graphics_mode = Some((active, saved));
+        self.cache = None;
+    }
+    fn can_edit(&self, row: Row, snapshot: Snapshot) -> bool {
+        if self.page == Page::GraphicsMode && row == Row::Apply {
+            return self.draft.is_some() && snapshot.graphics.applying.is_none();
+        }
+        editable(row, snapshot)
+    }
     fn order(&self) -> &'static [Row] {
+        if self.page == Page::Graphics && self.graphics_mode.is_some() {
+            // Replace the redundant native Back row with a mode picker at the top.
+            const WITH_MODE: [Row; GRAPHICS_ORDER.len()] = {
+                let mut rows = GRAPHICS_ORDER;
+                let mut i = rows.len() - 1;
+                while i > 0 { rows[i] = rows[i - 1]; i -= 1; }
+                rows[0] = Row::GraphicsMode;
+                rows
+            };
+            return &WITH_MODE;
+        }
         if self.page==Page::Main && self.statistics.is_some(){
             if self.touch_drive.is_some(){&TOUCH_STATS_ORDER}else{&STATS_ORDER}
         }else if self.page == Page::Main && self.touch_drive.is_some() {
@@ -643,13 +676,18 @@ impl Panel {
         };
         let g = s.graphics;
         let row = self.selected();
-        if !editable(row, s) {
+        if !self.can_edit(row, s) {
             return Action::Consumed;
         }
         if let Some(page)=opens(row) {
             // Right follows the arrow drawn on the row.
             if step>=0 {
-                self.show(page,(page==Page::Quality).then_some(Row::Level(g.applying.unwrap_or(g.choice))));
+                let focus = match page {
+                    Page::GraphicsMode => self.graphics_mode.map(|(_, saved)| if saved { Row::Enhanced } else { Row::Classic }),
+                    Page::Quality => Some(Row::Level(g.applying.unwrap_or(g.choice))),
+                    _ => None,
+                };
+                self.show(page, focus);
             }
             return Action::Consumed;
         }
@@ -679,6 +717,24 @@ impl Panel {
                 if row==Row::SwitchAuto{Action::Edit(Edit::ManualQuality(Choice::Auto))}else{Action::Consumed}
             },
             Row::Back if step==0=>{self.back();Action::Consumed},
+            Row::Classic | Row::Enhanced if step == 0 => {
+                let Some((_, saved)) = self.graphics_mode else { return Action::Consumed };
+                let enhanced = row == Row::Enhanced;
+                self.draft = (enhanced != saved).then_some(Draft::Mode(enhanced));
+                if self.draft.is_some() && let Some(i) = self.order().iter().position(|r| *r == Row::Apply) {
+                    self.selected = i as u8;
+                }
+                self.cache = None;
+                Action::Consumed
+            }
+            Row::Apply if self.page == Page::GraphicsMode && step == 0 => {
+                if g.applying.is_some() { return Action::Consumed; }
+                self.cache = None;
+                match self.draft.take() {
+                    Some(Draft::Mode(on)) => Action::SaveGraphicsMode(on),
+                    _ => Action::Consumed,
+                }
+            }
             Row::Level(choice) if step==0=>{
                 self.draft=(choice!=g.choice).then_some(Draft::Level(choice));
                 // Enter again, or a click on the button, starts it.
@@ -764,7 +820,7 @@ impl Panel {
         // Cancel is gone once the level is ready: go on from the level in use.
         let applying = snapshot.graphics.applying.is_some();
         if std::mem::replace(&mut self.applying, applying) && !applying
-            && self.draft.is_none() && self.selected() == Row::Apply
+            && self.page == Page::Quality && self.draft.is_none() && self.selected() == Row::Apply
             && let Some(i) = self.order().iter().position(|r| *r == Row::Level(snapshot.graphics.choice)) {
             self.selected = i as u8;
         }
@@ -834,6 +890,20 @@ impl Panel {
     fn shown(&self, row: Row, s: Snapshot) -> (&'static str, &'static str) {
         let g = s.graphics;
         match (row, self.draft) {
+            (Row::GraphicsMode, _) => ("Graphics mode", if self.graphics_mode.is_some_and(|(_, saved)| saved) { "Enhanced" } else { "Classic" }),
+            (Row::Classic | Row::Enhanced, draft) => {
+                let (active, saved) = self.graphics_mode.unwrap_or_default();
+                let on = row == Row::Enhanced;
+                (if on { "Enhanced (experimental)" } else { "Classic" },
+                    if draft == Some(Draft::Mode(on)) { "Selected" }
+                    else if active == on { "In use" }
+                    else if saved == on { "Next launch" } else { "" })
+            }
+            (Row::Apply, draft) if self.page == Page::GraphicsMode => ("Apply", match draft {
+                Some(Draft::Mode(true)) => "Enhanced",
+                Some(Draft::Mode(false)) => "Classic",
+                _ => "",
+            }),
             (Row::Level(choice), draft) => (
                 if choice==Choice::Auto && g.choice==Choice::Auto {preset_label(choice,g.auto_tier)} else {level_name(choice)},
                 if g.applying==Some(choice) {"Applying"} else if g.applying.is_none() && draft==Some(Draft::Level(choice)) {"Selected"}
@@ -859,8 +929,15 @@ impl Panel {
     /// The control ending of a row, as sop_render's `split_menu_mark` reads it.
     fn mark(&self, row: Row, s: Snapshot) -> &'static str {
         let g = s.graphics;
-        if !editable(row, s) { return " [-]"; }
+        if !self.can_edit(row, s) { return " [-]"; }
         match row {
+            Row::Classic | Row::Enhanced => {
+                let picked = match self.draft {
+                    Some(Draft::Mode(on)) => on,
+                    _ => self.graphics_mode.unwrap_or_default().1,
+                };
+                if picked == (row == Row::Enhanced) { " [o]" } else { " [ ]" }
+            }
             Row::Level(choice) => {
                 let picked = match (g.applying, self.draft) {
                     (Some(c), _) | (None, Some(Draft::Level(c))) => c,
@@ -868,7 +945,7 @@ impl Panel {
                 };
                 if picked == choice { " [o]" } else { " [ ]" }
             }
-            Row::Apply if g.applying.is_some() || matches!(self.draft, Some(Draft::Level(_))) => " [!]",
+            Row::Apply if g.applying.is_some() || matches!(self.draft, Some(Draft::Level(_) | Draft::Mode(_))) => " [!]",
             Row::Apply => " [-]",
             Row::KeepLevel | Row::SwitchAuto | Row::Back => "",
             Row::FirstPerson => " [>]",
@@ -884,6 +961,13 @@ impl Panel {
     }
     fn note(&self, s: Snapshot) -> &'static str {
         let g = s.graphics;
+        if self.page == Page::GraphicsMode {
+            if self.draft.is_some() { return "Apply saves this mode. Restart the game to use it."; }
+            if self.graphics_mode.is_some_and(|(active, saved)| active != saved) {
+                return "Mode saved. Restart the game to switch graphics.";
+            }
+            return "Enhanced adds indirect light, reflections and shop shadows. Detail follows the graphics level.";
+        }
         if matches!(self.draft, Some(Draft::Street(..))) {
             return "Press Enter to rebuild the streets with this value. Moving away keeps the old one.";
         }
@@ -915,7 +999,7 @@ impl Panel {
                     label: t(label),
                     value: t(value),
                     selected: i<self.order().len()&&i == usize::from(self.selected),
-                    editable: i<self.order().len()&&editable(row, snapshot),
+                    editable: i<self.order().len()&&self.can_edit(row, snapshot),
                 }
             }),
             message: t(self.note(snapshot)),
@@ -946,6 +1030,7 @@ fn title(page: Page) -> &'static str {
     match page {
         Page::Main => "Display",
         Page::Graphics => "Graphics options",
+        Page::GraphicsMode => "Graphics mode",
         Page::Quality => "Graphics level",
         Page::Shadows => "Shadows and reflections",
         Page::Materials => "Streets and surfaces",
@@ -1035,6 +1120,9 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::Levels | Row::Quality => ("Graphics level",choice_label(g)),
         Row::Level(choice) => (level_name(choice),""),
         Row::Apply => ("Apply",""),
+        Row::GraphicsMode => ("Graphics mode", ""),
+        Row::Classic => ("Classic", ""),
+        Row::Enhanced => ("Enhanced (experimental)", ""),
         Row::Back => ("Back",""),
         Row::Graphics => ("Graphics options",""),
         Row::ImageQuality => ("Image quality",""),
@@ -1105,6 +1193,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::KeepLevel=>true,
+        Row::GraphicsMode | Row::Classic | Row::Enhanced => s.graphics.applying.is_none(),
         Row::SwitchAuto=>s.supports.automatic_quality&&!s.graphics.ground_preparing,
         Row::PopulationControls|Row::Back|Row::Graphics|Row::RoofControls|Row::Effects|Row::ImageQuality|Row::ShadowControls|Row::Surfaces=>true,
         Row::Level(_)=>levels_offered(s)&&s.graphics.applying.is_none(),
@@ -1155,6 +1244,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         return "Preparing the last change. The picture stays as it was until it is ready.";
     }
     match selected {
+        Row::GraphicsMode | Row::Classic | Row::Enhanced => "Choose Classic or Enhanced for the next launch.",
         Row::CrowdDensity if g.population.crowd_fixed => fixed,
         Row::LampLevel if g.shadows.lamp_fixed => fixed,
         Row::Sharpness if g.sharpness_fixed => fixed,
@@ -1258,6 +1348,15 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Stick only" => "Jen páka",
         "Stick and pedals" => "Páka a pedály",
         "Graphics level"=>"Úroveň grafiky",
+        "Graphics mode"=>"Režim grafiky",
+        "Classic"=>"Klasický",
+        "Enhanced"=>"Vylepšený",
+        "Enhanced (experimental)"=>"Vylepšený (experimentální)",
+        "Next launch"=>"Po restartu",
+        "Choose Classic or Enhanced for the next launch."=>"Vyberte režim grafiky pro příští spuštění.",
+        "Apply saves this mode. Restart the game to use it."=>"Tlačítkem Použít režim uložíte. Změna se projeví po restartu hry.",
+        "Mode saved. Restart the game to switch graphics."=>"Režim uložen. Změna se projeví po restartu hry.",
+        "Enhanced adds indirect light, reflections and shop shadows. Detail follows the graphics level."=>"Vylepšený režim přidává nepřímé světlo, odrazy a stíny výloh podle úrovně grafiky.",
         "Roofs, trees and lights"=>"Střechy, stromy a světla",
         "Leaves on tree crowns"=>"Listí v korunách stromů",
         "Light beams and glints"=>"Kužely světla a odlesky",

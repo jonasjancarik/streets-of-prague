@@ -16,8 +16,9 @@ pub fn shader() -> String {
         .find("struct Output")
         .expect("shared source resource declarations");
     crate::sun_shadows::material_shader(&format!(
-        "{}\n{}",
+        "{}\nconst window_falloff = {};\n{}",
         &source[..end],
+        sop_world::building_close::window_falloff(),
         include_str!("../../../shaders/native_foot_shade.wgsl")
     ))
 }

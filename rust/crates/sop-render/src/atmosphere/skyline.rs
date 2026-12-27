@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 pub(crate) fn enabled() -> bool {
     static SKYLINE: OnceLock<bool> = OnceLock::new();
-    *SKYLINE.get_or_init(|| std::env::var("SOP_SKYLINE_HAZE").as_deref() == Ok("1"))
+    *SKYLINE.get_or_init(|| crate::graphics_mode::feature("SOP_SKYLINE_HAZE"))
 }
 
 /// Under low rain clouds the city lights up the horizon and the underside of

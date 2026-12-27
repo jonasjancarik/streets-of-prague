@@ -28,6 +28,11 @@ impl View {
     }
 }
 
+const WIDTH: u32 = 1024;
+const HEIGHT: u32 = 512;
+pub(crate) const GPU_BYTES: u64 =
+    WIDTH as u64 * HEIGHT as u64 * 4 + std::mem::size_of::<View>() as u64;
+
 pub(crate) struct Shadow {
     camera: Buffer,
     bind: BindGroup,
@@ -87,8 +92,8 @@ impl Shadow {
             .create_texture(&TextureDescriptor {
                 label: Some("Shop caster depth"),
                 size: Extent3d {
-                    width: 1024,
-                    height: 512,
+                    width: WIDTH,
+                    height: HEIGHT,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,

@@ -12,6 +12,7 @@ pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
             }]
 }
 pub mod pipeline_builds;
+pub mod graphics_mode;
 use crate::pipeline_builds::PipelineBuild as _;
 pub mod render_resolution;
 mod roof_fittings;

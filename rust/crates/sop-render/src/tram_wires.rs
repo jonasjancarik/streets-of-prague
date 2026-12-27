@@ -508,7 +508,7 @@ impl ReadyTramWires {
         );
         let legacy_code = shader(None)?;
         let glints = i.source.is_some_and(|s| s.profile == SourceProfile::BaseLightingAtmosphereNoPost)
-            && std::env::var("SOP_WIRE_GLINTS").as_deref() == Ok("1");
+            && crate::graphics_mode::feature("SOP_WIRE_GLINTS");
         let material_size = if glints { GLINT_MATERIAL_BYTES } else { MATERIAL_BYTES };
         let source_code = i.source.map(|s| wire_shader(Some(s.profile), glints)).transpose()?;
         let device = i.device;

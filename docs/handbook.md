@@ -64,9 +64,22 @@ photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
 
-On the graphics branch, **F9** switches the additional indirect light on and
-off in play. See [Native lighting and reflections](graphics-reflections.md)
-for the Újezd × Vítězná day and night scenes, comparison switches and current limits.
+On the graphics branch, open **Escape → Display → Graphics options → Graphics mode**
+in a native streamed game with a save profile. Choose **Classic** (the default)
+or **Enhanced (experimental)**, press **Apply**, then restart the game with the
+same profile. The menu shows which mode is in use and which will start next.
+Backing out before Apply discards the selection. Both modes use the same saves
+and graphics level. Level changes still apply during play.
+
+Enhanced adds local reflections where car probes are available, wet pavement
+highlights, district lamp colours, more detailed distant façades and indirect
+lighting. High and Ultra can use emissive shop windows and moving shadows
+at street level. Medium keeps simpler bounce. Low and Lowest skip the extra
+bounce. Overhead skips street GI. **F9** toggles the extra bounce for the
+session. It does not change the stored mode or allocate an atlas in Classic.
+Explicit per-effect launch overrides still take precedence for comparisons.
+See [Native lighting and reflections](graphics-reflections.md) for the
+Újezd × Vítězná scenes and current limits.
 
 Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
 Display > Graphics level picks a level and changes it once, on Apply. See the

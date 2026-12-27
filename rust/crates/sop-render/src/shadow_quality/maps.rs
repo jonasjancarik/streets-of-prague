@@ -104,7 +104,7 @@ impl Renderer {
         let a=self.shared_atmosphere.as_ref().context("actual retained shadow maps absent")?;
         let depth=|t:&wgpu::Texture|u64::from(t.width())*u64::from(t.height())*u64::from(t.depth_or_array_layers())*4;
         let bytes=if q.sun_size!=a.sun_shadows.size{depth(&a.sun_shadows.texture)}else{0}
-            +if q.lamp_size!=a.lamps.size{a.lamps.textures.iter().map(|t|depth(t)*2).sum()}else{0}
+            +if q.lamp_size!=a.lamps.size{a.lamps.textures.iter().map(|t|depth(t)*2).sum::<u64>()+crate::street_lamps::lighting_reserve(a.lamps.size)}else{0}
             +if a.lamps.close.allocated()!=(q.lamp_level>=3){depth(&a.lamps.close.texture)}else{0};
         Ok(usize::try_from(bytes)?)
     }
@@ -259,7 +259,7 @@ impl RawMaps {
     pub(crate) fn allocated_bytes(&self)->u64{
         self.sun.as_ref().map_or(0,|t|u64::from(t.width())*u64::from(t.height())*4)
             +self.close.as_ref().map_or(0,|t|u64::from(t.width())*u64::from(t.height())*u64::from(t.depth_or_array_layers())*4)
-            +self.lamps.as_ref().map_or(0,|ts|ts.iter().map(|t|u64::from(t.width())*u64::from(t.height())*8).sum())
+            +self.lamps.as_ref().map_or(0,|ts|ts.iter().map(|t|u64::from(t.width())*u64::from(t.height())*8).sum::<u64>()+crate::street_lamps::lighting_reserve(ts[0].width()))
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn clear(&self,encoder:&mut wgpu::CommandEncoder){clear_maps(encoder,&self.sun,&self.lamps,&self.close);}

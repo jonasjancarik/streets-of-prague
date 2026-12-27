@@ -43,7 +43,7 @@ fn two_pulses_per_side_keep_strict_source_edges() {
 mod types;
 mod local_light;
 mod emissive;
-pub(crate) use emissive::levels;
+pub(crate) use emissive::{levels, lighting_reserve};
 pub use types::*;
 pub(crate) fn map_usage(layer: usize) -> wgpu::TextureUsages {
     let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;

@@ -9,6 +9,15 @@ use std::{
 };
 /// streetQuality.ts Max: logical close walls, independent of physical stairs.
 pub const MAX_SOURCE_WALLS:usize=54;
+// The baked pavement vertices and the receiving shader must agree for
+// the lifetime of every streamed tile, including after a device reset.
+static WINDOW_FALLOFF: OnceLock<bool> = OnceLock::new();
+pub fn initialize_window_falloff(enabled: bool) {
+    WINDOW_FALLOFF.set(enabled).expect("window falloff initialized twice");
+}
+pub fn window_falloff() -> bool {
+    WINDOW_FALLOFF.get().copied().unwrap_or(false)
+}
 /// One shared flight pool, not a per-wall quota. Allow four entrances
 /// per full-detail wall on average plus the former bank for held support.
 /// Every actual collider and retained draw still needs its own credit.

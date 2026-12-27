@@ -45,7 +45,7 @@ use tram_turn::{TRAM_REACH, tram_way};
 
 pub(crate) fn overhead_windows() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("SOP_OVERHEAD_WINDOWS").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| sop_render::graphics_mode::feature("SOP_OVERHEAD_WINDOWS"))
 }
 #[cfg(feature = "rapier-physics")]
 pub(crate) use worker_pool::{WorkerRoom, retained_limit};

@@ -390,6 +390,19 @@ where
         };
         self.persistence(outcome)
     }
+    pub fn enhanced_graphics(&self) -> bool {
+        self.store.get_item("graphicsMode").ok().flatten().as_deref() == Some("enhanced")
+    }
+
+    pub fn set_enhanced_graphics(&mut self, on: bool) -> Persistence {
+        let value = if on { "enhanced" } else { "classic" };
+        let outcome = match self.store.set_item("graphicsMode", value) {
+            Ok(()) => PersistenceOutcome::Stored,
+            Err(_) => PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
+    }
+
     pub fn statistics_enabled(&self)->bool {
         self.store.get_item("telemetry").ok().flatten().as_deref()==Some("on")
     }

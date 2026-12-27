@@ -240,7 +240,7 @@ fn palette_key(row: Row, districts: bool) -> &'static str {
 
 fn lamp_districts() -> bool {
     static DISTRICTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DISTRICTS.get_or_init(|| std::env::var("SOP_LAMP_DISTRICTS").as_deref() == Ok("1"))
+    *DISTRICTS.get_or_init(|| sop_render::graphics_mode::feature("SOP_LAMP_DISTRICTS"))
 }
 fn colour(source: &Prepared, row: Row) -> [f32; 3] {
     source.metadata().palette[palette_key(row, lamp_districts())].map(|n| n as f32)

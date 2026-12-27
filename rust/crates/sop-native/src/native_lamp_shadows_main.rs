@@ -29,8 +29,8 @@ impl LocalLight {
         Self {
             lamps,
             bounce,
-            probe_gi: std::env::var("SOP_PROBE_GI").as_deref() == Ok("1"),
-            local_reflections: std::env::var("SOP_LOCAL_REFLECTIONS").as_deref() == Ok("1"),
+            probe_gi: sop_render::graphics_mode::feature("SOP_PROBE_GI"),
+            local_reflections: sop_render::graphics_mode::feature("SOP_LOCAL_REFLECTIONS"),
             notice_until: None,
         }
     }

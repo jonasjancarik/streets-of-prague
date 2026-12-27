@@ -23,8 +23,19 @@ pub(crate) fn levels(layer: usize, size: u32) -> u32 {
         layer == 2
             && fits(size)
             && cfg!(not(target_arch = "wasm32"))
-            && std::env::var("SOP_EMISSIVE_VOXELS").as_deref() == Ok("1"),
+            && crate::graphics_mode::feature("SOP_EMISSIVE_VOXELS"),
     )
+}
+
+// Reserve the lazy depth target and camera before a window enters view.
+pub(crate) fn lighting_reserve(size: u32) -> u64 {
+    if levels(2, size) == 1 {
+        return 0;
+    }
+    let side = u64::from(size / 8);
+    let shadows = std::env::var("SOP_WINDOW_SPILL").as_deref() != Ok("0")
+        && std::env::var("SOP_WINDOW_SHADOWS").as_deref() != Ok("0");
+    side * side * 8 + if shadows { crate::source_scene::window_shadow::GPU_BYTES } else { 0 }
 }
 
 #[derive(PartialEq)]

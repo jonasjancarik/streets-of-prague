@@ -3748,6 +3748,13 @@ impl App {
             self.statistics.edit(edit);
         }
         match action {
+            Action::SaveGraphicsMode(on) => {
+                let receipt = self.audio_preferences.set_enhanced_graphics(on);
+                if receipt == native_audio_preferences::Persistence::Stored {
+                    self.settings_panel.expose_graphics_mode(sop_render::graphics_mode::enhanced(), on);
+                }
+                self.settings_receipt = Some(receipt);
+            }
             Action::Edit(Edit::ManualQuality(choice)) => self.apply_level(choice),
             Action::CancelLevel => { self.cancel_level(); }
             Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
@@ -11987,6 +11994,7 @@ impl App {
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
+            value["graphics_mode"] = serde_json::json!(if sop_render::graphics_mode::enhanced() { "enhanced" } else { "classic" });
             value["indirect_light"] = serde_json::json!({
                 "requested": self.local_light.requested(),
                 "active": self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.street_indirect_active()),
@@ -15646,6 +15654,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             },
         },
     );
+    let enhanced = options.stream && options.source_atmosphere && audio_preferences.enhanced_graphics();
+    sop_render::graphics_mode::initialize(enhanced);
     let armed=options.developer_pistol&&audio_preferences.developer_pistol();
     audio_preferences.launch_graphics(options.graphics,options.water);
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
@@ -15993,6 +16003,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
+    if app.options.stream && app.options.source_atmosphere && app.options.save_dir.is_some() {
+        app.settings_panel.expose_graphics_mode(enhanced, enhanced);
+    }
     if let Some(on)=app.statistics.configure(app.options.go,app.audio_preferences.statistics_enabled()){
         app.statistics.launched(app.launched);
         app.statistics.observe(&mut app.progress.wallet);

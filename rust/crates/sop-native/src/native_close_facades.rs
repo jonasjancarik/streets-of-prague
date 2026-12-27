@@ -273,7 +273,9 @@ pub(crate) struct Request {
 impl Request {
     pub(super) fn for_view(street: Street, street_view: bool) -> Self {
         static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let mode = MODE.get_or_init(|| std::env::var("SOP_FRONT_RANGE").unwrap_or_default());
+        let mode = MODE.get_or_init(|| std::env::var("SOP_FRONT_RANGE").unwrap_or_else(|_| {
+            if sop_render::graphics_mode::enhanced() { "max".into() } else { String::new() }
+        }));
         Self::new(street, street_view, mode)
     }
 
