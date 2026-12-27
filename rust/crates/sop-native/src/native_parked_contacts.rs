@@ -154,6 +154,10 @@ impl<'a> Index<'a> {
     pub(super) fn build(traffic: &'a NativeTraffic, motion: &'a NativeMotion) -> Option<Self> {
         Self::from_movers(movers(traffic, motion))
     }
+    /// Cars at rest that are still in the solver. They are absent from the movers.
+    pub(super) fn resting(motion: &'a NativeMotion) -> Option<Self> {
+        Self::from_movers(resting(motion))
+    }
     fn from_movers(vehicles: impl Iterator<Item = &'a CityVehicle>) -> Option<Self> {
         let mut index = Self {
             slots: [None; 256],
@@ -201,6 +205,21 @@ impl<'a> Index<'a> {
         }
         Some(false)
     }
+}
+fn resting(motion: &NativeMotion) -> impl Iterator<Item = &CityVehicle> {
+    motion.loose().iter().map(|v| v.vehicle())
+        .filter(|v| v.source_parked_origin() && v.car.external_motion.is_some_and(|m| m.sleeping))
+}
+/// A resting car may wake in the coming step, so a dormant one it could touch joins it.
+pub(super) fn beside_resting(
+    index: Option<&Index<'_>>,
+    motion: &NativeMotion,
+    probe: driver::ParkedProbe<'_>,
+    support: &sop_core::support::Support,
+    world: &impl sop_core::play::Ground,
+) -> bool {
+    let test = |v: &CityVehicle| driver::parking::reachable(&v.car, &v.support, probe.car(), support, world);
+    index.and_then(|ix| ix.any(probe, test)).unwrap_or_else(|| resting(motion).any(test))
 }
 pub(super) fn reachable(
     index: Option<&Index<'_>>,

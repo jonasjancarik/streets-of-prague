@@ -366,6 +366,28 @@ impl Registry {
         }
         Ok(any)
     }
+    /// Taking a car out of the solver wakes the ones that rest against it. A car goes only
+    /// together with every resting car it could then touch. Returns whether any still goes.
+    #[cfg(feature="rapier-physics")]
+    pub fn keep_touching(&mut self, motion: &NativeMotion, world: &impl Ground) -> bool {
+        let entries = || self.homes.iter().enumerate()
+            .flat_map(|(h, home)| home.cars.iter().enumerate().map(move |(r, e)| (h, r, e)));
+        let mut going: Vec<_> = entries().filter(|(_, _, e)| e.selected)
+            .filter_map(|(h, r, e)| Some((h, r, motion.vehicle(e.active?)?))).collect();
+        let mut staying: Vec<_> = motion.loose().iter().map(|v| v.vehicle())
+            .filter(|v| v.source_parked_origin() && !going.iter().any(|g| g.2.id() == v.id())).collect();
+        let mut kept = Vec::new();
+        while let Some(v) = staying.pop() {
+            going.retain(|&(h, r, g)| {
+                let touching = crate::native_physics::driver::parking::reachable(&v.car, &v.support, &g.car, &g.support, world);
+                if touching { kept.push((h, r)); staying.push(g); }
+                !touching
+            });
+        }
+        let any = !going.is_empty();
+        for (h, r) in kept { self.homes[h].cars[r].selected = false; }
+        any
+    }
     #[cfg(feature="rapier-physics")]
     pub fn handback_at(&self,home:usize,row:usize)->Option<CityActorId>{
         let e=&self.homes[home].cars[row];

@@ -81,8 +81,8 @@ pub trait Nearby {
     ) -> Result<(), NetworkError>;
 }
 // This adapter is private to Network::refresh; route queries cannot opt in.
-struct Learned<'a, N> { near: &'a mut N, complete: bool }
-impl<N: Nearby> Nearby for Learned<'_, N> {
+struct Learned<'a> { near: &'a mut dyn Nearby, complete: bool }
+impl Nearby for Learned<'_> {
     fn drive(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<DriveEdge>)) -> Result<(), NetworkError> {
         self.complete &= self.near.learned_drive(at, radius, visit)?;
         Ok(())
@@ -371,6 +371,14 @@ impl Network {
         self.work.set(work);
         Ok(())
     }
+    /// A search may reach a path at the edge of the loaded map, or a long one that
+    /// leaves it. Until the streets beside it are known it counts as a pavement:
+    /// the slow choice, so no vehicle turns onto it by mistake.
+    fn beside_street(&self, e: &WalkEdge, near: &mut impl Nearby) -> Result<bool, NetworkError> {
+        let mut known = Learned { near, complete: true };
+        let beside = self.pavement(e, &mut known)?;
+        Ok(beside || !known.complete)
+    }
     fn pavement(&self, e: &WalkEdge, near: &mut impl Nearby) -> Result<bool, NetworkError> {
         if e.raw().hw == "pedestrian" {
             return Ok(false);
@@ -568,7 +576,7 @@ impl Network {
             }
             let evaluated=(||{for &i in candidates.iter() {
                 let Owner::Walk(e)=&self.edges[usize::from(i)].owner else{unreachable!("checked walk candidate")};
-                if self.pavement(e, near)? {
+                if self.beside_street(e, near)? {
                     continue;
                 }
                 self.charge(e.path().pts().len())?;
@@ -685,7 +693,7 @@ impl Network {
                 let Owner::Walk(e)=&self.edges[usize::from(i)].owner else{unreachable!("checked walk candidate")};
                 self.charge(e.path().pts().len())?;
                 let p = project(e.path(), at[0], at[1], 0., e.path().length());
-                if p.d + 15. < best_d && !self.pavement(e, near)? {
+                if p.d + 15. < best_d && !self.beside_street(e, near)? {
                     let q = e.path().at(p.s);
                     best = Some([q.x, q.y]);
                     best_d = p.d + 15.;
@@ -814,9 +822,8 @@ impl Network {
                     let weight = if edge.pavement_complete {
                         edge.cost()
                     } else if let Owner::Walk(e) = &edge.owner {
-                        // A sync-only missing neighbor cannot turn into a cheap
-                        // path. Resolve this actual expanded edge strictly.
-                        if self.pavement(e, near)? { 10. } else { 3. }
+                        // A sync-only missing neighbor cannot turn into a cheap path.
+                        if self.beside_street(e, near)? { 10. } else { 3. }
                     } else { unreachable!() };
                     let cost = gn + edge.line().length() * weight;
                     let key = edge.target(link.back);

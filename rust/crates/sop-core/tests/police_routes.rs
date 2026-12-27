@@ -388,6 +388,40 @@ fn sync_only_subset_is_provisional_and_refresh_retries_actual_neighbor_receipts(
     assert_eq!(budget.usage().bytes, 0);
 }
 
+/// An ambulance crossed a path whose middle lay in a tile that wasn't loaded.
+#[test]
+fn a_path_with_unknown_streets_beside_it_is_slow_and_no_error() {
+    struct Hole<'a>(Actual<'a>);
+    impl Nearby for Hole<'_> {
+        fn learned_drive(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<DriveEdge>)) -> Result<bool, NetworkError> {
+            self.0.drive(at, radius, visit)?;
+            Ok(!(110. ..190.).contains(&at[0]))
+        }
+        fn drive(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<DriveEdge>)) -> Result<(), NetworkError> {
+            if (110. ..190.).contains(&at[0]) { return Err(NetworkError::Invalid("tile not loaded")); }
+            self.0.drive(at, radius, visit)
+        }
+        fn walk(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<WalkEdge>)) -> Result<(), NetworkError> {
+            self.0.walk(at, radius, visit)
+        }
+    }
+    let budget = GraphBudget::new(GraphLimits::default());
+    let mut d = DriveGraph::with_budget(budget.clone());
+    let mut w = WalkGraph::with_budget(budget.clone());
+    let roads = d.add_batch(vec![
+        edge("ab", "a", "b", [0., 0.], [100., 0.], "residential"),
+        edge("cd", "c", "d", [200., 0.], [300., 0.], "residential"),
+    ]).unwrap();
+    let foot = w.add_batch(vec![edge("bc", "b", "c", [100., 0.], [200., 0.], "footway")]).unwrap();
+    let mut near = Hole(Actual { drive: &d, walk: &w });
+    let n = Network::prepare(&d, &w, &mut near).unwrap();
+    assert_eq!(n.incomplete_edges(), 1);
+    assert!(n.route(&d, &w, [5., 0.], [295., 0.], None, &mut near).unwrap().is_some());
+    // A start or an end in the hole is still an error, so the caller asks for the tile.
+    assert!(n.route(&d, &w, [5., 0.], [150., 0.], None, &mut near).is_err());
+    drop(n); d.release(roads).unwrap(); w.release(foot).unwrap();
+}
+
 /// Same actual25-tile Ujezd graph as the captured R135b browser route. Explicit
 /// input path keeps local data optional; no network, fabricated geometry or
 /// production path fallback is used by this affected integration case.

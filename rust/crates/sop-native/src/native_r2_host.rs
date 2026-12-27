@@ -1115,8 +1115,11 @@ impl App {
                 if !v.car.external_motion.is_some_and(|m|
                     m.sleeping && m.linear_velocity == [0.;3] && m.angular_velocity == [0.;3]
                 ){return Ok(false);}
+                // Not yet able to leave, so its neighbours must see it as staying.
+                if motion.parked_handback_ready(id)==Err(crate::native_motion::Error::Sequence)
+                    ||!self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{return Ok(false);}
                 Ok(relevant(id,crate::native_physics::driver::ParkedProbe::new(&v.car,v.support.height),&v.support,motion,traffic,&props,index.as_ref())?.is_none())
-            })?
+            })? && registry.keep_touching(motion,&world)
         };
         if any_handback {
             for home in 0..registry.home_len(){
@@ -1151,10 +1154,15 @@ impl App {
                 let scan = wake_queries.as_mut().context("actual parked wake issuer")?;
                 scan(p).map_err(|e| anyhow::anyhow!("actual sleeping parked contact preflight: {e:?}"))
             };
+            let resting = parked_contacts::Index::resting(motion);
             let burning = self.fire.fires.as_ref().is_some_and(|f| f.keys().next().is_some());
             registry.plan_promotions(motion, &world, stream.navigation.drive.budget(), |p, provider| {
                 if sleeping_overlap(p)? {
                     return Ok(Some("sleeping contact"));
+                }
+                if parked_contacts::beside_resting(resting.as_ref(), motion,
+                    crate::native_physics::driver::ParkedProbe::parked(p), p.support(), &world) {
+                    return Ok(Some("resting contact"));
                 }
                 if p.car().requires_external_import() && p.car().external_motion.as_ref().is_some_and(|m|
                     m.linear_velocity != [0.; 3] || m.angular_velocity != [0.; 3])
