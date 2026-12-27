@@ -2039,12 +2039,15 @@ fn furnish(m: &mut Make, desc: &Desc) {
                         m.fence(p, h.dir, vec2(0.8, 0.8));
                         m.shade(p, h.dir, vec2(0.8, 0.8));
                     } else if round {
-                        for j in 0..12 {
-                            let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 12.).extend(0.) * 0.38;
+                        // The ribs of the steel ones are one to a side.
+                        let (n, r) = if mat_ == mat::RIB { (12, 0.38) } else if h.island { (24, 0.3) } else { (24, 0.38) };
+                        for j in 0..n {
+                            let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / n as f32).extend(0.) * r;
                             let up = Vec3::Z * h.height;
                             m.s.quads.push(Quad { p: [a(j), a(j + 1), a(j + 1) + up, a(j) + up], mat: mat_, colour });
                         }
-                        m.fence(p, h.dir, vec2(0.7, 0.7));
+                        m.fence(p, h.dir, Vec2::splat(r * 2. - 0.05));
+                        m.shade(p, h.dir, Vec2::splat(r * 2. - 0.05));
                     } else {
                         let size = if st.column_shape.as_deref() == Some("slab") { vec3(1.8, 0.4, h.height) } else { vec3(0.7, 0.7, h.height) };
                         m.thing(p, h.dir, size, mat_, colour);
@@ -2059,6 +2062,10 @@ fn furnish(m: &mut Make, desc: &Desc) {
             for i in 0..=count {
                 let p = h.point((i as f32 - count as f32 * 0.5) * step, 0., h.z[0] - BED);
                 let up = Vec3::Z * (h.height + BED);
+                if st.column_shape.as_deref() == Some("square") {
+                    m.block(p, h.dir, vec3(0.75, 0.55, h.height + BED), mat_, colour);
+                    continue;
+                }
                 for j in 0..16 {
                     let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 16.).extend(0.) * 0.3;
                     m.s.quads.push(Quad { p: [a(j), a(j + 1), a(j + 1) + up, a(j) + up], mat: mat_, colour });

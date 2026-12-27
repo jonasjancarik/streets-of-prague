@@ -630,7 +630,7 @@
     },
     "ceiling": {
      "finish": "metal_panel",
-     "colour": "#6e5b48"
+     "colour": "#8a8276"
     },
     "floor": {
      "finish": "granite",
@@ -644,7 +644,8 @@
      "s#4a4540:0.45",
      "s#cfc7b4:3"
     ],
-    "letters": "#b08a3c"
+    "letters": "#b08a3c",
+    "lights_across": true
    }
   }
  },
