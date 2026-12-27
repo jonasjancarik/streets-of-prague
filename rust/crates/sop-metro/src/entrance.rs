@@ -31,6 +31,10 @@ fn reach(e: &Exit) -> (Vec2, Vec2) {
     let own = |p: &Vec3| { let d = (*p - e.at).truncate(); vec2(d.dot(e.dir), d.dot(e.dir.perp())) };
     e.opening.iter().map(own).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)))
 }
+/// How thick the walls about the stairs are and how far they reach before the top step.
+pub fn wall(e: &Exit) -> (f32, f32) {
+    match e.look { Look::Plain => (0.24, 0.), Look::Glass => (0.2, LIP), _ => (THICK, LIP) }
+}
 /// Where someone who walks into the walls about the stairs has to stand instead.
 pub fn aside(e: &Exit, p: Vec2) -> Option<Vec2> {
     const BODY: f32 = 0.25;
@@ -38,8 +42,9 @@ pub fn aside(e: &Exit, p: Vec2) -> Option<Vec2> {
     let (lo, hi) = reach(e);
     let o = p - e.at.truncate();
     let (q, side) = (vec2(o.dot(e.dir), o.dot(e.dir.perp())), (hi.y - lo.y) * 0.5);
-    let thick = match e.look { Look::Plain => 0.24, Look::Glass => 0.2, _ => THICK } + BODY;
-    let (back, front) = (lo.x - thick, if e.look == Look::Plain { 0. } else { LIP } + BODY);
+    let (thick, lip) = wall(e);
+    let thick = thick + BODY;
+    let (back, front) = (lo.x - thick, lip + BODY);
     let y = q.y.abs();
     if q.x <= back || q.x >= front || y >= side + thick { return None; }
     // The way in is free, but not for whoever comes over a wall.

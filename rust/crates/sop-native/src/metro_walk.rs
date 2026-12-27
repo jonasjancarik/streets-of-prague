@@ -496,7 +496,12 @@ impl App {
                 if e.opening.len() < 3 { return None; }
                 let [top, size] = sop_metro::entrance::mouth(e);
                 let c = site.city(e.at);
-                Some(crate::native_crowd::Stairs { at: [c[0], -c[2]], down: [-e.dir.x as f64, -e.dir.y as f64], half: size.z as f64, long: top.w as f64, slope: ((i.b.z - i.a.z) / i.run()) as f64 })
+                // The sides of the escalators.
+                let mut rails = [f64::NAN; 6];
+                let sides = i.lanes.iter().filter(|l| l.kind != sop_metro::layout::LaneKind::Stairs).flat_map(|l| [l.v - l.half - 0.05, l.v + l.half + 0.05]);
+                for (r, v) in rails.iter_mut().zip(sides) { *r = v as f64; }
+                let (thick, lip) = sop_metro::entrance::wall(e);
+                Some(crate::native_crowd::Stairs { rails, thick: thick as f64, lip: lip as f64, at: [c[0], -c[2]], down: [-e.dir.x as f64, -e.dir.y as f64], half: size.z as f64, long: top.w as f64, slope: ((i.b.z - i.a.z) / i.run()) as f64 })
             }));
         }
         // The walls about the stairs stand in nobody's map: whoever walks into them slides along.

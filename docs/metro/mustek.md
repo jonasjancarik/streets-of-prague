@@ -65,6 +65,9 @@ podél domu; polohy a důvod jsou v `pipeline/metro_overrides.json`. Mapa má v 
 průchody, které k původním bodům vedly. Hra kvůli nim vedle některých vstupů kreslí holou zeď
 s otvorem a u E8 vynechává přízemí.
 
+Zdi, zábradlí eskalátorů a zadní strana schodiště zastaví hráče i chodce. Dolů se jde jen
+otevřeným koncem.
+
 ## Ověření ve hře
 
 - [x] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů (automatický test)

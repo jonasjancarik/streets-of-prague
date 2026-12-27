@@ -171,6 +171,32 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         })
     }
 }
+/// The street with the metro stairs in it, which the map does not know.
+struct Walled<'a, E> {
+    street: E,
+    stairs: &'a [Stairs],
+}
+impl<E: Environment> Environment for Walled<'_, E> {
+    fn cell(&self, x: f64, y: f64) -> Result<u8, NetworkError> {
+        if self.stairs.iter().any(|s| s.solid(x, y)) { return Ok(1); }
+        self.street.cell(x, y)
+    }
+    fn fence(&self, x: f64, y: f64, r: f64, up: f64) -> Result<bool, NetworkError> {
+        self.street.fence(x, y, r, up)
+    }
+    fn road(&self, x: f64, y: f64) -> Result<Option<bool>, NetworkError> {
+        self.street.road(x, y)
+    }
+    fn obstacles(&self, x: f64, y: f64, r: f64, visit: &mut dyn FnMut(crowd::Obstruction)) -> Result<(), NetworkError> {
+        self.street.obstacles(x, y, r, visit)?;
+        for s in self.stairs.iter().filter(|s| (s.at[0] - x).hypot(s.at[1] - y) < s.long + s.half + s.thick + r) {
+            for [a, b] in s.posts().filter(|p| (p[0] - x).hypot(p[1] - y) < r) {
+                visit(crowd::Obstruction { x: a, y: b, height: None, radius: s.thick * 0.5, vx: 0., vy: 0., kind: crowd::ObstructionKind::Piece });
+            }
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Receipt {
     pub updated: bool,
@@ -208,8 +234,38 @@ pub(crate) struct Stairs {
     pub half: f64,
     pub long: f64,
     pub slope: f64,
+    /// The walls on its sides and behind it, and how far they reach before the top step.
+    pub thick: f64,
+    pub lip: f64,
+    /// Sides of the escalators, across from the middle; what there is not is NaN.
+    pub rails: [f64; 6],
 }
 impl Stairs {
+    /// Out of the stairs, and across them.
+    fn local(&self, x: f64, y: f64) -> [f64; 2] {
+        let [x, y] = [x - self.at[0], y - self.at[1]];
+        [-x * self.down[0] - y * self.down[1], x * self.down[1] - y * self.down[0]]
+    }
+    /// Whether a person cannot stand here for the walls. The open end lets them in.
+    fn solid(&self, x: f64, y: f64) -> bool {
+        const BODY: f64 = 0.2;
+        let [out, across] = self.local(x, y);
+        let wide = across.abs();
+        if out < -self.long - self.thick - BODY || out > 1. + BODY || wide > self.half + self.thick + BODY { return false; }
+        let wall = out < self.lip + BODY && (out < -self.long + BODY || wide > self.half - BODY);
+        wall || out > -self.long && self.rails.iter().any(|v| (across - v).abs() < 0.1 + BODY)
+    }
+    /// Points along the walls, for people to choose a way past them in time.
+    fn posts(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let (side, back) = (self.half + self.thick * 0.5, -self.long - self.thick * 0.5);
+        let n = (self.lip - back).ceil() as usize;
+        let m = (side * 2.).ceil() as usize;
+        let sides = (0..=n).flat_map(move |i| { let x = back + (self.lip - back) * i as f64 / n as f64; [[x, -side], [x, side]] });
+        sides.chain((1..m).map(move |i| [back, side * (2. * i as f64 / m as f64 - 1.)])).map(|[out, across]| {
+            let [a, b] = self.down;
+            [self.at[0] - out * a + across * b, self.at[1] - out * b - across * a]
+        })
+    }
     /// How far below the pavement a step lies here.
     fn under(&self, x: f64, y: f64) -> f64 {
         let [x, y] = [x - self.at[0], y - self.at[1]];
@@ -897,12 +953,12 @@ impl NativeCrowd {
                     self.velocity(id, v[0], v[1])?;
                 }
             }
-            let env = NativeEnvironment {
+            let env = Walled { stairs: &self.stairs, street: NativeEnvironment {
                 ground,
                 traffic: Some(traffic),
                 velocities: Some(&self.velocities),
                 foreground: host.map_or_else(|| Some([game.car.vx, game.car.vy]), |h| h.original),
-            };
+            } };
             let player = walking_player(game, eye_gait_active);
             // Both the controller and door clock borrow the same frozen
             // holds. No admission or retirement can run inside this update.
@@ -1538,4 +1594,19 @@ pub(crate) struct StreetPass {
     pub count: usize,
     pub attempts: usize,
     pub pending: Option<sop_core::traffic::street_cycles::Choice>,
+}
+#[cfg(test)]
+#[test]
+fn metro_stairs_are_walled_but_open_in_front() {
+    let s = Stairs { at: [10., 20.], down: [0.6, 0.8], half: 2.7, long: 5.6, slope: 0.55, thick: 0.42, lip: 0.35, rails: [f64::NAN; 6] };
+    let at = |out: f64, across: f64| [10. - out * 0.6 + across * 0.8, 20. - out * 0.8 - across * 0.6];
+    let solid = |out, across| { let [x, y] = at(out, across); s.solid(x, y) };
+    for across in [-2., 0., 2.] { for out in [2., 0.5, 0., -2., -5.] { assert!(!solid(out, across), "{out} {across}"); } }
+    for across in [-2.9, 2.9] { for out in [0.3, -2., -5.7] { assert!(solid(out, across), "{out} {across}"); } }
+    for across in [-2.5, 0., 2.5] { assert!(solid(-5.8, across)); }
+    for (out, across) in [(-2., 3.5), (-2., -3.5), (-6.5, 0.)] { assert!(!solid(out, across)); }
+    assert!(s.posts().all(|[x, y]| s.solid(x, y)));
+    let rail = Stairs { rails: [0.5, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN], ..s };
+    let [x, y] = at(-1., 0.5);
+    assert!(rail.solid(x, y) && !s.solid(x, y));
 }
