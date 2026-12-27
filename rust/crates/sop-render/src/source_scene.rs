@@ -3332,16 +3332,42 @@ impl Renderer {
     timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
   pass.set_bind_group(0,m.camera_bind(),&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,shared,&[]);
   if secondary.cab {
-   // Use the ordinary untextured base for ground so this view never reads
-   // another mirror. Keep pedestrians on the same poses as the main camera.
-   pass.set_pipeline(&source.world[0]);
-   for page in self.pages.values().filter(|p|p.renderable()) {
-    for (_,chunk) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
-     if !chunk.visible(vp) || !chunk.visibility.visible(self.world_view.0,self.world_view.1) { continue; }
-     pass.set_vertex_buffer(0,chunk.vertices());
-     pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);
-     pass.draw_indexed(0..chunk.count,0,0..1);
+   // Unlike a puddle, a rear view needs both the sky and street. Use
+   // the mirror-off material binding to avoid reading the main reflection.
+   if packet.atmospheric().is_some_and(|a| a.uniform.show_dome()) && let Some(sky)=&source.dome {
+    pass.set_pipeline(sky);
+    pass.draw(0..3,0..1);
+   }
+   if let (Some(asphalt),Some(ground),Some(_))=(&self.native_asphalt,&self.ground_mirror,packet.native_asphalt) {
+    use sop_world::{MaterialFamily as M,render_roles::Role};
+    pass.set_bind_group(2,&ground.off,&[]);
+    let land=self.land_use.as_ref().filter(|_|packet.land_use.is_some());
+    let view=MainView{matrix:&vp,#[cfg(not(target_arch="wasm32"))] window:None};
+    if let Some(kit)=land {
+     kit.draw(&mut pass,&self.pages,view,self.world_view,&mut d,crate::land_use::Stage::Early(asphalt));
     }
+    for page in self.pages.values().filter(|p|p.renderable()) {
+     for chunk in &page.chunks {
+      if !chunk.visible(vp) || !chunk.visibility.visible(self.world_view.0,self.world_view.1) {continue;}
+      let mut first=0;
+      if chunk.role==Role::GroundBase && let Some(kit)=land {
+       kit.bind_base(&mut pass,true);
+      } else if let Some((kit,slot))=land.zip(crate::land_use::road_slot(chunk.material)) {
+       kit.bind_road(&mut pass,slot);
+      } else if chunk.material==M::Pavement && packet.native_pavement && let Some(kit)=&self.native_pavement {
+       kit.bind(&mut pass,true);
+      } else if matches!(chunk.material,M::Setts|M::AreaSetts) && packet.native_setts && let Some(kit)=&self.native_setts {
+       kit.bind(&mut pass,true,chunk.material==M::AreaSetts);
+      } else if matches!(chunk.material,M::Asphalt|M::AreaAsphalt|M::ShelteredAsphalt|M::KerbStone|M::ZebraPaint|M::LanePaint) {
+       first=asphalt.bind_for(&mut pass,true,chunk.material);
+      } else {continue;}
+      pass.set_vertex_buffer(0,chunk.vertices());
+      pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);
+      pass.draw_indexed(0..chunk.count,0,first..first+1);
+     }
+    }
+    pass.set_bind_group(1,&source.empty,&[]);
+    pass.set_bind_group(2,&source.empty,&[]);
    }
    if let Some(people)=&self.simple_people { people.draw(&mut pass,&mut d,true); }
    if let Some(people)=&self.city_avatars { people.draw(&mut pass,&mut d,true); }
