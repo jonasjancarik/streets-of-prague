@@ -109,6 +109,7 @@ impl CivilianView {
             - glam::DVec3::from_array(camera.eye))
         .normalize();
         actor.controller.set_umbrella(umbrella==Some(actor.id));
+        actor.controller.set_texting(p.texting);
         actor.controller.update_with_idle_choice(
             &self.prepared.source,
             &self.prepared.clips,

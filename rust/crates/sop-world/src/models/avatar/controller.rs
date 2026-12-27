@@ -94,6 +94,9 @@ pub struct AvatarController {
     gaits: [usize; 3],
     umbrella: usize,
     umbrella_up:bool,
+    texting: Option<bool>,
+    text_mix: f64,
+    text_time: f64,
     arm: usize,
     getin: usize,
     last: DVec3,
@@ -147,6 +150,9 @@ impl AvatarController {
             gaits: [index("walk")?, index("jog")?, index("run")?],
             umbrella: index("umbrella")?,
             umbrella_up:false,
+            texting: None,
+            text_mix: 0.,
+            text_time: 0.,
             arm: index("arm")?,
             getin: index("getin")?,
             last: DVec3::ZERO,
@@ -200,6 +206,9 @@ impl AvatarController {
     /// Source Rocketbox claim owns the umbrella decision; clips/pose remain in
     /// this one controller. Other roles retain their existing default false.
     pub fn set_umbrella(&mut self,up:bool){self.umbrella_up=up;}
+    /// None preserves ordinary idle selection for actors without a phone schedule.
+    pub fn set_texting(&mut self, texting: Option<bool>) { self.texting = texting; }
+
     fn targets(&mut self, clips: &AvatarClips, input: AvatarVisualInput<'_>) {
         self.want.fill(0.);
         let a = input.action;
@@ -352,6 +361,10 @@ impl AvatarController {
                 chance(self.person, 10) * clips.clips[self.umbrella].duration;
             self.times[self.arm] = self.times[self.umbrella];
             self.targets(clips, input);
+            if self.texting.is_some() && clips.clips[self.state.rest].key.contains("phone") {
+                self.want[clips.standing[0]] = self.want[self.state.rest];
+                self.want[self.state.rest] = 0.;
+            }
             self.weights = self.want;
             self.claimed = true;
         }
@@ -432,6 +445,13 @@ impl AvatarController {
                 self.want[self.state.rest] = 1.;
             }
         }
+        // Keep the normal idle clock and its RNG handoffs. If the schedule
+        // controls the phone, use a neutral base in place of random calls.
+        if self.texting.is_some() && self.want[self.state.rest] > 0.
+            && clips.clips[self.state.rest].key.contains("phone") {
+            self.want[self.state.rest] = 0.;
+            self.want[clips.standing[0]] = 1.;
+        }
         let mut stride = 0.;
         let mut sum = 0.;
         for &i in &self.order[..self.count] {
@@ -505,8 +525,23 @@ impl AvatarController {
             }
             self.samples[slot] = next;
         }
-        if !same {
-            self.evaluator.sample(source, clips, &self.samples[..self.count])?;
+        let allowed = plain && !self.umbrella_up && matches!(input.action.name, "idle" | "walk");
+        let target = f64::from(self.texting == Some(true) && allowed);
+        let prior = self.text_mix;
+        self.text_mix = if !allowed { 0. } else {
+            prior + (target - prior).clamp(-dt * 2.8, dt * 2.8)
+        };
+        let mut overlay = None;
+        if self.text_mix > 0. {
+            let clip = clips.index("cell_phone_textmessage").context("missing texting clip")?;
+            let duration = clips.clips[clip].duration;
+            if prior == 0. { self.text_time = chance(self.person, 11) * duration; }
+            self.text_time = (self.text_time + dt) % duration;
+            overlay = Some(AvatarClipSample { clip, time: self.text_time, weight: self.text_mix });
+            phone += self.text_mix;
+        }
+        if !same || prior != self.text_mix {
+            self.evaluator.sample_with_texting(source, clips, &self.samples[..self.count], overlay)?;
         }
         let placed = if let Some(seat) = input.seat {
             seat.place(input.target, clips.seated_hips)?
@@ -574,6 +609,9 @@ impl AvatarController {
         self.claimed = false;
         self.plain_palette = false;
         self.umbrella_up=false;
+        self.texting = None;
+        self.text_mix = 0.;
+        self.text_time = 0.;
         self.mounted = false;
         Ok(())
     }

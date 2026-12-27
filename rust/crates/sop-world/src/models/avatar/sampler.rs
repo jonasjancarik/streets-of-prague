@@ -190,6 +190,16 @@ impl AvatarEvaluator {
         clips: &AvatarClips,
         samples: &[AvatarClipSample],
     ) -> Result<&AvatarPalette> {
+        self.sample_with_texting(source, clips, samples, None)
+    }
+
+    pub(super) fn sample_with_texting(
+        &mut self,
+        source: &AvatarSource,
+        clips: &AvatarClips,
+        samples: &[AvatarClipSample],
+        texting: Option<AvatarClipSample>,
+    ) -> Result<&AvatarPalette> {
         ensure!(
             source.owns(&self.source)
                 && clips.owns(source)
@@ -300,6 +310,28 @@ impl AvatarEvaluator {
                 if self.rotation[current][node] != self.rotation[other][node] {
                     self.locals[node].rotation = self.rotation[current][node];
                 }
+            }
+        }
+        // Overlay local rotations only. Root, hips and feet stay on the
+        // gait clock. Record the result in the comparison bank as well so
+        // lowering the phone restores even otherwise static bones.
+        if let Some(sample) = texting {
+            let clip = &clips.clips[sample.clip];
+            let (l, r, t) = span(&clip.times, sample.time);
+            for track in &clip.tracks {
+                let AvatarKeys::Rotation(keys) = &track.keys else { continue };
+                let node = track.node;
+                let name = source.rig.nodes[node].name.as_str();
+                let arm = name.strip_prefix("Bip01_L_").or_else(|| name.strip_prefix("Bip01_R_"));
+                if !name.starts_with("Bip01_Neck") && name != "Bip01_Head"
+                    && !arm.is_some_and(|s| ["Clavicle","UpperArm","Forearm","Hand","Finger"]
+                        .iter().any(|prefix| s.starts_with(prefix))) { continue; }
+                let pose = if keys.len() == 1 { keys[0].map(f64::from) } else {
+                    slerp(keys[l].map(f64::from), keys[r].map(f64::from), t)
+                };
+                let value = slerp(self.rotation[current][node], pose, sample.weight);
+                self.rotation[current][node] = value;
+                self.locals[node].rotation = value;
             }
         }
         self.refresh(source);

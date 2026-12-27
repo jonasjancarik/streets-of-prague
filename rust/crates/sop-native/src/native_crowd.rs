@@ -70,6 +70,7 @@ pub struct Pose {
     pub state: crowd::State,
     pub pace: f64,
     pub animation: AnimationState,
+    pub texting: Option<bool>,
     pub then: Option<[f64; 2]>,
     pub hurt: Option<f64>,
     pub grave: bool,
@@ -1161,6 +1162,7 @@ impl NativeCrowd {
         let coverage=self.source_coverage()?;
         let mut floors = FloorPass::new(ground, coverage.as_deref());
         self.next.clear();
+        let clock = self.core.walking_time();
         let old_rows = if self.picture_in_order { &self.indices } else { &self.pose_indices };
         for (i, a) in self.core.people_mut().iter_mut().enumerate() {
             let sampled = if self.held[i] {
@@ -1202,6 +1204,7 @@ impl NativeCrowd {
                     state: p.state,
                     pace: p.pace,
                     animation: p.animation,
+                    texting: p.texting(clock),
                     then: p.then,
                     hurt: p.hurt,
                     grave: p.grave,

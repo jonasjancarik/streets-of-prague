@@ -3483,6 +3483,11 @@ then check the driving view and normal overhead zoom.
   they favour local foot traffic and streets that continue another two junctions.
   On narrow paths they keep right or wait to let the other direction through.
   A blocked walker can try a short detour and rejoin the path.
+- **Phones in the native game.** Close-up pedestrians use the texting
+  animation on their head and arms while their feet follow the normal walk.
+  People settled at bus and tram stops spend about 80% of their wait looking
+  at their phones. Walkers glance down for three to six seconds at a time.
+  The intervals are staggered and follow simulation time.
 - **Shortcuts in Rust.** Walkers can cut across open ground. Occasionally
   they cross a short stretch of road away from pedestrian lights, including
   between pavements of the same residential street. They check the ground,

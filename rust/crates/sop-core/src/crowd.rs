@@ -488,6 +488,25 @@ impl Crowd {
             + limits.edges * std::mem::size_of::<(u32,f64)>()
             + 64
     }
+    /// Simulation time keeps glance intervals independent of camera and frame rate.
+    pub fn walking_time(&self) -> f64 { self.clock }
+}
+impl Person {
+    pub fn texting(&self, clock: f64) -> Option<bool> {
+        let p = self;
+        if p.state == State::Hold && let Some(h) = p.hold.filter(|h| h.key == HoldKey::ORDINARY) {
+            return Some(p.pace < 0.1 && (p.x-h.x).hypot(p.y-h.y) < 0.5
+                && phone_interval(h.serial, clock, true));
+        }
+        if p.state == State::Walk && !p.kept && p.pace > 0.3 {
+            return Some(p.edge.raw().hw != "steps"
+                && !p.journey.crossing()
+                && phone_interval(p.serial, clock, false));
+        }
+        None
+    }
+}
+impl Crowd {
     pub fn walking_stats(&self) -> &WalkingStats { &self.walking }
     pub fn capacity(&self) -> usize {
         self.limits.people
@@ -1017,6 +1036,17 @@ impl Crowd {
 fn bucket(x: f64, y: f64) -> usize {
     bucket_cell((x / 3.).floor() as i32, (y / 3.).floor() as i32)
 }
+fn phone_interval(serial: u64, clock: f64, waiting: bool) -> bool {
+    // Spread glances across people without consuming the simulation RNG.
+    let phase = serial.wrapping_mul(0x9e3779b97f4a7c15) as f64 / u64::MAX as f64;
+    let (period, duration) = if waiting {
+        (30., 24.)
+    } else {
+        (44. + (serial % 29) as f64, 3. + (serial % 4) as f64)
+    };
+    (clock + phase * period) % period < duration
+}
+
 fn bucket_cell(i: i32, j: i32) -> usize {
     ((i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663)) & 4095) as usize
 }

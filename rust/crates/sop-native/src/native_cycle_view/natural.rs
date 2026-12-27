@@ -566,6 +566,7 @@ impl Cohort {
         .normalize();
         let a = p.animation;
         slot.controller.set_umbrella(umbrella);
+        slot.controller.set_texting(if driver.is_none() { p.texting } else { None });
         slot.controller.update_with_idle_choice(
             &prepared.source,
             &prepared.clips,
@@ -939,6 +940,7 @@ mod tests {
                 axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
             },
             held: false,
+            texting: None,
         }
     }
     #[test]

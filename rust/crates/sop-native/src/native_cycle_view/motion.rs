@@ -233,7 +233,7 @@ mod tests {
 
     fn person(id: CityActorId) -> PersonPose {
         PersonPose {
-            id, revision: Default::default(), held: false, rider_seed: None,
+            id, revision: Default::default(), held: false, rider_seed: None, texting: None,
             animation: Default::default(), transform: root(1., 3.1),
             appearance: Appearance { group: 1, person: 4, choice: 9, look: Look::SOURCE_SELF },
         }

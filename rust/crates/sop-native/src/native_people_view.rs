@@ -55,6 +55,7 @@ pub struct PersonPose {
     pub appearance: sop_core::crowd::Appearance,
     pub rider_seed: Option<u64>,
     pub animation: sop_core::player::AnimationState,
+    pub texting: Option<bool>,
     pub transform: sop_core::presentation::Transform,
     pub held: bool,
 }

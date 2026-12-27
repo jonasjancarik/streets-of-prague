@@ -1121,6 +1121,7 @@ impl CycleView {
                     - glam::DVec3::from_array(input.camera.eye))
                 .normalize();
                 self.detailed.controller.set_umbrella(umbrella(&p)?);
+                self.detailed.controller.set_texting(if departing.is_none() { p.texting } else { None });
                 self.detailed.controller.update_with_idle_choice(
                     &prepared.source,
                     &prepared.clips,

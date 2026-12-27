@@ -912,3 +912,35 @@ fn residential_crossing_finishes_on_opposite_pavement() {
     assert!(end.y.abs()>2.5 && end.y*y<0.);
     assert!(end.x>4.);
 }
+
+#[test]
+fn phones_are_staggered_and_more_common_at_stops_than_on_foot() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"path","u":"a","v":"b","hw":"footway","width":2,"pts":[[0,0],[40,0]]}
+    ])).unwrap()).unwrap();
+    let env = Env { def: &Value::Null, obstacles: &Value::Null };
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let start = Spot { edge: graph.edges()[0].clone(), station: 20. };
+    crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+    let mut person = crowd.pending().unwrap().clone();
+    person.state = State::Hold;
+    person.pace = 0.;
+    let mut waiting = 0;
+    for id in 1..=100 {
+        person.hold = Some(Hold::ordinary(id, person.x, person.y, 0.));
+        waiting += usize::from(person.texting(9.) == Some(true));
+        assert_eq!((0..30).filter(|&t| person.texting(t as f64) == Some(true)).count(), 24);
+    }
+    assert!((78..=82).contains(&waiting));
+    person.state = State::Walk;
+    person.hold = None;
+    person.pace = 1.4;
+    for id in 1..=100 {
+        person.serial = id;
+        let glances = (0..120).filter(|&t| person.texting(t as f64) == Some(true)).count();
+        assert!((3..=18).contains(&glances));
+    }
+    person.state = State::Flee;
+    assert_eq!(person.texting(0.), None);
+}

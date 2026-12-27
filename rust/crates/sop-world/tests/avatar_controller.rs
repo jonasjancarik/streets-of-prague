@@ -350,3 +350,49 @@ fn actual_m013_umbrella_idle_arm_and_paused_hand_share_one_controller(){
  input.dt=0.;c.update(&source,&clips,input,None).unwrap();assert_eq!(*c.evaluator().palette(),before);input.dt=1./60.;input.action.name="walk";for i in 0..60{input.action.phase=f64::from(i)/60.;c.update(&source,&clips,input,None).unwrap();}let arm=clips.index("arm").unwrap();assert!(c.samples().iter().any(|s|s.clip==arm&&s.weight>40.));assert!(c.evaluator().globals()[hand].is_finite());
  c.release(&source).unwrap();c.set_umbrella(false);input.action.name="idle";c.update(&source,&clips,input,None).unwrap();assert!(!c.samples().iter().any(|s|(s.clip==arm||s.clip==umbrella)&&s.weight>0.));
 }
+
+#[test]
+fn texting_keeps_the_same_feet_and_restores_the_original_walk() {
+    for (choice, file) in [(0, "female-adult-01.glb"), (9, "male-adult-07.glb")] {
+        let source = AvatarSource::decode(AvatarChoice::new(choice).unwrap(), &data(file)).unwrap();
+        let clips = AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
+        let mut actor = AvatarController::new_civilian(&source, &clips, 1, 0).unwrap();
+        let mut normal = AvatarController::new_civilian(&source, &clips, 1, 0).unwrap();
+        let node = |name| source.rig.nodes.iter().position(|n| n.name == name).unwrap();
+        let mut input = AvatarVisualInput {
+            target: DMat4::IDENTITY, dt: 1. / 60., camera_forward: [1.,0.,0.],
+            idle_choice: 0., seat: None,
+            action: AvatarAction {
+                name: "walk", time: 0., from: None, from_time: 0., from_weight: 0.,
+                looped: true, from_looped: false, blend: false, gait: 0., phase: 0., foot_down: 0.,
+            },
+        };
+        for frame in 0..150 {
+            input.action.phase = (frame % 60) as f64 / 60.;
+            actor.set_texting(Some(frame < 100));
+            actor.update(&source, &clips, input, None).unwrap();
+            normal.update(&source, &clips, input, None).unwrap();
+            for name in ["Bip01_L_Foot", "Bip01_R_Foot"] {
+                let i = node(name);
+                assert_eq!(actor.evaluator().globals()[i], normal.evaluator().globals()[i]);
+            }
+            if frame == 60 {
+                assert!(actor.state().phone_visible);
+                for name in ["Bip01_R_Hand", "Bip01_Head"] {
+                    let i = node(name);
+                    assert_ne!(actor.evaluator().globals()[i], normal.evaluator().globals()[i]);
+                }
+            }
+        }
+        assert!(!actor.state().phone_visible);
+        assert_eq!(actor.evaluator().palette(), normal.evaluator().palette());
+        actor.reclaim_civilian(&source, &clips, 1, 2).unwrap();
+        input.action.name = "idle";
+        actor.set_texting(Some(true));
+        for _ in 0..60 { actor.update(&source, &clips, input, None).unwrap(); }
+        assert!(actor.state().phone_visible);
+        actor.set_umbrella(true);
+        actor.update(&source, &clips, input, None).unwrap();
+        assert!(!actor.state().phone_visible);
+    }
+}

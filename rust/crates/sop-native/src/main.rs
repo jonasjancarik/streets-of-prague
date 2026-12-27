@@ -11720,7 +11720,7 @@ impl App {
             &mvp.avatar,
             self.city_crowd.iter().flat_map(|c|c.poses()).map(|p|native_people_view::PersonPose {
                 id:p.id, revision:p.revision, appearance:p.appearance, rider_seed:p.rider_seed,
-                animation:p.animation, transform:p.transform, held:p.held,
+                animation:p.animation, texting:p.texting, transform:p.transform, held:p.held,
             }),
             native_people_view::Input { street:detail },
             gpu.renderer.simple_people_ready(), life_size,
@@ -11868,6 +11868,7 @@ impl App {
                     } else { p.appearance },
                     rider_seed: p.rider_seed,
                     animation: p.animation,
+                    texting: p.texting,
                     transform: p.transform,
                     held: p.held,
                 }),

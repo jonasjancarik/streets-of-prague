@@ -22,6 +22,9 @@ pub(super) struct Journey {
     traffic: f64,
     leg: Option<Leg>,
 }
+impl Journey {
+    pub(super) fn crossing(&self) -> bool { self.leg.is_some_and(|leg| leg.crossing) }
+}
 #[derive(Clone, Copy, Debug)]
 struct Leg {
     via: Option<Point>,
