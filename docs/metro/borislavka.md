@@ -45,7 +45,7 @@ Snímky slouží jen k porovnání, do repozitáře se nepřebírají.
 
 ## Ověření ve hře
 
-- [ ] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů
+- [x] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů (automatický test)
 - [ ] Bezbariérové cesty nebo zdokumentované omezení
 - [ ] Kolize, navigace, čitelnost cedulí a přechody mezi kamerami
 - [ ] Pohled z očí, za postavou i shora při shodných podmínkách

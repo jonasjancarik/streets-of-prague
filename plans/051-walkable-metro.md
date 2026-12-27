@@ -21,7 +21,7 @@ Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vy
 - Karty mají jen stanice z kapitol 1, 3 a 5. Ostatní stanice mají vzhled zapsaný v `pipeline/metro_styles.json`, ale bez karty.
 - Rozměry chodeb, hal a šířky schodišť jsou většinou odhad.
 - Vybavení je modelované v kódu, ne v Blenderu.
-- Výkon je změřený jen na GeForce RTX 5060 Ti. Slabší počítač ani špička na Můstku změřené nejsou.
+- Výkon je změřený jen na GeForce RTX 5060 Ti. Slabší počítač změřený není.
 - Gamepad a dotykové ovládání ve stanicích nikdo nevyzkoušel.
 - Umělecká díla ve stanicích chybí, dokud se nevyřeší práva.
 

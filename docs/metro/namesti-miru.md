@@ -72,15 +72,16 @@ V kořeni repozitáře projde `node scripts/rust-metro.mjs --exits --at 50.07510
 
 Při zkoušce 26. a 27. 12. šlo sejít z ulice, nastoupit, dojet do další stanice a vyjít v její ulici. Ověřené bylo i uložení během jízdy, jízdenka a pohled ve dne, při západu slunce, v noci a v dešti.
 
-Změřeno 27. 12. v rozlišení 1600 × 1000, kvalita Ultra, Vulkan, GeForce RTX 5060 Ti:
+Změřeno 27. 12. v rozlišení 1920 × 1080, kvalita Ultra, Vulkan, GeForce RTX 5060 Ti:
 
 | Místo | Medián | p95 | p99 |
 |---|---:|---:|---:|
-| Ulice u schodů | 9,3 ms | 14,8 ms | 15,7 ms |
-| Schody s výhledem ven | 9,3 ms | 11,3 ms | 12,1 ms |
-| Eskalátory | 1,4 ms | 6,8 ms | 7,4 ms |
-| Nástupiště, vlastní oči | 1,3 ms | 7,2 ms | 7,7 ms |
-| Nástupiště, pohled shora | 1,7 ms | 8,0 ms | 8,6 ms |
-| Jízda | 0,7 ms | 1,6 ms | 4,5 ms |
+| Ulice u schodů | 10,0 ms | 15,8 ms | 17,1 ms |
+| Schody s výhledem ven | 9,4 ms | 12,5 ms | 13,8 ms |
+| Eskalátory | 1,9 ms | 6,6 ms | 7,7 ms |
+| Nástupiště, vlastní oči | 1,4 ms | 7,0 ms | 7,5 ms |
+| Nástupiště, pohled shora | 1,7 ms | 7,9 ms | 8,7 ms |
+| Jízda | 0,7 ms | 1,2 ms | 5,8 ms |
+| Ulice po příjezdu | 7,7 ms | 10,5 ms | 11,0 ms |
 
-Celá hra při tom zabrala nejvýš 2,2 GiB grafické paměti. Slabší počítače změřené nejsou.
+Celá hra při tom zabrala nejvýš 2,1 GiB grafické paměti. Na MacBooku Air s čipem M5 hra stejnou cestu projela a obraz pod Metalem je v pořádku. Rychlost se tam změřit nepodařila, protože měl zhasnutý displej.

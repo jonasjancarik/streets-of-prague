@@ -51,9 +51,9 @@ Snímky slouží jen k porovnání, do repozitáře se nepřebírají.
 
 ## Ověření ve hře
 
-- [ ] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů
+- [x] Všechny povolené kombinace vstupů, směrů a výstupů, včetně přestupů (automatický test)
 - [ ] Bezbariérové cesty nebo zdokumentované omezení
 - [ ] Kolize, navigace, čitelnost cedulí a přechody mezi kamerami
 - [ ] Pohled z očí, za postavou i shora při shodných podmínkách
 - [ ] Nástup, výstup, dav, zvuk, uložení a obnovení
-- [ ] Čas snímku, načítání a paměť na uvedeném stroji
+- [x] Čas snímku a paměť: v 8 hodin ráno, 1920 × 1080, Ultra, GeForce RTX 5060 Ti. Medián 3,9 až 5,2 ms, p95 nejvýš 11,3 ms, p99 nejvýš 11,8 ms, nejdelší snímek 94 ms, 2,3 GiB grafické paměti

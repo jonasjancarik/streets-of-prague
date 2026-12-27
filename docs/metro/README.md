@@ -14,6 +14,8 @@
 
 **Všech 58 stanic je průchozích.** Vznikají z jednoho popisu, který skládá [generátor](reconstruction.md). Automatický test projde každou dostupnou cestu z každého vchodu ke každé koleji a zpět. Vzhled podle fotografií mají stanice zapsaný v [metro_styles.json](../../pipeline/metro_styles.json), nakolik ho snímky dokládají. Rozměry, které zdroje neuvádějí, jsou odhad.
 
+**Východy prošla i samotná hra.** Dne 27. 12. vyšla ze všech 58 stanic každým schodištěm a dveřmi, celkem 284krát, a pokaždé skončila na ulici. Výtahy v téhle zkoušce nejsou, zkouší je automatický test. Stanici projdeš příkazem `node scripts/rust-metro.mjs --exits --at 50.075104,14.437344,200 --out docs/evidence/metro/miru`, kde `--at` je místo v ulici poblíž stanice.
+
 | Karta | Proč zrovna tahle stanice |
 |---|---|
 | [Náměstí Míru](namesti-miru.md) | Měřítko kvality |
