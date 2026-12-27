@@ -199,6 +199,7 @@ impl Crowd {
         let mut p = self.people.iter().find(|p| p.id() == id)
             .ok_or(Error::Invalid("Source scatter full-ID owner"))?.data.clone();
         p.edge = spot.edge;
+        p.journey = Default::default();
         p.station = spot.station;
         p.state = State::Walk;
         p.vx = 0.;

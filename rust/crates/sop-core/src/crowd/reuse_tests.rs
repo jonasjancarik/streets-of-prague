@@ -26,7 +26,8 @@ fn actual_guide_world_and_metadata_walk_union_keeps_every_edge_and_segment() {
     let used = graph.budget().usage().bytes;
     crowd.sync_graph(&graph).unwrap();
     assert_eq!(crowd.retained_bytes() - before, graph.budget().usage().bytes - used);
-    assert_eq!(crowd.segments.len(), 15382);
+    assert_eq!(graph.edges().iter().map(|e| e.path().pts().len()-1).sum::<usize>(), 15382);
+    assert_eq!(crowd.segments.len(), 19174); // includes long segment references
     assert_eq!(crowd.indexed.len(), graph.edges().len());
     assert!(crowd.indexed.iter().zip(graph.edges()).all(|(a,b)| Arc::ptr_eq(a,b)));
     assert!(crowd.segments.windows(2).all(|p| {
@@ -356,7 +357,7 @@ fn live_walk_graph_refresh_keeps_held_cursor_and_admits_new_indoor_scatter_edge(
 }
 
 #[test]
-fn compact_spatial_index_keeps_original_bucket_ties_and_exact_stations() {
+fn compact_spatial_index_keeps_bucket_ties_and_exact_stations() {
     let mut graph=WalkGraph::default();
     let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
         {"id":"first","u":"a","v":"b","hw":"footway","width":4,"pts":[[-20,0],[0,0],[20,0],[40,20]]},
@@ -369,7 +370,16 @@ fn compact_spatial_index_keeps_original_bucket_ties_and_exact_stations() {
     for edge in graph.edges(){let mut start=0.;for p in edge.path().pts().windows(2){
         let length=distance(p[1][0]-p[0][0],p[1][1]-p[0][1]);
         let key=(((p[0][0]+p[1][0])/2./16.).floor() as i32,((p[0][1]+p[1][1])/2./16.).floor() as i32);
-        buckets.entry(key).or_default().push((edge.clone(),p[0],p[1],start,length));start+=length;
+        // Independently enumerated cells for the two long diagonals.
+        let cells: &[_] = match (edge.raw().id.as_str(), start == 0.) {
+            ("other", true) => &[(-2,-2), (-1,-1)],
+            ("other", false) => &[(0,0), (1,1), (1,2)],
+            _ => std::slice::from_ref(&key),
+        };
+        for &cell in cells {
+            buckets.entry(cell).or_default().push((edge.clone(),p[0],p[1],start,length));
+        }
+        start+=length;
     }}
     for x in (-50..=60).step_by(5){for y in (-50..=60).step_by(5){
         let (x,y)=(f64::from(x),f64::from(y));let mut best=None;let mut best_d=f64::INFINITY;let mut work=0;

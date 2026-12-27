@@ -36,16 +36,7 @@ impl Route {
         {
             return false;
         }
-        person.edge = next.edge.clone();
-        person.forward = next.forward;
-        person.station = if next.forward {
-            0.
-        } else {
-            next.edge.path().length()
-        };
-        person.dodge = 0.;
-        person.dodge_to = 0.;
-        person.stuck = 0.;
+        person.enter_edge(next.edge.clone(), next.forward);
         self.head += 1;
         true
     }

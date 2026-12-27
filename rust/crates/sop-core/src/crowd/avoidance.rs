@@ -106,6 +106,7 @@ impl Crowd {
             }
         }
         let mut person_ahead = f64::INFINITY;
+        let mut meeting = false;
         let mut block_at = f64::INFINITY;
         let mut block_pace = 0.;
         let mut blocker = None;
@@ -183,6 +184,10 @@ impl Crowd {
                         continue;
                     }
                     let walking = o.state == State::Walk;
+                    if walking && o.forward != p.forward && Arc::ptr_eq(&o.edge, &p.edge)
+                        && along >= 0. && od < 5. {
+                        meeting = true;
+                    }
                     let ovx = if walking {
                         o.heading.cos() * o.pace
                     } else if o.state == State::Down {
@@ -218,18 +223,24 @@ impl Crowd {
                     if (side - lane).abs() > 1.4 && (side - now).abs() > 1.4 {
                         continue;
                     }
-                    let pass = if toward < -0.3 { 0.8 } else { 0.62 };
+                    let pass = if walking && o.forward != p.forward && Arc::ptr_eq(&o.edge, &p.edge)
+                        && p.edge.raw().hw == "footway" && (1.2..1.6).contains(&p.edge.raw().width) {
+                        p.cap = p.cap.min(1.);
+                        0.56
+                    } else if toward < -0.3 { 0.8 } else { 0.62 };
                     let serial = o.serial;
+                    let paused_ahead = walking && (o.pause > 0. || o.cap == 0.) && o.stuck == 0.
+                        && p.forward == o.forward && Arc::ptr_eq(&p.edge, &o.edge);
                     let grouped=tours.is_some_and(|t|t.grouped(self.people[other_index].id(),o.serial))||o.state==State::Hold;
                     self.span(side - pass, side + pass, beside, toward < -0.3);
                     if along < 0.3 {
                         continue;
                     }
                     person_ahead = person_ahead.min(along);
-                    if (side - now).abs() < 0.62 && along < block_at {
+                    if (side - now).abs() < pass.min(0.62) && along < block_at {
                         block_at = along;
                         block_pace = toward;
-                        blocker = Some((serial,grouped))
+                        blocker = Some((serial, grouped, paused_ahead))
                     }
                 }
             }
@@ -256,6 +267,18 @@ impl Crowd {
             nx,
             ny,
         };
+        // Establish opposing lanes before the two walkers are close enough
+        // to block each other. Keep the existing kerb and obstacle constraints.
+        if meeting && p.edge.side() == 0. && room.hi >= 0.4 && room.lo == 0.
+            && p.edge.raw().width <= 3.5 {
+            let right = dir * (0.4 + p.lane * (room.hi - 0.4));
+            if self.fits(q, p, right) {
+                self.walking.keep_right += 1;
+                p.dodge_to = right - lane;
+                if block_at < 1. { p.cap = block_pace.max(0.); }
+                return;
+            }
+        }
         if self.fits(q, p, lane) {
             p.dodge_to = 0.;
             return;
@@ -306,10 +329,13 @@ impl Crowd {
             if block_at < 1. {
                 p.cap = block_pace.max(0.)
             }
-        } else if let Some((serial,theirs)) = blocker.filter(|_| block_at < 1.6) {
+        } else if let Some((serial, theirs, paused_ahead)) = blocker.filter(|_| block_at < 1.6) {
             let mine=tours.is_some_and(|t|t.grouped(self.people[index].id(),p.serial));
             if block_pace > 0.2 {
                 p.cap = block_pace * 0.95
+            } else if paused_ahead {
+                // A short stop in our own queue is not a head-on deadlock.
+                p.cap = 0.;
             } else if if tours.is_some(){if mine==theirs{p.serial>serial}else{!mine&&theirs}}else{p.serial>serial} {
                 p.pause = p.pause.max(0.25);
                 p.stuck += 0.1

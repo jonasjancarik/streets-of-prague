@@ -3471,8 +3471,24 @@ then check the driving view and normal overhead zoom.
 - **Traffic lights** come from OSM, which has about 2,200 in Prague at some 620
   junctions; junctions without them in OSM have none in the game. Each junction runs
   two phases (along its main street and across it), so turning traffic gets no arrow
-  of its own, trams and pedestrians ignore the lights, and the lights never switch to
-  flashing amber at night.
+  of its own. Trams ignore the lights and the lights never switch to flashing
+  amber at night. In the Rust game, walkers wait for green when a ground-level
+  footway, path or pedestrian street starts close to a matching pedestrian
+  light. They finish crossing if the light changes. The match uses the position
+  and direction of the light, so an unmapped or misaligned crossing can be missed.
+- **Walking routes in Rust.** Ordinary walkers in the native game pick nearby
+  stops, metro stairs, shopfronts, house doors, sights and points on public
+  paths as destinations. They pause within six metres of the target. At each
+  fork they search up to 48 junctions in the loaded network. Without a target
+  they favour local foot traffic and streets that continue another two junctions.
+  On narrow paths they keep right or wait to let the other direction through.
+  A blocked walker can try a short detour and rejoin the path.
+- **Shortcuts in Rust.** Walkers can cut across open ground. Occasionally
+  they cross a short stretch of road away from pedestrian lights, including
+  between pavements of the same residential street. They check the ground,
+  fences and predicted vehicle positions and check traffic again at the kerb.
+  These checks use the local road mask and nearby cars and trams. They cannot
+  predict a sudden turn or acceleration.
 - **Traffic** without lights only gives way to the right and steers around others.
   The lane assist sometimes clips a corner.
 - **Crowded narrow pavements jam.** Where many people come both ways along a pavement too

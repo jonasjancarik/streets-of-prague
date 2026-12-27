@@ -119,7 +119,31 @@ fn height_along(foot: &[f32], u: f64, width: f64) -> f64 {
     let [a, b] = [i, i + 1].map(|i| f64::from(foot[i]));
     a + (b - a) * (k - i as f64)
 }
+fn bay_count(width: f64, style: usize, interwar: bool) -> usize {
+    let pitch = if interwar { tables().f_mod[13] } else { tables().f_bay[style] };
+    (width / pitch + 0.5).floor() as usize
+}
 impl Wall {
+    /// Pavement outside the first residential door in the façade layout.
+    pub fn entrance(&self) -> Option<[f64; 2]> {
+        let v = self.input.first()?;
+        let [u, _, packed, w] = v.facade.map(f64::from);
+        let width = packed % 1024.;
+        let style = w.floor() as usize;
+        if style > 4 { return None; }
+        let interwar = ((w.fract() * 32768.).floor() as usize) % 16 == 13;
+        let bays = bay_count(width, style, interwar);
+        if !(1..=320).contains(&bays) { return None; }
+        let j = (0..bays).find(|&j| cell::house_door(module(w, j, 0, bays)))?;
+        let along = (j as f64 + 0.5) * width / bays as f64 - u;
+        let other = self.input.iter().find(|b| (f64::from(b.facade[0]) - u).abs() > 0.5)?;
+        let t = along / (f64::from(other.facade[0]) - u);
+        let pos = |i: usize| {
+            let a = f64::from(v.vertex.position[i]);
+            a + (f64::from(other.vertex.position[i]) - a) * t + f64::from(self.normal[i])
+        };
+        Some([pos(0), -pos(2)])
+    }
     /// The pavement's height at `u` metres along a wall `width` long, in façade metres.
     pub fn pavement(&self, u: f64, width: f64) -> f64 {
         height_along(&self.foot, u, width)

@@ -91,6 +91,8 @@ pub struct Catalogue {
     source: Definitions,
     cars: Vec<usize>,
     walks: Vec<usize>,
+    // Walk heads belong to drive edges. Match footway entrances by position.
+    by_x: Vec<(u16, u16)>,
     limits: Limits,
     counts: Counts,
     bytes: usize,
@@ -201,10 +203,23 @@ impl Catalogue {
                 size_of::<usize>(),
             )?,
         )?;
+        bytes = add(bytes, array(counts.walk_heads, size_of::<(u16, u16)>())?)?;
         if bytes > limits.bytes {
             return Err(limit("signal retained bytes"));
         }
         let allocation = budget.reserve_owned(heads, bytes)?;
+        let mut by_x = Vec::new();
+        by_x.try_reserve_exact(counts.walk_heads).map_err(|_| limit("walk head index"))?;
+        if by_x.capacity() != counts.walk_heads { return Err(limit("walk head capacity")); }
+        // The validated maxima are 16384 rows and 65536 total heads.
+        for (i, row) in source.walks.iter().enumerate() {
+            by_x.extend((0..row.heads.len()).map(|j| (i as u16, j as u16)));
+        }
+        by_x.sort_unstable_by(|&(i,j), &(k,l)| {
+            source.walks[i as usize].heads[j as usize].point[0]
+                .total_cmp(&source.walks[k as usize].heads[l as usize].point[0])
+                .then((i,j).cmp(&(k,l)))
+        });
         let mut cars = Vec::new();
         cars.try_reserve_exact(source.cars.len())
             .map_err(|_| limit("signal lookup allocation"))?;
@@ -232,6 +247,7 @@ impl Catalogue {
             source,
             cars,
             walks,
+            by_x,
             limits,
             counts,
             bytes,
@@ -258,6 +274,31 @@ impl Catalogue {
             .binary_search_by(|i| self.source.walks[*i].edge.as_str().cmp(id))
             .ok()
             .map(|n| &self.source.walks[self.walks[n]])
+    }
+    pub fn near_walk_head(&self, at: Point, radius: f64) -> bool {
+        let head = |&(i,j): &(u16,u16)| self.source.walks[i as usize].heads[j as usize];
+        let start = self.by_x.partition_point(|key| head(key).point[0] < at[0] - radius);
+        self.by_x[start..].iter().map(head).take_while(|h| h.point[0] <= at[0] + radius)
+            .any(|h| (h.point[1] - at[1]).abs() <= radius)
+    }
+    pub fn crossing(&self, at: Point, direction: f64) -> Option<WalkHead> {
+        let head = |&(i,j): &(u16,u16)| self.source.walks[i as usize].heads[j as usize];
+        let start = self.by_x.partition_point(|key| head(key).point[0] < at[0] - 2.5);
+        let mut best = None;
+        let mut limit = 2.5 * 2.5;
+        for h in self.by_x[start..].iter().map(head) {
+            let dx = h.point[0] - at[0];
+            if dx > 2.5 { break; }
+            let dy = h.point[1] - at[1];
+            let d = dx * dx + dy * dy;
+            // A head faces back along the crossing. Reject the opposite
+            // entrance and footways running along the kerb.
+            if d < limit && (direction - h.heading).cos() < -0.8 {
+                best = Some(h);
+                limit = d;
+            }
+        }
+        best
     }
     pub fn light(&self, junction: usize, phase: u8, time: f64) -> Result<Light, NetworkError> {
         let j = self

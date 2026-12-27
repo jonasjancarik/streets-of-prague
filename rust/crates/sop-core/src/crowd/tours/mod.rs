@@ -181,6 +181,7 @@ pub enum Progress {
     Support,
 }
 impl Tours {
+    pub fn sights(&self) -> &[Sight] { &self.sights }
     pub fn new(
         crowd: &Crowd,
         graph: &WalkGraph,

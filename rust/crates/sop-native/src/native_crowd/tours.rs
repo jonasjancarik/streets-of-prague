@@ -40,6 +40,7 @@ impl NativeCrowd {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn update_tours(
         &mut self,
+        stops: impl Iterator<Item = [f64; 2]>,
         graph: &WalkGraph,
         map: &std::sync::Arc<sop_world::MapIndex>,
         cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
@@ -54,6 +55,17 @@ impl NativeCrowd {
         offscreen: &mut dyn FnMut(f64, f64) -> bool,
         bright: fn(f64) -> Result<u64, NetworkError>,
     ) -> Result<bool, NetworkError> {
+        if self.steps % 120 == 0 {
+            let shops = cache.residents().filter_map(|r| r.payload.as_ref())
+                .flat_map(|tile| tile.close.iter())
+                .filter_map(|c| c.primary.source.walls.iter().find(|w| w.id == c.primary.key.wall))
+                .flat_map(|w| w.frontages()
+                    .map(|f| [f.at[0] + f.normal[0], f.at[1] + f.normal[1]])
+                    .chain(w.entrance()));
+            let sights = self.tours.iter().flat_map(|t| t.sights()).map(|s| s.point);
+            self.core.set_destinations(at, self.stairs.iter().map(|s| s.at)
+                .chain(stops).chain(sights).chain(shops));
+        }
         let Some(settings) = self.source_population_settings() else {
             return Ok(true);
         };

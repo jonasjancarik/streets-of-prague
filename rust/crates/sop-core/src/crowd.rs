@@ -18,6 +18,7 @@ mod spawn_cursor;
 pub use spawn_cursor::{ScatterBatch, SpawnAtCursor, SpawnProgress};
 mod passenger;
 mod paths;
+mod journeys;
 mod rider_preflight;
 mod waiting;
 pub mod tours;
@@ -69,6 +70,7 @@ impl Default for Limits {
 /// Source Footfall.pull at a walking edge midpoint, borrowed only for this step.
 pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
 pub trait Environment {
+    fn signals(&self) -> Option<(&crate::signals::Catalogue, f64)> { None }
     fn cell(&self, x: f64, y: f64) -> Result<u8, Error>;
     fn fence(&self, x: f64, y: f64, radius: f64, up: f64) -> Result<bool, Error>;
     fn road(&self, x: f64, y: f64) -> Result<Option<bool>, Error>;
@@ -191,6 +193,7 @@ pub struct Person {
     pub rider_seed: Option<u64>,
     /// Source tours guide protection; hold remains a distinct Source state.
     pub kept: bool,
+    journey: journeys::Journey,
     target: Option<Spot>,
     pub hold: Option<Hold>,
 }
@@ -353,7 +356,25 @@ impl<'a> Queries<'a> {
         })
     }
 }
+#[derive(Default, serde::Serialize)]
+pub struct WalkingStats {
+    pub planned_turns: u64,
+    pub keep_right: u64,
+    pub red_wait_steps: u64,
+    pub green_checks: u64,
+    pub goals: u64,
+    pub arrivals: u64,
+    pub goal_turns: u64,
+    pub shortcuts: u64,
+    pub midblock: u64,
+    pub midblock_completed: u64,
+    pub detours: u64,
+    pub traffic_waits: u64,
+    pub narrow_waits: u64,
+}
 pub struct Crowd {
+    destinations: journeys::Destinations,
+    walking: WalkingStats,
     hold_scope:usize,
     hold_generation:u64,
     people: Vec<Civilian>,
@@ -419,6 +440,8 @@ impl Crowd {
             return Err(Error::Limit("crowd turn capacity"));
         }
         let mut out = Self {
+            destinations: Default::default(),
+            walking: WalkingStats::default(),
             hold_scope:waiting::new_scope()?,hold_generation:0,
             people,
             pending: None,
@@ -465,6 +488,7 @@ impl Crowd {
             + limits.edges * std::mem::size_of::<(u32,f64)>()
             + 64
     }
+    pub fn walking_stats(&self) -> &WalkingStats { &self.walking }
     pub fn capacity(&self) -> usize {
         self.limits.people
     }
@@ -670,6 +694,7 @@ impl Crowd {
             grave: false,
             rider_seed: None,
             kept: false,
+            journey: Default::default(),
             target: None,
             hold: None,
         };
@@ -833,28 +858,43 @@ impl Crowd {
                     }
                 }
             }
+            let independent = p.state == State::Walk && !p.kept
+                && !tours.as_deref().is_some_and(|t| t.grouped(self.people[i].id(), p.serial));
+            if !independent { p.journey = Default::default(); }
             if p.state == State::Walk {
+                let mut red = false;
+                let local = independent && p.pause <= 0. && self.local_step(&q, &mut p, dt);
                 if p.pause > 0. {
                     p.pause -= dt
-                } else {
-                    if p.stuck < 0.3 {
+                } else if !local {
+                    red = self.wait_at_crossing(&q, &mut p);
+                    if !red && p.stuck < 0.3 {
                         p.station += if p.forward { 1. } else { -1. } * p.speed.min(p.cap) * dt;
                     }
-                    if (p.station < 0. || p.station > p.edge.path().length())
-                        && !tours.as_deref_mut().is_some_and(|t|t.turn(self.people[i].id(),&mut p)) {
-                        self.turn(graph, &q, &mut p, r, pull)
+                    if p.station < 0. || p.station > p.edge.path().length() {
+                        if !tours.as_deref_mut().is_some_and(|t|t.turn(self.people[i].id(),&mut p)) {
+                            self.turn(graph, &q, &mut p, r, pull)
+                        }
+                        red = self.wait_at_crossing(&q, &mut p);
                     }
-                    if q.random(r) < dt * 0.02 {
+                    if !red && q.random(r) < dt * 0.02 {
                         p.pause = 1. + q.random(r) * 4.;
                     }
                 }
-                if i % 4 == self.tick {
-                    if self.indoor(&q, &p.edge, false) {
-                        self.place(graph, &q, &mut p, r)
+                if red {
+                    p.pace = 0.;
+                    if p.journey.gate > 0. { self.make_room(&q, &mut p, dt); }
+                    p.stuck = 0.;
+                    p.cap = f64::INFINITY;
+                } else if !local {
+                    if i % 4 == self.tick {
+                        if self.indoor(&q, &p.edge, false) {
+                            self.place(graph, &q, &mut p, r)
+                        }
+                        self.avoid(&q, &mut p, i, player,tours.as_deref());
                     }
-                    self.avoid(&q, &mut p, i, player,tours.as_deref());
+                    self.follow(&q, &mut p, dt);
                 }
-                self.follow(&q, &mut p, dt);
                 if p.stuck > 1.5 {
                     let routed=tours.as_deref().is_some_and(|t|t.has_route(self.people[i].id(),p.serial));
                     let candidate = if seen(p.x, p.y)||routed {

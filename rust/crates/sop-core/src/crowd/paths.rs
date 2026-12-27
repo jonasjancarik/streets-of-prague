@@ -38,6 +38,36 @@ impl Queries<'_> {
     }
 }
 
+// A 3x3 neighbourhood of 16 m cells always covers 16 m in each direction.
+// Keep a reference within 12 m per axis of every point so the first ring
+// includes every segment within 4 m. Always project on the original line.
+fn index_parts(pair: &[[f64; 2]]) -> usize {
+    let dx = (pair[1][0] - pair[0][0]).abs();
+    let dy = (pair[1][1] - pair[0][1]).abs();
+    ((dx.max(dy) / 24.).ceil() as usize).max(1)
+}
+
+impl Person {
+    pub(super) fn enter_edge(&mut self, edge: Arc<WalkEdge>, forward: bool) {
+        let station = if forward { 0. } else { edge.path().length() };
+        // Side follows the stored polyline normal. On a near-straight street
+        // continuation that normal reverses when the recording direction flips.
+        if self.forward != forward && self.edge.side() > 0. && edge.side() > 0. {
+            let incoming = self.edge.path().at(self.station);
+            let outgoing = edge.path().at(station);
+            if -(incoming.ang - outgoing.ang).cos() >= 25f64.to_radians().cos() {
+                self.side = -self.side;
+            }
+        }
+        self.edge = edge;
+        self.forward = forward;
+        self.station = station;
+        self.dodge = 0.;
+        self.dodge_to = 0.;
+        self.stuck = 0.;
+    }
+}
+
 impl Crowd {
     /// Call only when graph residency changes, never per frame. An owned retired
     /// edge remains on its actor; only the nearest index/cache retires here.
@@ -58,7 +88,8 @@ impl Crowd {
         let count = graph
             .edges()
             .iter()
-            .try_fold(0usize, |n, e| n.checked_add(e.path().pts().len() - 1))
+            .flat_map(|e| e.path().pts().windows(2))
+            .try_fold(0usize, |n, pair| n.checked_add(index_parts(pair)))
             .ok_or(Error::Limit("crowd segments"))?;
         if count > self.limits.segments {
             return Err(Error::Limit("crowd indexed segments"));
@@ -94,16 +125,20 @@ impl Crowd {
                 let a = p[0];
                 let b = p[1];
                 let length = distance(b[0] - a[0], b[1] - a[1]);
-                let cell = [
-                    ((a[0] + b[0]) / 2. / 16.).floor() as i32,
-                    ((a[1] + b[1]) / 2. / 16.).floor() as i32,
-                ];
-                segments.push(IndexedSegment {
-                    cell,
-                    edge,
-                    point: u32::try_from(point).map_err(|_| Error::Limit("crowd index point ordinal"))?,
-                    start: acc,
-                });
+                let point = u32::try_from(point).map_err(|_| Error::Limit("crowd index point ordinal"))?;
+                let parts = index_parts(p);
+                let mut previous = None;
+                for k in 0..parts {
+                    let t = (k as f64 + 0.5) / parts as f64;
+                    let cell = std::array::from_fn(|i| {
+                        let mid = if parts == 1 { (a[i] + b[i]) / 2. } else { a[i] + (b[i] - a[i]) * t };
+                        (mid / 16.).floor() as i32
+                    });
+                    if previous != Some(cell) {
+                        segments.push(IndexedSegment { cell, edge, point, start: acc });
+                        previous = Some(cell);
+                    }
+                }
                 acc += length;
             }
             indexed.push(e.clone());
@@ -391,6 +426,16 @@ impl Crowd {
             let i = (u.floor() as usize).min(n - 2);
             let f = u - i as f64;
             let k = if p.side > 0. { 0 } else { 1 };
+            // On a two-abreast path there is too little space to swap sides
+            // after meeting. Start on the right if the measured corridor fits.
+            if e.raw().hw == "footway" && (1.2..2.).contains(&e.raw().width) {
+                room(out, &e, m, i, f, usize::from(!p.forward));
+                let margin = if e.raw().width < 1.6 { 0.29 } else { 0.4 };
+                if out.lo == 0. && out.hi >= margin {
+                    out.sign = if p.forward { 1. } else { -1. };
+                    return out.sign * (margin + p.lane * (out.hi - margin));
+                }
+            }
             room(out, &e, m, i, f, k);
             if e.side() != 0. && !out.pave {
                 let lo = out.lo;
@@ -504,6 +549,7 @@ impl Crowd {
         p: &mut Person,
         r: &mut dyn FnMut() -> f64,
     ) {
+        p.journey = Default::default();
         if self.indoor(q, &p.edge, true) {
             let node = if p.station > p.edge.path().length() / 2. {
                 &p.edge.raw().v
@@ -608,6 +654,67 @@ impl Crowd {
         let off = (want - p.heading).sin().atan2((want - p.heading).cos());
         p.heading += clamp(off * (dt * 8.).min(1.), -5. * dt, 5. * dt);
     }
+    pub(super) fn wait_at_crossing(&mut self, q: &Queries<'_>, p: &mut Person) -> bool {
+        if self.single_file(q, p) { return true; }
+        let edge = &p.edge;
+        if p.station != (if p.forward { 0. } else { edge.path().length() })
+            || edge.side() != 0. || edge.raw().bridge || edge.raw().tunnel
+            || edge.raw().level.unwrap_or(0) != 0
+            || !matches!(edge.raw().hw.as_str(), "footway" | "pedestrian" | "path")
+        {
+            return false;
+        }
+        let Some((signals, time)) = q.env.signals() else {
+            return self.destinations.enabled && self.yield_to_traffic(q, p);
+        };
+        let point = edge.path().at(p.station);
+        let direction = point.ang + if p.forward { 0. } else { std::f64::consts::PI };
+        let Some(head) = signals.crossing([point.x, point.y], direction) else {
+            return self.yield_to_traffic(q, p);
+        };
+        let green = q.get(false, || Ok(signals.light(head.junction, head.phase, time)?
+            == crate::signals::Light::Green));
+        if green {
+            self.walking.green_checks += 1;
+        } else {
+            self.walking.red_wait_steps += 1;
+        }
+        !green || self.yield_to_traffic(q, p)
+    }
+
+    // Re-evaluate the next two junctions on each choice. Only inspect the
+    // resident graph and already measured interiors, never request more tiles.
+    fn continuation(&mut self, graph: &WalkGraph, q: &Queries<'_>, origin: &str,
+                    node: &str, edge: &WalkEdge, forward: bool) -> f64 {
+        let end = |e: &WalkEdge, f: bool| if f { e.path().length() } else { 0. };
+        let exit = if forward { &edge.raw().v } else { &edge.raw().u };
+        let heading = edge.path().at(end(edge, forward)).ang;
+        let mut best: f64 = 0.;
+        let mut remaining = 24;
+        for (next, dir) in graph.adjacent(exit) {
+            if remaining == 0 || !q.charge() { break; }
+            remaining -= 1;
+            let far = if *dir { &next.raw().v } else { &next.raw().u };
+            if far == node || far == origin || far == exit || self.indoor(q, next, false) {
+                continue;
+            }
+            let angle = next.path().at(end(next, !dir)).ang;
+            let alignment = (heading - angle).cos() * if forward == *dir { 1. } else { -1. };
+            let mut score = 0.45 + 0.2 * alignment;
+            for (last, f) in graph.adjacent(far) {
+                if remaining == 0 || !q.charge() { break; }
+                remaining -= 1;
+                let to = if *f { &last.raw().v } else { &last.raw().u };
+                if to != exit && to != node && to != origin && to != far && !self.indoor(q, last, false) {
+                    score += 0.65;
+                    break;
+                }
+            }
+            best = best.max(score);
+        }
+        best
+    }
+
     pub(super) fn turn(
         &mut self,
         graph: &WalkGraph,
@@ -627,7 +734,8 @@ impl Crowd {
         let mut total=0.;
         // Cloning the chosen edge is sufficient even with repeated endpoints.
         let adjacent = graph.adjacent(node);
-        for (index, (e, _)) in adjacent.iter().enumerate() {
+        let origin = if node == &p.edge.raw().v { &p.edge.raw().u } else { &p.edge.raw().v };
+        for (index, (e, forward)) in adjacent.iter().enumerate() {
             if !q.charge() {
                 break;
             }
@@ -649,11 +757,19 @@ impl Crowd {
                     Err(error) => {q.fault.set(Some(error));return;}
                 }
             }else{1.};
+            let weight = if adjacent.len() > 2 {
+                let future = self.continuation(graph, q, origin, node, e, *forward);
+                let entry = e.path().at(if *forward { 0. } else { e.path().length() });
+                let straight = (p.edge.path().at(p.station).ang - entry.ang).cos()
+                    * if p.forward == *forward { 1. } else { -1. };
+                weight * (0.45 + future * (1. + 0.4 * straight))
+            } else { weight };
             total+=weight;
             if !total.is_finite(){q.fault.set(Some(Error::Invalid("crowd turn total")));return;}
             self.turn_opts.push((index,weight));
         }
         let n = self.turn_opts.len();
+        if n > 1 { self.walking.planned_turns += 1; }
         let mut x = q.random(r) * total;
         let mut k = 0;
         while k + 1 < n {
@@ -663,22 +779,18 @@ impl Crowd {
             }
             k += 1;
         }
+        if n > 1 && let Some(goal) = p.journey.goal
+            && let Some(choice) = self.route_choice(graph, q, node, goal) {
+            k = choice;
+            self.walking.goal_turns += 1;
+        }
         if n > 0 {
             let (e, fwd) = &adjacent[self.turn_opts[k].0 as usize];
-            p.edge = e.clone();
-            p.forward = *fwd
+            p.enter_edge(e.clone(), *fwd);
         } else {
-            p.forward = !p.forward;
+            p.enter_edge(p.edge.clone(), !p.forward);
             p.pause = 0.6;
         }
-        p.station = if p.forward {
-            0.
-        } else {
-            p.edge.path().length()
-        };
-        p.dodge = 0.;
-        p.dodge_to = 0.;
-        p.stuck = 0.;
         self.turn_opts.clear();
     }
 }
@@ -704,7 +816,8 @@ fn room(out: &mut Room, e: &WalkEdge, m: &Sides, i: usize, f: f64, k: usize) {
         out.lo = (out.hi - 0.6).max(0.)
     } else {
         out.lo = 0.;
-        out.hi = (e.raw().width / 2. - 0.4).min(wall - 0.35).max(0.)
+        let clearance = if e.raw().hw == "footway" && (1.2..1.6).contains(&e.raw().width) { 0.30 } else { 0.4 };
+        out.hi = (e.raw().width / 2. - clearance).min(wall - clearance.min(0.35)).max(0.)
     }
     if from != 0. {
         out.lo = out.lo.max(from + 0.35);

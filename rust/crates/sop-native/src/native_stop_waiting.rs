@@ -256,6 +256,9 @@ fn clear(world: &impl Ground, a: [f64; 2], b: [f64; 2]) -> bool {
     })
 }
 impl State {
+    pub(crate) fn walk_points(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        self.stops.iter().map(|stop| stop.point)
+    }
     #[cfg(any(target_arch="wasm32",test))]
     pub(crate) fn bus_bytes(stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes)->Result<usize>{
         let error=||anyhow::anyhow!("waiting checked actual catalogue bytes");

@@ -48,6 +48,188 @@ impl Environment for Env<'_> {
         Ok(())
     }
 }
+#[test]
+fn long_segment_is_found_near_either_end_despite_nearby_short_paths() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"long","u":"a","v":"b","hw":"footway","width":3,"pts":[[-120,0],[120,0]]},
+        {"id":"west","u":"c","v":"d","hw":"footway","width":3,"pts":[[-120,10],[-110,10]]},
+        {"id":"east","u":"e","v":"f","hw":"footway","width":3,"pts":[[110,10],[120,10]]}
+    ])).unwrap()).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let env = Env { def: &Value::Null, obstacles: &Value::Null };
+    for x in [-117., 117.] {
+        let hit = crowd.nearest(&env, x, 3.).unwrap().unwrap();
+        assert_eq!(hit.edge.raw().id, "long");
+        assert!((hit.station - (x + 120.)).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn straight_street_keeps_the_same_pavement_in_both_recording_directions() {
+    for reverse in [false, true] {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(json!([
+            {"id":"in","u":"a","v":"b","hw":"residential","width":6,"pts":[[-40,0],[0,0]]},
+            {"id":"out","u":if reverse {"c"} else {"b"},"v":if reverse {"b"} else {"c"},
+             "hw":"residential","width":6,"pts":if reverse {[[40,0],[0,0]]} else {[[0,0],[40,0]]}}
+        ])).unwrap()).unwrap();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let env = Env { def: &json!({"road":true}), obstacles: &Value::Null };
+        let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+        let start = Spot { edge: graph.edges()[0].clone(), station: 36. };
+        let y = crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap().y;
+        crowd.admit(&ids, &mut |_| true).unwrap();
+        for _ in 0..600 {
+            crowd.update(&graph, &env, 1./60., &[], None, 1., &mut || 0.5,
+                &mut |_| true, &mut |_, _| true).unwrap();
+            assert!(crowd.people()[0].person().y * y.signum() >= 3.);
+        }
+        assert!(crowd.people()[0].person().x > 5.);
+    }
+}
+
+#[test]
+fn follower_waits_for_a_brief_pause_in_either_spawn_order() {
+    for rear in [0, 1] {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(json!([
+            {"id":"path","u":"a","v":"b","hw":"footway","width":1.6,"pts":[[-50,0],[50,0]]}
+        ])).unwrap()).unwrap();
+        let ids = CityIds::new(graph.budget(), 2).unwrap();
+        let env = Env { def: &Value::Null, obstacles: &Value::Null };
+        let mut crowd = Crowd::new(&graph, Limits { people: 2, ..Default::default() }).unwrap();
+        for i in 0..2 {
+            let station = if i == rear { 48. } else { 50. };
+            let start = Spot { edge: graph.edges()[0].clone(), station };
+            let mut draws = [0.8, 0.8, 0.].into_iter();
+            crowd.prepare_at(&graph, &env, start, Wardrobe::default(),
+                &mut || draws.next().unwrap_or(0.5)).unwrap();
+            crowd.admit(&ids, &mut |_| true).unwrap();
+        }
+        // Only the leader takes a three-second pause on the first step.
+        let mut draws = (if rear == 0 { [0.5, 0.] } else { [0., 0.5] }).into_iter();
+        for frame in 0..600 {
+            crowd.update(&graph, &env, 1./60., &[], None, 1.,
+                &mut || draws.next().unwrap_or(0.5), &mut |_| true, &mut |_, _| true).unwrap();
+            if frame == 0 { assert_eq!(crowd.people()[1-rear].person().pause, 3.); }
+            assert!(crowd.people()[rear].person().forward);
+        }
+        assert!(crowd.people()[rear].person().x > 5.);
+    }
+}
+
+#[test]
+fn opposing_walkers_pass_on_the_right_on_a_narrow_path() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"path","u":"a","v":"b","hw":"footway","width":1.6,"pts":[[-20,0],[20,0]]}
+    ])).unwrap()).unwrap();
+    let ids = CityIds::new(graph.budget(), 2).unwrap();
+    let env = Env { def: &Value::Null, obstacles: &Value::Null };
+    let mut crowd = Crowd::new(&graph, Limits { people: 2, ..Default::default() }).unwrap();
+    for (station, heading) in [(16., 0.8), (24., 0.2)] {
+        let start = Spot { edge: graph.edges()[0].clone(), station };
+        let mut draws = [heading, 0.8, 0.5].into_iter();
+        crowd.prepare_at(&graph, &env, start, Wardrobe::default(),
+            &mut || draws.next().unwrap_or(0.5)).unwrap();
+        crowd.admit(&ids, &mut |_| true).unwrap();
+    }
+    for _ in 0..360 {
+        crowd.update(&graph, &env, 1./60., &[], None, 1., &mut || 0.5,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        let a = crowd.people()[0].person();
+        let b = crowd.people()[1].person();
+        assert!(a.y < 0. && b.y > 0. && (a.x-b.x).hypot(a.y-b.y) >= 0.75);
+    }
+    assert!(crowd.people()[0].person().x > 3. && crowd.people()[1].person().x < -3.);
+    assert!(crowd.walking_stats().keep_right > 0);
+}
+
+struct Crossing {
+    catalogue: sop_core::signals::Catalogue,
+    time: f64,
+}
+impl Environment for Crossing {
+    fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
+        Some((&self.catalogue, self.time))
+    }
+    fn cell(&self, _: f64, _: f64) -> Result<u8, Error> { Ok(0) }
+    fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> { Ok(false) }
+    fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> { Ok(None) }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(Obstruction)) -> Result<(), Error> { Ok(()) }
+}
+
+#[test]
+fn red_holds_at_entry_and_never_strands_a_walker_in_the_road() {
+    use sop_core::signals::{Catalogue, Definitions, Junction, WalkHead, WalkSignal};
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"approach","u":"a","v":"b","hw":"footway","width":3,"pts":[[-10,0],[0,0]]},
+        {"id":"crossing","u":"c","v":"b","hw":"footway","width":3,"pts":[[15,0],[0,0]]}
+    ])).unwrap()).unwrap();
+    let defs = Definitions {
+        junctions: vec![Junction { green: [10., 10.], offset: 0. }],
+        walks: vec![WalkSignal { edge: "drive-edge".into(), heads: vec![WalkHead {
+            junction: 0, phase: 0, point: [0., 1.], heading: std::f64::consts::PI,
+        }] }],
+        ..Default::default()
+    };
+    let mut env = Crossing {
+        catalogue: Catalogue::prepare(graph.budget(), defs, Default::default()).unwrap(),
+        time: 18.,
+    };
+    assert!(env.catalogue.crossing([0.,0.], std::f64::consts::FRAC_PI_2).is_none());
+    assert!(env.catalogue.crossing([0.,0.], std::f64::consts::PI).is_none());
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let start = Spot { edge: graph.edges()[0].clone(), station: 9. };
+    crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+    crowd.admit(&ids, &mut |_| true).unwrap();
+    for frame in 0..540 {
+        if frame == 300 { env.time = 1.; }
+        if frame == 360 { env.time = 18.; }
+        crowd.update(&graph, &env, 1./60., &[], None, 1., &mut || 0.5,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        let p = crowd.people()[0].person();
+        if (60..300).contains(&frame) {
+            assert_eq!(p.edge.raw().id, "crossing");
+            assert_eq!((p.station, p.pace, p.stuck), (15., 0., 0.));
+            assert!(p.x <= 0.);
+        }
+    }
+    assert!(crowd.people()[0].person().x > 4.);
+    assert!(crowd.walking_stats().red_wait_steps >= 240);
+}
+
+#[test]
+fn two_junction_lookahead_prefers_continuation_over_a_hidden_dead_end() {
+    for connected in [false, true] {
+        let mut graph = WalkGraph::default();
+        let mut edges = json!([
+            {"id":"in","u":"a","v":"b","hw":"footway","width":3,"pts":[[-5,0],[0,0]]},
+            {"id":"left","u":"b","v":"l","hw":"footway","width":3,"pts":[[0,0],[0,5]]},
+            {"id":"right","u":"b","v":"r","hw":"footway","width":3,"pts":[[0,0],[0,-5]]},
+            {"id":"l2","u":"l","v":"ll","hw":"footway","width":3,"pts":[[0,5],[0,10]]},
+            {"id":"r2","u":"r","v":"rr","hw":"footway","width":3,"pts":[[0,-5],[0,-10]]}
+        ]);
+        if connected {
+            edges.as_array_mut().unwrap().push(json!({"id":"r3","u":"rr","v":"rrr","hw":"footway","width":3,"pts":[[0,-10],[0,-15]]}));
+        }
+        let _batch = graph.add_batch(serde_json::from_value(edges).unwrap()).unwrap();
+        let env = Env { def: &Value::Null, obstacles: &Value::Null };
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+        let start = Spot { edge: graph.edges()[0].clone(), station: 5. };
+        crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+        crowd.admit(&ids, &mut |_| true).unwrap();
+        crowd.update(&graph, &env, 1./60., &[], None, 1., &mut || 0.45,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        assert_eq!(crowd.people()[0].person().edge.raw().id, if connected { "right" } else { "left" });
+        assert_eq!(crowd.walking_stats().planned_turns, 1);
+    }
+}
+
 fn snapshot(p: &Person) -> Value {
     json!({"edge":p.edge.raw().id,"station":p.station,"forward":p.forward,"side":p.side,"lane":p.lane,"speed":p.speed,"x":p.x,"y":p.y,"heading":p.heading,"vx":p.vx,"vy":p.vy,"state":p.state,"time":p.time,"pause":p.pause,"z":p.z,"dodge":p.dodge,"dodge_to":p.dodge_to,"pace":p.pace,"cap":p.cap,"stuck":p.stuck,"serial":p.serial,"animation":p.animation,"look":{"shirt":format!("#{:06x}",p.appearance.look.hex[0]),"trousers":format!("#{:06x}",p.appearance.look.hex[1]),"skin":format!("#{:06x}",p.appearance.look.hex[2]),"hair":format!("#{:06x}",p.appearance.look.hex[3]),"sleeves":p.appearance.look.sleeves}})
 }
@@ -552,4 +734,181 @@ fn full_source_constructor_scatter_and_same_id_place_preserve_actual_choices() {
     assert_eq!((retired, moved, crowd.people().len(), people_ids.active()), (1200, 1200, 1200, 1200));
     assert_eq!(ids.available(), 1024);
     eprintln!("Source constructor2400 -> initial scatter1200; same-ID places1200; Graph={} bytes; constructor draws={}", budget.usage().bytes, draws.get());
+}
+
+struct Street {
+    lights: sop_core::signals::Catalogue,
+    road: bool,
+    fence: bool,
+    car: bool,
+}
+impl Environment for Street {
+    fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> { Some((&self.lights, 1.)) }
+    fn cell(&self, _: f64, _: f64) -> Result<u8, Error> { Ok(0) }
+    fn fence(&self, _: f64, y: f64, r: f64, _: f64) -> Result<bool, Error> {
+        Ok(self.fence && y.abs() <= r)
+    }
+    fn road(&self, _: f64, y: f64) -> Result<Option<bool>, Error> {
+        Ok(Some(self.road && y.abs() < 2.5))
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, visit: &mut dyn FnMut(Obstruction)) -> Result<(), Error> {
+        if self.car {
+            visit(Obstruction { x: -18., y: 0., vx: 7., vy: 0., height: None, radius: 1., kind: ObstructionKind::Car });
+        }
+        Ok(())
+    }
+}
+fn street(graph: &WalkGraph) -> Street {
+    Street {
+        lights: sop_core::signals::Catalogue::prepare(graph.budget(), Default::default(), Default::default()).unwrap(),
+        road: true, fence: false, car: false,
+    }
+}
+
+#[test]
+fn shortcuts_cross_only_clear_ground_or_a_gap_in_midblock_traffic() {
+    use sop_core::signals::{Catalogue, Definitions, Junction, WalkHead, WalkSignal};
+    for (road, fence, car, light) in [
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+        (false, false, false, false),
+        (true, false, false, true),
+    ] {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(json!([
+            {"id":"here","u":"a","v":"b","hw":"footway","width":2,"pts":[[-20,-4],[20,-4]]},
+            {"id":"there","u":"c","v":"d","hw":"footway","width":2,"pts":[[-20,4],[20,4]]}
+        ])).unwrap()).unwrap();
+        let mut env = Street { road, fence, car, ..street(&graph) };
+        if light {
+            let defs = Definitions {
+                junctions: vec![Junction { green: [10., 10.], offset: 0. }],
+                walks: vec![WalkSignal { edge: "drive-edge".into(), heads: vec![WalkHead {
+                    junction: 0, phase: 0, point: [12., 3.], heading: 0.,
+                }] }],
+                ..Default::default()
+            };
+            env.lights = Catalogue::prepare(graph.budget(), defs, Default::default()).unwrap();
+        }
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+        crowd.set_destinations([0.;2], [[5.,30.]].into_iter());
+        let start = Spot { edge: graph.edges()[0].clone(), station: 20. };
+        crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+        crowd.admit(&ids, &mut |_| true).unwrap();
+        for _ in 0..350 {
+            let before = crowd.people()[0].person().y;
+            crowd.update(&graph, &env, 0.02, &[], None, 1., &mut || 0.5,
+                &mut |_| true, &mut |_, _| true).unwrap();
+            assert!((before-crowd.people()[0].person().y).abs() < 0.06);
+        }
+        let clear = !fence && !car && !light;
+        assert_eq!(crowd.walking_stats().midblock, u64::from(road && clear));
+        assert_eq!(crowd.walking_stats().shortcuts, u64::from(!road && clear));
+        assert_eq!(crowd.people()[0].person().edge.raw().id, if clear {"there"} else {"here"});
+    }
+}
+
+#[test]
+fn unlit_crossing_waits_for_approaching_vehicle_then_resumes() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"cross","u":"a","v":"b","hw":"footway","width":2,"pts":[[0,-4],[0,4]]}
+    ])).unwrap()).unwrap();
+    let mut env = Street { car:true, ..street(&graph) };
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let start = Spot { edge: graph.edges()[0].clone(), station: 0. };
+    crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+    crowd.admit(&ids, &mut |_| true).unwrap();
+    for frame in 0..240 {
+        env.car = frame < 120;
+        crowd.update(&graph, &env, 0.02, &[], None, 1., &mut || 0.5,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        if env.car { assert_eq!(crowd.people()[0].person().station, 0.); }
+    }
+    assert!(crowd.walking_stats().traffic_waits > 0);
+    assert!(crowd.people()[0].person().station > 2.);
+}
+
+#[test]
+fn goal_can_require_an_initial_turn_away_from_the_destination() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"start","u":"a","v":"b","hw":"footway","width":2,"pts":[[-20,0],[0,0]]},
+        {"id":"dead","u":"b","v":"c","hw":"footway","width":2,"pts":[[0,0],[12,0]]},
+        {"id":"away","u":"b","v":"d","hw":"footway","width":2,"pts":[[0,0],[-3,8]]},
+        {"id":"across","u":"d","v":"e","hw":"footway","width":2,"pts":[[-3,8],[30,8]]},
+        {"id":"back","u":"e","v":"f","hw":"footway","width":2,"pts":[[30,8],[30,0]]}
+    ])).unwrap()).unwrap();
+    let env = Env { def: &Value::Null, obstacles: &Value::Null };
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    crowd.set_destinations([0.;2], [[30.,0.]].into_iter());
+    let start = Spot { edge: graph.edges()[0].clone(), station: 20. };
+    crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+    crowd.admit(&ids, &mut |_| true).unwrap();
+    for frame in 0..2000 {
+        crowd.update(&graph, &env, 0.02, &[], None, 1., &mut || 0.01,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        if frame == 0 { assert_eq!(crowd.people()[0].person().edge.raw().id, "away"); }
+    }
+    assert_eq!(crowd.walking_stats().goal_turns, 1);
+    assert_eq!(crowd.walking_stats().arrivals, 1);
+}
+
+#[test]
+fn single_file_waits_until_the_other_walker_exits() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"narrow","u":"a","v":"b","hw":"footway","width":1,"pts":[[0,0],[8,0]]},
+        {"id":"outside","u":"b","v":"c","hw":"footway","width":4,"pts":[[8,0],[30,0]]}
+    ])).unwrap()).unwrap();
+    let ids = CityIds::new(graph.budget(), 2).unwrap();
+    let env = Env { def: &Value::Null, obstacles: &Value::Null };
+    let mut crowd = Crowd::new(&graph, Limits { people: 2, ..Default::default() }).unwrap();
+    for (station, heading) in [(2., 0.8), (8., 0.2)] {
+        let start = Spot { edge: graph.edges()[0].clone(), station };
+        let mut draws = [heading, 0.8, 0.5].into_iter();
+        crowd.prepare_at(&graph, &env, start, Wardrobe::default(),
+            &mut || draws.next().unwrap_or(0.5)).unwrap();
+        crowd.admit(&ids, &mut |_| true).unwrap();
+    }
+    for frame in 0..400 {
+        crowd.update(&graph, &env, 0.02, &[], None, 1., &mut || 0.5,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        if frame < 100 { assert_eq!(crowd.people()[1].person().station, 8.); }
+    }
+    assert!(crowd.walking_stats().narrow_waits > 0);
+    assert!(crowd.people()[0].person().x > 8.);
+    assert!(crowd.people()[1].person().x < 6.);
+}
+
+#[test]
+fn residential_crossing_finishes_on_opposite_pavement() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"street","u":"a","v":"b","hw":"residential","width":6,"pts":[[-40,0],[40,0]]}
+    ])).unwrap()).unwrap();
+    let mut env = street(&graph);
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let start = Spot { edge: graph.edges()[0].clone(), station: 40. };
+    crowd.prepare_at(&graph, &env, start, Wardrobe::default(), &mut || 0.7).unwrap();
+    crowd.admit(&ids, &mut |_| true).unwrap();
+    let y = crowd.people()[0].person().y;
+    crowd.set_destinations([0.;2], [[5., -30.*y.signum()]].into_iter());
+    for frame in 0..500 {
+        // A vehicle appears after the initial decision, before reaching the kerb.
+        env.car = (1..80).contains(&frame);
+        crowd.update(&graph, &env, 0.02, &[], None, 1., &mut || 0.5,
+            &mut |_| true, &mut |_, _| true).unwrap();
+        if env.car { assert!(crowd.people()[0].person().y.abs() >= 2.5); }
+    }
+    assert_eq!(crowd.walking_stats().midblock, 1);
+    assert_eq!(crowd.walking_stats().midblock_completed, 1);
+    let end = crowd.people()[0].person();
+    assert!(end.y.abs()>2.5 && end.y*y<0.);
+    assert!(end.x>4.);
 }

@@ -1201,8 +1201,8 @@ impl NativeTraffic {
         }
         Ok(())
     }
-    /// Source carsOnly includes pieces alongside the car circles. It does
-    /// not include the unmounted walker, people or tram circles.
+    /// Pedestrians see vehicles, tram circles and loose pieces. Walkers
+    /// are handled separately by the crowd's own spatial index.
     pub(crate) fn frozen_walk_obstacles(
         &self,p:[f64;2],radius:f64,
         visit:&mut impl FnMut(Option<BodyKey>,Obstacle,Option<[f64; 2]>)->Result<(),NetworkError>,
@@ -1210,7 +1210,7 @@ impl NativeTraffic {
         self.snapshot.visit_indexed(&self.parking_frozen,p,radius,&mut |c, parked|{
             match c.body {
                 Some(BodyKey::City(id)) if self.retired_mask.contains(&id)=>Ok(()),
-                None if c.value.kind!=ObstacleKind::Piece=>Ok(()),
+                None if !matches!(c.value.kind,ObstacleKind::Piece | ObstacleKind::Tram)=>Ok(()),
                 _=>visit(c.body,c.value,parked.map(|capsule| capsule.velocity)),
             }
         })
@@ -1249,6 +1249,9 @@ impl NativeTraffic {
     }
     pub fn signal_status(&self) -> signals::Status {
         self.signals.status()
+    }
+    pub(crate) fn pedestrian_signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
+        Some((self.signals.source.as_ref()?.catalogue(), self.signals.status().last_time?))
     }
     #[cfg(target_arch="wasm32")]
     pub(crate) fn police_signal_source(&self)->Option<&Arc<sop_world::signals::Source>>{self.signals.source.as_ref()}

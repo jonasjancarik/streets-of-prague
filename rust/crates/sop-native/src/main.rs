@@ -5693,7 +5693,7 @@ impl App {
                 crowd.update_markets(&stream.navigation.walk,&world,&stream.markets.festive,centre,radius,
                     dt,self.progress.clock.t,season.festive,self.progress.weather.conditions().rain,&mut random,&mut offscreen)?;
             }
-            if !crowd.update_tours(&stream.navigation.walk,stream.index(),&stream.cache,[stream.joined(),stream.benches.grid_revision(),stream.close.grid_revision()],&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
+            if !crowd.update_tours(self.stop_waiting.walk_points(),&stream.navigation.walk,stream.index(),&stream.cache,[stream.joined(),stream.benches.grid_revision(),stream.close.grid_revision()],&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
                 self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,centre,radius,receipt,initialized},population,source_frame:source_frame.take()});
                 self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Tours});
                 #[cfg(feature="rapier-physics")]

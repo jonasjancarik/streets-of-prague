@@ -531,12 +531,7 @@ pub(crate) fn prepare_limited(
     let look = (((f[3] - style as f64) * 32768.).floor() as usize) % 16;
     let interwar = look == 13;
     let width = f[2] % 1024.;
-    let pitch = if interwar {
-        tables().f_mod[13]
-    } else {
-        tables().f_bay[style]
-    };
-    let bays = (width / pitch + 0.5).floor() as usize;
+    let bays = bay_count(width, style, interwar);
     ensure!(bays > 0 && bays <= 320, "Source bays");
     let bay = width / bays as f64;
     let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
