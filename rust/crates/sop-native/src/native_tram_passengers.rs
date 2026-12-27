@@ -338,7 +338,10 @@ impl Passengers {
             if run.warning > 0. {
                 run.warning = (run.warning - dt).max(0.);
                 if run.warning == 0. {
-                    if self.leaving == 0 && self.boarding.is_empty() {
+                    // People within 1.1 m crossed above. After the ordinary
+                    // 25 s dwell cap, release distant or obstructed walkers
+                    // on the platform. Never discard an alighter in progress.
+                    if self.leaving == 0 && (self.boarding.is_empty() || self.timer >= 25.) {
                         if !run.exchanged { run.served += 1; }
                         run.exchanged = true;
                         run.closing = 0.8;

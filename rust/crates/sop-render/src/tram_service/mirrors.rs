@@ -11,6 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 
 const W: u32 = 176;
 const H: u32 = 304;
+// Reserve for both sides at the highest supported MSAA even if AA changes
+// while driving. Four HDR/depth samples plus one resolved HDR pixel.
+pub(super) const TARGET_BYTES: u64 = 2 * W as u64 * H as u64 * (4 * (8 + 4) + 8);
 pub(crate) struct Side {
     pub colour: wgpu::TextureView,
     pub resolve: Option<wgpu::TextureView>,
