@@ -379,7 +379,7 @@ fn set_custom_chooses_custom_from_the_level_drawn_then_writes_it() {
         PersistenceOutcome::Stored
     );
     assert_eq!(p, preview);
-    let expected = custom_from(Tier::High).replace(r#""ao":0"#, r#""ao":2"#);
+    let expected = custom_from(Tier::High).replace(r#""ao":0"#, r#""ao":2"#).replace('}',r#","baseTier":"high"}"#);
     assert_eq!(
         s.log,
         vec![
@@ -416,18 +416,18 @@ fn set_custom_chooses_custom_from_the_level_drawn_then_writes_it() {
 }
 
 #[test]
-fn set_custom_keeps_an_earlier_custom_and_its_unknown_members() {
+fn set_custom_replaces_inactive_values_but_keeps_unknown_members() {
     let saved = r#"{"ao":3,"post":false,"future":"x","crowd":1.50}"#;
     let mut s = store(&[("graphics", "high"), ("graphicsCustom", saved)]);
     let mut p = GraphicsPrefs::load(&s);
-    // set('custom') keeps the custom it has: AO 3 comes back with the switch.
+    // High's AO and crowd remain in effect.
     assert_eq!(
         p.with_custom(CustomEdit {
             post: Some(true),
             ao: None
         })
         .drawn(),
-        Drawn { glow: true, ao: 3 }
+        Drawn { glow: true, ao: 0 }
     );
     p.edit_custom(
         CustomEdit {
@@ -438,7 +438,7 @@ fn set_custom_keeps_an_earlier_custom_and_its_unknown_members() {
     );
     let written = s.map["graphicsCustom"].clone();
     assert_eq!(member(&written, "future"), "\"x\"");
-    assert_eq!(member(&written, "crowd"), "1.5", "JSON.stringify's number");
+    assert_eq!(member(&written, "crowd"), "1");
     assert_eq!(s.map["graphics"], "custom");
     // Caught failures: memory has changed, the outcome says the write failed.
     let mut failing = Store {
@@ -512,7 +512,7 @@ fn shadow_custom_preview_is_read_only_and_commit_keeps_opaque_source_members() {
 fn close_relief_uses_source_custom_key_and_preserves_every_other_member(){
     let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);
     let old=prefs.effective().unwrap();let next=prefs.with_close_relief(false);
-    assert!(saved.log.is_empty());let mut expected=old;expected.tier=Tier::Ultra;expected.close_relief=false;
+    assert!(saved.log.is_empty());let mut expected=old;expected.close_relief=false;
     assert_eq!(next.effective().unwrap(),expected);
     assert_eq!(prefs.edit_close_relief(false,&mut saved),PersistenceOutcome::Stored);
     assert_eq!(member(prefs.custom().unwrap(),"closeRelief"),"false");
@@ -521,7 +521,7 @@ fn close_relief_uses_source_custom_key_and_preserves_every_other_member(){
 
 #[test]
 fn street_detail_uses_the_real_source_custom_key_without_other_quality_changes(){
- let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);let old=prefs.effective().unwrap();let next=prefs.with_street_detail(false);assert!(saved.log.is_empty());let mut expected=old;expected.tier=Tier::Ultra;expected.street_detail=false;assert_eq!(next.effective().unwrap(),expected);assert_eq!(prefs.edit_street_detail(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"streetDetail"),"false");assert_eq!(saved.log.len(),2);
+ let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);let old=prefs.effective().unwrap();let next=prefs.with_street_detail(false);assert!(saved.log.is_empty());let mut expected=old;expected.street_detail=false;assert_eq!(next.effective().unwrap(),expected);assert_eq!(prefs.edit_street_detail(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"streetDetail"),"false");assert_eq!(saved.log.len(),2);
 }
 
 #[test]
@@ -529,7 +529,7 @@ fn ground_spacing_preview_and_commit_preserve_source_members_and_flat_policy(){
     let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);
     let old=prefs.effective().unwrap();let next=prefs.with_ground_fine(4);
     assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),old);
-    let mut expected=old;expected.tier=Tier::Ultra;expected.ground_fine=4.;
+    let mut expected=old;expected.ground_fine=4.;
     assert_eq!(next.effective().unwrap(),expected);
     assert_eq!(next.effective().unwrap().ground_flat,8.);
     assert_eq!(prefs.edit_ground_fine(4,&mut saved),PersistenceOutcome::Stored);
@@ -553,7 +553,7 @@ fn ground_spacing_preview_and_commit_preserve_source_members_and_flat_policy(){
 #[test]
 fn roof_source_preview_and_commit_preserve_other_consumers_and_opaque_fields(){
  let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);let old=prefs.effective().unwrap();
- let next=prefs.with_roof(RoofEdit::Detail(false));assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),old);let mut expected=old;expected.tier=Tier::Ultra;expected.roofs=false;assert_eq!(next.effective().unwrap(),expected);
+ let next=prefs.with_roof(RoofEdit::Detail(false));assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),old);let mut expected=old;expected.roofs=false;assert_eq!(next.effective().unwrap(),expected);
  assert_eq!(prefs.edit_roof(RoofEdit::Detail(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"roofs"),"false");
  let mut o=object(prefs.custom().unwrap()).unwrap();o.set("future",raw(r#"{"keep":[1,2]}"#)).unwrap();saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
  assert_eq!(prefs.edit_roof(RoofEdit::Clutter(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"clutter"),"false");assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
@@ -567,24 +567,43 @@ fn roof_source_preview_and_commit_preserve_other_consumers_and_opaque_fields(){
 fn filtering_chips_keep_opaque_source_members_and_write_only_canonical_aniso(){
     let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
     let original=prefs.effective().unwrap();let next=prefs.with_filtering(1).unwrap();assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
-    let mut expected=original;expected.tier=Tier::Ultra;expected.aniso=0.5;assert_eq!(next.effective().unwrap(),expected);
+    let mut expected=original;expected.aniso=0.5;assert_eq!(next.effective().unwrap(),expected);
     for (chip,scale)in FILTERING_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_filtering(chip as u8,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().aniso,scale);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
     let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_filtering(5).is_err());assert_eq!(prefs.edit_filtering(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);
     saved.fail=true;assert_eq!(prefs.edit_filtering(2,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.effective().unwrap().aniso,1.);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }
 
 #[test]
-fn sharpness_chips_keep_opaque_source_members_and_only_canonical_max_ratio(){
- let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
- let original=prefs.effective().unwrap();let next=prefs.with_sharpness(0).unwrap();assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);let mut expected=original;expected.tier=Tier::Ultra;expected.max_ratio=0.75;assert_eq!(next.effective().unwrap(),expected);
- for(chip,ratio)in SHARPNESS_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_sharpness(chip as u8,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().max_ratio,ratio);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
- let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_sharpness(5).is_err());assert_eq!(prefs.edit_sharpness(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("maxRatio"));
+fn resolution_and_saved_quality_have_independent_lifetimes() {
+    let mut storage = store(&[("graphics","high")]);
+    let mut prefs = GraphicsPrefs::load(&storage);
+    assert!(prefs.preset_candidate(&storage).is_err());
+    let high = prefs.effective().unwrap();
+    prefs.edit_custom(CustomEdit { post: None, ao: Some(2) }, &mut storage);
+    assert_eq!(prefs.effective().unwrap(), Effective { ao: 2, ..high });
+    assert_eq!(prefs.save_preset(&mut storage), PersistenceOutcome::Stored);
+    prefs.edit_manual_choice(Choice::Low, &mut storage);
+    let low = prefs.effective().unwrap();
+    for chip in 0..SCALES.len() as u8 {
+        assert_eq!(prefs.edit_sharpness(chip, &mut storage), PersistenceOutcome::Stored);
+        assert_eq!(prefs.choice, Choice::Low);
+        assert_eq!(prefs.effective().unwrap(), low);
+        assert_eq!(GraphicsPrefs::load(&storage).render_scale, chip);
+    }
+    assert_eq!(prefs.edit_sharpness(6, &mut storage), PersistenceOutcome::Failed);
+    prefs.edit_custom(CustomEdit { post: Some(true), ao: None }, &mut storage);
+    assert_eq!(prefs.effective().unwrap(), Effective { post: true, ..low });
+    let candidate = prefs.preset_candidate(&storage).unwrap();
+    assert_eq!(candidate.effective().unwrap(), Effective { ao: 2, ..high });
+    assert_eq!(candidate.render_scale, 5);
+    assert_eq!(prefs.accept_custom_candidate(candidate, &mut storage), PersistenceOutcome::Stored);
+    assert_eq!(GraphicsPrefs::load(&storage).effective().unwrap(), Effective { ao: 2, ..high });
 }
 
 #[test]
 fn next_start_textures_preserve_source_opaque_members_and_do_not_change_other_consumers(){
  let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
- let active=prefs.textures_at_start();assert!(!active);let before=prefs.effective().unwrap();let preview=prefs.with_textures(true);let mut expected=before;expected.tier=Tier::Ultra;expected.half_textures=true;assert_eq!(preview.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
+ let active=prefs.textures_at_start();assert!(!active);let before=prefs.effective().unwrap();let preview=prefs.with_textures(true);let mut expected=before;expected.half_textures=true;assert_eq!(preview.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
  assert_eq!(prefs.edit_textures(true,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"textures"),r#""half""#);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);assert!(!active,"current process policy was a captured value");assert!(GraphicsPrefs::load(&saved).textures_at_start());
  assert_eq!(prefs.edit_textures(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"textures"),r#""full""#);assert!(!GraphicsPrefs::load(&saved).textures_at_start());assert!(!saved.map.contains_key("textures"));
  for tier in [Tier::Lowest,Tier::Low,Tier::Medium,Tier::High,Tier::Ultra]{let p=GraphicsPrefs::load(&store(&[("graphics",tier.as_str())]));assert_eq!(p.textures_at_start(),tier==Tier::Lowest);}
@@ -595,7 +614,7 @@ fn next_start_textures_preserve_source_opaque_members_and_do_not_change_other_co
 #[test]
 fn actual_samples_chips_preserve_opaque_source_members_and_other_consumers(){
  let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
- let original=prefs.effective().unwrap();let next=prefs.with_samples(0).unwrap();let mut expected=original;expected.tier=Tier::Ultra;expected.samples=0;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
+ let original=prefs.effective().unwrap();let next=prefs.with_samples(0).unwrap();let mut expected=original;expected.samples=0;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
  for samples in [0,4]{assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().samples,samples);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
  let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for samples in [1,2,8,u32::MAX]{assert!(prefs.with_samples(samples).is_err());assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("samples"));
  let before=prefs.effective().unwrap();for (chip,distance) in VIEW_DISTANCE_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_view_distance(chip as u8,&mut saved),PersistenceOutcome::Stored);let mut expected=before;expected.view=f64::from(distance);assert_eq!(prefs.effective().unwrap(),expected);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),expected);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
@@ -606,16 +625,16 @@ fn actual_samples_chips_preserve_opaque_source_members_and_other_consumers(){
 #[test]
 fn people_shadow_chips_preserve_opaque_source_members_and_other_consumers(){
  let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
- let before=prefs.effective().unwrap();let next=prefs.with_people_shadows(true);let mut expected=before;expected.tier=Tier::Ultra;expected.people_simple=true;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
- for simple in [true,false]{assert_eq!(prefs.edit_people_shadows(simple,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().people_simple,simple);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.tier=Tier::Ultra;expected.people_simple=simple;assert_eq!(prefs.effective().unwrap(),expected);}
+ let before=prefs.effective().unwrap();let next=prefs.with_people_shadows(true);let mut expected=before;expected.people_simple=true;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
+ for simple in [true,false]{assert_eq!(prefs.edit_people_shadows(simple,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().people_simple,simple);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.people_simple=simple;assert_eq!(prefs.effective().unwrap(),expected);}
  assert!(!saved.map.contains_key("people"));let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"people":"future","future":{"keep":7}}"#)]));assert!(unsupported.effective().is_err());assert_eq!(member(unsupported.custom().unwrap(),"people"),r#""future""#);
 }
 
 #[test]
 fn actual_probe_custom_boolean_preserves_opaque_members_and_other_consumers(){
  let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
- let before=prefs.effective().unwrap();let next=prefs.with_probe(true);let mut expected=before;expected.tier=Tier::Ultra;expected.probe=true;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
- for on in [true,false]{assert_eq!(prefs.edit_probe(on,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().probe,on);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.tier=Tier::Ultra;expected.probe=on;assert_eq!(prefs.effective().unwrap(),expected);}
+ let before=prefs.effective().unwrap();let next=prefs.with_probe(true);let mut expected=before;expected.probe=true;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
+ for on in [true,false]{assert_eq!(prefs.edit_probe(on,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().probe,on);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.probe=on;assert_eq!(prefs.effective().unwrap(),expected);}
  assert!(!saved.map.contains_key("probe"));let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"probe":"future","future":{"keep":7}}"#)]));// Source graphics.ts uses own.probe ?1:0; opaque nonempty strings are truthy.
  assert!(unsupported.effective().unwrap().probe);assert_eq!(member(unsupported.custom().unwrap(),"probe"),r#""future""#);assert_eq!(member(unsupported.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }
@@ -657,7 +676,7 @@ fn actual_population_factors_preserve_opaque_source_members_and_constructor_inte
  let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
  let original=prefs.effective().unwrap();assert_eq!(prefs.saved_crowd_at_start().unwrap(),Some(1.));
  for kind in [PopulationKind::Crowd,PopulationKind::Traffic]{for hundredths in POPULATION_CHIPS.into_iter().chain([0,10,170,1000]){
-  let edit=PopulationEdit{kind,hundredths};let mut expected=prefs.effective().unwrap();expected.tier=Tier::Ultra;match kind{PopulationKind::Crowd=>expected.crowd=edit.factor(),PopulationKind::Traffic=>expected.traffic=edit.factor()}
+  let edit=PopulationEdit{kind,hundredths};let mut expected=prefs.effective().unwrap();match kind{PopulationKind::Crowd=>expected.crowd=edit.factor(),PopulationKind::Traffic=>expected.traffic=edit.factor()}
   let before=prefs.effective().unwrap();let writes=saved.log.len();assert_eq!(prefs.with_population(edit).unwrap().effective().unwrap(),expected);assert_eq!(prefs.effective().unwrap(),before);assert_eq!(saved.log.len(),writes);
   assert_eq!(prefs.edit_population(edit,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap(),expected);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),expected);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
  }}
@@ -683,19 +702,19 @@ fn street_model_candidates_preserve_custom_fields_and_commit_only_after_acceptan
         let loaded=GraphicsPrefs::load(&storage);
         assert_eq!(loaded.effective().unwrap(),effective);
         let json:serde_json::Value=serde_json::from_str(loaded.custom().unwrap()).unwrap();
-        assert_eq!(json["view"],700);
-        assert_eq!(json["ground"],1);
+        assert_eq!(json["view"],400);
+        assert_eq!(json["ground"],2);
         assert_eq!(json["future"],23);
     }
 }
 
 #[test]
 #[cfg(not(target_arch="wasm32"))]
-fn editing_a_preset_restores_the_stored_custom_union_before_changing_one_chip() {
+fn editing_a_preset_changes_only_one_chip() {
     use crate::settings::Edit;
     let mut storage=store(&[("graphics","low"),("graphicsCustom",r#"{"street":"max","view":700,"post":true,"traffic":1.5,"future":23}"#)]);
     let mut prefs=GraphicsPrefs::load(&storage);
-    let custom=prefs.with_manual_choice(Choice::Custom).unwrap().effective().unwrap();
+    let custom=prefs.effective().unwrap();
     let candidate=Edit::Glow(false).custom_candidate(&prefs).unwrap();
     assert_eq!(candidate.effective().unwrap(),Effective{post:false,..custom});
     assert_eq!(prefs.choice,Choice::Low);

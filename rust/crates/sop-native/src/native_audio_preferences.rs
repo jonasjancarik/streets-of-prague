@@ -480,6 +480,13 @@ where
     pub fn launch_graphics(&mut self,choice:Option<sop_app::persistence::graphics::Choice>,water:Option<bool>){
         self.prefs.graphics.apply_launch(choice,water);
     }
+    pub fn save_quality_preset(&mut self) -> Persistence {
+        let outcome = self.prefs.graphics.save_preset(&mut self.store);
+        self.persistence(outcome)
+    }
+    pub fn saved_quality(&self) -> Result<sop_app::persistence::graphics::GraphicsPrefs, &'static str> {
+        self.prefs.graphics.preset_candidate(&self.store)
+    }
     pub fn graphics(&self) -> &sop_app::persistence::graphics::GraphicsPrefs {
         &self.prefs.graphics
     }

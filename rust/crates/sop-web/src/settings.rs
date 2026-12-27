@@ -136,6 +136,7 @@ impl Tab {
 }
 
 pub struct Settings<S> {
+    reload: bool,
     store: S,
     /// False when the browser refused storage: edits last this session only.
     persistent: bool,
@@ -225,6 +226,7 @@ impl<S: Storage> Settings<S> {
         let mut sound = sound::Panel::default();
         sound.set_language(prefs.lang);
         Self {
+            reload: false,
             store,
             persistent,
             prefs,
@@ -357,7 +359,7 @@ impl<S: Storage> Settings<S> {
     /// Source WEATHER_DETAIL follows canonical cached Global Look.
     pub fn weather_detail(&self)->bool{self.prefs.graphics.look()}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.shadows=self.shadow_ready&&self.shadow_pending.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.shadow_pending.is_none()&&self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.shadow_pending.is_none()&&self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.shadow_pending.is_none()&&self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.manual_quality=self.persistent && self.sharpness_ready;s.shadows=self.shadow_ready&&self.shadow_pending.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.shadow_pending.is_none()&&self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.shadow_pending.is_none()&&self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.shadow_pending.is_none()&&self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
         // People and Moving cars: only the actual quiescent City (shared
         // Crowd/Traffic predicates) and no other graphics change preparing.
         let population=self.shadow_pending.is_none()&&self.population.is_some()&&self.population_gate.is_none()&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
@@ -609,7 +611,32 @@ impl<S: Storage> Settings<S> {
             return Applied::default();
         }
         let snapshot = self.snapshot(view, view_available, minimap);
-        match self.panel.input(key, snapshot) {
+        let action = self.panel.input(key, snapshot);
+        match action {
+            Action::SavePreset => {
+                self.last = Some(self.prefs.graphics.save_preset(&mut self.store));
+                Applied::default()
+            }
+            // The browser builds its city at startup. Keep the running owners coherent
+            // until reload and block subsequent edits to the staged quality settings.
+            Action::LoadPreset | Action::Edit(Edit::ManualQuality(_)) => {
+                let mut next = self.prefs.graphics.clone();
+                let result = match action {
+                    Action::LoadPreset => match next.preset_candidate(&self.store) {
+                        Ok(candidate) => next.accept_custom_candidate(candidate, &mut self.store),
+                        Err(_) => PersistenceOutcome::Failed,
+                    },
+                    Action::Edit(Edit::ManualQuality(sop_app::persistence::graphics::Choice::Auto)) => {
+                        if self.store.set_item("graphics", "auto").is_ok() { PersistenceOutcome::Stored }
+                        else { PersistenceOutcome::Failed }
+                    }
+                    Action::Edit(Edit::ManualQuality(choice)) => next.edit_manual_choice(choice, &mut self.store),
+                    _ => unreachable!(),
+                };
+                self.reload = result == PersistenceOutcome::Stored;
+                self.last = Some(result);
+                Applied::default()
+            }
             Action::Edit(Edit::View(v)) => {
                 let Some(native) = v.native_view() else {
                     return Applied::default();
@@ -652,10 +679,10 @@ impl<S: Storage> Settings<S> {
             Action::Edit(Edit::Population(edit))=>Applied{population:Some(edit),..Applied::default()},
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::ManualQuality(_) | Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::CancelLevel
-            | Action::SaveGraphicsMode(_)
+            | Action::ToggleFullscreen | Action::SaveGraphicsMode(_)
             | Action::Consumed
             | Action::Ignored => Applied::default(),
         }
@@ -704,7 +731,7 @@ impl<S: Storage> Settings<S> {
             textures_active_half:self.textures_active_half,
             sharpness_fixed:self.sharpness_fixed,
             ground_preparing:self.sharpness_pending.is_some()||self.ambient_pending.is_some()||self.shadow_pending.is_some(),
-            sharpness:g.effective().ok().and_then(|e|sop_app::persistence::graphics::sharpness_chip(e.max_ratio)),
+            sharpness:Some(g.render_scale), fullscreen:None, render_size:None, has_preset:g.has_preset, reload:self.reload,
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
@@ -785,6 +812,7 @@ impl<S: Storage> Settings<S> {
             "selected": self.panel.selected(),
             "page": if self.sound.is_open() { "Sound" } else if self.game { "Game" } else if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
                 sop_app::settings::Page::Main => "Main",
+                sop_app::settings::Page::Overview => "Overview",
                 sop_app::settings::Page::SlowOffer => "SlowOffer",
                 sop_app::settings::Page::Graphics => "Graphics",
                 sop_app::settings::Page::Shadows => "Shadows",
@@ -798,7 +826,7 @@ impl<S: Storage> Settings<S> {
             } },
             "graphics": self.graphics(),"shadow_pending":self.shadow_pending.is_some(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "population_entry":self.panel.population_entry_active(),
-            "population":{"accepted":self.population.map(crate::traffic::Population::status),"edit_gate":self.population_gate,"refused":self.population_refused,"presets":"gated"},
+            "population":{"accepted":self.population.map(crate::traffic::Population::status),"edit_gate":self.population_gate,"refused":self.population_refused,"presets":if self.reload {"pending_reload"} else {"reload"}},
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "first_person": {

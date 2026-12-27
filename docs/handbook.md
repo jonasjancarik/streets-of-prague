@@ -70,7 +70,19 @@ photo views keep their usual lighting. For comparisons, set `SOP_LOCAL_LIGHT`
 to `lamps`, `bounce` or `off` before launch. Unset it or use `both` to restore
 the default.
 
-On the graphics branch, open **Escape → Display → Graphics options → Graphics mode**
+Open **Escape → Display → Graphics options**. **Quality preset** selects a
+starting point. Adjusting a quality control in **Advanced settings** keeps
+the other current values and marks the result **Custom**. **Save preset**
+replaces one saved quality mix per profile. **Load preset** restores that
+mix independently of graphics mode, fullscreen and render resolution.
+The browser applies whole presets on page reload. Save your game first.
+
+**Render resolution** shows the actual 3D pixel dimensions. Choose Auto to
+use the quality level's pixel limit, or 50%, 67%, 75%, 85% or 100% of each
+physical viewport dimension. The HUD stays full size. Desktop memory limits
+can reduce the render size. A launch-time DPR override locks this control.
+
+Open **Escape → Display → Graphics options → Graphics mode**
 in a native streamed game with a save profile. Choose **Classic** (the default)
 or **Enhanced (experimental)**, press **Apply**, then restart the game with the
 same profile. The menu shows which mode is in use and which will start next.

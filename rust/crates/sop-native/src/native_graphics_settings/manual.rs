@@ -295,6 +295,7 @@ impl App {
             let current=self.audio_preferences.graphics();
             let prefs=match edit {
                 Some(edit)=>edit.custom_candidate(current),
+                None if choice == Choice::Custom => self.audio_preferences.saved_quality(),
                 None=>current.with_manual_choice(choice),
             }.map_err(anyhow::Error::msg)?;
             let inputs=prefs.effective().map_err(anyhow::Error::msg)?;
@@ -312,7 +313,7 @@ impl App {
             gpu.renderer.manual_quality_invoice(picture)?;
             let ahead_cpu=stream.cache.reserve_temporary_cpu(gpu.renderer.ahead_cpu_bytes()).context("Quality pipelines CPU credit")?;
             let ahead=gpu.renderer.prepare_ahead(picture);
-            Ok(Request{prefs,write_custom:edit.is_some(),row,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
+            Ok(Request{prefs,write_custom:choice == Choice::Custom,row,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
                 boundary:ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},
                 probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu,begun:std::time::Instant::now(),wait:"streets",done:0,ahead,_ahead_cpu:ahead_cpu})
         })();
@@ -374,7 +375,7 @@ impl App {
     pub(crate) fn manual_quality_gpu_request(&self,inputs:Effective)->Result<manual_quality::Request>{
         let gpu=self.gpu.as_ref().context("manual Quality GPU absent")?;
         let samples = sop_render::antialiasing::Choice::from_source(inputs.samples)?;
-        let extent=Resolution::new(inputs.max_ratio,self.options.dpr)?.native_extent(
+        let extent=Resolution::new(inputs.max_ratio,self.options.dpr)?.with_scale(self.render_percent()).native_extent(
             sop_render::source_scene::SourceExtent::new(gpu.config.width,gpu.config.height)?,gpu.device_ratio,samples.physical_samples())?;
         let mut shadows=shadow_request(inputs);shadows.lamp_level=self.options.lamp_shadows.unwrap_or(inputs.cars);
         let post=PostState{tier_glow:inputs.post,ao_level:inputs.ao,..self.post}.settings();
@@ -450,7 +451,7 @@ impl App {
         self.stage_light_fx_request(inputs.lights)?;
         // Held outside the state while the whole App publishes.
         let r=self.graphics_settings.manual.request.take().unwrap();
-        let published=Resolution::new(inputs.max_ratio,self.options.dpr)
+        let published=Resolution::new(inputs.max_ratio,self.options.dpr).map(|r| r.with_scale(self.render_percent()))
             .and_then(|resolution|self.publish_manual_quality_gpu(q,resolution,Some(&r.ahead)));
         self.graphics_settings.manual.request=Some(r);
         published?;

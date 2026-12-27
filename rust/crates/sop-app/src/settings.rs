@@ -41,6 +41,7 @@ pub enum Key {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Page {
     Main,
+    Overview,
     GraphicsMode,
     Graphics,
     Shadows,
@@ -54,6 +55,7 @@ pub enum Page {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
+    Overview, Fullscreen, SavePreset, LoadPreset,
     GraphicsMode,
     Classic,
     Enhanced,
@@ -91,28 +93,27 @@ pub enum Row {
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe,
     MaterialLook,CloseRelief,StreetDetail,Above,GroundFine,StreetDistance,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,CrowdDensity,TrafficDensity,
 }
-pub const ORDER: [Row; 7] = [
-    Row::Levels,
-    Row::Graphics,
+pub const ORDER: [Row; 6] = [
+    Row::Overview,
     Row::CameraView,
     Row::FirstPerson,
     Row::Minimap,
     Row::Tunnels,
     Row::CrashSlowMo,
 ];
-const TOUCH_ORDER: [Row; 8] = {
-    let mut rows = [Row::TouchDrive; 8];
+const TOUCH_ORDER: [Row; 7] = {
+    let mut rows = [Row::TouchDrive; 7];
     let mut i = 0;
     while i < ORDER.len() { rows[i] = ORDER[i]; i += 1; }
     rows
 };
-const STATS_ORDER:[Row;8]={
+const STATS_ORDER:[Row;7]={
     let mut rows=TOUCH_ORDER;
-    rows[7]=Row::Statistics;
+    rows[6]=Row::Statistics;
     rows
 };
-const TOUCH_STATS_ORDER:[Row;9]={
-    let mut rows=[Row::Statistics;9];
+const TOUCH_STATS_ORDER:[Row;8]={
+    let mut rows=[Row::Statistics;8];
     let mut i=0;
     while i<TOUCH_ORDER.len(){rows[i]=TOUCH_ORDER[i];i+=1;}
     rows
@@ -135,11 +136,11 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::StreetDistance,Row::StreetModels,Row::Above,Row::Back];
-const IMAGE_ORDER:[Row;6]=[Row::Antialiasing,Row::Sharpness,Row::TextureFiltering,Row::TextureResolution,Row::StreamingMemory,Row::Back];
+const IMAGE_ORDER:[Row;5]=[Row::Antialiasing,Row::TextureFiltering,Row::TextureResolution,Row::StreamingMemory,Row::Back];
 const EFFECTS_ORDER:[Row;6]=[Row::Glow,Row::Ambient,Row::WetStreets,Row::Water,Row::MotionBlur,Row::Back];
-const QUALITY_ORDER:[Row;9]=[Row::Level(Choice::Auto),Row::Level(Choice::Ultra),Row::Level(Choice::High),Row::Level(Choice::Medium),
-    Row::Level(Choice::Low),Row::Level(Choice::Lowest),Row::Level(Choice::Custom),Row::Apply,Row::Back];
-pub(crate) const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
+const QUALITY_ORDER:[Row;8]=[Row::Level(Choice::Auto),Row::Level(Choice::Ultra),Row::Level(Choice::High),Row::Level(Choice::Medium),
+    Row::Level(Choice::Low),Row::Level(Choice::Lowest),Row::Apply,Row::Back];
+pub(crate) const AUTO_CHOICES:[Choice;6]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest];
 const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::Back];
 const ROOF_ORDER:[Row;5]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::Back];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
@@ -191,7 +192,7 @@ pub enum Edit {
 }
 #[cfg(not(target_arch="wasm32"))]
 impl Edit {
-    /// Source setCustom first reopens the entire saved Custom object. The
+    /// An edit starts with the settings that are currently in use. The
     /// host uses this recipe when changes span more than one live owner.
     pub fn custom_candidate(self, current: &crate::persistence::graphics::GraphicsPrefs)
         -> Result<crate::persistence::graphics::GraphicsPrefs, &'static str> {
@@ -223,6 +224,7 @@ impl Edit {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    ToggleFullscreen, SavePreset, LoadPreset,
     SaveGraphicsMode(bool),
     Ignored,
     Consumed,
@@ -282,6 +284,10 @@ pub struct Supports {
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Graphics {
+    pub fullscreen: Option<bool>,
+    pub render_size: Option<[u32; 2]>,
+    pub has_preset: bool,
+    pub reload: bool,
     pub population:Population,
     /// The stored Source choice.
     pub choice: Choice,
@@ -345,7 +351,8 @@ impl Default for Graphics {
             ground_preparing:false,
             filtering:Some(2),
             streaming_memory:None,street_distance:None,street_distance_ready:false,street_models:None,
-            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),probe_preparing:false,
+            fullscreen:None, render_size:None, has_preset:false, reload:false,
+            sharpness:Some(0),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),probe_preparing:false,
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
             auto_tier: Tier::High,
@@ -456,6 +463,7 @@ fn order(page: Page) -> &'static [Row] {
     match page {
         Page::GraphicsMode => &[Row::Classic, Row::Enhanced, Row::Apply, Row::Back],
         Page::Main => &ORDER,
+        Page::Overview => &[Row::Levels, Row::Sharpness, Row::Graphics, Row::SavePreset, Row::LoadPreset, Row::Back],
         Page::Graphics => &GRAPHICS_ORDER,
         Page::Shadows => &SHADOW_ORDER,
         Page::Materials => &MATERIAL_ORDER,
@@ -471,9 +479,11 @@ fn order(page: Page) -> &'static [Row] {
 fn parent(page: Page) -> Option<(Page, Row)> {
     Some(match page {
         Page::Main => return None,
-        Page::Graphics => (Page::Main, Row::Graphics),
-        Page::GraphicsMode => (Page::Graphics, Row::GraphicsMode),
-        Page::Quality | Page::SlowOffer => (Page::Main, Row::Levels),
+        Page::Overview => (Page::Main, Row::Overview),
+        Page::Graphics => (Page::Overview, Row::Graphics),
+        Page::GraphicsMode => (Page::Overview, Row::GraphicsMode),
+        Page::Quality => (Page::Overview, Row::Levels),
+        Page::SlowOffer => (Page::Main, Row::Overview),
         Page::Shadows => (Page::Graphics, Row::ShadowControls),
         Page::Materials => (Page::Graphics, Row::Surfaces),
         Page::Roofs => (Page::Graphics, Row::RoofControls),
@@ -484,6 +494,7 @@ fn parent(page: Page) -> Option<(Page, Row)> {
 }
 fn opens(row: Row) -> Option<Page> {
     Some(match row {
+        Row::Overview => Page::Overview,
         Row::Levels => Page::Quality,
         Row::Graphics => Page::Graphics,
         Row::GraphicsMode => Page::GraphicsMode,
@@ -519,7 +530,7 @@ impl Panel {
         if self.touch_drive != Some(stick) {
             let statistics=self.page==Page::Main && self.selected()==Row::Statistics;
             self.touch_drive = Some(stick);
-            if statistics {self.selected=8;}
+            if statistics { self.selected = (self.order().len() - 1) as u8; }
             self.cache = None;
         }
     }
@@ -542,16 +553,9 @@ impl Panel {
         editable(row, snapshot)
     }
     fn order(&self) -> &'static [Row] {
-        if self.page == Page::Graphics && self.graphics_mode.is_some() {
-            // Replace the redundant native Back row with a mode picker at the top.
-            const WITH_MODE: [Row; GRAPHICS_ORDER.len()] = {
-                let mut rows = GRAPHICS_ORDER;
-                let mut i = rows.len() - 1;
-                while i > 0 { rows[i] = rows[i - 1]; i -= 1; }
-                rows[0] = Row::GraphicsMode;
-                rows
-            };
-            return &WITH_MODE;
+        if self.page == Page::Overview && self.graphics_mode.is_some() {
+            return &[Row::GraphicsMode, Row::Levels, Row::Sharpness, Row::Fullscreen,
+                Row::Graphics, Row::SavePreset, Row::LoadPreset];
         }
         if self.page==Page::Main && self.statistics.is_some(){
             if self.touch_drive.is_some(){&TOUCH_STATS_ORDER}else{&STATS_ORDER}
@@ -710,6 +714,9 @@ impl Panel {
             return Action::Consumed;
         }
         match row {
+            Row::SavePreset if step == 0 => Action::SavePreset,
+            Row::LoadPreset if step == 0 => Action::LoadPreset,
+            Row::Fullscreen if on_off(g.fullscreen.unwrap_or(false), step).is_some() => Action::ToggleFullscreen,
             Row::KeepLevel|Row::SwitchAuto=>{
                 if step!=0 {return Action::Consumed;}
                 self.leave_graphics();
@@ -771,7 +778,7 @@ impl Panel {
             Row::PeopleShadows=>chip(usize::from(g.people_simple.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::PeopleShadows(i==1))),
             Row::Antialiasing=>chip(usize::from(g.samples.unwrap_or(4)==4),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Samples(if i==0{0}else{4}))),
             Row::TextureResolution=>chip(usize::from(!g.textures_requested_half.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Textures(i==0))),
-            Row::Sharpness=>chip(usize::from(g.sharpness.unwrap_or(3)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Sharpness(i as u8))),
+            Row::Sharpness=>chip(usize::from(g.sharpness.unwrap_or(0)),crate::persistence::graphics::SCALES.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::Sharpness(i as u8))),
             Row::TextureFiltering=>chip(usize::from(g.filtering.unwrap_or(2)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Filtering(i as u8))),
             Row::LightBeams=>on_off(g.materials.lights,step).map_or(Action::Consumed,|on|Action::Edit(Edit::LightFx(on))),
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
@@ -873,6 +880,9 @@ impl Panel {
                     let _ = write!(line, " {done} %");
                 }
             }
+            if *row == Row::Sharpness && let Some([w,h]) = snapshot.graphics.render_size {
+                let _ = write!(line, "  {w} × {h}");
+            }
             line.push_str(mark);
         }
         let note = self.note(snapshot);
@@ -945,6 +955,7 @@ impl Panel {
                 };
                 if picked == choice { " [o]" } else { " [ ]" }
             }
+            Row::SavePreset | Row::LoadPreset => " [!]",
             Row::Apply if g.applying.is_some() || matches!(self.draft, Some(Draft::Level(_) | Draft::Mode(_))) => " [!]",
             Row::Apply => " [-]",
             Row::KeepLevel | Row::SwitchAuto | Row::Back => "",
@@ -961,6 +972,11 @@ impl Panel {
     }
     fn note(&self, s: Snapshot) -> &'static str {
         let g = s.graphics;
+        if g.reload { return "Saved. Reload the page to apply this preset."; }
+        if cfg!(target_arch="wasm32") && matches!(self.selected(), Row::LoadPreset | Row::Apply)
+            && self.can_edit(self.selected(), s) {
+            return "Save your game first. Reload the page after applying quality settings.";
+        }
         if self.page == Page::GraphicsMode {
             if self.draft.is_some() { return "Apply saves this mode. Restart the game to use it."; }
             if self.graphics_mode.is_some_and(|(active, saved)| active != saved) {
@@ -1029,9 +1045,10 @@ const TITLE: &str = "SETTINGS - GAME PAUSED";
 fn title(page: Page) -> &'static str {
     match page {
         Page::Main => "Display",
-        Page::Graphics => "Graphics options",
+        Page::Overview => "Graphics options",
+        Page::Graphics => "Advanced settings",
         Page::GraphicsMode => "Graphics mode",
-        Page::Quality => "Graphics level",
+        Page::Quality => "Quality preset",
         Page::Shadows => "Shadows and reflections",
         Page::Materials => "Streets and surfaces",
         Page::Roofs => "Roofs, trees and lights",
@@ -1076,7 +1093,7 @@ fn level_note(choice: Choice) -> &'static str {
 /// settings.ts GRAPHICS labels; Auto shows its level ('Auto ({tier})').
 /// Source graphics.ts Graphics.cycle(), including the return from Custom to Auto.
 pub fn next_graphics_choice(current: Choice) -> Choice {
-    let i=AUTO_CHOICES.iter().position(|&c|c==current).expect("all Source choices");
+    let i=AUTO_CHOICES.iter().position(|&c|c==current).unwrap_or(AUTO_CHOICES.len()-1);
     AUTO_CHOICES[(i+1)%AUTO_CHOICES.len()]
 }
 pub fn choice_label(g: Graphics) -> &'static str {
@@ -1116,15 +1133,19 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::FirstPerson => ("First-person view", ""),
         Row::KeepLevel=>("Keep these settings",""),
         Row::SwitchAuto=>("Switch to Auto",""),
-        Row::Levels if g.applying.is_some() => ("Graphics level","Applying"),
-        Row::Levels | Row::Quality => ("Graphics level",choice_label(g)),
+        Row::Levels if g.applying.is_some() => ("Quality preset","Applying"),
+        Row::Levels | Row::Quality => ("Quality preset",choice_label(g)),
         Row::Level(choice) => (level_name(choice),""),
         Row::Apply => ("Apply",""),
         Row::GraphicsMode => ("Graphics mode", ""),
         Row::Classic => ("Classic", ""),
         Row::Enhanced => ("Enhanced (experimental)", ""),
         Row::Back => ("Back",""),
-        Row::Graphics => ("Graphics options",""),
+        Row::Overview => ("Graphics options",choice_label(g)),
+        Row::Fullscreen => ("Fullscreen",on(g.fullscreen.unwrap_or(false))),
+        Row::SavePreset => ("Save preset", if g.has_preset {"Replace saved"} else {""}),
+        Row::LoadPreset => ("Load preset", if g.has_preset {""} else {"Empty"}),
+        Row::Graphics => ("Advanced settings",""),
         Row::ImageQuality => ("Image quality",""),
         Row::ShadowControls => ("Shadows and reflections",""),
         Row::Surfaces => ("Streets and surfaces",""),
@@ -1149,7 +1170,9 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::PeopleShadows=>("People’s shadows",if g.people_simple==Some(true){"Simple"}else if g.people_simple==Some(false){"Their own shape"}else{"Custom (kept)"}),
         Row::Antialiasing=>("Smooth edges (MSAA)",match g.samples{Some(0)=>"Off",Some(4)=>"4×",_=>"Custom (kept)"}),
         Row::TextureResolution=>("Texture resolution",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
-        Row::Sharpness=>("Sharpness",match g.sharpness{Some(0)=>"Up to 0.75×",Some(1)=>"Up to 1×",Some(2)=>"Up to 1.5×",Some(3)=>"Up to 2×",Some(4)=>"Up to 3× (demanding)",_=>"Custom (kept)"}),
+        Row::Sharpness => ("Render resolution", match g.sharpness {
+            Some(1) => "50%", Some(2) => "67%", Some(3) => "75%", Some(4) => "85%", Some(5) => "100%", _ => "Auto",
+        }),
         Row::TextureFiltering=>("Texture filtering",match g.filtering{Some(0)=>"Off",Some(1)=>"Half",Some(2)=>"As made",Some(3)=>"Double",Some(4)=>"Most (16×)",_=>"Custom (kept)"}),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
         Row::ShadowEdges=>("Shadow edges",EDGES.get(usize::from(g.shadows.edges)).copied().unwrap_or("Custom")),
@@ -1190,8 +1213,14 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
 fn levels_offered(s:Snapshot)->bool{s.supports.manual_quality||s.graphics.streaming_memory.is_some()}
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
+    if s.graphics.reload && !matches!(row, Row::Overview | Row::Back | Row::CameraView | Row::FirstPerson |
+        Row::Minimap | Row::Tunnels | Row::CrashSlowMo | Row::TouchDrive | Row::Statistics) { return false; }
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
+        Row::Overview => true,
+        Row::Fullscreen => s.graphics.fullscreen.is_some() && !s.graphics.ground_preparing,
+        Row::SavePreset | Row::LoadPreset => !s.graphics.ground_preparing && s.graphics.applying.is_none()
+            && levels_offered(s) && (row == Row::SavePreset || s.graphics.has_preset),
         Row::KeepLevel=>true,
         Row::GraphicsMode | Row::Classic | Row::Enhanced => s.graphics.applying.is_none(),
         Row::SwitchAuto=>s.supports.automatic_quality&&!s.graphics.ground_preparing,
@@ -1244,6 +1273,13 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         return "Preparing the last change. The picture stays as it was until it is ready.";
     }
     match selected {
+        Row::Overview => "Choose quality, resolution and advanced settings.",
+        Row::Fullscreen => "Use the whole screen. Render resolution only changes the 3D view.",
+        Row::SavePreset => "Save current quality settings in one slot. Display settings stay separate.",
+        Row::LoadPreset if !g.has_preset => "Save a preset first.",
+        Row::LoadPreset if g.refused == Some(Row::Quality) => REFUSED,
+        Row::LoadPreset if g.applying.is_some() => "Applying",
+        Row::LoadPreset => "Restore saved quality settings. Mode and resolution stay as they are.",
         Row::GraphicsMode | Row::Classic | Row::Enhanced => "Choose Classic or Enhanced for the next launch.",
         Row::CrowdDensity if g.population.crowd_fixed => fixed,
         Row::LampLevel if g.shadows.lamp_fixed => fixed,
@@ -1252,12 +1288,12 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Ambient if g.ambient_fixed => fixed,
         Row::CameraView if !s.view_available => "The view can't change right now.",
         Row::StreamingMemory if g.streaming_memory.is_none() => absent,
-        Row::StreamingMemory if g.choice != Choice::Custom => "Choose the Custom level to set a memory limit.",
+        Row::StreamingMemory if g.choice != Choice::Custom => "Change an advanced quality setting first to use Custom.",
         Row::Tunnels | Row::Minimap | Row::MotionBlur | Row::CrashSlowMo | Row::FirstPerson | Row::Levels
             | Row::Water | Row::StreetDetail if !editable(selected, s) => absent,
         row if !editable(row, s) => waiting,
         Row::Levels => "How much detail the game draws. Higher levels need a faster graphics card.",
-        Row::Graphics => "Adjust shadows, streets, people and effects one by one. Any change makes the level Custom.",
+        Row::Graphics => "Edit individual settings. Manual quality changes use Custom.",
         Row::CameraView => "From above, over the shoulder or through your own eyes.",
         Row::FirstPerson => "Field of view, look sensitivity and how much the camera moves when you walk.",
         Row::Minimap => "The small map in the corner of the street view.",
@@ -1266,14 +1302,14 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::TouchDrive => "Stick only: pull back to brake, let go to coast.",
         Row::Statistics => "Sends totals about play and performance, without your place on the map.",
         Row::KeepLevel | Row::SwitchAuto => "Auto lowers the graphics when the game slows down.",
-        Row::ImageQuality => "Smooth edges, sharpness, textures and memory.",
+        Row::ImageQuality => "Smooth edges, textures and memory.",
         Row::ShadowControls => "Shadows from the sun and street lamps, and reflections on cars.",
         Row::Surfaces => "Weathering, relief, grass and how far streets are drawn.",
         Row::RoofControls => "Detail on roofs, tree crowns and light beams.",
         Row::PopulationControls => "How many people and cars share the city with you.",
         Row::Effects => "Glow, corner shading, wet streets, water and motion blur.",
         Row::Antialiasing => "Smooths jagged edges of buildings, cars and wires.",
-        Row::Sharpness => "How many pixels are drawn for each pixel of your screen. High values are slow.",
+        Row::Sharpness => "Scale the 3D view only. Auto follows quality. The pixel count shows the actual render size.",
         Row::TextureFiltering => "Keeps paving and walls sharp when you see them at an angle.",
         Row::TextureResolution => "Half saves graphics memory. It changes the next time the game starts.",
         Row::StreamingMemory => "The most memory kept for the city around you, counted separately for RAM and graphics.",
@@ -1347,8 +1383,23 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Driving" => "Řízení",
         "Stick only" => "Jen páka",
         "Stick and pedals" => "Páka a pedály",
-        "Graphics level"=>"Úroveň grafiky",
+        "Quality preset"=>"Předvolba kvality",
         "Graphics mode"=>"Režim grafiky",
+        "Advanced settings" => "Pokročilé nastavení",
+        "Render resolution" => "Rozlišení 3D scény",
+        "Fullscreen" => "Celá obrazovka",
+        "Save preset" => "Uložit předvolbu",
+        "Load preset" => "Načíst předvolbu",
+        "Replace saved" => "Přepsat uloženou",
+        "Empty" => "Prázdné",
+        "Save your game first. Reload the page after applying quality settings." => "Nejdřív uložte hru. Změnu kvality dokončíte obnovením stránky.",
+        "Save a preset first." => "Nejdřív uložte předvolbu.",
+        "Saved. Reload the page to apply this preset." => "Uloženo. Předvolbu použijete obnovením stránky.",
+        "Choose quality, resolution and advanced settings." => "Nastavte kvalitu, rozlišení a jednotlivé efekty.",
+        "Use the whole screen. Render resolution only changes the 3D view." => "Použít celou obrazovku. Rozlišení mění jen 3D scénu.",
+        "Save current quality settings in one slot. Display settings stay separate." => "Uloží aktuální kvalitu do jedné předvolby. Nastavení obrazovky zůstane zvlášť.",
+        "Restore saved quality settings. Mode and resolution stay as they are." => "Obnoví uloženou kvalitu. Režim a rozlišení se nezmění.",
+        "Scale the 3D view only. Auto follows quality. The pixel count shows the actual render size." => "Mění jen 3D scénu. Auto se řídí kvalitou. Rozměry udávají skutečné rozlišení.",
         "Classic"=>"Klasický",
         "Enhanced"=>"Vylepšený",
         "Enhanced (experimental)"=>"Vylepšený (experimentální)",
@@ -1469,9 +1520,9 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "This isn't available here yet." => "Tady to zatím není dostupné.",
         "Preparing the last change. The picture stays as it was until it is ready." => "Připravuji poslední změnu. Obraz zatím zůstává původní.",
         "The view can't change right now." => "Pohled teď nejde změnit.",
-        "Choose the Custom level to set a memory limit." => "Limit paměti jde nastavit na úrovni Vlastní.",
+        "Change an advanced quality setting first to use Custom." => "Limit paměti jde nastavit na úrovni Vlastní.",
         "How much detail the game draws. Higher levels need a faster graphics card." => "Kolik detailů hra kreslí. Vyšší úrovně potřebují rychlejší grafickou kartu.",
-        "Adjust shadows, streets, people and effects one by one. Any change makes the level Custom." => "Stíny, ulice, lidé a efekty jednotlivě. Každá změna přepne úroveň na Vlastní.",
+        "Edit individual settings. Manual quality changes use Custom." => "Stíny, ulice, lidé a efekty jednotlivě. Každá změna přepne úroveň na Vlastní.",
         "From above, over the shoulder or through your own eyes." => "Shora, přes rameno nebo vlastníma očima.",
         "Field of view, look sensitivity and how much the camera moves when you walk." => "Zorné pole, citlivost rozhlížení a pohyb kamery při chůzi.",
         "The small map in the corner of the street view." => "Malá mapa v rohu obrazovky.",
@@ -1480,7 +1531,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Stick only: pull back to brake, let go to coast." => "Jen páka: tahem zpět brzdíte, po puštění auto dojíždí.",
         "Sends totals about play and performance, without your place on the map." => "Odesílá souhrny o hře a výkonu, bez vaší polohy na mapě.",
         "Auto lowers the graphics when the game slows down." => "Automatická úroveň sníží grafiku, když se hra zpomalí.",
-        "Smooth edges, sharpness, textures and memory." => "Hladké hrany, ostrost, textury a paměť.",
+        "Smooth edges, textures and memory." => "Hladké hrany, textury a paměť.",
         "Shadows from the sun and street lamps, and reflections on cars." => "Stíny od slunce a lamp a odrazy na autech.",
         "Weathering, relief, grass and how far streets are drawn." => "Zvětrání, hloubka povrchů, tráva a dohled v ulicích.",
         "Detail on roofs, tree crowns and light beams." => "Detaily střech, korun stromů a kuželů světla.",

@@ -54,7 +54,7 @@ fn with(g: Graphics) -> Snapshot {
 #[test]
 fn cycle_enters_every_preset_and_returns_to_auto() {
     let mut current=Choice::Auto;
-    for next in [Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom,Choice::Auto] {
+    for next in [Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Auto] {
         current=next_graphics_choice(current);
         assert_eq!(current,next);
     }
@@ -76,6 +76,10 @@ fn at(page: Page, row: Row) -> Panel {
     if page != Page::Main {
         let ready = Snapshot { supports: Supports { manual_quality: true, ..NATIVE }, ..snap() };
         let (above, door) = parent(page).unwrap();
+        if above != Page::Main {
+            select(&mut p, Row::Overview);
+            assert_eq!(p.input(Key::Activate, ready), Action::Consumed);
+        }
         if above == Page::Graphics {
             select(&mut p, Row::Graphics);
             assert_eq!(p.input(Key::Activate, ready), Action::Consumed);
@@ -117,14 +121,14 @@ fn check_rows(p: &mut Panel, s: Snapshot) {
         }
     }
 }
-const ALL_PAGES: [(Page, Row); 9] = [
-    (Page::Main, Row::Levels), (Page::Graphics, Row::ImageQuality), (Page::Quality, Row::Apply),
+const ALL_PAGES: [(Page, Row); 10] = [
+    (Page::Main, Row::Overview), (Page::Overview, Row::Levels), (Page::Graphics, Row::ImageQuality), (Page::Quality, Row::Apply),
     (Page::Shadows, Row::SunSize), (Page::Materials, Row::MaterialLook), (Page::Roofs, Row::RoofDetail),
     (Page::Population, Row::CrowdDensity), (Page::Image, Row::Antialiasing), (Page::Effects, Row::Glow),
 ];
 #[test]
 fn graphics_mode_is_opt_in_and_apply_is_independent_of_quality() {
-    let mut p = at(Page::Main, Row::Graphics);
+    let mut p = at(Page::Main, Row::Overview);
     p.expose_graphics_mode(false, false);
     p.input(Key::Activate, full());
     select(&mut p, Row::GraphicsMode);
@@ -174,7 +178,8 @@ fn set(change: impl FnOnce(&mut Graphics)) -> Snapshot {
 fn a_level_is_picked_first_and_applied_once() {
     let mut p = Panel::default();
     p.open();
-    assert_eq!(p.selected(), Row::Levels, "the level is the first thing on the page");
+    assert_eq!(p.selected(), Row::Overview);
+    assert_eq!(p.input(Key::Activate, full()), Action::Consumed);
     assert_eq!(p.input(Key::Activate, full()), Action::Consumed);
     assert_eq!((p.page(), p.selected()), (Page::Quality, Row::Level(Choice::Auto)), "starts on the level in use");
     // Going down four levels changes nothing until Apply.
@@ -218,7 +223,7 @@ fn a_picked_level_is_forgotten_when_the_page_is_left() {
     p.input(Key::Up, full());
     assert!(shown(&mut p, full(), Row::Level(Choice::Lowest)).ends_with(" [o]"));
     assert!(p.back());
-    assert_eq!((p.page(), p.selected()), (Page::Main, Row::Levels));
+    assert_eq!((p.page(), p.selected()), (Page::Overview, Row::Levels));
     p.input(Key::Activate, full());
     assert!(shown(&mut p, full(), Row::Level(Choice::Auto)).ends_with(" [o]"));
     select(&mut p, Row::Apply);
@@ -246,8 +251,8 @@ fn a_running_change_shows_its_level_and_can_be_cancelled() {
     assert_eq!(p.selected(), Row::Level(Choice::Medium), "not left on a disabled Apply");
     let refused = set(|g| g.refused = Some(Row::Quality));
     assert_eq!(p.rows(refused)[MESSAGE_ROW], REFUSED);
-    let mut p = at(Page::Main, Row::Levels);
-    assert_eq!(shown(&mut p, set(|g| g.applying = Some(Choice::Low)), Row::Levels), line(true, "Graphics level", "Applying", " [>]"));
+    let mut p = at(Page::Overview, Row::Levels);
+    assert_eq!(shown(&mut p, set(|g| g.applying = Some(Choice::Low)), Row::Levels), line(true, "Quality preset", "Applying", " [>]"));
 }
 #[test]
 fn a_busy_scene_never_blocks_the_picker_but_a_host_without_levels_does() {
@@ -261,7 +266,7 @@ fn a_busy_scene_never_blocks_the_picker_but_a_host_without_levels_does() {
     p.open();
     let browser = Snapshot { supports: BROWSER, ..snap() };
     assert_eq!(p.input(Key::Activate, browser), Action::Consumed);
-    assert_eq!(p.page(), Page::Main);
+    assert_eq!(p.page(), Page::Overview);
     assert!(shown(&mut p, browser, Row::Levels).ends_with(" [-]"));
 }
 #[test]
@@ -305,7 +310,7 @@ fn closed_panel_ignores_input_and_navigation_wraps() {
     p.dismiss();
     assert!(!p.is_open());
     p.open();
-    assert_eq!(p.selected(), Row::Levels, "scene replacement resets focus");
+    assert_eq!(p.selected(), Row::Overview, "scene replacement resets focus");
 }
 #[test]
 fn every_page_opens_from_its_row_and_back_returns_there() {
@@ -331,7 +336,7 @@ fn every_page_opens_from_its_row_and_back_returns_there() {
         assert!(p.close());
         p.open();
         assert_eq!(p.page(), Page::Main);
-        assert_eq!(p.selected(), if page == Page::Quality { Row::Levels } else { Row::Graphics });
+        assert_eq!(p.selected(), Row::Overview);
         assert!(!p.back(), "Back from the main page closes");
         assert!(!p.is_open());
     }
@@ -360,25 +365,24 @@ fn all_pages_are_readable_in_both_languages_whatever_the_host_can_do() {
 }
 #[test]
 fn unchanged_rows_are_not_written_again() {
-    let mut p = at(Page::Main, Row::Levels);
+    let mut p = at(Page::Main, Row::Overview);
     let rows = p.rows(full()).to_vec();
     assert_eq!(rows[0], TITLE);
     assert_eq!(rows[1], "Settings save automatically");
-    assert_eq!(rows[3], line(true, "Graphics level", "Auto (high)", " [>]"));
-    assert_eq!(rows[4], line(false, "Graphics options", "", " [>]"));
-    assert_eq!(rows[5], line(false, "Camera view", "Third person", " [<] [>]"));
-    assert_eq!(rows[6], line(false, "First-person view", "", " [>]"));
-    assert_eq!(rows[7], line(false, "Minimap", "On", " [<] [>]"));
-    assert_eq!(rows[8], line(false, "Tunnels seen from above", "Usual view", " [<] [>]"));
-    assert_eq!(rows[9], line(false, "Slow motion in crashes", "Off", " [<] [>]"));
+    assert_eq!(rows[3], line(true, "Graphics options", "Auto (high)", " [>]"));
+    assert_eq!(rows[4], line(false, "Camera view", "Third person", " [<] [>]"));
+    assert_eq!(rows[5], line(false, "First-person view", "", " [>]"));
+    assert_eq!(rows[6], line(false, "Minimap", "On", " [<] [>]"));
+    assert_eq!(rows[7], line(false, "Tunnels seen from above", "Usual view", " [<] [>]"));
+    assert_eq!(rows[8], line(false, "Slow motion in crashes", "Off", " [<] [>]"));
     let revision = p.revision();
     p.rows(full());
     assert_eq!(p.revision(), revision);
     p.set_language(Lang::Cs);
     let rows = p.rows(Snapshot { view: SourceView::First, ..full() }).to_vec();
-    assert!(rows[3].contains("Úroveň grafiky") && rows[3].contains("Auto (vysoká)"));
-    assert!(rows[5].contains("Pohled kamery") && rows[5].contains("Z první osoby"));
-    assert!(rows[7].contains("Zapnuto"));
+    assert!(rows[3].contains("Možnosti grafiky") && rows[3].contains("Auto (vysoká)"));
+    assert!(rows[4].contains("Pohled kamery") && rows[4].contains("Z první osoby"));
+    assert!(rows[6].contains("Zapnuto"));
 }
 #[test]
 fn every_shown_text_has_its_czech() {
@@ -460,7 +464,7 @@ fn choices_stop_at_the_ends_and_enter_goes_round() {
         (Page::Effects, Row::Ambient, 4, |g, i| g.ambient = i as u8, |i| Edit::Ambient(i as u8)),
         (Page::Effects, Row::WetStreets, 3, |g, i| g.reflections = REFLECTIONS[i], |i| Edit::Reflections(REFLECTIONS[i])),
         (Page::Image, Row::Antialiasing, 2, |g, i| g.samples = Some([0, 4][i]), |i| Edit::Samples([0, 4][i])),
-        (Page::Image, Row::Sharpness, 5, |g, i| g.sharpness = Some(i as u8), |i| Edit::Sharpness(i as u8)),
+        (Page::Overview, Row::Sharpness, 6, |g, i| g.sharpness = Some(i as u8), |i| Edit::Sharpness(i as u8)),
         (Page::Image, Row::TextureFiltering, 5, |g, i| g.filtering = Some(i as u8), |i| Edit::Filtering(i as u8)),
         (Page::Image, Row::TextureResolution, 2, |g, i| g.textures_requested_half = Some(i == 0), |i| Edit::Textures(i == 0)),
         (Page::Shadows, Row::SunSize, 5, |g, i| g.shadows.sun_size = SUN_SIZES[i], |i| Edit::Shadows(ShadowEdit::SunSize(SUN_SIZES[i]))),
@@ -576,7 +580,7 @@ fn detailed_models_and_memory_belong_to_the_native_game() {
     assert_eq!(p.input(Key::Activate, full()), Action::Edit(Edit::StreetModels(5)));
     let mut p = at(Page::Image, Row::StreamingMemory);
     assert_eq!(p.input(Key::Activate, full()), Action::Consumed, "only Custom sets a limit");
-    assert_eq!(p.rows(full())[MESSAGE_ROW], "Choose the Custom level to set a memory limit.");
+    assert_eq!(p.rows(full())[MESSAGE_ROW], "Change an advanced quality setting first to use Custom.");
     for chip in 0..5_u8 {
         let s = set(|g| { g.choice = Choice::Custom; g.streaming_memory = Some(chip); });
         assert_eq!(p.input(Key::Activate, s), Action::Edit(Edit::StreamingMemory((chip + 1) % 5)));
@@ -615,7 +619,7 @@ fn single_supported_owners_unlock_only_their_own_row() {
         Snapshot { supports, ..snap() }
     };
     for (page, row, s) in [
-        (Page::Image, Row::Sharpness, only(|s| s.sharpness = true)),
+        (Page::Overview, Row::Sharpness, only(|s| s.sharpness = true)),
         (Page::Image, Row::TextureResolution, only(|s| s.textures = true)),
         (Page::Population, Row::CrowdDensity, only(|s| s.crowd_density = true)),
         (Page::Shadows, Row::CarProbe, only(|s| s.probe = true)),
@@ -627,7 +631,7 @@ fn single_supported_owners_unlock_only_their_own_row() {
         assert_eq!(items.page, page);
         for item in &items.rows[..items.row_count] {
             let same_owner = row == Row::CloseRelief && matches!(item.row, Row::Above | Row::GroundFine);
-            assert_eq!(item.editable, item.row == row || same_owner, "{:?}", item.row);
+            assert_eq!(item.editable, item.row == row || same_owner || opens(item.row).is_some() && item.row != Row::Levels, "{:?}", item.row);
         }
     }
 }
@@ -717,4 +721,27 @@ fn accessible_items_match_the_rows() {
             assert_eq!(item.selected, rows[FIRST_ROW + i].starts_with(" - "));
         }
     }
+}
+
+#[test]
+fn overview_shows_real_pixels_and_only_offers_load_after_saving() {
+    let mut panel = at(Page::Main, Row::Overview);
+    panel.expose_graphics_mode(false, false);
+    let mut state = full();
+    state.graphics.fullscreen = Some(true);
+    state.graphics.render_size = Some([1920,1200]);
+    state.graphics.sharpness = Some(3);
+    panel.input(Key::Activate, state);
+    assert!(shown(&mut panel, state, Row::Sharpness).contains("75%  1920 × 1200"));
+    select(&mut panel, Row::Fullscreen);
+    assert_eq!(panel.input(Key::Activate, state), Action::ToggleFullscreen);
+    select(&mut panel, Row::LoadPreset);
+    assert_eq!(panel.input(Key::Activate, state), Action::Consumed);
+    select(&mut panel, Row::SavePreset);
+    assert_eq!(panel.input(Key::Activate, state), Action::SavePreset);
+    state.graphics.has_preset = true;
+    select(&mut panel, Row::LoadPreset);
+    assert_eq!(panel.input(Key::Activate, state), Action::LoadPreset);
+    assert!(!QUALITY_ORDER.contains(&Row::Level(Choice::Custom)));
+    assert_eq!(next_graphics_choice(Choice::Custom),Choice::Auto);
 }

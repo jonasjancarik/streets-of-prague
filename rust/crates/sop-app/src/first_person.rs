@@ -295,6 +295,13 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         return en;
     }
     match en {
+        "SETTINGS SAVE AUTOMATICALLY" => "Nastavení se ukládá automaticky",
+        "CHANGES SAVED" => "Změny uloženy",
+        "CHANGES LAST THIS SESSION" => "Změny platí do ukončení hry",
+        "COULD NOT SAVE SETTINGS" => "Nastavení se nepodařilo uložit",
+        "ENTER CHOOSE - ESC BACK" => "ENTER POTVRDIT - ESC ZPĚT",
+        "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
+        "First-person controls" => "Ovládání z první osoby",
         "Field of view" => "Zorné pole",
         "Look sensitivity" => "Citlivost rozhlížení",
         "Walking camera" => "Kamera při chůzi",

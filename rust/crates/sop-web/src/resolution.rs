@@ -26,7 +26,7 @@ pub(super) fn initial() -> Result<Resolution> {
     // Unknown/invalid saved Custom stays opaque; historical default draws at
     // up to2 until the user supplies a valid accepted edit. Never rewrite it.
     let max = prefs.effective().map_or(2., |g| g.max_ratio);
-    Resolution::new(max, fixed)
+    Ok(Resolution::new(max, fixed)?.with_scale(sop_app::persistence::graphics::scale_percent(prefs.render_scale)))
 }
 pub(super) fn device_ratio() -> Result<f64> {
     let ratio = web_sys::window()

@@ -810,6 +810,13 @@ impl WebGame {
         } else {
             settings.items(view, available, minimap, output)
         };
+        if let Some(target) = self.gpu.as_ref().and_then(|gpu| gpu.target.as_ref())
+            && let Some(rows) = state["items"]["rows"].as_array_mut()
+            && let Some(row) = rows.iter_mut().find(|r| r["row"] == "Sharpness") {
+            let size = target.extent();
+            let scale = row["value"].as_str().unwrap_or_default();
+            row["value"] = format!("{scale}  {} × {}", size.width(), size.height()).into();
+        }
         state["tabs"] = settings.tabs();
         state["weather"] = self.weather_status();
         // The stored Source sound/mix/anc the page's output graph applies.
@@ -1761,7 +1768,7 @@ impl WebGame {
         ensure!(self.resolution.fixed_ratio().is_none(),"world pixel ratio is fixed for this run");
         ensure!(!crate::post::cancelled(cancel)?,"Source Sharpness request cancelled");
         let max=self.settings.as_ref().context("same Sharpness panel")?.sharpness_ratio(chip).map_err(anyhow::Error::msg)?;
-        let next=sop_render::render_resolution::Resolution::new(max,self.resolution.fixed_ratio())?;
+        let next=sop_render::render_resolution::Resolution::new(max,self.resolution.fixed_ratio())?.with_scale(sop_app::persistence::graphics::scale_percent(chip));
         let gpu=self.gpu.as_mut().context("actual Sharpness target")?;
         let cache=&self.source.as_ref().context("same Source target Cache")?.cache;
         gpu.resize_materials([gpu.config.width,gpu.config.height],&self.canvas,next,cache,cancel).await?;
