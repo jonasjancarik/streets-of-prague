@@ -876,7 +876,7 @@ impl World {
                 Some(_) => d.truncate().length() < 1.2,
                 None => {
                     let i = self.place.s.inclines.iter().find(|i| i.exit.is_some_and(|x| std::ptr::eq(&self.place.s.exits[x], e)));
-                    d.truncate().dot(e.dir) > -0.35 && d.truncate().dot(e.dir.perp()).abs() < i.map_or(1.5, |i| i.half)
+                    d.truncate().dot(e.dir) > -0.35 && d.truncate().dot(e.dir.perp()).abs() < i.map_or(3.2, |i| i.half) // the passages by the gates are six metres wide
                 }
             }
         })
@@ -1076,7 +1076,7 @@ impl World {
     /// The simple figures of all bodies but those somebody else draws.
     pub fn people(&self, members: &[Member], except: &[u32]) -> Vec<(usize, Person)> {
         if members.is_empty() { return vec![]; }
-        self.bodies().iter().filter(|b| !except.contains(&b.seed)).map(|b| person(members, b.member, b.p, b.yaw, b.stride, b.moving, b.time, b.light, b.seed)).collect()
+        self.bodies().iter().filter(|b| !except.contains(&b.seed)).map(|b| person(members, b.member, b.p + Vec3::Z * self.lift(b.p), b.yaw, b.stride, b.moving, b.time, b.light, b.seed)).collect()
     }
     /// What light falls on the player.
     pub fn own_light(&self) -> Vec4 {
@@ -1085,13 +1085,25 @@ impl World {
     /// The floor under a foot of the player's.
     pub fn foothold(&self, p: Vec2) -> Option<f32> {
         if self.ride.is_some() || self.aboard.is_some() { return Some(self.p.z); }
-        self.place.s.floor(p, self.p.z)
+        self.step_under(p, self.p.z)
+    }
+    /// The clock the steps of escalators are drawn by.
+    pub fn beat(&self) -> f32 {
+        (self.time % 1000.) as f32
+    }
+    /// What a foot at about this height stands on: a step of a flight or the floor.
+    pub fn step_under(&self, p: Vec2, z: f32) -> Option<f32> {
+        self.place.s.tread(p.extend(z), self.beat()).or_else(|| self.place.s.floor(p, z))
+    }
+    /// How much higher than its place on the slope a body is drawn.
+    pub fn lift(&self, p: Vec3) -> f32 {
+        if self.ride.is_some() { 0. } else { self.place.s.lift(p, self.beat()) }
     }
     /// The player's own figure, for the camera behind their back and from above.
     pub fn figure(&self, members: &[Member], member: usize, moving: f32) -> Option<(usize, Person)> {
         let l = self.own_light();
         (!members.is_empty()).then(|| {
-            let mut one = person(members, member, self.p, self.yaw, self.walked / 1.45, moving, self.time as f32, l, 0);
+            let mut one = person(members, member, self.p + Vec3::Z * if self.aboard.is_some() { 0. } else { self.lift(self.p) }, self.yaw, self.walked / 1.45, moving, self.time as f32, l, 0);
             one.1.tint = Vec4::ZERO;
             one
         })

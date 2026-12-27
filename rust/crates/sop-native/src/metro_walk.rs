@@ -242,7 +242,7 @@ impl State {
                 if view != View::Eye && kinds.first() != Some(&draw::PLAYER) { people.extend(w.figure(painter.members(), 1, l.moving)); }
             }
             let holes = if city.is_some() && !riding { holes(&w.place.s, vp, eye) } else { vec![] };
-            let v = draw::View { vp, eye, player: w.p, yaw: w.yaw, top, cut: 2.3, time: (w.time % 1000.) as f32, day: *day, graded: if riding { 0. } else { mesh::outdoors(&w.place.s, w.p) }, exposure: l.exposure, fade: l.fade.clamp(0., 1.), city: city.filter(|_| !riding), openings: &holes, own: &kinds };
+            let v = draw::View { vp, eye, player: w.p, yaw: w.yaw, top, cut: 2.3, time: w.beat(), day: *day, graded: if riding { 0. } else { mesh::outdoors(&w.place.s, w.p) }, exposure: l.exposure, fade: l.fade.clamp(0., 1.), city: city.filter(|_| !riding), openings: &holes, own: &kinds };
             let station = if riding { None } else { drawn.get(&w.place.s.desc.id).map(|(d, e)| (&w.place.s, d, e)) };
             let part = station.map(|s| [s.1]);
             queue.submit([painter.draw(device, queue, out, size, &v, station.zip(part.as_ref()).map(|((s, _, e), p)| (s, &p[..], e)), &things, &people)]);
@@ -300,7 +300,7 @@ impl App {
         let look = (l.look, l.pitch);
         if let Some(source) = self.mvp.as_ref().and_then(|m| m.detailed_avatar.as_ref()) {
             if l.figure.as_ref().is_none_or(|f| !source.source.owns(&f.who)) { l.figure = Some(Figure::new(source, draw::PLAYER, 0)?); }
-            let at = w.p.truncate().extend(l.height);
+            let at = w.p.truncate().extend(l.height + if w.aboard.is_some() { 0. } else { w.lift(w.p) });
             l.figure.as_mut().context("a figure")?.step(source, dt, speed, at, w.yaw, look, &|p| w.foothold(p))?;
         }
         let Some(cycles) = &self.cycle_visuals else { return Ok(()) };
@@ -320,7 +320,7 @@ impl App {
                 }
             };
             *light = light.lerp(b.light, 1. - (-8. * dt).exp());
-            f.step(source, dt, b.speed, b.p, b.yaw, (b.yaw, 0.), &|p| w.place.s.floor(p, b.p.z).filter(|z| (z - b.p.z).abs() < 0.4).or(Some(b.p.z)))?;
+            f.step(source, dt, b.speed, b.p + Vec3::Z * w.lift(b.p), b.yaw, (b.yaw, 0.), &|p| w.step_under(p, b.p.z).filter(|z| (z - b.p.z).abs() < 0.4).or(Some(b.p.z)))?;
         }
         Ok(())
     }

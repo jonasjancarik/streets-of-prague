@@ -145,6 +145,28 @@ impl Incline {
     pub fn point(&self, s: f32, v: f32) -> Vec3 {
         self.a.lerp(self.b, s / self.run()) + (self.dir().perp() * v).extend(0.)
     }
+    /// The top of the step under a point `x` along a lane. People are moved along the
+    /// smooth slope; the steps drawn over it stand up to a whole rise higher.
+    pub fn tread(&self, x: f32, kind: LaneKind, time: f32) -> f32 {
+        let (run, high) = (self.run(), self.b.z - self.a.z);
+        match kind {
+            LaneKind::Stairs => {
+                let n = self.steps.max(1) as f32;
+                self.a.z + high / n * ((x / run * n).floor() + 1.).clamp(0., n)
+            }
+            // The same path as in station.wgsl.
+            LaneKind::Moving(way) => {
+                let total = run + 2. * crate::mesh::LEVEL;
+                let pitch = total / (total / crate::mesh::TREAD_RUN).floor().max(1.);
+                let s = x + crate::mesh::LEVEL;
+                let gone = way as f32 * ESCALATOR_SPEED * run / self.a.distance(self.b) * time;
+                let mid = (s - (s - gone).rem_euclid(pitch) + 0.2 - crate::mesh::LEVEL).clamp(0., run);
+                let ease = 0.9f32.min(run * 0.5);
+                let q = if mid < ease { mid * mid * 0.5 / ease } else if mid > run - ease { run - ease - (run - mid).powi(2) * 0.5 / ease } else { mid - ease * 0.5 };
+                self.a.z + high * q / (run - ease)
+            }
+        }
+    }
     /// Plan speed that a moving lane gives to whoever stands on it.
     pub fn carry(&self, p: Vec3) -> Vec2 {
         let l = self.local(p.truncate());
@@ -951,6 +973,23 @@ impl Station {
             }
             i.lanes.iter().find(|k| (k.v - l.y).abs() < k.half).map(|k| (i, *k))
         })
+    }
+    /// The step under a foot, where there is one near this height.
+    pub fn tread(&self, p: Vec3, time: f32) -> Option<f32> {
+        self.lane(p).map(|(i, k)| i.tread(i.local(p.truncate()).x, k.kind, time))
+    }
+    /// How far above the smooth slope a body belongs: on its step on an escalator, halfway
+    /// between two on stairs, where each foot finds its own.
+    pub fn lift(&self, p: Vec3, time: f32) -> f32 {
+        let Some((i, k)) = self.lane(p) else { return 0. };
+        let x = i.local(p.truncate()).x;
+        match k.kind {
+            LaneKind::Moving(_) => i.tread(x, k.kind, time) - p.z,
+            LaneKind::Stairs => {
+                let n = i.steps.max(1) as f32;
+                (i.b.z - i.a.z) / n * 0.5 * (x.min(i.run() - x) / i.run() * n).clamp(0., 1.)
+            }
+        }
     }
     /// The places right inside an exit: one on every lane of its stairs.
     pub fn doorway(&self, exit: usize) -> Vec<Vec3> {
@@ -2412,8 +2451,11 @@ fn slopes(m: &mut Make) {
         let u = i.dir().extend(0.);
         let w = i.dir().perp().extend(0.);
         let rise = i.b - i.a;
-        for lane in &i.lanes {
-            let (l, r) = (w * (lane.v - lane.half), w * (lane.v + lane.half));
+        let moving = i.lanes.iter().any(|l| l.kind != LaneKind::Stairs);
+        for (n, lane) in i.lanes.iter().enumerate() {
+            // Without escalators beside them, stairs reach from wall to wall.
+            let l = w * if n == 0 && !moving { -i.half } else { lane.v - lane.half };
+            let r = w * if n + 1 == i.lanes.len() && !moving { i.half } else { lane.v + lane.half };
             if lane.kind != LaneKind::Stairs {
                 // Comb plates cover the place where the steps turn over.
                 for (o, way) in [(i.a, -1f32), (i.b, 1.)] {
@@ -2446,7 +2488,6 @@ fn slopes(m: &mut Make) {
         }
         let last = i.lanes.last().unwrap();
         edges.push((last.v + last.half, i.half));
-        let moving = i.lanes.iter().any(|l| l.kind != LaneKind::Stairs);
         for (a, b) in edges {
             let ext = u * 0.35;
             let (p, q) = (i.a - ext, if i.exit.is_some() { i.b } else { i.b + ext });
@@ -2550,7 +2591,7 @@ fn slopes(m: &mut Make) {
             }
         }
         // Underside, seen from a hall below.
-        let (l, r, z) = (w * -i.half, w * i.half, Vec3::Z * -0.32);
+        let (l, r, z) = (w * -i.half, w * i.half, Vec3::Z * if moving { -0.74 } else { -0.32 });
         m.s.quads.push(Quad { p: [i.a + r + z, i.b + r + z, i.b + l + z, i.a + l + z], mat: mat::PLASTER, colour: 0xcfcabf });
         for s in [l, r] {
             let q = [i.a + s + z, i.b + s + z, i.b + s, i.a + s];

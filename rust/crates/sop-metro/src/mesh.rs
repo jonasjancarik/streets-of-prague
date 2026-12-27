@@ -165,7 +165,16 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
         let (matl, colour) = if k.mat == mat::NONE { (mat::CONCRETE, 0x8a857d) } else { (k.mat, k.colour) };
         let flat = -f.plane.n;
         // Under stairs and escalators the slope itself lies out of sight, below the steps.
-        let sink = if k.mat == mat::NONE && flat.z > 0.3 && s.rooms[s.solids[i].room as usize] == Space::Shaft { -0.34 } else { 0. };
+        let sink = if k.mat == mat::NONE && flat.z > 0.3 && s.rooms[s.solids[i].room as usize] == Space::Shaft {
+            // The steps of an escalator hang lower than the straight slope near its foot.
+            let c = parts_middle(polys);
+            let deep = s.inclines.iter().any(|i| {
+                let l = i.local(c.truncate());
+                i.lanes.iter().any(|l| l.kind != LaneKind::Stairs) && l.x > 0. && l.x < i.run() && l.y.abs() < i.half + 0.1 && (i.point(l.x, 0.).z - c.z).abs() < 0.4
+            });
+            if deep { -0.72 } else { -0.34 }
+        } else { 0. };
+        let colour = if sink < 0. { 0x2b2a28 } else { colour };
         for p in polys {
             let first: Vec<u32> = p
                 .iter()
@@ -254,6 +263,10 @@ pub fn build(s: &Station, atlas: &Atlas) -> Built {
     Built { mesh, light }
 }
 pub const TREAD_RUN: f32 = 0.4;
+fn parts_middle(polys: &[Vec<Vec3>]) -> Vec3 {
+    let n = polys.iter().map(Vec::len).sum::<usize>().max(1);
+    polys.iter().flatten().sum::<Vec3>() / n as f32
+}
 /// The flat part at either end of an escalator's steps.
 pub const LEVEL: f32 = 0.8;
 /// Escalator steps: the shader carries each one along its flight.
@@ -264,6 +277,8 @@ fn treads(s: &Station, light: &Light, mesh: &mut Mesh) {
             let total = i.run() + 2. * LEVEL;
             let count = (total / TREAD_RUN).floor().max(1.) as u32;
             let pitch = total / count as f32;
+            // Steep flights need higher risers than the usual ones.
+            let riser = ((i.b.z - i.a.z) / (i.run() - 0.9f32.min(i.run() * 0.5)) * pitch + 0.02).max(0.24);
             let w = i.dir().perp().extend(0.);
             // The lane's light changes slowly along it: a sample every few metres.
             let tries = (count / 8 + 2) as usize;
@@ -271,7 +286,7 @@ fn treads(s: &Station, light: &Light, mesh: &mut Mesh) {
             for j in 0..count {
                 let at = j as f32 * pitch;
                 let l = probes[(at / total * (tries - 1) as f32).round() as usize];
-                let half = lane.half - 0.03;
+                let half = lane.half - 0.004;
                 let code = (k + 1) as i8 * if way < 0 { -1 } else { 1 };
                 let mut quad = |q: [Vec3; 4], n: Vec3| {
                     let base = mesh.vertices.len() as u32;
@@ -284,7 +299,7 @@ fn treads(s: &Station, light: &Light, mesh: &mut Mesh) {
                     mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
                 };
                 quad([vec3(0., -half, 0.), vec3(pitch, -half, 0.), vec3(pitch, half, 0.), vec3(0., half, 0.)], Vec3::Z);
-                quad([vec3(0., half, -0.24), vec3(0., -half, -0.24), vec3(0., -half, 0.), vec3(0., half, 0.)], -Vec3::X);
+                quad([vec3(0., half, -riser), vec3(0., -half, -riser), vec3(0., -half, 0.), vec3(0., half, 0.)], -Vec3::X);
             }
         }
     }

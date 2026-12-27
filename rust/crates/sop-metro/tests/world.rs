@@ -148,3 +148,27 @@ fn a_saved_place_survives() {
     assert!(w.place.s.stands(w.p));
     assert!(EDGE > 0.);
 }
+
+#[test]
+fn feet_stand_on_the_steps() {
+    use sop_metro::layout::LaneKind;
+    let w = world("U476");
+    let s = &w.place.s;
+    for i in &s.inclines {
+        for lane in &i.lanes {
+            for j in 1..200 {
+                let x = i.run() * j as f32 / 200.;
+                let p = i.point(x, lane.v);
+                let over = s.tread(p, 12.3).expect("a step") - p.z;
+                let rise = (i.b.z - i.a.z) / i.steps as f32;
+                match lane.kind {
+                    LaneKind::Stairs => {
+                        assert!((-0.001..=rise + 0.001).contains(&over), "{over} at {x}");
+                        assert!((over - s.lift(p, 12.3)).abs() < rise + 0.001);
+                    }
+                    LaneKind::Moving(_) => assert!(over.abs() < 0.45 && over == s.lift(p, 12.3), "{over} at {x}"),
+                }
+            }
+        }
+    }
+}
