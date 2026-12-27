@@ -4104,7 +4104,7 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   `kind#colour:metres` from the platform up, and `bands` upright strips in front of it, repeated
   along the platform between the heights in `band_high`. `letters` and `plate` colour the name;
   letters that would not stand out get more contrast. `daylight`, `skylight` and `glazed` let the
-  city's own sky and sun in. `lights_across`, `hipped`, `ovals`, `diamonds`, `stripes` and
+  city's own sky and sun in. `lights_across`, `hipped`, `ovals`, `diamonds`, `fields`, `tray`, `stripes` and
   `bumpers` are details that a few stations share, like `track_columns` between the tracks and the
   glass `globes` of Lužiny. The comments in `sop-metro/src/desc.rs`
   describe every key.

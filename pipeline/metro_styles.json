@@ -894,6 +894,7 @@
      "!=#c92b26:0.45",
      "p#dcdcd6:1.4"
     ],
+    "tray": "#c92b26",
     "letters": "#f0f0ee"
    }
   }
@@ -2201,8 +2202,8 @@
      "accent": "#c1201f"
     },
     "pillar": {
-     "finish": "metal_panel",
-     "colour": "#a5a29c"
+     "finish": "polished_steel",
+     "colour": "#c9c9c8"
     },
     "ceiling": {
      "finish": "metal_panel",
@@ -2210,17 +2211,19 @@
     },
     "floor": {
      "finish": "granite",
-     "colour": "#aca193"
+     "colour": "#b9b6b0"
     },
     "daylight": false,
     "note": "Bílý smalt s červeným pruhem a středová řada lesklých nerezových sloupů.",
     "confidence": "documented",
     "source": "https://commons.wikimedia.org/wiki/Category%3ALet%C5%88any_%28metro_station%29",
     "rows": [
-     "p#dcdee0:1.35",
-     "!=#b3202c:0.45",
+     "p#dcdee0:1.5",
+     "!=#b3202c:0.3",
      "p#dcdee0:1.6"
     ],
+    "fields": "#74645c",
+    "tray": "#c1201f",
     "letters": "#f0f0ee"
    }
   }

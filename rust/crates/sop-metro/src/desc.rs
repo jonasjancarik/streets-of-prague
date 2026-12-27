@@ -134,6 +134,10 @@ pub struct Style {
     pub bumpers: bool,
     /// Dark bars across the floor.
     pub stripes: bool,
+    /// Colour of the darker rectangles along the middle of an island platform.
+    pub fields: Option<String>,
+    /// Colour of the strip above the lines of lamps.
+    pub tray: Option<String>,
     /// Colour of the raised letters of the name.
     pub letters: Option<String>,
     /// A plate behind them.

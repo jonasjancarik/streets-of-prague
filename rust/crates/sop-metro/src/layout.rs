@@ -35,6 +35,8 @@ pub mod mat {
     pub const TEXT: u8 = 25;
     /// Windows and glass roofs with the open sky behind.
     pub const PANE: u8 = 45;
+    /// Round columns of polished steel, see `column`.
+    pub const MIRROR: u8 = 46;
     pub const ROUNDEL: u8 = 26;
     pub const SHADOW: u8 = 27;
     pub const BELT: u8 = 28;
@@ -456,6 +458,7 @@ fn finish(name: &str) -> u8 {
         "stone" | "marble" => mat::STONE,
         "metal_panel" => mat::PANEL,
         "ribbed_steel" => mat::RIB,
+        "polished_steel" => mat::MIRROR,
         "strips" => mat::STRIP,
         "concrete" => mat::CONCRETE,
         _ => mat::PLASTER,
@@ -803,6 +806,20 @@ impl Make {
         let room = self.room(kind);
         self.s.solids.push(Solid::prism(&plan, [at.z, at.z + 3.], self.corridor, room));
         self.s.walks.push(Walk { plan, z: at.z, slope: Vec2::ZERO, incline: None });
+    }
+}
+/// A column of polished steel standing in a collar. The shader bends the light over the facets,
+/// so their size is fixed there too.
+fn column(out: &mut Vec<Quad>, p: Vec3, height: f32, colour: u32) {
+    let n = 24;
+    let at = |j: i32, r: f32, z: f32| p + (Vec2::from_angle(j as f32 * std::f32::consts::TAU / n as f32) * r).extend(z);
+    for j in 0..n {
+        let mut ring = |r0: f32, z0: f32, r1: f32, z1: f32, mat: u8| {
+            out.push(Quad { p: [at(j, r0, z0), at(j + 1, r0, z0), at(j + 1, r1, z1), at(j, r1, z1)], mat, colour });
+        };
+        ring(0.415, 0., 0.415, 0.12, mat::MIRROR);
+        ring(0.415, 0.12, 0.38, 0.15, mat::MIRROR);
+        ring(0.38, 0.15, 0.38, height, mat::MIRROR);
     }
 }
 pub fn block(out: &mut Vec<Quad>, o: Vec3, u: Vec2, size: Vec3, mat: u8, colour: u32) {
@@ -1809,7 +1826,7 @@ fn h2(d: Vec3) -> Vec2 {
 }
 fn lamps(m: &mut Make) {
     let mut found: Vec<(Vec3, Vec3, Vec3, f32)> = Vec::new();
-    let mut hung: Vec<(Vec3, Vec3, f32, f32, f32, f32)> = Vec::new();
+    let mut hung: Vec<(Vec3, Vec3, f32, f32, f32, f32, Option<u32>)> = Vec::new();
     for (i, s) in m.s.solids.iter().enumerate() {
         let kind = m.s.rooms[s.room as usize];
         // The long way of a swept piece is its first face's texture direction.
@@ -1833,7 +1850,7 @@ fn lamps(m: &mut Make) {
             let wide = f.p.iter().map(|p| (*p - start).dot(u.truncate().perp().normalize_or(Vec2::Y).extend(0.)).abs()).fold(0., f32::max);
             for e in [-1f32, 1.] {
                 let v = u.truncate().perp().normalize_or(Vec2::Y).extend(0.) * e * wide * 0.66;
-                hung.push((start + v, u, len, 9., 3.4, 0.4));
+                hung.push((start + v, u, len, 9., 3.4, 0.4, None));
             }
             continue;
         }
@@ -1848,9 +1865,9 @@ fn lamps(m: &mut Make) {
         if h.form == Form::Trivault {
             let d = h.dir.extend(0.);
             for s in [-1i8, 1] {
-                hung.push((h.point(-half, h.deck(s).0 - h.out(s) * 0.55, h.floor(s)), d, h.length, 3.45, 5., 0.62));
+                hung.push((h.point(-half, h.deck(s).0 - h.out(s) * 0.55, h.floor(s)), d, h.length, 3.45, 5., 0.62, None));
                 if h.reach[1] - h.reach[0] > 3. {
-                    hung.push((h.point(h.reach[0], s as f32 * h.bore * 0.52, h.z[0]), d, h.reach[1] - h.reach[0], 3.35, 5., 0.55));
+                    hung.push((h.point(h.reach[0], s as f32 * h.bore * 0.52, h.z[0]), d, h.reach[1] - h.reach[0], 3.35, 5., 0.55, None));
                 }
             }
             continue;
@@ -1861,11 +1878,13 @@ fn lamps(m: &mut Make) {
         }
         if !st_open(&h) {
             let d = h.dir.extend(0.);
-            let high = if h.form == Form::Vault { 4.4 } else { 9. };
+            let tall = h.height > 6.;
+            let high = if h.form == Form::Vault || tall && h.desc.style.tray.is_some() { 4.4 } else { 9. };
+            let tray = h.desc.style.tray.as_ref().map(|c| Finish { colour: c.clone(), ..Default::default() }.rgb(0xc1201f));
             for s in [-1i8, 1] {
-                hung.push((h.point(-half, h.deck(s).0 - h.out(s) * 0.5, h.floor(s)), d, h.length, high, 4., 0.62));
+                hung.push((h.point(-half, h.deck(s).0 - h.out(s) * 0.5, h.floor(s)), d, h.length, high, 4., 0.62, tray));
                 if h.island && h.gap > 11. {
-                    hung.push((h.point(-half, (h.deck(s).0 - h.out(s) * 0.5) * 0.4, h.floor(s)), d, h.length, high.max(4.8), 4., 0.42));
+                    hung.push((h.point(-half, (h.deck(s).0 - h.out(s) * 0.5) * 0.4, h.floor(s)), d, h.length, high.max(4.8), 4., 0.42, tray));
                 }
             }
             continue;
@@ -1883,7 +1902,7 @@ fn lamps(m: &mut Make) {
         across(&mut m.s, h);
     }
     // Tubes in one line with their housings, carried by rods.
-    for (o, d, len, high, pitch, power) in hung {
+    for (o, d, len, high, pitch, power, tray) in hung {
         let n = (len / pitch).round().max(1.) as usize;
         let step = len / n as f32;
         for j in 0..n {
@@ -1902,9 +1921,15 @@ fn lamps(m: &mut Make) {
                 continue;
             }
             tube(&mut m.s.quads, at - a, at + a, 0.062, mat::LAMP, 0xfff1d6);
+            if let Some(colour) = tray {
+                m.block(at + Vec3::Z * 0.055, h2(d), vec3(step, 0.2, 0.05), mat::PAINT, colour);
+                for e in [-1f32, 1.] {
+                    m.block(at + d.cross(Vec3::Z) * 0.115 * e - Vec3::Z * 0.02, h2(d), vec3(step, 0.02, 0.125), mat::PAINT, colour);
+                }
+            }
             for e in [-1f32, 1.] {
                 tube(&mut m.s.quads, at + a * e, at + d * step * 0.5 * e, 0.056, mat::PAINT, 0xc9c6be);
-                if up - lift > 0.2 {
+                if (0.2..6.).contains(&(up - lift)) {
                     m.block(at + d * step * 0.44 * e, h2(d), vec3(0.018, 0.018, up - lift), mat::PAINT, 0x4d4b48);
                 }
             }
@@ -2009,7 +2034,11 @@ fn furnish(m: &mut Make, desc: &Desc) {
                     }
                     m.s.halls[k].columns.push(vec2(u, v));
                     let (mat_, colour) = (finish(&st.pillar.finish), st.pillar.rgb(0xb9b3a8));
-                    if round {
+                    if round && mat_ == mat::MIRROR {
+                        column(&mut m.s.quads, p, h.height, colour);
+                        m.fence(p, h.dir, vec2(0.8, 0.8));
+                        m.shade(p, h.dir, vec2(0.8, 0.8));
+                    } else if round {
                         for j in 0..12 {
                             let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 12.).extend(0.) * 0.38;
                             let up = Vec3::Z * h.height;
@@ -2033,6 +2062,19 @@ fn furnish(m: &mut Make, desc: &Desc) {
                 for j in 0..16 {
                     let a = |j: i32| p + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 16.).extend(0.) * 0.3;
                     m.s.quads.push(Quad { p: [a(j), a(j + 1), a(j + 1) + up, a(j) + up], mat: mat_, colour });
+                }
+            }
+        }
+        if let Some(c) = st.fields.as_ref().filter(|_| h.island) {
+            let colour = Finish { colour: c.clone(), ..Default::default() }.rgb(0x7a5a4a);
+            let wide = h.platform().0 * 0.42;
+            let n = (h.length / 6.) as i32;
+            for i in 0..n {
+                let p = h.point((i as f32 + 0.5) * h.length / n as f32 - half, 0., h.z[0]);
+                let (a, b) = (h.dir.extend(0.) * 1.5, h.dir.perp().extend(0.) * wide);
+                if [-1f32, 0., 1.].iter().all(|x| [-1f32, 0., 1.].iter().all(|y| clear(&m.s, p + a * *x + b * *y, 0.3))) {
+                    let p = p + Vec3::Z * 0.005;
+                    m.s.quads.push(Quad { p: [p - a - b, p + a - b, p + a + b, p - a + b], mat: mat::FLOOR, colour });
                 }
             }
         }

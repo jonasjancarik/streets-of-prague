@@ -438,6 +438,10 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
  case 28u:{let k=1.-smoothstep(0.01,0.05,px.x);base*=1.+2.2*k*step(fract(uv.x/1.2),0.03);rough=0.38;}
  case 29u:{rough=0.28;shine=0.05;}
  case 30u:{glow=base*1.7;}
+ case 46u:{ // polished steel, bent round a column of 0.38 m in 24 facets
+  n=normalize(n+tu*(uv.x-0.0496)/0.377);
+  metal=0.97;rough=0.13;base*=0.96+0.07*mix(noise(uv*vec2f(160.,1.5)),0.5,smoothstep(0.0015,0.0045,fine));
+ }
  case 45u:{ // windows and glass roofs: bars, and the day outside
   let bar=vec2f(1.5,1.2);let d=(0.5-abs(fract(uv/bar)-0.5))*bar;
   let main=(0.5-abs(fract(uv.x/6.)-0.5))*6.;
