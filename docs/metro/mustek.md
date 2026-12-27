@@ -2,9 +2,9 @@
 
 [Wiki](README.md) · [Inventura](network.md) · [Metodika](reconstruction.md)
 
-**Datum kontroly** 26. 12. 2026  
+**Datum kontroly** 27. 12. 2026  
 **Modelovaný stav a výluky** běžný provoz obou linek a přestupu.  
-**Stav** podklady shromážděny z PID a veřejných zdrojů. Průchod, provoz a výtvarná kontrola ve hře zatím chybí.
+**Stav** stanice je ve hře průchozí a vstupy z ulice jsou přestavěné podle fotek. Co ještě není ověřené, je v seznamu na konci.
 
 ## Jak stanici poznat
 

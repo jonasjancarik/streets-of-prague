@@ -2,7 +2,7 @@
 
 <!-- read_when: building station interiors, metro transfers, passengers or through journeys in native Rust -->
 
-**Postaveno, zbývá doladění · 27. 12. 2026 · Native Rust · větev `codex/metro-3d`, sloučená s `rust-rc`**
+**Postaveno, zbývá doladění · 27. 12. 2026 · Native Rust · větev `codex/metro-3d`; obsahuje `rust-rc`, zpátky do ní ještě sloučená není**
 
 [Metro wiki](../docs/metro/README.md) · [Inventura 58 stanic](../docs/metro/network.md) · [Referenční stanice](../docs/metro/namesti-miru.md)
 
@@ -16,8 +16,20 @@ Při rozhodování o detailech má přednost správná cesta, pak silueta prosto
 
 Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vychází bez střihu. Hotové kroky jsou níže odškrtnuté. Původní prototyp Náměstí Míru nahradila stanice z generátoru.
 
+**Přibylo 27. 12.**
+
+- Povrchy všech stanic mají textury kamene, betonu, smaltu a oceli, špínu a zaoblené hrany.
+- Vstupy z ulice na [Náměstí Míru](../docs/metro/namesti-miru.md#vstupy-z-ulice) a [Můstku](../docs/metro/mustek.md#vstupy-z-ulice) jsou přestavěné podle fotek. Kde fotka chybí, je obklad podle sousedních vstupů.
+- Třináct vstupů Můstku vycházelo dovnitř domů. Stojí teď na nejbližším volném chodníku.
+- Zdi těchto vstupů zastaví hráče i chodce, dolů se jde jen otevřeným koncem.
+
 **Co ještě chybí**
 
+- Vstupy ostatních 56 stanic mají jen společnou jednoduchou podobu.
+- Vedle některých vstupů Můstku je holá zeď domu a v Provaznické chybí přízemí. Nejspíš za to můžou krátké průchody v datech mapy, které vedly k původním místům vstupů. Bude potřeba mapu přepočítat.
+- Hra se jednou při rychlém střídání vstupů na víc než minutu zastavila. Počítač měl málo volné paměti, příčina není potvrzená.
+- Verze pro Mac nové vstupy nemá. Její spuštění ikonou a rychlost nikdo neověřil.
+- Větev čeká na sloučení do `rust-rc`.
 - Karty mají jen stanice z kapitol 1, 3 a 5. Ostatní stanice mají vzhled zapsaný v `pipeline/metro_styles.json`, ale bez karty.
 - Rozměry chodeb, hal a šířky schodišť jsou většinou odhad.
 - Vybavení je modelované v kódu, ne v Blenderu.
@@ -43,6 +55,7 @@ Všech 58 stanic je průchozích, vlaky v nich jezdí podle PID a na ulici se vy
 - [x] Převést data podle [postupu rekonstrukce](../docs/metro/reconstruction.md) do verzovaného popisu stanice. Ruční opravy ukládat samostatně podle stabilních ID. Změna jízdního řádu nesmí smazat geometrii zavřené stanice.
 - [x] Z téhož popisu odvodit vykreslování, kolize, pěší síť, místa nástupu, viditelnost a akustické prostory. Uložit diagnostický půdorys a podélný řez.
 - [x] Vyrobit stavebnici kleneb, stropů, pilířů, portálů, schodišť, eskalátorů, výtahů a povrchových vstupů. Vyzkoušet ji nejprve na druhé stanici bez kopírování kódu Náměstí Míru.
+- [ ] Přestavět vstupy z ulice podle fotek. Hotové jsou Náměstí Míru a Můstek, zbývá 56 stanic.
 - [ ] V Blenderu připravit nejprve prvky, které hráč míjí zblízka. U každého evidovat rozměry, materiálové varianty, kolizi a vzdálenost, kdy zmizí detail. Začít označovačem, zábradlím, lavičkou, svítidlem, automatem a vitrínou.
 - [x] Generovat značení z dosažitelných cílů. Ověřit háčky, čárky, šipky z obou přístupů, názvy ulic, přestupy, výluky i oba směry linky.
 
