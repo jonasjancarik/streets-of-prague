@@ -483,6 +483,8 @@ fn around_(p:vec3f,r:vec3f,rough:f32)->vec3f{
   c+=f*(s*clamp(dot(e,vec3f(0.33))*3.,0.,1.)+room)*shut;
  }else{
   c+=base*metal*e*0.6;
+  // Polished steel mirrors the dim room from up there and stands out from the floor.
+  if(kind==46u){c*=0.45;}
   // What lies below the player's floor steps back.
   let deep=scene.player.z-p.z;
   c*=1.-0.62*smoothstep(1.2,5.,deep);

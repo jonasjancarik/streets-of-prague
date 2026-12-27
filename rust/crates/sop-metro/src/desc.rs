@@ -122,6 +122,8 @@ pub struct Style {
     pub daylight: bool,
     /// Metres across a glass ridge in the ceiling.
     pub skylight: Option<f32>,
+    /// Colour of its ribs where it is half a barrel instead.
+    pub barrel: Option<String>,
     /// Which wall the windows (`w` courses) are in, both if missing; 0 all of the wall behind a platform.
     pub glazed: Option<i8>,
     /// Courses of the wall behind the track from the platform up, `[!]kind#colour[:metres]`.

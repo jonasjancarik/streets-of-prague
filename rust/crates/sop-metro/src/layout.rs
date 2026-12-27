@@ -1273,7 +1273,14 @@ fn hall_air(m: &mut Make, k: usize) {
                 let (g, k) = (wide * 0.5, h.height);
                 let pane = paint(mat::PANE, st.pillar.rgb(0xd8dad8));
                 let curb = paint(mat::PAINT, 0xd6d4cc);
-                let ridge = [(vec2(-g, k - 0.03), paint(mat::NONE, 0)), (vec2(g, k - 0.03), curb), (vec2(g, k + 0.7), pane), (vec2(0., k + 0.7 + g * 0.6), pane), (vec2(-g, k + 0.7), curb)];
+                let ridge = if let Some(c) = &st.barrel {
+                    // Or half a barrel of glass over higher ones.
+                    let pane = paint(mat::PANE, Finish { colour: c.clone(), ..Default::default() }.rgb(0x5b2f2c));
+                    let tiles = paint(mat::TILE, st.ceiling.rgb(0xd6d4cc));
+                    let mut o = vec![(vec2(-g, k - 0.03), paint(mat::NONE, 0)), (vec2(g, k - 0.03), tiles)];
+                    o.extend((0..=16).map(|i| (Vec2::from_angle(i as f32 / 16. * std::f32::consts::PI) * g + vec2(0., k + 1.1), if i == 16 { tiles } else { pane })));
+                    o
+                } else { vec![(vec2(-g, k - 0.03), paint(mat::NONE, 0)), (vec2(g, k - 0.03), curb), (vec2(g, k + 0.7), pane), (vec2(0., k + 0.7 + g * 0.6), pane), (vec2(-g, k + 0.7), curb)] };
                 m.sweep(h.point(-half + 4., 0., h.z[0]), h.point(half - 4., 0., h.z[0]), &ridge, [curb; 2], Space::Hall);
             }
         }
@@ -1883,7 +1890,8 @@ fn lamps(m: &mut Make) {
             let tray = h.desc.style.tray.as_ref().map(|c| Finish { colour: c.clone(), ..Default::default() }.rgb(0xc1201f));
             for s in [-1i8, 1] {
                 hung.push((h.point(-half, h.deck(s).0 - h.out(s) * 0.5, h.floor(s)), d, h.length, high, 4., 0.62, tray));
-                if h.island && h.gap > 11. {
+                let inner = (h.deck(s).0 - h.out(s) * 0.5).abs() * 0.4;
+                if h.island && h.gap > 11. && h.desc.style.skylight.is_none_or(|w| inner > w * 0.5) {
                     hung.push((h.point(-half, (h.deck(s).0 - h.out(s) * 0.5) * 0.4, h.floor(s)), d, h.length, high.max(4.8), 4., 0.42, tray));
                 }
             }
@@ -2049,7 +2057,11 @@ fn furnish(m: &mut Make, desc: &Desc) {
                         m.fence(p, h.dir, Vec2::splat(r * 2. - 0.05));
                         m.shade(p, h.dir, Vec2::splat(r * 2. - 0.05));
                     } else {
-                        let size = if st.column_shape.as_deref() == Some("slab") { vec3(1.8, 0.4, h.height) } else { vec3(0.7, 0.7, h.height) };
+                        let size = match st.column_shape.as_deref() {
+                            Some("slab") => vec3(1.8, 0.4, h.height),
+                            Some("slim") => vec3(0.45, 0.45, h.height),
+                            _ => vec3(0.7, 0.7, h.height),
+                        };
                         m.thing(p, h.dir, size, mat_, colour);
                     }
                 }
@@ -2763,7 +2775,14 @@ fn signs(s: &mut Station, desc: &Desc) {
             if rows.is_empty() {
                 continue;
             }
-            let inward = if q.x > 0. { -1f32 } else { 1. };
+            // Stairs are met from their foot, wherever on the platform they stand.
+            let foot = h.point(q.x, q.y, h.floor(h.side(q.y)));
+            let away = s.inclines.iter().flat_map(|i| [(i.a, i.dir()), (i.b, -i.dir())])
+                .filter(|(p, d)| (p.z - foot.z).abs() < 0.8 && d.dot(h.dir).abs() > 0.5)
+                .map(|(p, d)| (p.distance(foot), d.dot(h.dir)))
+                .filter(|c| c.0 < 4.)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let inward = away.map_or(-q.x, |c| -c.1).signum();
             let wide = rows.iter().map(|r| (r.text.chars().count() as f32 * 0.56 + 2.) * r.scale).fold(1.2, f32::max) + 0.35;
             let high = rows.iter().map(|r| r.scale * 1.5).sum::<f32>() + 0.1;
             let at = h.point(q.x + inward * 1.2, q.y, h.floor(h.side(q.y)));

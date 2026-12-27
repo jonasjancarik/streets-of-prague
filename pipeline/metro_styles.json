@@ -2507,7 +2507,7 @@
    "B": {
     "form": "box",
     "columns": 2,
-    "column_shape": "square",
+    "column_shape": "slim",
     "column_spacing": null,
     "short_hall": false,
     "ceiling_height": 4.5,
@@ -2518,11 +2518,11 @@
     },
     "pillar": {
      "finish": "concrete",
-     "colour": "#756b62"
+     "colour": "#51453d"
     },
     "ceiling": {
      "finish": "ceramic",
-     "colour": "#c6c1b4"
+     "colour": "#ddd7c9"
     },
     "floor": {
      "finish": "granite",
@@ -2532,6 +2532,7 @@
     "note": "Dvě řady sloupů pod obloukovým světlíkem, jedna stěna prosklená a druhá z tmavě šedé keramiky.",
     "confidence": "documented",
     "source": "https://cs.wikipedia.org/wiki/H%C5%AFrka_%28stanice_metra%29",
+    "barrel": "#5b2f2c",
     "skylight": 5.0,
     "rows": [
      "!t#5e5954:1.5",
