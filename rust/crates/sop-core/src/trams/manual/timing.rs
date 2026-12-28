@@ -48,6 +48,15 @@ fn leg(i: usize) -> Option<Leg> {
 }
 
 impl Timing {
+    pub(in crate::trams) fn duration(first: usize) -> u16 {
+        u16::from(entry(first + CALLS.len() - 1).1)
+    }
+
+    pub(in crate::trams) fn delta_s(minute: u16, clock: f64) -> i32 {
+        let dt = clock - f64::from(minute) * 60.;
+        ((dt + 43200.).rem_euclid(86400.) - 43200.).round() as i32
+    }
+
     pub(in crate::trams) fn for_relief(
         halts: &[Halt],
         call: usize,
@@ -99,8 +108,7 @@ impl Timing {
             // Timestamp the pull away, not the later crossing of the
             // nine metre platform boundary. Moving to align and stopping
             // again cancels this sample. Work across midnight and Sunday.
-            let dt = clock - f64::from(self.departure_minute) * 60.;
-            self.rolling_delta_s = Some(((dt + 43200.).rem_euclid(86400.) - 43200.).round() as i32);
+            self.rolling_delta_s = Some(Self::delta_s(self.departure_minute, clock));
         }
     }
 

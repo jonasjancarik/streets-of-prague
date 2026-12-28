@@ -1,0 +1,404 @@
+//! One advertised working in the normal line 9 population. The frequency table
+//! has no GTFS trip IDs. The departure and first platform identify a *game*
+//! working. The actual tram ID is assigned once, before the fleet is published.
+use super::{
+    manual::{Drive, Duty, Timing, TrackNet},
+    *,
+};
+use serde::Serialize;
+
+#[cfg(test)]
+mod tests;
+
+pub const COUNT: usize = 38;
+/// Leave the driver time to exchange passengers and check the platform.
+const PREPARATION: f64 = 30.;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    ToSpojovaci,
+    ToRepy,
+}
+
+impl Direction {
+    pub fn first(self) -> usize {
+        match self {
+            Self::ToSpojovaci => 0,
+            Self::ToRepy => COUNT,
+        }
+    }
+    pub fn last(self) -> usize {
+        self.first() + COUNT - 1
+    }
+    pub fn origin(self) -> &'static str {
+        match self {
+            Self::ToSpojovaci => "Sídliště Řepy",
+            Self::ToRepy => "Spojovací",
+        }
+    }
+    pub fn destination(self) -> &'static str {
+        self.reverse().origin()
+    }
+    pub fn reverse(self) -> Self {
+        match self {
+            Self::ToSpojovaci => Self::ToRepy,
+            Self::ToRepy => Self::ToSpojovaci,
+        }
+    }
+    pub fn platforms(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ToSpojovaci => ("C", "B"),
+            Self::ToRepy => ("A", "L"),
+        }
+    }
+    pub fn minutes(self) -> u16 {
+        Timing::duration(self.first())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+pub struct Departure {
+    pub direction: Direction,
+    pub minute: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unavailable {
+    Diagram,
+    NoService,
+}
+
+impl Departure {
+    pub fn clock_start(self) -> f64 {
+        (f64::from(self.minute) * 60. - PREPARATION).rem_euclid(86400.)
+    }
+    /// Validate the complete diagram before releasing the start screen.
+    /// Two raw routes can share a public number. Never guess which is meant.
+    fn route(self, lines: &[Arc<Line>], clock: &Clock) -> Result<usize, Unavailable> {
+        let dir = self.direction;
+        let mut matches = lines.iter().enumerate().filter(|(_, l)| {
+            l.reference == "9"
+                && Timing::for_relief(&l.halts, dir.first(), clock.t, PREPARATION, 0.).is_some()
+                && l.halts[dir.first()].platform.as_deref() == Some(dir.platforms().0)
+                && l.halts[dir.last()].platform.as_deref() == Some(dir.platforms().1)
+        });
+        let (i, line) = matches.next().ok_or(Unavailable::Diagram)?;
+        if matches.next().is_some() {
+            return Err(Unavailable::Diagram);
+        }
+        let mut departure = *clock;
+        departure.set_time(f64::from(self.minute) * 60.);
+        if self.minute >= 1440
+            || !line.target(clock).is_ok_and(|n| n > 0)
+            || !line.target(&departure).is_ok_and(|n| n > 0)
+        {
+            return Err(Unavailable::NoService);
+        }
+        Ok(i)
+    }
+    pub fn origin(self, lines: &[Arc<Line>], clock: &Clock) -> Result<Point, Unavailable> {
+        let line = &lines[self.route(lines, clock)?];
+        let p = line.at(line.halts[self.direction.first()].station);
+        Ok([p.x, p.y])
+    }
+}
+
+/// A single bounded history per service pool, never one per AI actor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Call {
+    pub halt: u8,
+    pub minute: u16,
+    pub arrival_s: Option<i32>,
+    pub departure_s: Option<i32>,
+    pub served: bool,
+    pub missed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Boarding,
+    Driving,
+    Terminus,
+    Ready,
+    Overrun,
+    Complete,
+    WithErrors,
+    Early,
+}
+impl Phase {
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Complete | Self::WithErrors | Self::Early)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Trip {
+    pub tram: TramId,
+    pub line: usize,
+    pub departure: Departure,
+    pub first: usize,
+    pub last: usize,
+    pub halt: usize,
+    pub phase: Phase,
+    pub served: u32,
+    pub missed: u32,
+    pub overspeed_s: f64,
+    pub incidents: u32,
+    pub last_delta_s: Option<i32>,
+    #[serde(serialize_with = "serialize_calls")]
+    pub calls: [Call; COUNT],
+}
+
+fn serialize_calls<S: serde::Serializer>(calls: &[Call; COUNT], s: S) -> Result<S::Ok, S::Error> {
+    calls.as_slice().serialize(s)
+}
+
+impl Trip {
+    fn new(departure: Departure, tram: TramId, line: usize, mut t: Timing) -> Self {
+        let first = departure.direction.first();
+        let calls = std::array::from_fn(|_| {
+            let call = Call {
+                halt: t.call,
+                minute: t.departure_minute,
+                ..Call::default()
+            };
+            t.leave();
+            call
+        });
+        Self {
+            tram,
+            line,
+            departure,
+            first,
+            last: departure.direction.last(),
+            halt: first,
+            phase: Phase::Boarding,
+            served: 0,
+            missed: 0,
+            overspeed_s: 0.,
+            incidents: 0,
+            last_delta_s: None,
+            calls,
+        }
+    }
+    pub fn position(&self) -> usize {
+        self.halt - self.first + 1
+    }
+    pub fn delta(&self, clock: f64) -> i32 {
+        Timing::delta_s(self.calls[self.halt - self.first].minute, clock)
+    }
+    /// Departure at each intermediate platform and arrival at the terminus.
+    pub fn punctuality(&self) -> (usize, usize) {
+        let mut on_time = 0;
+        let mut measured = 0;
+        for c in &self.calls {
+            if !c.served {
+                continue;
+            }
+            if let Some(delta) = if usize::from(c.halt) == self.last {
+                c.arrival_s
+            } else {
+                c.departure_s
+            } {
+                measured += 1;
+                if (-30..=60).contains(&delta) {
+                    on_time += 1;
+                }
+            }
+        }
+        (on_time, measured)
+    }
+    pub fn active_for(&self, tram: TramId) -> bool {
+        self.tram == tram && !self.phase.finished() && self.phase != Phase::Overrun
+    }
+    pub(super) fn observe(&mut self, run: &Duty, clock: f64, stopped: bool, closed: bool) {
+        if self.phase.finished() {
+            return;
+        }
+        let c = &mut self.calls[self.halt - self.first];
+        if stopped && c.arrival_s.is_none() {
+            c.arrival_s = Some(Timing::delta_s(c.minute, clock));
+        }
+        if run.exchanged && !c.served {
+            c.served = true;
+            self.served += 1;
+        }
+        self.overspeed_s = run.overspeed_s;
+        if self.halt == self.last {
+            self.phase = if c.served && stopped && closed {
+                Phase::Ready
+            } else {
+                Phase::Terminus
+            };
+        } else if !stopped || self.halt != self.first {
+            self.phase = Phase::Driving;
+        }
+    }
+    pub(super) fn leave(&mut self, delta: Option<i32>) {
+        if self.phase.finished() {
+            return;
+        }
+        let c = &mut self.calls[self.halt - self.first];
+        if !c.served {
+            c.missed = true;
+            self.missed += 1;
+        }
+        if self.halt == self.last {
+            // An unserved terminal overrun ends the assessment at this edge.
+            // The public service may continue to the loop after handover.
+            self.phase = Phase::Overrun;
+            return;
+        }
+        if c.served {
+            c.departure_s = delta;
+            self.last_delta_s = delta;
+        }
+        self.halt += 1;
+        self.phase = if self.halt == self.last {
+            Phase::Terminus
+        } else {
+            Phase::Driving
+        };
+    }
+    fn finish(&mut self, proper: bool) {
+        if self.phase.finished() {
+            return;
+        }
+        self.phase = if !proper || self.phase != Phase::Ready {
+            Phase::Early
+        } else if self.missed != 0 || self.incidents != 0 || self.overspeed_s > 0. {
+            Phase::WithErrors
+        } else {
+            Phase::Complete
+        };
+        if self.phase != Phase::Early {
+            self.last_delta_s = self.calls[COUNT - 1].arrival_s;
+        }
+    }
+}
+
+impl Service {
+    pub fn trip(&self) -> Option<&Trip> {
+        self.trip.as_ref()
+    }
+
+    /// Phase the existing frequency slots around the advertised departure at
+    /// cold construction. This is never legal on a live or restored fleet.
+    /// No extra car, extra RNG draws or doubled frequency for the chosen line.
+    pub fn dispatch_line9(
+        &mut self,
+        departure: Departure,
+        ride: &mut Ride,
+        net: &TrackNet,
+        budget: &GraphBudget,
+    ) -> Result<(), NetworkError> {
+        let clock = Clock {
+            t: self.schedule.clock_t,
+            linked_time: false,
+        };
+        let route = departure
+            .route(&self.lines, &clock)
+            .map_err(|_| NetworkError::Invalid("line 9 working not in timetable"))?;
+        if self.trip.is_some()
+            || ride.vehicle.is_some()
+            || (clock.t.rem_euclid(86400.) - departure.clock_start()).abs() > 0.001
+            || self.actors.iter().any(|v| {
+                v.cell_nodes != [usize::MAX; 3]
+                    || v.pictured
+                    || v.rider
+                    || v.manual.is_some()
+                    || v.for_player
+                    || v.held > 0.
+                    || v.speed != 0.
+                    || v.dwell != 0.
+            })
+        {
+            return Err(NetworkError::Invalid(
+                "line 9 requires an unpublished fleet",
+            ));
+        }
+        let line = &self.lines[route];
+        let first = departure.direction.first();
+        let station = line.wrap(line.halts[first].station - HALF);
+        let n = self.actors.iter().filter(|v| v.line == route).count();
+        if n == 0 || n != line.target(&clock)? {
+            return Err(NetworkError::Invalid("no line 9 slot"));
+        }
+        let (drive, _) = Drive::lay(line, station, net, budget)?;
+        let mut slot = None;
+        for (i, v) in self
+            .actors
+            .iter_mut()
+            .filter(|v| v.line == route)
+            .enumerate()
+        {
+            v.station = line.wrap(station + i as f64 * line.length / n as f64);
+            next_halt_on(line, v);
+            place_on(line, v);
+            if i == 0 {
+                // Specify the stock on the depot card, before bodies, livery,
+                // seats or any external identity have been published.
+                v.kind = Kind::T15;
+                v.halt = first;
+                v.dwell = PREPARATION;
+                v.pending = 0.;
+                slot = Some(v.id);
+            }
+        }
+        let id = slot.ok_or(NetworkError::Invalid("no line 9 car"))?;
+        if !self.actor(id).is_some_and(|v| {
+            self.offers_duty(v) && v.halt == first && line.stop_gap(v).abs() <= 0.01
+        }) {
+            return Err(NetworkError::Invalid("line 9 departure platform"));
+        }
+        // The rostered driver takes the actual seat at publication. A normal
+        // passenger boarding on the street still requires a pictured body.
+        ride.take_seat(self, id)?;
+        self.start_duty(id, drive)?;
+        let run = self
+            .actor(id)
+            .and_then(|v| v.manual.as_ref())
+            .and_then(|d| d.duty.as_ref())
+            .ok_or(NetworkError::Invalid("line 9 driver"))?;
+        let timing = run
+            .timing
+            .filter(|t| t.departure_minute == departure.minute && usize::from(t.call) == first)
+            .ok_or(NetworkError::Invalid("line 9 departure diagram"))?;
+        let mut trip = Trip::new(departure, id, route, timing);
+        trip.observe(run, clock.t, true, true);
+        self.trip = Some(trip);
+        Ok(())
+    }
+
+    pub fn line9_incident(&mut self, id: TramId) {
+        if let Some(t) = self.trip.as_mut().filter(|t| t.active_for(id)) {
+            t.incidents = t.incidents.saturating_add(1);
+        }
+    }
+
+    pub(super) fn finish_line9(&mut self, id: TramId, proper: bool) {
+        let Some(t) = self
+            .trip
+            .as_mut()
+            .filter(|t| t.tram == id && !t.phase.finished())
+        else {
+            return;
+        };
+        if let Some(v) = self.actors.iter().find(|v| v.id == id)
+            && let Some(d) = v.manual.as_ref()
+            && let Some(run) = &d.duty
+            && t.active_for(id)
+            && t.halt == v.halt
+        {
+            t.observe(
+                run,
+                self.schedule.clock_t,
+                v.speed == 0. && self.lines[v.line].stop_gap(v).abs() <= 9.,
+                !d.locked && !d.doors,
+            );
+        }
+        t.finish(proper);
+    }
+}

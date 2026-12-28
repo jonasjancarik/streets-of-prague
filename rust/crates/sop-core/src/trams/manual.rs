@@ -441,7 +441,7 @@ impl Drive {
             let parked = *speed == 0. && ctl.movement <= 0. && ctl.grip.value() <= 0.;
             c.panel.hold_battery(ctl.battery_key, parked, dt);
         }
-        if self.locked {
+        if self.locked || self.duty.as_ref().is_some_and(|r|r.terminus_hold) {
             if let Some(c) = &mut self.t15 {
                 c.park_tick(dt, ctl.movement);
             }

@@ -6,6 +6,8 @@ pub struct Duty {
     pub missed: u32,
     pub exchanged: bool,
     pub overspeed_s: f64,
+    /// A completed roster ends here. Door proof is still independent.
+    pub terminus_hold: bool,
     pub warning: f64,
     /// A physical close contact can extend the departure warning.
     pub close_held: bool,

@@ -7,6 +7,7 @@ use crate::{
 };
 pub mod board;
 mod crossing;
+pub mod line9;
 pub mod manual;
 pub mod t15;
 mod spatial;
@@ -376,6 +377,7 @@ pub struct Service {
     capacity: usize,
     next_id: u64,
     schedule: TramScheduleClock,
+    trip: Option<line9::Trip>,
     fault: Option<NetworkError>,
     budget: GraphBudget,
     rolling: Vec<TramId>,
@@ -444,6 +446,7 @@ impl Service {
             spatial,
             next_id: 0,
             schedule: TramScheduleClock::new(clock),
+            trip: None,
             fault: None,
             budget: budget.clone(),
             rolling: Vec::new(),
@@ -681,6 +684,11 @@ impl Service {
         if duty && let Some(c) = &mut drive.t15 {
             c.locate(line, v.station + HALF, ctl.wet);
         }
+        let mut trip = self.trip.as_mut().filter(|t|t.active_for(id) && t.halt==v.halt);
+        if let Some(run) = &mut drive.duty {
+            run.terminus_hold = trip.as_ref().is_some_and(|t|v.halt==t.last)
+                && run.exchanged && v.speed==0.;
+        }
         let gap_wait = drive.update(
             (&mut v.station, &mut v.speed),
             v.parts[0].angle,
@@ -728,12 +736,17 @@ impl Service {
             if let Some(t) = &mut run.timing {
                 t.motion(self.schedule.clock_t, v.speed, run.exchanged);
             }
+            if let Some(t) = &mut trip {
+                let stopped = v.speed == 0. && (distance <= 9. || distance >= line.length - 9.);
+                t.observe(run, self.schedule.clock_t, stopped, !drive.locked && !drive.doors);
+            }
             // The first notch may only align a doorway or close a short
             // gap. Keep this platform and its single passenger exchange until
             // the front actually leaves the same zone used for handover.
             if distance > line.length / 2. && distance < line.length - 9. {
                 if !run.exchanged { run.missed += 1; }
                 if let Some(t) = &mut run.timing { t.leave(); }
+                if let Some(t) = trip { t.leave(run.timing.and_then(|m| m.last_delta_s)); }
                 run.exchanged = false;
                 v.halt = (v.halt + 1) % line.halts.len();
                 v.dwell = 0.;
@@ -751,6 +764,7 @@ impl Service {
         Ok(())
     }
     pub fn leave_manual(&mut self, id: TramId) -> Result<(), NetworkError> {
+        self.finish_line9(id, false);
         if let Some(v) = self.actor(id).filter(|v| v.on_duty()) {
             let line = self.lines[v.line].clone();
             let v = self.actor_mut(id).unwrap();
@@ -1456,12 +1470,18 @@ impl Ride {
             .map(|v| v.id)
     }
     pub fn board(&mut self, service: &mut Service, id: TramId) -> Result<(), NetworkError> {
+        if !service.actor(id).is_some_and(|v| v.pictured) {
+            return Err(NetworkError::Invalid("tram actual dwelling/visible body"));
+        }
+        self.take_seat(service,id)
+    }
+    fn take_seat(&mut self, service: &mut Service, id: TramId) -> Result<(), NetworkError> {
         if self.vehicle.is_some() {
             return Err(NetworkError::Invalid("tram passenger already owns a ride"));
         }
         let v = service
             .actor_mut(id)
-            .filter(|v| v.dwell > 0. && v.pictured && !v.rider)
+            .filter(|v| v.dwell > 0. && !v.rider)
             .ok_or(NetworkError::Invalid("tram actual dwelling/visible body"))?;
         v.rider = true;
         self.vehicle = Some(id);
@@ -1603,7 +1623,11 @@ impl Ride {
         if !self.can_leave(service)? {
             return Err(NetworkError::Invalid("tram cannot leave between stops yet"));
         }
-        service.leave_manual(self.vehicle.unwrap())?;
+        let id=self.vehicle.unwrap();
+        // Manual state is destroyed by leave_manual. Only a genuine alighting
+        // can finish a roster. Forced interruptions count as early relief.
+        service.finish_line9(id,true);
+        service.leave_manual(id)?;
         let v = service
             .actor_mut(self.vehicle.unwrap())
             .ok_or(NetworkError::Invalid("tram actual alight owner"))?;

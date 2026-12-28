@@ -1,0 +1,219 @@
+use super::*;
+
+// Use the same generated diagram that Timing validates.
+#[path = "../manual/line9.rs"]
+mod diagram;
+
+fn fixture(budget: &GraphBudget) -> Arc<Line> {
+    let calls = diagram::CALLS
+        .iter()
+        .chain(diagram::CALLS.iter().rev())
+        .enumerate()
+        .map(|(i, (name, ..))| {
+            (
+                i as f64 * 100.,
+                name.to_string(),
+                Some(
+                    match i {
+                        0 => "C",
+                        37 => "B",
+                        38 => "A",
+                        75 => "L",
+                        _ => "D",
+                    }
+                    .into(),
+                ),
+            )
+        })
+        .collect();
+    Arc::new(
+        Line::prepare(
+            budget,
+            "9".into(),
+            None,
+            "Sídliště Řepy".into(),
+            "Spojovací".into(),
+            vec![[0., 0.], [3700., 0.], [3700., 100.], [0., 100.], [0., 0.]],
+            calls,
+            vec![],
+            vec![(0., 13.)],
+            [3700., 7500.],
+            TramTimetable {
+                night: false,
+                per_hour: None,
+            },
+        )
+        .unwrap(),
+    )
+}
+
+fn roster(dir: Direction) -> (Service, Ride, TrackNet) {
+    let budget = GraphBudget::new(Default::default());
+    let dep = Departure {
+        direction: dir,
+        minute: 8 * 60 + 5,
+    };
+    let clock = Clock {
+        t: dep.clock_start(),
+        linked_time: false,
+    };
+    let lines = vec![fixture(&budget)];
+    let net = TrackNet::new(&lines, &budget).unwrap();
+    let mut service = Service::new_all(lines, &budget, &clock, &mut || 0.93).unwrap();
+    let count = service.actors().len();
+    let mut ride = Ride::default();
+    service
+        .dispatch_line9(dep, &mut ride, &net, &budget)
+        .unwrap();
+    assert_eq!(service.actors().len(), count);
+    assert_eq!(
+        service
+            .actors()
+            .iter()
+            .filter(|v| v.kind == Kind::T15)
+            .count(),
+        1
+    );
+    let tram = ride.actual(&service).unwrap();
+    assert_eq!(tram.halt, dir.first());
+    assert!(tram.on_duty() && tram.rider && tram.scheduled());
+    assert!(service.line_for(tram).stop_gap(tram).abs() < 0.001);
+    assert_eq!(
+        service.trip().unwrap().calls[COUNT - 1].minute,
+        dep.minute + dir.minutes()
+    );
+    assert!(
+        service
+            .dispatch_line9(dep, &mut Ride::default(), &net, &budget)
+            .is_err()
+    );
+    (service, ride, net)
+}
+
+#[test]
+fn unavailable_departure_and_wrong_platform_do_not_book_a_car() {
+    let budget = GraphBudget::new(Default::default());
+    let mut lines = [fixture(&budget)];
+    let mut d = Departure {
+        direction: Direction::ToSpojovaci,
+        minute: 120,
+    };
+    let mut clock = Clock {
+        t: d.clock_start(),
+        linked_time: false,
+    };
+    assert_eq!(d.origin(&lines, &clock), Err(Unavailable::NoService));
+    d.minute = 600;
+    clock.set_time(d.clock_start());
+    assert!(d.origin(&lines, &clock).is_ok());
+    Arc::get_mut(&mut lines[0]).unwrap().halts[37].platform = Some("A".into());
+    assert_eq!(d.origin(&lines, &clock), Err(Unavailable::Diagram));
+    let line = Arc::get_mut(&mut lines[0]).unwrap();
+    line.halts[37].platform = Some("B".into());
+    line.halts[30].name = "Wrong".into();
+    assert_eq!(d.origin(&lines, &clock), Err(Unavailable::Diagram));
+}
+
+#[test]
+fn same_vehicle_returns_once_on_early_relief() {
+    let (mut service, mut ride, _) = roster(Direction::ToRepy);
+    let id = ride.vehicle.unwrap();
+    ride.leave(&mut service).unwrap();
+    assert_eq!(service.trip().unwrap().phase, Phase::Early);
+    assert!(ride.leave(&mut service).is_err());
+    assert_eq!(
+        service
+            .actors()
+            .iter()
+            .filter(|v| v.id == id && v.manual.is_none() && !v.rider && v.dwell > 0.)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
+    for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
+        let (mut service, mut ride, net) = roster(direction);
+        let id = ride.vehicle.unwrap();
+        // Exercise the fixed-step boundary and the real door accounting,
+        // including two visits to every threshold. No renderer or traffic.
+        for h in direction.first()..=direction.last() {
+            let time = service.trip().unwrap().calls[h - direction.first()].minute;
+            service.schedule.clock_t = f64::from(time) * 60. - 12.;
+            let stop = service.line.halts[h].station;
+            let v = service.actor_mut(id).unwrap();
+            assert_eq!(v.halt, h);
+            v.station = stop - HALF;
+            v.speed = 0.;
+            for _ in 0..2 {
+                let v = service.actor_mut(id).unwrap();
+                v.manual
+                    .as_mut()
+                    .unwrap()
+                    .duty
+                    .as_mut()
+                    .unwrap()
+                    .finish_exchange();
+                service
+                    .drive_steps(0.01, Some(id), Default::default(), &net)
+                    .unwrap();
+            }
+            if h != direction.last() {
+                let v = service.actor_mut(id).unwrap();
+                v.speed = 3.;
+                v.station = stop - HALF + 9.1;
+                service.schedule.clock_t += 12.;
+                service
+                    .drive_steps(0.01, Some(id), Default::default(), &net)
+                    .unwrap();
+            }
+        }
+        let t = service.trip().unwrap();
+        assert_eq!(t.phase, Phase::Ready);
+        assert!(t.calls.iter().all(|c| c.served && !c.missed));
+        assert_eq!(t.served, COUNT as u32);
+        assert_eq!(t.calls.last().unwrap().departure_s, None);
+        assert_eq!(t.punctuality(), (38, 38));
+        let controls = manual::Controls {
+            movement: 1.,
+            ..Default::default()
+        };
+        service.drive_steps(0.1, Some(id), controls, &net).unwrap();
+        assert_eq!(service.actor(id).unwrap().speed, 0.);
+        ride.leave(&mut service).unwrap();
+        let t = service.trip().unwrap();
+        assert_eq!((t.phase, t.last_delta_s), (Phase::Complete, Some(-12)));
+        assert_eq!(service.actor(id).unwrap().halt, direction.last());
+        assert_eq!(service.actor(id).unwrap().dwell, 3.);
+        assert!(!service.actor(id).unwrap().on_duty());
+    }
+}
+
+#[test]
+fn missed_stop_incident_and_late_arrival_are_retained_before_release() {
+    let (mut s, mut ride, _) = roster(Direction::ToSpojovaci);
+    let id = ride.vehicle.unwrap();
+    s.line9_incident(id);
+    let t = s.trip.as_mut().unwrap();
+    t.leave(None);
+    assert!(t.calls[0].missed);
+    t.halt = t.last;
+    let minute = t.calls[COUNT - 1].minute;
+    s.schedule.clock_t = f64::from(minute) * 60. + 82.;
+    let stop = s.line.halts[37].station;
+    let v = s.actor_mut(id).unwrap();
+    v.halt = 37;
+    v.station = stop - HALF;
+    let run = v.manual.as_mut().unwrap().duty.as_mut().unwrap();
+    run.finish_exchange();
+    run.overspeed_s = 2.;
+    ride.leave(&mut s).unwrap();
+    s.line9_incident(id);
+    let t = s.trip().unwrap();
+    assert_eq!(t.phase, Phase::WithErrors);
+    assert_eq!(
+        (t.missed, t.incidents, t.overspeed_s, t.last_delta_s),
+        (1, 1, 2., Some(82))
+    );
+}
