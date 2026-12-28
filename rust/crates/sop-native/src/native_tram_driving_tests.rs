@@ -38,6 +38,7 @@ fn actual_driver(){
         assert_eq!(v.halt,direction.first());
         assert_eq!(fleet.service.actors().len(),fleet.constructor_population);
         assert!(fleet.driver_frame(&Flat).unwrap().is_some());
+        assert!(!fleet.driver_mission_card(),"first frame before the mission producer runs");
         assert!(fleet.mission(7).unwrap().is_none(),"a duty must not be a five-stop free-driving mission");
         assert_eq!(fleet.takeovers,0);
         let point=fleet.service.line_for(v).at(fleet.service.front(v));

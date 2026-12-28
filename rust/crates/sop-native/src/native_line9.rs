@@ -44,6 +44,27 @@ impl Debrief {
     fn turn(&mut self, back: bool) {
         self.page = (self.page + if back { PAGES } else { 1 }) % (PAGES + 1);
     }
+    pub fn sheet(&self, trip: &Trip, lang: Lang) -> sop_render::Line9Sheet {
+        let mut sheet = sop_render::Line9Sheet {
+            page: self.page as u8,
+            cs: lang == Lang::Cs,
+            complete: trip.phase == Phase::Complete,
+            ..Default::default()
+        };
+        for (i, c) in trip.calls.iter().enumerate() {
+            let bit = 1u64 << i;
+            if c.served {
+                sheet.served |= bit;
+            }
+            if c.missed {
+                sheet.missed |= bit;
+            }
+            if trip.service_delta(c).is_some_and(|s| !Trip::on_time(s)) {
+                sheet.late |= bit;
+            }
+        }
+        sheet
+    }
     pub fn rows(&mut self, trip: &Trip, line: &Line, lang: Lang) -> &[String] {
         let cs = lang == Lang::Cs;
         let t = |en: &'static str, cz: &'static str| if cs { cz } else { en };
@@ -71,7 +92,7 @@ impl Debrief {
         if self.page == 0 {
             let headline = match trip.phase {
                 Phase::Complete => t("DUTY COMPLETE", "SLUŽBA DOKONČENA"),
-                Phase::WithErrors => t("COMPLETED WITH INCIDENTS", "DOKONČENO S CHYBAMI"),
+                Phase::WithErrors => t("COMPLETED WITH ERRORS", "DOKONČENO S CHYBAMI"),
                 _ => t("EARLY HANDOVER", "PŘEDČASNÉ PŘEDÁNÍ"),
             };
             rows[3].push_str(headline);
@@ -94,12 +115,16 @@ impl Debrief {
                 trip.missed
             );
             let (on_time, measured) = trip.punctuality();
-            let _ = write!(
-                rows[8],
-                "{:<21} {:>2} / {measured}",
-                t("On time", "Včas"),
-                on_time
-            );
+            if measured > 0 {
+                let _ = write!(
+                    rows[8],
+                    "{:<21} {:>2} / {measured}",
+                    t("On time", "Včas"),
+                    on_time
+                );
+            } else {
+                let _ = write!(rows[8], "{:<21} —", t("On time", "Včas"));
+            }
             if let Some(dt) = trip.last_delta_s {
                 let key = if trip.phase == Phase::Early {
                     t("Last departure", "Poslední odjezd")
@@ -107,6 +132,8 @@ impl Debrief {
                     t("Arrival", "Příjezd")
                 };
                 let _ = write!(rows[9], "{key:<21} {dt:+} s");
+            } else {
+                let _ = write!(rows[9], "{:<21} —", t("Last departure", "Poslední odjezd"));
             }
             let _ = write!(
                 rows[10],
@@ -134,21 +161,20 @@ impl Debrief {
                 let pos = halt - trip.first + 1;
                 let _ = write!(row, "{pos:02} {:02}:{:02}  ", c.minute / 60, c.minute % 60);
                 row.extend(h.name.chars().take(24));
-                if let Some(p) = &h.platform {
-                    let _ = write!(row, " {p}");
+                while row.chars().count() < 35 {
+                    row.push(' ');
                 }
-                while row.chars().count() < 37 {
+                if let Some(p) = &h.platform {
+                    row.extend(p.chars().take(3));
+                }
+                while row.chars().count() < 39 {
                     row.push(' ');
                 }
                 if c.missed {
                     row.push_str(t("MISSED", "VYNECH."))
                 } else if !c.served {
                     row.push('-')
-                } else if let Some(dt) = if halt == trip.last {
-                    c.arrival_s
-                } else {
-                    c.departure_s
-                } {
+                } else if let Some(dt) = trip.service_delta(c) {
                     let _ = write!(row, "{dt:+} s");
                 } else {
                     row.push_str(t("SERVED", "ODBAV."))
@@ -161,7 +187,11 @@ impl Debrief {
             t("LEFT  BACK", "VLEVO  ZPĚT"),
             self.page + 1,
             PAGES + 1,
-            t("RIGHT  LOG", "VPRAVO  ZÁZNAM")
+            if self.page == PAGES {
+                t("RIGHT  SUMMARY", "VPRAVO  SOUHRN")
+            } else {
+                t("RIGHT  LOG", "VPRAVO  ZÁZNAM")
+            }
         );
         rows[WALK].push_str(t("ENTER   Continue on foot", "ENTER   Pokračovat pěšky"));
         rows[NEXT].push_str(t(

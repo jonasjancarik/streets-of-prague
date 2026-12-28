@@ -5,6 +5,9 @@ pub(crate) mod typeface;
 mod board;
 #[path="hud_taxi.rs"]
 mod taxi;
+#[path="hud_line9.rs"]
+mod line9;
+pub use line9::Line9Sheet;
 #[path="hud_dialogue.rs"]
 mod dialogue;
 #[path="hud_map.rs"]
@@ -175,6 +178,7 @@ impl HudLayout {
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite(){return None;}
+        if let Some(board::Board::Line9(panel))=self.board {return panel.hit(x,y);}
         if let Some(board::Board::Taxi(panel))=self.board {return panel.hit(x,y);}
         if let Some(board::Board::Start(m))=self.board {
             if let Some(hit) = m.hit(x,y,&self.columns) { return Some(hit); }
@@ -436,8 +440,23 @@ impl State {
     }
 
     fn update_text(&mut self, lines: &[impl AsRef<str>], width: u32, height: u32, placement: Option<HudPlacement>, transit: bool) -> Result<bool, HudRejection> {
+        self.update_panel(lines,width,height,placement,transit,None)
+    }
+
+    pub(crate) fn update_line9(&mut self,lines:&[String],width:u32,height:u32,sheet:Line9Sheet)->Result<bool,HudRejection>{
+        self.edges([None;2]);
+        self.start_mode(None);
+        self.next_marks=Default::default();
+        self.take_marks();
+        self.title(None);
+        self.feedback(Feedback::default());
+        self.update_panel(lines,width,height,None,false,Some(sheet))
+    }
+
+    fn update_panel(&mut self,lines:&[impl AsRef<str>],width:u32,height:u32,placement:Option<HudPlacement>,transit:bool,sheet:Option<Line9Sheet>)->Result<bool,HudRejection>{
+        let old_sheet = if let Some(board::Board::Line9(p))=self.board {Some(p.sheet)} else {None};
         if placement.is_some_and(|p|!p.origin.iter().all(|v|v.is_finite()&&*v>=0.)||!p.scale.is_finite()||p.scale<=0.){return Err(HudRejection::Extent);}
-        if self.valid
+        if self.valid && old_sheet==sheet
             && self.transit == transit
             &&self.placement==placement
             && self.count == lines.len()
@@ -491,7 +510,13 @@ impl State {
         self.dock=plan.dock;
         self.board=None;
         self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+6000<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
-        if let Some(cs)=self.start && let Some(note)=beta::Note::fit(lines,width,height) {
+        if let Some(sheet)=sheet.filter(|s|s.page<=4&&lines.len()==17&&plan.vertices+3000<=MAX_VERTICES) {
+            let panel=line9::Panel::fit(sheet,(width,height));
+            self.pause=None;
+            self.advances.fill([0;MAX_COLUMNS]);
+            line9::paint(&mut self.vertices,(width,height),panel,lines);
+            self.board=Some(board::Board::Line9(panel));
+        }else if let Some(cs)=self.start && let Some(note)=beta::Note::fit(lines,width,height) {
             self.vertices.clear();
             start::wordmark(&mut self.vertices,width,height,cs,self.entrance);
             note.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
@@ -592,6 +617,7 @@ impl State {
             }
             [p.origin[0],p.origin[1],p.origin[0]+(plan.columns as f32*6.+4.)*p.scale,p.origin[1]+(lines.len() as f32*10.+3.)*p.scale]
         });
+        if let Some(board::Board::Line9(panel))=self.board {self.status.panel=Some(panel.bounds());}
         if let Some(panel)=self.pause {self.status.panel=Some(panel.bounds());}
         self.placement=placement;
         if self.start.is_some() && lines.len()==22 && !matches!(self.board,Some(board::Board::Beta(_))) {

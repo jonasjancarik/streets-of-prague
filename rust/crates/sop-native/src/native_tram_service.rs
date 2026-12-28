@@ -117,6 +117,12 @@ pub struct State {
 }
 impl State {
     pub(crate) fn scripted_fault(&self)->Option<&str>{self.fault.as_deref()}
+    /// A rostered duty starts already seated, before the first gameplay
+    /// step. There is no sampled five-stop mission card on that first frame.
+    pub(super) fn driver_mission_card(&self)->bool {
+        self.driving() && !self.service.trip().is_some_and(|t|
+            !t.phase.finished() && self.ride.vehicle==Some(t.tram))
+    }
     /// Borrow the SAME manual tram/passenger owner for the mission's Source
     /// phase. No body lookup, passenger mutation, timer or RNG is performed.
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{

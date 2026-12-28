@@ -11217,8 +11217,10 @@ impl App {
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.tram_service.debrief.visible()
             && let Some(o)=&self.tram_service.owner && let Some(trip)=o.service.trip() {
-            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],self.pause_menu.status().language);
-            pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
+            let lang=self.pause_menu.status().language;
+            let sheet=self.tram_service.debrief.sheet(trip,lang);
+            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],lang);
+            pointer_layout=gpu.renderer.line9_hud(rows,gpu.config.width,gpu.config.height,sheet);
         } else if modal {
             paint_modal!(gpu,pointer_layout);
         } else if self.metro_trip.active() {
@@ -11358,7 +11360,7 @@ impl App {
                 }
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
-            let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()) {
+            let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driver_mission_card()) {
                 match self.missions.as_mut().map(|m|m.rows()).transpose() {
                     Ok(rows) => rows,
                     Err(error) => { self.failure=Some(format!("tram mission card: {error}")); return; }
@@ -11402,7 +11404,7 @@ impl App {
                 }
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
-                if driving && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
+                if driving && mission.is_some() && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
                 }
             }

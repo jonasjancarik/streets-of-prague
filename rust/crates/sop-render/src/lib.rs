@@ -57,7 +57,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, Mark as MenuMark, split_mark as split_menu_mark, HudRejection, HudStatus};
+pub use hud::{Line9Sheet,DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, Mark as MenuMark, split_mark as split_menu_mark, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod eye_relative;
@@ -1158,6 +1158,20 @@ impl Renderer {
     pub fn hud_with_layout(&mut self, lines: &[String], width:u32,height:u32)->Option<HudLayout> {
         self.update_hud(lines,width,height)?;
         self.hud.as_ref()?.state.layout()
+    }
+    pub fn line9_hud(&mut self,lines:&[String],width:u32,height:u32,sheet:Line9Sheet)->Option<HudLayout>{
+        let hud=self.hud.as_mut()?;
+        if hud.state.update_line9(lines,width,height,sheet).ok()? {
+            let vertices=hud.state.vertices();
+            self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));
+            hud.count=vertices.len() as u32;
+            if self.profiling {
+                let mut u=self.uploads.lock().unwrap();
+                u.0+=std::mem::size_of_val(vertices) as u64;
+                u.1+=1;
+            }
+        }
+        hud.state.layout()
     }
     pub fn start_hud(&mut self,lines:&[String],width:u32,height:u32,cs:bool)->Option<HudLayout>{
         if self.start_poster_status().is_none_or(|s|s.quads==0){

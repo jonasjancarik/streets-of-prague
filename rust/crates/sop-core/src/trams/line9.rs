@@ -190,20 +190,26 @@ impl Trip {
         Timing::delta_s(self.calls[self.halt - self.first].minute, clock)
     }
     /// Departure at each intermediate platform and arrival at the terminus.
+    pub fn service_delta(&self, c: &Call) -> Option<i32> {
+        if !c.served {
+            None
+        } else if usize::from(c.halt) == self.last {
+            c.arrival_s
+        } else {
+            c.departure_s
+        }
+    }
+    /// Game scoring tolerance, in seconds against the booked minute.
+    pub fn on_time(seconds: i32) -> bool {
+        (-30..=60).contains(&seconds)
+    }
     pub fn punctuality(&self) -> (usize, usize) {
         let mut on_time = 0;
         let mut measured = 0;
         for c in &self.calls {
-            if !c.served {
-                continue;
-            }
-            if let Some(delta) = if usize::from(c.halt) == self.last {
-                c.arrival_s
-            } else {
-                c.departure_s
-            } {
+            if let Some(delta) = self.service_delta(c) {
                 measured += 1;
-                if (-30..=60).contains(&delta) {
+                if Self::on_time(delta) {
                     on_time += 1;
                 }
             }
