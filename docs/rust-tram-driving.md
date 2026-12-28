@@ -32,6 +32,8 @@ Acceleration there is the drive model output before obstacle correction.
 
 ### 15T desk
 
+See the [15T reference index](tram-15t-references.md) for individual cab views, control groups and handbook pages.
+
 The [model](../rust/crates/sop-render/src/tram_service/cab.rs) follows the
 [2012 DPP handbook, pp. 7–10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=7).
 [Photos of demonstrator 9200](https://verejna-doprava.eu/mfoto/dpp-15t-bvv.htm)

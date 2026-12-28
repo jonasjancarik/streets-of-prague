@@ -1,0 +1,49 @@
+# Prague Škoda 15T cab references
+
+Use this index when working on [line 9 driving](rust-tram-driving.md).
+The visual target is a Prague service car with the original split desk.
+Photographs show different vehicles, years, head positions and operating states.
+Match landmarks across views before estimating dimensions. The game uses its
+own geometry, symbols and materials. The links below point to the authors'
+originals. The photos and handbook are not distributed with the game.
+
+## In-service details
+
+[Jan Švandrlík, USPORNE.info, 31 December 2021](https://www.usporne.info/11974-test-tramvaj-skoda-15t-nejdrazsi-elektricky-vuz-skoda/)
+photographed a Prague 15T from the driver's position. Use this set first for
+the fascia. The fleet number visible **through** the windscreen belongs to
+the tram ahead. It does not identify the cab being photographed.
+
+| View | What to compare |
+| --- | --- |
+| [Whole cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12-800x445.jpg) and [seated view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7-800x445.jpg) | Screen size relative to the centre plate, continuous red return, two stop buttons, blind, side cabinets and footwell |
+| [Lamp test](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6-800x445.jpg) | Lit groups, unlit keys, foreground handrail and left desk |
+| [Left wing](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9-800x445.jpg) and [corner](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani-800x445.jpg) | Battery, drive selection, heater and cabin light groups, printed key surrounds, panel gaps and fasteners |
+| [Left front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani8-800x445.jpg) | Two rows of telltales, separate lamp intensity keys, hazard and exterior lighting controls |
+| [Controller](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10-800x445.jpg) and [lever in context](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2-800x445.jpg) | Roller housing, polished shaft, black grip with metal collar, pushbutton on the inboard end |
+| [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11-800x445.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
+| [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5-800x445.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4-800x445.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, wiper selector and line terminal |
+| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13-600x450.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
+
+## Control functions
+
+Dopravní podnik hl. m. Prahy, training department, *Tramvaj 15T*, July 2012,
+hosted by Pražské tramvaje. These are historical references. Game controls
+and estimated physics are documented separately and are not operating instructions.
+
+* [Pages 3–4](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=3) cover the left controller, its end buttons, the speed
+  selector and braking. The bell is on the right end of the handle and the
+  right pedal. The slip indicator is on the panel.
+* [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover door release, the first passenger door, demand
+  operation, automatic closing and obstruction handling.
+* [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels and explains the illuminated keys.
+* [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the display, speed selectors and camera modes.
+* [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
+
+## Earlier comparison
+
+[Veřejná doprava, vehicle 9200 at BVV, 14 September 2009](https://verejna-doprava.eu/mfoto/dpp-15t-bvv.htm)
+shows a demonstrator. Compare the [left desk](https://verejna-doprava.eu/mfoto/praha/15t_13.jpg),
+[right terminal, microphone and lower cabinet](https://verejna-doprava.eu/mfoto/praha/15t_14.jpg)
+and [forward sightline](https://verejna-doprava.eu/mfoto/praha/15t_15.jpg). Use the later photos above for
+service-car switch shapes and placement where the two sets differ.
