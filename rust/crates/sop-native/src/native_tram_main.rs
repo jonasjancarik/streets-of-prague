@@ -180,6 +180,10 @@ impl Default for State {
 }
 impl State {
     pub fn driving(&self)->bool{self.owner.as_ref().is_some_and(|o|o.driving())}
+    pub fn duty_available(&self) -> bool {
+        self.takeover.is_none() && self.takeover_requested.is_none()
+            && self.owner.as_ref().is_some_and(|o| o.ride.vehicle.is_some_and(|id| o.service.can_start_duty(id)))
+    }
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{self.owner.as_ref().map(|o|o.mission(epoch)).transpose().map(Option::flatten)}
     pub(crate) fn frame_pending(&self)->bool{self.frame.is_some() || self.sampled.is_some()}
     pub(crate) fn completed_world_steps(&self) -> u64 { self.completed_world_steps }
@@ -324,6 +328,7 @@ impl State {
     pub fn rows(
         &mut self,
         door: Option<&str>,
+        platform_duty: bool,
         board: Option<crate::native_touch_timetable::Display>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
@@ -458,7 +463,14 @@ impl State {
                 }
                 return Some((&self.rows[..12],badges));
             }
-            self.rows[1].push_str(if cs {
+            let duty = self.duty_available() && hud.decision.is_none();
+            self.rows[1].push_str(if duty && hud.touch {
+                hud.text("SELECT A STOP OR START DUTY", "VYBERTE ZASTÁVKU NEBO NASTUPTE DO SLUŽBY")
+            } else if duty && hud.pad {
+                hud.text("DPAD UP/DOWN STOP   LB SPEED UP", "DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT")
+            } else if duty {
+                hud.text("W / S DESTINATION   SHIFT SPEED UP WORLD", "W / S CÍL   SHIFT ZRYCHLIT SVĚT")
+            } else if cs {
                 "W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT"
             } else {
                 "W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER"
@@ -485,10 +497,12 @@ impl State {
                 }
             }
             if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].clear();self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
-            if o.service.can_start_duty(v.id) && hud.decision.is_none() && self.takeover.is_none() && self.takeover_requested.is_none() {
-                self.rows[11].clear();
-                self.rows[11].push_str(hud.text("J START DUTY  /  9  ", "J NASTOUPIT DO SLUŽBY  /  9  "));
-                self.rows[11].push_str(line.headsign(o.service.front(v)));
+            if duty {
+                let row = &mut self.rows[crate::native_transit_input::DUTY_ROW];
+                row.clear();
+                row.push_str(if hud.touch { "" } else if hud.pad { "DPAD> " } else { "J " });
+                row.push_str(hud.text("START DUTY  /  9  ", "NASTOUPIT DO SLUŽBY  /  9  "));
+                row.extend(line.headsign(o.service.front(v)).chars().take(30));
             }
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {
@@ -536,6 +550,17 @@ impl State {
                 if let Some(v) = o.service.actor(r.tram) {
                     departure::delay(row, cs, v.late);
                 }
+            }
+            // Only advertise the car whose open doorway currently owns E.
+            // A second tram, parcel or nearer bus can have priority here.
+            if platform_duty {
+                self.rows[9].push_str(if hud.touch {
+                    hud.text("15T  /  START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU LZE ŘÍDIT LINKU 9")
+                } else if hud.pad {
+                    hud.text("15T  /  DPAD> START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU DPAD> DO SLUŽBY")
+                } else {
+                    hud.text("15T  /  J START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU J DO SLUŽBY")
+                });
             }
             if let Some(board)=board {
                 let mine=o.board.rows().iter().take(6).position(|r|r.mine);
@@ -1041,6 +1066,9 @@ impl App {
         anyhow::ensure!(handled, "No tram action is available here");
         Ok(())
     }
+    pub(super) fn tram_inspection_decision(&self) -> bool {
+        self.police.inspector.as_ref().is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+    }
     pub(super) fn tram_key(&mut self, key: KeyCode) -> Result<bool> {
         if !self.tram_service.active() {
             return Ok(key == KeyCode::Space && self.game.walker.flight.is_none()
@@ -1051,12 +1079,8 @@ impl App {
                     .is_some_and(|o| o.board.selected().is_some()));
         }
         if self.tram_service.takeover.is_some(){return Ok(true);}
-        if key == KeyCode::KeyJ && self.tram_service.owner.as_ref()
-            .is_some_and(|o| o.ride.vehicle.is_some_and(|id| o.service.can_start_duty(id)))
-        {
-            if self.profile_frame_pending() || self.tram_service.takeover_requested.is_some()
-                || self.police.inspector.as_ref().is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
-            { return Ok(false); }
+        if key == KeyCode::KeyJ && self.tram_service.duty_available() {
+            if self.profile_frame_pending() || self.tram_inspection_decision() { return Ok(false); }
             let stream = self.streaming.as_ref().context("tram relief navigation")?;
             self.tram_service.owner.as_mut().unwrap().start_duty(stream.navigation.drive.budget())?;
             self.tram_service.permit = None;

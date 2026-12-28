@@ -26,7 +26,19 @@ async function relief({call,step,shot,id,before}){
    assert.equal(s.police.body_presence.original,prior.police.body_presence.original);
    return a;
  };
- let s=await key('duty');
+ // Take the labelled passenger-card action with the real pointer on
+ // desk runs. The long service still exercises the keyboard J path.
+ let s;
+ if(deskOnly){
+   const rect=prior.pointer_ui.tram_duty;
+   assert(rect,'missing duty offer at the current doorway');
+   const [l,t,r,b]=rect;
+   await call({op:'pointer',kind:'move',x:(l+r)/2,y:(t+b)/2});
+   const down=await call({op:'pointer',kind:'press'});
+   assert(down.pointer_consumed,'duty press not consumed');
+   s=await call({op:'pointer',kind:'release'});
+   assert.equal(s.pointer_ui.tram_duty,null);
+ }else s=await key('duty');
  const start=check(s).station;
  assert.equal(start,passenger(prior,id).station);
  s=await shot('cab','eye');

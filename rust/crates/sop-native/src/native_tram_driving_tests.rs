@@ -39,7 +39,13 @@ fn actual_driver(){
     let v = owner.service.actor_mut(id).unwrap();
     v.speed = 0.;
     v.dwell = 5.;
+    v.rider=false;
+    assert!(owner.service.offers_duty(owner.service.actor(id).unwrap()));
+    assert!(!owner.service.can_start_duty(id));
+    owner.service.actor_mut(id).unwrap().rider=true;
+    assert!(owner.service.can_start_duty(id));
     owner.start_duty(&budget).unwrap();
+    assert!(!owner.service.offers_duty(owner.service.actor(id).unwrap()));
     let staffed = owner.service.actor(id).unwrap();
     assert!(staffed.on_duty() && staffed.scheduled());
     assert_eq!((staffed.station, staffed.late), (station, late));

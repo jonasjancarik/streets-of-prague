@@ -542,10 +542,14 @@ impl Service {
         self._memory = memory;
         Ok(())
     }
+    /// A platform may advertise relief before the rider has boarded.
+    /// Starting it still requires the actual seat on this same vehicle.
+    pub fn offers_duty(&self, v: &Actor) -> bool {
+        v.manual.is_none() && v.kind == Kind::T15 && self.lines[v.line].reference == "9"
+            && v.speed == 0. && v.dwell > 0.
+    }
     pub fn can_start_duty(&self, id: TramId) -> bool {
-        self.actor(id).is_some_and(|v| v.rider && v.manual.is_none()
-            && v.kind == Kind::T15 && self.lines[v.line].reference == "9"
-            && v.speed == 0. && v.dwell > 0.)
+        self.actor(id).is_some_and(|v| v.rider && self.offers_duty(v))
     }
     /// In-cab relief keeps the same train, scheduled slot, position and lateness.
     pub fn start_duty(&mut self, id: TramId, mut drive: manual::Drive) -> Result<(), NetworkError> {

@@ -3,6 +3,9 @@
 ## Line 9 · Škoda 15T duty
 
 Board a **stopped 15T on line 9** with **E** and press **J** before departure.
+When you are close enough to an open door, the platform card advertises
+relief on that car. Once aboard, you can also click **Start duty** on the
+passenger card or use D-pad right. The offer expires at departure.
 This puts you on the existing scheduled run. The same vehicle keeps its line,
 direction and place in traffic. The driver change is free and legal. Switches
 follow the scheduled route. **F** still starts the separate free-drive mode.
@@ -232,9 +235,9 @@ keys at all six stops, observes the speed profile and returns the same
 vehicle at Národní třída. The trace also records police heat, takeovers
 and road incidents. A new police report during the run fails the check
 even if the search has ended by the last stop. The scripted driver projects
-visible traffic and short turning movements onto the upcoming track, slows
-for braking vehicles in the adjoining lane and applies the ordinary brake
-to yield. Check the lookahead
+visible traffic and short turning movements onto the upcoming track. It
+allows for the gradient and controller travel on descents and waits for
+the tail of a turning car to clear the rails. Check the lookahead
 with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers
 approaching an opposing tram use its section heading, including when it
 stands still, to steer away within the available road width. Cars also
@@ -251,7 +254,9 @@ The approach log in `arrivals.jsonl` records line 9 vehicles, boarding
 opportunities, and the number of pedestrian steps yielding to a tram.
 Walkers use the same path samples as the train's braking queries, including
 the tight curve just beyond Anděl. Their crossing route remains active.
-This is a scripted, muted correctness run with live traffic. Use `--desk`
+This is a scripted, muted correctness run with live traffic. The `--route`
+and `--pilot` runs start duty with J. The cab test clicks the duty offer
+using the current passenger card's on-screen rectangle. Use `--desk`
 to position the isolated foot save at Újezd for a shorter test of all 101
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200

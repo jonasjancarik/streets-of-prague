@@ -1694,6 +1694,11 @@ impl App {
         let target = self.pointer_target((rect[0]+rect[2])/2., (rect[1]+rect[3])/2.)?;
         (target.key == KeyCode::F5 && target.item == Some(row)).then_some(rect)
     }
+    fn tram_duty_rect(&self) -> Option<[f64;4]> {
+        let rect=self.transit_card?.duty_rect(&self.gpu.as_ref()?.renderer)?;
+        let hit=self.current_transit_pick((rect[0]+rect[2])*0.5,(rect[1]+rect[3])*0.5)?;
+        (hit==native_transit_input::Choice::Duty).then_some(rect)
+    }
     pub(super) fn pointer_status(&self) -> serde_json::Value {
         let current = self.pointer_panel();
         let layout = self.pointer.layout().filter(|l| {
@@ -1737,7 +1742,7 @@ impl App {
         let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.iter().map(|&key|panel.centre(key)).collect::<Vec<_>>());
         let keys=desk.as_ref().map(|_|sop_render::tram_service::cab::BUTTONS.iter().map(|key|key.name()).collect::<Vec<_>>());
         let stroke=keys.as_ref().and_then(|_|self.window.as_ref()).map(|w|grip::Grip::stroke(w.inner_size().height));
-        serde_json::json!({"tram_keys":keys,"tram_stroke_px":stroke,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
+        serde_json::json!({"tram_duty":self.tram_duty_rect(),"tram_keys":keys,"tram_stroke_px":stroke,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }

@@ -144,15 +144,18 @@ pub fn distance(metres:f64)->f64{
 }
 
 use sop_core::{city_identity::CityActorId,trams::TramId};
+pub const DUTY_ROW: usize = 11;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Choices {
     Pages(usize, bool),
     Bus(CityActorId,usize,usize),
-    Tram(TramId,[usize;6],usize),
+    // Include eligibility in the published snapshot. A press that crosses
+    // a departure must not act on the next service or select a stop.
+    Tram(TramId,[usize;6],usize,bool),
     Turn(TramId,[Option<usize>;3]),
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Choice { Page(Page), Bus(usize), Tram(usize), Turn(i8) }
+pub enum Choice { Page(Page), Bus(usize), Tram(usize), Duty, Turn(i8) }
 impl Choices {
     pub fn bus(owner:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic)->Option<Self>{
         let range=owner.ride.upcoming(traffic.core_traffic()).ok()?;
@@ -168,7 +171,7 @@ impl Choices {
             return Some(Self::Turn(vehicle,[1,0,-1].map(|turn|d.options.iter().find(|o|o.turn==turn).map(|o|o.node))));
         }
         let (stops,count)=owner.ride.upcoming(&owner.service).ok()?;
-        Some(Self::Tram(vehicle,stops,count))
+        Some(Self::Tram(vehicle,stops,count,state.duty_available()))
     }
     pub fn board(sign:Option<usize>,rows:&[String])->Option<Self>{
         let header=rows.get(2)?;
@@ -196,7 +199,8 @@ impl Choices {
                 let stop=first.checked_add(row.checked_sub(3)?)?;
                 (stop<end).then_some(Choice::Bus(stop))
             }
-            Self::Tram(_,stops,n)=>{
+            Self::Tram(_,_,_,true) if row==DUTY_ROW => Some(Choice::Duty),
+            Self::Tram(_,stops,n,_)=>{
                 let index=row.checked_sub(3)?;
                 stops.get(..n)?.get(index).copied().map(Choice::Tram)
             }
@@ -215,6 +219,10 @@ pub struct Card {
     choices:Choices,
 }
 impl Card {
+    pub(super) fn duty_rect(&self, renderer:&sop_render::Renderer)->Option<[f64;4]> {
+        if self.choices.pick(DUTY_ROW)!=Some(Choice::Duty) {return None;}
+        renderer.hud_layout()?.row_rect(self.offset+DUTY_ROW)
+    }
     pub fn published(renderer:&sop_render::Renderer,rows:&[String],choices:Option<Choices>)->Option<Self>{
         let choices=choices?;
         let visible=renderer.hud_lines()?;
@@ -244,6 +252,7 @@ impl crate::App {
             || (gpu.config.width,gpu.config.height)!=(layout.width,layout.height){return None;}
         let (row,col)=layout.cell_at(x,y)?;
         let choice=card.choices.at(row.checked_sub(card.offset)?,col,wheel)?;
+        if choice==Choice::Duty && self.tram_inspection_decision(){return None;}
         let live=match choice {
             Choice::Page(_)=>Choices::board(self.page_sign(),gpu.renderer.hud_lines()?.get(card.offset..)?),
             Choice::Bus(_)=>Choices::bus(self.bus_service.owner.as_ref()?,self.city_traffic.as_ref()?),
@@ -265,6 +274,11 @@ impl crate::App {
             Choice::Bus(stop)=>{
                 let traffic=self.city_traffic.as_ref().context("missing bus population")?;
                 self.bus_service.owner.as_mut().context("missing bus seat")?.ride.select(traffic.core_traffic(),stop)?;
+            }
+            Choice::Duty=>{
+                // Use the ordinary legal relief command. It rechecks the
+                // live seat, dwell, inspector and transaction before starting.
+                self.tram_key(KeyCode::KeyJ)?;
             }
             Choice::Tram(stop)=>{
                 let owner=self.tram_service.owner.as_mut().context("missing tram seat")?;
@@ -306,9 +320,20 @@ mod strip_tests{
         assert_eq!(Choices::board(Some(42),&rows),None);
     }
     #[test]
+    fn relief_press_needs_the_current_open_offer_and_ignores_fares_and_scroll(){
+        let seat=|available|Choices::Tram(TramId(417),[8,9,10,11,12,13],6,available);
+        assert_ne!(seat(false),seat(true));
+        for row in 9..=12 {
+            assert_eq!(seat(false).at(row,7,None),None);
+            assert_eq!(seat(true).at(row,7,None),(row==DUTY_ROW).then_some(Choice::Duty));
+            assert_eq!(seat(true).at(row,7,Some(Page::Cycle)),None);
+        }
+        assert_eq!(seat(true).at(8,3,None),Some(Choice::Tram(13)));
+    }
+    #[test]
     fn looped_stops_and_signed_turns_never_select_a_blank_or_fare_row(){
         let id=TramId(7);
-        let stops=Choices::Tram(id,[8,9,0,1,0,0],4);
+        let stops=Choices::Tram(id,[8,9,0,1,0,0],4,false);
         for (row,want) in [(2,None),(3,Some(8)),(4,Some(9)),(5,Some(0)),(6,Some(1)),(7,None),(9,None)]{
             assert_eq!(stops.pick(row),want.map(Choice::Tram));
         }

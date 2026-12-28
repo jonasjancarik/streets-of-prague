@@ -11113,6 +11113,7 @@ impl App {
         let tram_board = self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
         let board = (page_sign.is_some() || tram_board).then_some((tram_board, self.tram_service.wait_scale));
         let mut touch_tram=false;
+        let mut platform_duty=false;
         let mut touch_bus=false;
         let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && board.is_some()) {
             self.boarding_hint.clear();
@@ -11133,6 +11134,7 @@ impl App {
                     let actor = owner.service.actor(owner.boardable(g)?)?;
                     let line = owner.service.line_for(actor);
                     touch_tram=true;
+                    platform_duty=owner.service.offers_duty(actor);
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
@@ -11330,10 +11332,11 @@ impl App {
                 Some(RideGuide::TramDriver)
             } else {
                 Some(RideGuide::TramPassenger {
-                    takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none(),
+                    takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none()
+                        && !self.tram_service.duty_available(),
                 })
             };
-            if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover){
+            if let Some((rows,badges))=self.tram_service.rows(door,platform_duty,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
