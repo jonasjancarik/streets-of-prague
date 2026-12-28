@@ -940,8 +940,7 @@ impl Renderer {
             "tram light owner/current CoreCar frame");
         ensure!(s.status.pools+pools.len()<=MAX_POOLS && s.status.glows+glows.len()<=MAX_GLOWS,"Source combined tram pool/glow cap");
         ensure!(bytemuck::cast_slice::<Pool,f32>(pools).iter().chain(bytemuck::cast_slice::<Glow,f32>(glows)).all(|v|v.is_finite()),"finite tram lights");
-        ensure!(pools.iter().all(|p|[0.,1.,2.,3.].contains(&p.at[3]) && p.shape[2]>0. && p.shape[2]<=32.
-            && p.shape[3]>0. && p.shape[3]<=8. && p.colour.iter().all(|v|(0. ..=8.).contains(v)))
+        ensure!(pools.iter().all(Pool::valid_tram_light)
             && glows.iter().all(|g|g.at[3]==1. && g.colour.iter().all(|v|(0. ..=2.).contains(v))),"Source tram pool/marker domains");
         let s=self.street_lamps.as_mut().unwrap();
         if !pools.is_empty(){self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::cast_slice(pools));}

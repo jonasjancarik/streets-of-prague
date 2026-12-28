@@ -230,7 +230,7 @@ impl State {
             b.below[3],
             1.,
             [angle.cos(), angle.sin()],
-            if high {[42.,6.]}else{[28., 5.]},
+            if high {[Pool::TRAM_REACH,6.]}else{[28., 5.]},
             head,
             if high {2.35}else{1.8},
         );
@@ -248,7 +248,7 @@ impl State {
         // Source emits left then right BEFORE each glow-cap break. Reuse
         // the actual fitted lenses from this same accepted tram publication.
         if dipped {
-        let reach=if high {32.}else{18.};
+        let reach=if high {f64::from(Pool::TRAM_REACH)}else{18.};
         for(step,(i,side))in [(1usize,-1.),(0,1.)].into_iter().enumerate(){
             let at=b.picture.fitted.map_or([f.x+f.angle.cos()*(SECTION/2.+0.1)-f.angle.sin()*side*0.9,b.ground[2]+0.9,-(f.y+f.angle.sin()*(SECTION/2.+0.1)+f.angle.cos()*side*0.9)],|p|p.lenses[i]);
             emit(sop_render::light_fx::Emitter{at:[at[0],-at[2],at[1]],direction:[angle.cos(),angle.sin()],length:reach,width:2.,colour:[head[0],head[1],head[2],1.],dip:if high{0.01}else{0.04},reach,owner:b.id.0})?;
@@ -341,13 +341,21 @@ mod tests {
     #[test]
     fn driver_can_cut_the_beam_or_select_markers_and_high_beam() {
         let mut s=State::new(true).unwrap();
-        for (bits,pools,glows,throw) in [(0,3,0,0.),(16,3,1,0.),(64,3,2,0.),(1,4,2,0.),(2,5,2,28.),(6,5,2,42.)]{
+        for (bits,pools,glows,throw) in [(0,3,0,0.),(16,3,1,0.),(64,3,2,0.),(1,4,2,0.),(2,5,2,28.),(6,5,2,32.)]{
             let mut b=body();
             b.picture.switches=Some(bits);
             s.begin(1.,[0.,0.,100.],[0,0]).unwrap();
             s.push(b).unwrap();
             assert_eq!((s.status.pools,s.status.glows),(pools,glows));
+            assert!(s.pools.iter().all(Pool::valid_tram_light));
             if throw>0. {assert_eq!(s.pools[3].shape[2],throw);}
+            if bits==6 {
+                // Both the latching high beam and the momentary flash
+                // used to emit 42 m pools rejected at night on upload.
+                let mut invalid=s.pools[3];
+                invalid.shape[2]=42.;
+                assert!(!invalid.valid_tram_light());
+            }
         }
     }
     #[test]
