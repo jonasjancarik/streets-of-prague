@@ -39,8 +39,22 @@ async function relief({call,step,shot,id,before}){
    s=await call({op:'pointer',kind:'release'});
    assert.equal(s.pointer_ui.tram_duty,null);
  }else s=await key('duty');
+ // The input reply can precede the first fixed-step physics publication
+ // for the new driver. Require the exact same actor and position before
+ // and after it and the full rigid-frame check on the next tick.
+ const beforeActor=passenger(prior,id);
+ assert(s.trams.runtime.driving && s.trams.runtime.manual?.duty);
+ assert.equal(s.trams.runtime.vehicle,id);
+ assert.equal(s.trams.runtime.actors.find(a=>a.id===id)?.station,beforeActor.station);
+ if(s.physics?.r2_requested && (!s.physics.r2_ready || !s.physics.r2?.active ||
+      !Number.isFinite(s.trams.runtime.physics?.clock))){
+   console.log('Relief command before rigid frame',s.physics.r2_ready,s.physics.r2?.active,s.trams.runtime.physics?.clock);
+   validateReadinessFaults(s);
+   writeFileSync(join(out,'relief-input.json'),JSON.stringify(s));
+   s=await step({},1);
+ }
  const start=check(s).station;
- assert.equal(start,passenger(prior,id).station);
+ assert.equal(start,beforeActor.station);
  s=await shot('cab','eye');
  check(s);
  if(wetNight){
