@@ -1368,7 +1368,7 @@ impl App {
                         self.pointer.capture=Capture::Grip(grip::Grip::begin(target,[x,y],w.inner_size().height));
                         self.tram_panel_action(sop_render::tram_service::cab::Button::Grip)?;
                     }
-                    if let Some(button)=target.door_key() {
+                    if let Some(button)=target.on_press() {
                         if self.profile_frame_pending() {return Ok(true);}
                         self.tram_panel_action(button)?;
                     }
@@ -1406,7 +1406,7 @@ impl App {
                 if let Some(target) = self.pointer.release(target) && !moved {
                     if panel==Panel::None && target.key==KeyCode::F24
                         && let Some(button)=target.item.and_then(|i|sop_render::tram_service::cab::BUTTONS.get(i)) {
-                        if target.door_key().is_none() {self.tram_panel_action(*button)?;}
+                        if target.on_press().is_none() {self.tram_panel_action(*button)?;}
                     } else if target.closes_settings() {
                         self.keep_level_without_menu();
                         self.leave_settings_tab()?;

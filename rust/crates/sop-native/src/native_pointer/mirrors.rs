@@ -2,11 +2,22 @@
 //! The picture vanishes during the turn, so keep the press on its
 //! original vehicle until release, cancellation or a change of view.
 use super::{Capture, Panel, Published, State, Target};
-use sop_core::trams::TramId;
+use sop_core::trams::{TramId, t15::Controller};
 use sop_render::tram_service::cab::glance::Side;
+use sop_render::tram_service::cab::{BUTTONS, Button};
 use winit::keyboard::KeyCode;
 
 impl Target {
+    pub(super) fn mirror_arrow(self) -> Option<Button> {
+        if self.panel != Panel::None || self.key != KeyCode::F24 {
+            return None;
+        }
+        BUTTONS
+            .get(self.item?)
+            .copied()
+            .filter(|b| b.mirror_step().is_some())
+    }
+
     pub(super) fn mirror(side: Side, witness: u64) -> Self {
         // Private HUD identifier. No key is ever sent to the game.
         Self {
@@ -32,6 +43,47 @@ pub(super) struct Glance {
 }
 
 impl State {
+    fn mirror_contact(&self) -> Option<Target> {
+        match self.capture {
+            Capture::Touch(_, t) => Some(t),
+            Capture::None => self.pressed,
+            _ => None,
+        }
+    }
+
+    /// The edge (including its single click sound) belongs to pointer
+    /// down. The fixed step only advances a still-depressed switch.
+    pub(crate) fn hold_mirror(
+        &mut self,
+        epoch: u32,
+        tram: Option<TramId>,
+        enabled: bool,
+        controller: Option<&mut Controller>,
+        dt: f64,
+    ) {
+        let Some(t) = self.mirror_contact() else {
+            return;
+        };
+        let Some(key) = t.mirror_arrow() else {
+            return;
+        };
+        let same_car = tram.is_some_and(|id| (u64::from(epoch) << 32 | id.0) == t.witness);
+        if enabled
+            && same_car
+            && let Some(c) = controller
+            && c.pressed == key as u8 + 1
+            && !c.panel.starting()
+            && c.panel.supply != sop_core::trams::t15::Supply::Disconnected
+            && let Some((axis, delta)) = key.mirror_step()
+        {
+            c.hold_key(key as u8 + 1, dt);
+            c.panel.hold_adjust(axis, delta, dt);
+        } else {
+            self.capture = Capture::None;
+            self.pressed = None;
+        }
+    }
+
     pub(super) fn glance(&self) -> Option<Glance> {
         match self.published {
             Published::Street(_, g) => g,
@@ -58,11 +110,7 @@ impl State {
         let witness = tram
             .filter(|_| enabled)
             .map(|id| u64::from(epoch) << 32 | id.0);
-        let contact = match self.capture {
-            Capture::Touch(_, t) => Some(t),
-            Capture::None => self.pressed,
-            _ => None,
-        };
+        let contact = self.mirror_contact();
         if let Some((target, side)) = contact.and_then(|t| Some((t, t.mirror_key()?))) {
             if Some(target.witness) != witness {
                 self.capture = Capture::None;
@@ -100,6 +148,58 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mirror_adjustment_needs_a_held_powered_contact_on_this_car() {
+        use sop_core::trams::t15::Supply;
+        let id = TramId(73);
+        for (key, axis, delta) in [
+            (Button::East, 0, 1),
+            (Button::West, 0, -1),
+            (Button::Up, 1, 1),
+            (Button::Down, 1, -1),
+        ] {
+            let t = Target {
+                key: KeyCode::F24,
+                panel: Panel::None,
+                item: Some(key as usize),
+                witness: (11u64 << 32) | id.0,
+            };
+            assert_eq!(t.on_press(), Some(key));
+            assert!(t.momentary());
+            for touch in [false, true] {
+                let mut c = Controller::default();
+                c.panel.supply = Supply::Standby;
+                c.panel.right = true;
+                c.feedback(key as u8 + 1);
+                c.panel.adjust(axis, delta);
+                let mut s = State::default();
+                if touch {
+                    s.capture = Capture::Touch(8, t)
+                } else {
+                    s.pressed = Some(t)
+                }
+                let dt = 1. / 60.;
+                for _ in 0..28 {
+                    s.hold_mirror(11, Some(id), true, Some(&mut c), dt);
+                    c.tick_panel(dt);
+                }
+                assert_eq!(c.panel.mirrors[1][axis], 3 * delta);
+                assert_eq!(c.panel.mirrors[0], [0; 2]);
+                assert_eq!(c.key_pressure(), 1.);
+                s.hold_mirror(11, Some(TramId(74)), true, Some(&mut c), dt);
+                assert!(s.mirror_contact().is_none());
+                c.panel.supply = Supply::Disconnected;
+                s.pressed = Some(t);
+                s.hold_mirror(11, Some(id), true, Some(&mut c), 1.);
+                assert!(s.mirror_contact().is_none());
+                assert_eq!(c.panel.mirrors[1][axis], 3 * delta);
+            }
+        }
+        for b in [Button::Left, Button::Right, Button::Close, Button::ShadeUp] {
+            assert!(b.mirror_step().is_none());
+        }
+    }
+
     #[test]
     fn a_mirror_hold_turns_and_returns_without_sending_a_key() {
         let id = TramId(411);

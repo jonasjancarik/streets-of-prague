@@ -87,12 +87,9 @@ impl ReadyTrams {
         let rows = &self.frame.input;
         let desk = rows.iter().find(|r| r.draw == cab::DESK)?;
         let aux = desk.instruments[1] as u32;
-        let mirror = desk.instruments[5] as u32;
-        let selected = mirror >> 20;
-        let channels = rows
-            .iter()
-            .find(|r| r.draw == cab::LEVER && r.id == desk.id)?
-            .instruments[5] as u32;
+        let selected = desk.instruments[5] as u32;
+        let lever = rows.iter().find(|r| r.draw == cab::LEVER && r.id == desk.id)?;
+        let channels = lever.instruments[5] as u32;
         let display = if up > 0.192 && forward > 0.24 && lateral.abs() < 0.64 && (aux & 3) >= 2 {
             overhead(channels)?
         } else if selected != 0 && (aux & 3) >= 2 && forward > 0.67 {
@@ -100,9 +97,10 @@ impl ReadyTrams {
         } else {
             exterior_display(forward, up, lateral, fov)?
         };
-        let trim = std::array::from_fn(|s| {
-            let v = mirror >> (s * 10);
-            [v & 31, (v >> 5) & 31].map(|u| (f64::from(u) - 8.) * 0.024)
+        // The motors move between detents. Sample their continuous pose,
+        // keeping passenger visibility and the displayed image in step.
+        let trim = [desk, lever].map(|r| {
+            [r.opening, r.aft_opening].map(|u| (f64::from(u) - 0.5) * 16. * 0.024)
         });
         let mut parts = [DMat4::IDENTITY; 3];
         if !matches!(display, Display::Mirrors | Display::Wing(_)) {

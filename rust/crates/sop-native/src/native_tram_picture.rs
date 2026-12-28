@@ -1,6 +1,6 @@
 //! Source trams.sync/TramStreetView retained picture state. Rail movement stays
 //! in Core Service; terrain is queried only from actual ready World support.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sop_core::{
     network::{GraphBudget, GraphMemory},
     play::Ground,
@@ -14,7 +14,7 @@ use sop_render::{
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::mem::size_of;
 /// The blade draw has its own pose row. The desk uses this word for the
-/// two mirror trims, while the blade carries its phase and glass history.
+/// LCD camera number, while the blade carries its phase and glass history.
 fn windscreen(s: &sop_core::trams::t15::Wiper) -> f32 {
     let history = ((s.phase * 1023.).round() as u32)
         | (u32::from(s.swept) << 10)
@@ -86,9 +86,6 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (((ctl.brightness+3) as u32)<<13)
         | (u32::from(ctl.emergency_latched)<<16)
         | (u32::from(pressed)<<17);
-    let mirrors=panel.mirrors.into_iter().flatten().enumerate()
-        .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)))
-        | (u32::from(panel.camera_lcd)<<20);
     let settings=u32::from(panel.limit)
         | (u32::from(panel.night)<<6)
         | (u32::from(panel.right)<<7)
@@ -149,9 +146,9 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (u32::from(panel.point)<<20)
         | (u32::from(run.is_some_and(|r|r.demand))<<22)
         | (u32::from(panel.cab_open)<<23);
-    debug_assert!([motion,aux,flags,settings,mirrors,signals,extra].iter().all(|v|*v<(1<<24)));
+    debug_assert!([motion,aux,flags,settings,signals,extra].iter().all(|v|*v<(1<<24)));
     [motion as f32,aux as f32,flags as f32,clock.rem_euclid(86400.) as f32,
-     settings as f32,mirrors as f32,signals as f32,extra as f32]
+     settings as f32,panel.camera_lcd as f32,signals as f32,extra as f32]
 }
 
 #[derive(Clone)]
@@ -385,6 +382,20 @@ impl Pictures {
                         self.rows.len() < MAX_INSTANCES,
                         "tram actual pose bank full"
                     );
+                    let [opening,aft_opening]=if surface==Surface::Cab {
+                        // Only the driver has a cab picture. Its three rows do
+                        // not animate street door leaves, so retain four precise
+                        // motor positions in those slots without a new upload.
+                        use sop_render::tram_service::cab::{LEVER,WIPER};
+                        let p=&v.manual.as_ref().and_then(|d|d.t15.as_ref())
+                            .context("15T cab controls")?.panel;
+                        if draw==WIPER {
+                            [p.sweep.position(),p.chair.arm()]
+                        } else {
+                            p.equipment.mirror.trim[usize::from(draw==LEVER)]
+                                .map(|x| (x+8.)/16.)
+                        }
+                    } else {[forward_door as f32,aft_door as f32]};
                     self.rows.push(Instance {
                         id: v.id.0,
                         route: self.routes[v.line],
@@ -393,12 +404,8 @@ impl Pictures {
                         draw,
                         surface,
                         model: matrix.to_cols_array_2d(),
-                        opening: if surface==Surface::Cab && draw==sop_render::tram_service::cab::WIPER {
-                            v.manual.as_ref().and_then(|d|d.t15).map_or(0.,|c|c.panel.sweep.position())
-                        }else{forward_door as f32},
-                        aft_opening: if surface==Surface::Cab && draw==sop_render::tram_service::cab::WIPER {
-                            v.manual.as_ref().and_then(|d|d.t15.as_ref()).map_or(0.,|c|c.panel.chair.arm())
-                        }else{aft_door as f32},
+                        opening,
+                        aft_opening,
                         cab_indications: if surface==Surface::Cab {
                             v.manual.as_ref().and_then(|d| d.t15.as_ref()).map_or(0, |ctl| {
                                 let p=&ctl.panel;

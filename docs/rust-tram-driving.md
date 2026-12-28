@@ -156,6 +156,10 @@ Check the space just in front of the tram with camera 5.
   needs battery power. Space stays momentary.
   C clears the display page and speed selection. Both latches survive C.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
+  Tap an arrow for a small correction or hold to run the motor. L is left
+  and P is right. Sliding off the key or releasing it stops the repeats.
+  The simulated motor takes 0.12 s per step with a 0.32 s delay before
+  repeat. These are play timings estimated for fine adjustments.
   Each mirror follows the front car and keeps its horizontal and vertical
   adjustment when the driver looks away or switches camera programmes.
   The reflected view starts at the glass. Raising the seat tilts the central

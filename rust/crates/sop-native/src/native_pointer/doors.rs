@@ -16,8 +16,12 @@ impl Target {
             .filter(|b| matches!(b, Button::Close | Button::RailRelease))
     }
 
+    pub(super) fn on_press(self) -> Option<Button> {
+        self.door_key().or_else(|| self.mirror_arrow())
+    }
+
     pub(super) fn momentary(self) -> bool {
-        self.battery_key().is_some() || self.door_key().is_some()
+        self.battery_key().is_some() || self.on_press().is_some()
     }
 }
 

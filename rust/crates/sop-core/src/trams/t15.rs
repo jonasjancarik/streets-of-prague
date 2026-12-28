@@ -62,6 +62,7 @@ pub struct Panel {
     pub lamp_test: f64,
     pub limit: u8,
     pub right: bool,
+    /// Requested stops. The actual glass traverses to these positions.
     pub mirrors: [[i8; 2]; 2],
     pub lamp_level: i8,
     pub cabin: u8,
@@ -337,6 +338,9 @@ impl Panel {
         if self.supply == Supply::Disconnected {
             return;
         }
+        if !self.starting() {
+            self.equipment.mirror.travel(self.mirrors, dt);
+        }
         self.sweep.tick(dt);
         self.radio.tick(dt);
         self.flash = (self.flash - dt).max(0.);
@@ -361,8 +365,20 @@ impl Panel {
     }
 
     pub fn adjust(&mut self, axis: usize, delta: i8) {
+        self.equipment.mirror.tap();
+        self.trim(axis, delta);
+    }
+
+    pub fn hold_adjust(&mut self, axis: usize, direction: i8, dt: f64) {
+        if self.supply != Supply::Disconnected && !self.starting() {
+            let steps = self.equipment.mirror.repeat(dt);
+            self.trim(axis, direction.signum() * steps);
+        }
+    }
+
+    fn trim(&mut self, axis: usize, delta: i8) {
         let v = &mut self.mirrors[self.right as usize][axis];
-        *v = (*v + delta).clamp(-8, 8);
+        *v = v.saturating_add(delta).clamp(-8, 8);
     }
 }
 impl Default for Controller {
@@ -761,6 +777,39 @@ mod tests {
         c.park();
         assert_eq!(c.step(0., 0.1, 1., false), 0.);
     }
+    #[test]
+    fn mirror_motor_travels_between_clicks_and_respects_power_and_both_limits() {
+        let mut p = Panel::default();
+        p.supply = Supply::Standby;
+        p.adjust(0, -1);
+        p.tick(0.06);
+        assert!((p.equipment.mirror.trim[0][0] + 0.5).abs() < 1e-5);
+        p.hold_adjust(0, -1, 0.30);
+        p.tick(0.06);
+        assert_eq!(p.mirrors[0][0], -1);
+        p.hold_adjust(0, -1, 0.02);
+        assert_eq!(p.mirrors[0][0], -2);
+        p.supply = Supply::Disconnected;
+        p.hold_adjust(0, -1, 0.72);
+        p.tick(0.72);
+        assert_eq!(p.mirrors[0][0], -2);
+        assert_eq!(p.equipment.mirror.trim[0][0], -1.);
+        p.supply = Supply::Standby;
+        p.right = true;
+        p.adjust(1, 1);
+        for _ in 0..96 {
+            p.hold_adjust(1, 1, 1. / 60.);
+            p.tick(1. / 60.);
+        }
+        assert_eq!(p.equipment.mirror.trim, [[-2., 0.], [0., 8.]]);
+        p.adjust(1, -1);
+        for _ in 0..180 {
+            p.hold_adjust(1, -1, 1. / 60.);
+            p.tick(1. / 60.);
+        }
+        assert_eq!(p.equipment.mirror.trim, [[-2., 0.], [0., -8.]]);
+    }
+
     #[test]
     fn speed_selection_and_mirrors_survive_a_stop() {
         let mut c = Controller::default();

@@ -342,8 +342,9 @@ impl App {
             AutoBrightness => p.automatic=!p.automatic,
             Test => p.lamp_test=2.,
             Left | Right => p.right=button==Right,
-            West | East => p.adjust(0,if button==East{1}else{-1}),
-            Up | Down => p.adjust(1,if button==Up{1}else{-1}),
+            West | East | Up | Down => {
+                if let Some((axis,delta))=button.mirror_step() {p.adjust(axis,delta);}
+            }
             // The drive page owns keys 5 and 8, even in the read-only
             // traction view. Never set an invisible speed or camera here.
             Forty if p.page==Page::Drive => p.toggle_pair(v.speed),

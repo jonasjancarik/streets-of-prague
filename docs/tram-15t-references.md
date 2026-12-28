@@ -159,6 +159,26 @@ photo has the largest residual. Use the door view for the rolled red
 housing, dark shelf, pale skirt and round fasteners at the step.
 The exact depth, rake and extent of this cabinet are unknown.
 
+## Exterior mirrors
+
+[Kovoplast identifies its mirrors on Prague 15Ts](https://kovoplast.cz/o-nas/).
+Its [15T parts table and photos, p. 19](https://kovoplast.cz/wp-content/uploads/2024/11/Kovoplast-catalogue-rear-view-mirrors.pdf#page=19)
+pair **2310** on the left and **2311** on the right. Both use a Z 605.224020
+head (2332) in black ABS, 201 × 386 × 119 mm, and a Z 600 insert (2318),
+181 × 366 mm. The symbols next to the glass give a **1,900 mm spherical
+radius** and **30 W at 24 V** per side. Compare the
+[glass entry on p. 9](https://kovoplast.cz/wp-content/uploads/2024/11/Kovoplast-catalogue-rear-view-mirrors.pdf#page=9)
+and the [symbol key on p. 29](https://kovoplast.cz/wp-content/uploads/2024/11/Kovoplast-catalogue-rear-view-mirrors.pdf#page=29).
+Page 9 illustrates a different complete head. Use the 15T entry for the housing.
+
+[Bracket drawings on p. 25](https://kovoplast.cz/wp-content/uploads/2024/11/Kovoplast-catalogue-rear-view-mirrors.pdf#page=25)
+show the 2312 and 2313 family, a 20 mm stem and a cut-out under the arch.
+The spacers on p. 19 are 128 × 48 × 23 mm. The precise mounting points
+on the vehicle, neutral aim, corner rounding and motor rates are estimates.
+A key tap requests one stop. A held key repeats after 320 ms and the
+motor covers one stop in 120 ms. The nominal heating load is 60 W on
+the low-voltage circuit. Glass temperature and the rain film are simulated.
+
 ## Cab access and glazing
 
 [Martin Chour, Tram-bus.cz, updated 10 May 2016](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t)

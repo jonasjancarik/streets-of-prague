@@ -13,17 +13,52 @@ pub enum Mode {
     Heat,
 }
 
-/// Estimated retained water on both exterior mirrors. The cab glass has
-/// its own interior mist and wiper. Dry rails and falling rain are separate.
+/// The two exterior glasses move independently and receive the same rain
+/// and heater demand. The windscreen has its own mist and wiper.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct MirrorGlass {
     pub water: f32,
     pub warmth: f32,
+    /// Actual pan and tilt in switch steps, including travel between stops.
+    pub trim: [[f32; 2]; 2],
+    #[serde(skip)]
+    repeat_s: f64,
     #[serde(skip)]
     exposed: bool,
 }
 
 impl MirrorGlass {
+    // Game timings. A short tap is one small correction. After a short
+    // delay the next step starts as soon as the motor reaches the last.
+    const STEP_S: f64 = 0.12;
+
+    pub(super) fn tap(&mut self) {
+        self.repeat_s = 0.32;
+    }
+
+    pub(super) fn repeat(&mut self, dt: f64) -> i8 {
+        self.repeat_s -= dt;
+        if self.repeat_s > 1e-9 {
+            return 0;
+        }
+        let count = (1. + ((1e-9 - self.repeat_s) / Self::STEP_S).floor()).min(16.);
+        self.repeat_s = (self.repeat_s + count * Self::STEP_S).max(0.);
+        count as i8
+    }
+
+    pub(super) fn travel(&mut self, targets: [[i8; 2]; 2], dt: f32) {
+        let step = dt / Self::STEP_S as f32;
+        for (now, target) in self
+            .trim
+            .iter_mut()
+            .flatten()
+            .zip(targets.into_iter().flatten())
+        {
+            let error = f32::from(target) - *now;
+            *now += error.clamp(-step, step);
+        }
+    }
+
     pub(in crate::trams) fn advance(&mut self, dt: f32, rain: f32, heater: bool) {
         let precipitation = rain.clamp(0., 1.);
         if !self.exposed {

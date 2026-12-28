@@ -98,7 +98,10 @@ impl Panel {
         };
         let doors = if self.equipment.passengers { 380. } else { 0. };
         let wipe = if self.sweep.phase > 0. { 115. } else { 0. };
-        rack + lights + cooling + doors + wipe + f64::from(self.cabin.min(2)) * 44.
+        // Kovoplast Z 600 (2318) inserts in the two Z 605 mirror heads,
+        // each rated 30 W at 24 V. This is a load on the battery bus too.
+        let mirrors = if self.heaters[1] > 0. { 2. * 30. } else { 0. };
+        rack + lights + cooling + doors + wipe + mirrors + f64::from(self.cabin.min(2)) * 44.
     }
     fn charger_w(&self) -> f64 {
         ((1. - self.electrical.charge) * 10_000.).clamp(0., 900.)
@@ -116,7 +119,6 @@ impl Panel {
             _ => 0.,
         };
         let heating = if self.heaters[0] > 0. { 1_800. } else { 0. }
-            + if self.heaters[1] > 0. { 220. } else { 0. }
             + if self.heaters[2] > 0. { 600. } else { 0. };
         (self.low_voltage_w() + 2_500. + 6_200. * blower + saloon + heating + self.charger_w())
             .min(MAX_AUX_W)
@@ -179,6 +181,19 @@ impl Panel {
 mod tests {
     use super::*;
     use crate::trams::t15::Controller;
+    #[test]
+    fn both_mirror_heaters_draw_once_on_the_low_voltage_bus() {
+        let mut p = Panel::default();
+        p.supply = Supply::Standby;
+        let low = p.low_voltage_w();
+        let total = p.auxiliary_w();
+        p.heaters[1] = 60.;
+        assert_eq!(p.low_voltage_w() - low, 60.);
+        assert!((p.auxiliary_w() - total - 60.).abs() < 1e-6);
+        p.heaters[1] = 0.;
+        assert_eq!(p.low_voltage_w(), low);
+    }
+
     #[test]
     fn propulsion_sags_the_line_and_regeneration_lifts_it() {
         let mut c = Controller::default();

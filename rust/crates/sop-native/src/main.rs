@@ -5670,8 +5670,11 @@ impl App {
                         trams.passengers.cancel_unused(&mut trams.service,crowd)?;
                     }
                     let contact=self.pointer.door_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
-                    if trams.ride.vehicle.and_then(|id|trams.service.actor_mut(id))
-                        .and_then(|v|v.manual.as_mut()).is_some_and(|d|contact.apply(d,dt))
+                    let vehicle=trams.ride.vehicle;
+                    let mut drive=vehicle.and_then(|id|trams.service.actor_mut(id)).and_then(|v|v.manual.as_mut());
+                    self.pointer.hold_mirror(self.scene_epoch,vehicle,desk_enabled,
+                        drive.as_deref_mut().and_then(|d|d.t15.as_mut()),dt);
+                    if drive.is_some_and(|d|contact.apply(d,dt))
                         && trams.open_doors(sop_render::tram_service::cab::Button::RailRelease,crowd,&mut random)? {
                         self.statistics.did(crate::native_statistics::Event::Doors);
                     }

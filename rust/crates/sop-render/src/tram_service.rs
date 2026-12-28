@@ -60,6 +60,9 @@ pub struct Instance {
     pub draw: usize,
     pub surface: Surface,
     pub model: [[f64; 4]; 4],
+    /// Normalized travel for the two door groups. In the 15T cab the
+    /// same CPU-only pair carries pan/tilt (DESK left, LEVER right)
+    /// or the wiper crank and armrest (WIPER).
     pub opening: f32,
     pub aft_opening: f32,
     pub instruments: [f32;8],

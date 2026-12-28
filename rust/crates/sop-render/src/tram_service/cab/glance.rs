@@ -74,6 +74,20 @@ fn hit(size: [f64; 2], point: [f64; 2]) -> Option<Side> {
     None
 }
 
+impl super::Button {
+    /// Index the pan and tilt axes in the same order as the two motor pairs.
+    pub fn mirror_step(self) -> Option<(usize, i8)> {
+        use super::Button::*;
+        match self {
+            West => Some((0, -1)),
+            East => Some((0, 1)),
+            Down => Some((1, -1)),
+            Up => Some((1, 1)),
+            _ => None,
+        }
+    }
+}
+
 impl super::Panel {
     pub fn mirror_at(&self, x: f64, y: f64) -> Option<Side> {
         if self.insets {

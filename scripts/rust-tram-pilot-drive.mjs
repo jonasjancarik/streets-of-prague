@@ -631,6 +631,27 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('West');
    await click('Left');
    assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
+   if(deskOnly){
+     // One motor, no repeat on release, no movement on the unselected side.
+     await advance({},12);
+     assert.deepEqual(mirror().trim,[[0,0],[0,0]]);
+     const {x,y}=await press('West');
+     assert.deepEqual(panel().mirrors,[[-1,0],[0,0]]);
+     await advance({},3);
+     const mid=mirror().trim[0][0];
+     assert(mid<0 && mid>-1,'mirror should travel through intermediate angles');
+     await advance({},34);
+     const stops=panel().mirrors[0][0];
+     assert(stops<=-3 && stops>=-5,'held switch should keep trimming');
+     await letGo();
+     await advance({},14);
+     assert.deepEqual(mirror().trim,[[stops,0],[0,0]]);
+     trace('mirror-adjust',{x,y,mid,stops,time:s.progress.clock});
+     await lens('trim-left',.976,.47,2.45);
+     for(let j=stops;j<0;j++)await click('East');
+     await advance({},40);
+     assert.deepEqual(mirror().trim,[[0,0],[0,0]]);
+   }
    for(const [name,speed] of Object.entries({Ten:10,Fifteen:15,Twenty:20,Thirty:30,Forty:40,Fifty:50})){
      await click(name);
      assert.equal(panel().limit,speed);
