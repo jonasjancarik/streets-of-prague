@@ -2,6 +2,7 @@
 //! Panels keep their own row/selection ownership. Clicks use native_key, hence
 //! the same commands, validation, confirmations and storage/restore ownership.
 use crate::*;
+mod battery;
 mod grip;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
@@ -1163,6 +1164,11 @@ impl App {
             return Ok(true);
         }
         let input=if matches!(self.pointer.capture,Capture::Touch(finger,_) if finger==id) {
+            if matches!(phase,Phase::Move)
+                && let Capture::Touch(_,held)=self.pointer.capture
+                && held.battery_key().is_some() && self.pointer_target(x,y)!=Some(held) {
+                self.pointer.capture=Capture::None;
+            }
             if !matches!(phase,Phase::End|Phase::Cancel) {return Ok(true);}
             let Some(target)=self.pointer.finish_touch(id,matches!(phase,Phase::Cancel)) else{return Ok(true);};
             if self.pointer.pressed.is_some() || self.pointer_target(x,y)!=Some(target){return Ok(true);}
@@ -1299,6 +1305,9 @@ impl App {
                     w.request_redraw();
                 }
                 let target = self.pointer_target(x, y);
+                if self.pointer.pressed.is_some_and(|t| t.battery_key().is_some() && target!=Some(t)) {
+                    self.pointer.pressed=None;
+                }
                 if let Some(window) = &self.window
                 {
                     window.set_cursor(if target.is_some() || self.current_transit_pick(x,y).is_some() || self.metro_hit(x,y).is_some() || phone && self.dialogue_hit([x,y]).is_some() {

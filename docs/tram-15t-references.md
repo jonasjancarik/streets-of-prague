@@ -114,6 +114,21 @@ Dopravní podnik hl. m. Prahy, training department, *Tramvaj 15T*, July 2012,
 hosted by Pražské tramvaje. These are historical references. Game controls
 and estimated physics are documented separately and are not operating instructions.
 
+* [Page 2](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2)
+  describes the protected battery contact (about five seconds) and the
+  roughly one-minute controller startup. The basic screen signals readiness.
+  [Page 16](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=16)
+  describes conditional shutdown until the heating elements have cooled
+  and the long VYP override. The earlier section on
+  [faults, page 12](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=12)
+  gives about five seconds for the override. The white ventilation light
+  flashes while cooling, as described on
+  [page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11).
+  Countdown graphics and cooling times are estimates. A driver taking
+  over a scheduled run inherits an energised cab.
+  The later [DPP instruction POK 2025-017-03, sections 9.1–2](https://ospd.cz/?ospd_dpp_pdf=668#page=7)
+  distinguishes parking a 15T from disconnecting the battery, which
+  depends on the depot. A full shutdown is an optional exercise here.
 * [Pages 3–4](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=3) cover the left controller, its end buttons, the speed
   selector, vigilance timing and braking. The bell is on the right end of the handle and the
   right pedal. The left end flashes the lights. The four functions of the

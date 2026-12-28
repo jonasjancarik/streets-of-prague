@@ -444,6 +444,27 @@ fn cab_camera_key(p:vec2f,uv:vec2f,signals:u32,lod:f32)->f32{
     return label+num;
 }
 
+// Cold-start self test. The segment timing and layout are game estimates.
+// Gauges only appear when the control units have finished starting.
+fn cab_boot(p:vec2f,remaining:u32,lod:f32)->vec3f {
+    let paper=vec3f(.006,.009,.014);
+    let status=vec3f(.68,.75,.73);
+    let rail=vec3f(.098,.13,.15);
+    let green=vec3f(.073,.67,.29);
+    let mid=vec2f(212.,161.);
+    let at=abs(p-mid);
+    if at.x>144. || at.y>61. {return paper;}
+    if at.x>142. || at.y>59. {return rail;}
+    if p.y<133. {
+        return mix(rail,status,cab_word(p,58u,vec2f(212.,118.),209.,lod));
+    }
+    let dx=p.x-92.;
+    if dx>0. && dx<240. && abs(p.y-196.)<7. && dx%12.<10. {
+        return select(rail,green,u32(dx/12.)<(60u-remaining)/3u);
+    }
+    let t=cab_number(p,remaining,2u,vec2f(212.,159.),32.,lod);
+    return mix(paper,status,min(1.,t*1.35));
+}
 fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let flags=i.caption;
     let settings=i.settings.x;
@@ -656,6 +677,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
     let flash=fract(i.forward.z*1.35)<.52;
     let supply=i.settings.w&3u;
     if supply==0u{return false;}
+    if supply==1u && (i.settings.w&536870912u)!=0u{return id==17u || id==26u;}
     if (settings&65536u)!=0u{return true;}
     switch id {
         case 0u:{return (i.settings.w&2147483648u)!=0u;}

@@ -69,6 +69,13 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let Some(ctl)=d.t15.as_ref() else {return [0.;8]};
     let run=d.duty.as_ref();
     let panel=&ctl.panel;
+    use sop_core::trams::t15::BatteryKey;
+    use sop_render::tram_service::cab::Button;
+    let (pressed,pressure)=match panel.startup.key {
+        BatteryKey::On => (Button::BatteryOn as u8+1, 1.),
+        BatteryKey::Off => (Button::BatteryOff as u8+1, 1.),
+        BatteryKey::Released => (ctl.pressed,ctl.key_pressure()),
+    };
     let warning=run.is_some_and(|r|r.warning>0. || r.closing>0. || r.caution!=0);
     let released=run.map_or(if d.doors {63}else{0},|r|u32::from(r.open_mask()));
     let flags = u32::from(released!=0) | (u32::from(warning)<<1)
@@ -78,7 +85,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (u32::from(run.map_or(0,|r|r.obstructed | if clock.fract()<0.5 {r.caution} else {0}))<<7)
         | (((ctl.brightness+3) as u32)<<13)
         | (u32::from(ctl.emergency_latched)<<16)
-        | (u32::from(ctl.pressed)<<17);
+        | (u32::from(pressed)<<17);
     let mirrors=panel.mirrors.into_iter().flatten().enumerate()
         .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)))
         | (u32::from(panel.camera_lcd)<<20);
@@ -116,7 +123,10 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     // The stationary saloon sheet uses the two project-specific counters
     // for measured saloon and cab temperatures. Keep the APEX stop bits.
     use sop_core::trams::t15::Page;
-    let extra=if panel.page==Page::Salon {
+    let extra=if panel.starting() {
+        // Only the main LCD consumes this countdown. The APEX is still dark.
+        stop|((panel.startup.boot_s.ceil() as u32)<<12)
+    }else if panel.page==Page::Salon {
         let temp=|v:f32| ((v*10.).round().clamp(0.,511.)) as u32;
         stop|(temp(panel.equipment.salon_c)<<6)|(temp(panel.equipment.cabin_c)<<15)
     }else if panel.page==Page::Drive || (panel.page==Page::Gauges && panel.drives.isolated()!=0) {
@@ -126,7 +136,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
             |(u32::from(panel.drives.selected())<<20)
     }else{stop|(limit<<6)|(trip<<12)};
     // The cab shader and the picking planes read this same quantised stroke.
-    let motion=sop_render::tram_service::cab::motion(v.speed,f64::from(ctl.effort),ctl.key_pressure()) as u32;
+    let motion=sop_render::tram_service::cab::motion(v.speed,f64::from(ctl.effort),pressure) as u32;
     let aux=panel.supply as u32
         | (u32::from(panel.heaters[0]>0.)<<2)
         | (u32::from(panel.heaters[1]>0.)<<3)
@@ -396,7 +406,7 @@ impl Pictures {
                                     | (u32::from(p.vigilance.tripped)<<9)
                                     | (u32::from(p.rescue_cutout)<<10)
                                     | (u32::from(p.terminal)<<11)
-                                    | (u32::from(p.equipment.reboot>0.)<<13)
+                                    | (u32::from(p.equipment.reboot>0. || p.starting())<<13)
                                     | (u32::from(!p.equipment.powered())<<14)
                                     | (u32::from(p.drives.hp_enabled())<<15)
                                     | ((u32::from(u8::from(p.page))>>2)<<16)

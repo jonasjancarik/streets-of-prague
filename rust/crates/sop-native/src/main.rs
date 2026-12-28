@@ -5652,9 +5652,11 @@ impl App {
             let grip=self.pointer.lever_input(self.scene_epoch,trams.ride.vehicle,
                 at_driver_eye && !self.photo.active()
                 && self.input.throttle==0. && !self.input.handbrake && !self.suspended && !self.occluded);
+            let battery_key=self.pointer.battery_input(self.scene_epoch,trams.ride.vehicle,
+                at_driver_eye && !self.photo.active() && !self.suspended && !self.occluded);
             trams.controls=sop_core::trams::manual::Controls{
                 outside_c,wet:weather.wet,movement:self.input.throttle,turn:self.input.steer,
-                grip,
+                grip,battery_key,
                 brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag)),
             };
             if let Some(crowd)=&mut self.city_crowd{

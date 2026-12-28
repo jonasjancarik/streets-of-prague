@@ -257,6 +257,7 @@ impl Route {
 pub struct Controls {
     pub movement: f64,
     pub grip: super::t15::Lever,
+    pub battery_key: super::t15::BatteryKey,
     pub wet: f64,
     pub outside_c: f32,
     pub turn: f64,
@@ -433,6 +434,8 @@ impl Drive {
             c.panel.equipment.outside_c = ctl.outside_c;
             c.panel.equipment.passengers = self.doors;
             c.tick_panel(dt);
+            let parked = *speed == 0. && ctl.movement <= 0. && ctl.grip.value() <= 0.;
+            c.panel.hold_battery(ctl.battery_key, parked, dt);
         }
         if self.locked {
             if let Some(c) = &mut self.t15 {

@@ -25,9 +25,15 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         *(1.-smoothstep(.0008,.0032,footprint));
     let lamp_power=.59+.137*f32((settings>>17u)&7u);
     if tag==1u || tag==2u {
-        if (i.settings.w&3u)<=1u || tag==2u && (i.settings.w&536870912u)!=0u {return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;}
+        let supply=i.settings.w&3u;
+        let boot=(i.settings.w&536870912u)!=0u;
+        if supply==0u || tag==2u && (supply==1u || boot) {
+            return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;
+        }
         var col=vec3f(0.);
-        if tag==1u {col=cab_lcd(texel,i,lod);}
+        if tag==1u && supply==1u && boot {
+            col=cab_boot(texel,(i.settings.z>>12u)&63u,lod);
+        } else if tag==1u {col=cab_lcd(texel,i,lod);}
         else {col=cab_terminal(texel,i,lod);}
         let frame=smoothstep(0.,.027,min(edge.x,edge.y));
         let pane=smoothstep(.54,.65,film.x-.38*film.y);

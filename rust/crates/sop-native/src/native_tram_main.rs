@@ -426,12 +426,18 @@ impl State {
                         self.rows[3].push_str(if v.speed==0. {hud.text("S PARK TO RESET","S ZAPARKOVAT")} else {hud.text("VIGILANCE BRAKE","BRZDA BDĚLOSTI")});
                     } else if d.t15.is_some_and(|c|c.panel.vigilance.warning()) {
                         self.rows[3].push_str(hud.text("VIGILANCE   MOVE HANDLE","BDĚLOST   POHNĚTE ŘADIČEM"));
+                    } else if let Some(c)=d.t15 && c.panel.starting() {
+                        let _=write!(self.rows[3],"{}   {:.0} s",hud.text("STARTING SYSTEMS","SPOUŠTĚNÍ ŘÍZENÍ"),c.panel.startup.boot_s.ceil());
+                    } else if let Some(c)=d.t15 && c.panel.startup.pending_off {
+                        let _=write!(self.rows[3],"{}   {:.0} s",hud.text("HEATERS COOLING","CHLAZENÍ TOPNIC"),c.panel.equipment.cooling_s.ceil());
+                    } else if let Some(c)=d.t15 && c.panel.startup.held_s>0. {
+                        let _=write!(self.rows[3],"{}   {:.1} / 5 s",hud.text("BATTERY","BATERIE"),c.panel.startup.held_s);
                     } else if let Some(c)=d.t15 && c.panel.interlocked() {
                         use sop_core::trams::t15::Supply;
                         self.rows[3].push_str(match c.panel.supply {
-                            Supply::Disconnected=>hud.text("BATTERY OFF","BATERIE VYPNUTA"),
+                            Supply::Disconnected=>hud.text("HOLD BATTERY ON FOR 5 s","BATERIE ZAP   DRŽTE 5 s"),
                             _ if c.panel.rescue_cutout=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
-                            Supply::Off=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            Supply::Off=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
                             _ if c.panel.drives.max_kmh()==0=>hud.text("NO ACTIVE MOTORS","VŠECHNY POHONY VYPNUTY"),
                             _ if c.panel.drives.needs_hp() && !c.panel.drives.hp_enabled()=>hud.text("STANDBY   F   HP1","ZAPNUTO   F   HP1"),
                             _ if !c.panel.equipment.powered()=>hud.text("CHECK COLLECTOR","ZKONTROLUJTE SBĚRAČ"),

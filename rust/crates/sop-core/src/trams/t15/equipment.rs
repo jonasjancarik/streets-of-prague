@@ -26,6 +26,8 @@ pub struct Equipment {
     pub salon_c: f32,
     pub outside_c: f32,
     pub blower: f32,
+    /// Estimated time to cool the heating elements after a heat request.
+    pub cooling_s: f32,
     pub mist: f32,
     pub salon_auto: bool,
     pub backup_lamps: bool,
@@ -47,6 +49,7 @@ impl Default for Equipment {
             salon_c: 20.,
             outside_c: 13.,
             blower: 0.25,
+            cooling_s: 0.,
             mist: 0.,
             salon_auto: true,
             backup_lamps: false,
@@ -139,8 +142,20 @@ impl Equipment {
             Mode::Cool => -1.,
             Mode::Heat => 1.,
         };
+        // The DPP shutdown sequence allows the heaters to cool before
+        // disconnecting the battery. Heat storage and times are estimates.
+        let heating = (on && demand > 0.05) || self.in_salon(supply) == 2;
+        self.cooling_s = if heating {
+            (self.cooling_s + dt * 2.).min(30.)
+        } else {
+            (self.cooling_s - dt).max(0.)
+        };
         let request = if !on {
-            0.
+            if self.cooling_s > 0. && supply != Supply::Disconnected {
+                0.4
+            } else {
+                0.
+            }
         } else if self.fan > 0 {
             self.fan as f32 / 3.
         } else {

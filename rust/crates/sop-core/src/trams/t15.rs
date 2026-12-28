@@ -7,6 +7,7 @@ mod ema;
 mod equipment;
 mod lever;
 mod load;
+mod startup;
 pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
@@ -15,6 +16,7 @@ pub use ema::{Ema, Intervention};
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
 pub use load::Load;
+pub use startup::{BatteryKey, Startup};
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
@@ -84,6 +86,7 @@ pub struct Panel {
     pub rail_left: f32,
     /// The player inherits an energised desk when taking the shift.
     pub supply: Supply,
+    pub startup: Startup,
     pub rescue_cutout: bool,
     pub vigilance: Vigilance,
     pub sand: Sand,
@@ -231,8 +234,23 @@ impl Panel {
         if speed != 0. {
             return;
         }
-        if self.supply == Supply::Disconnected && next != Supply::Off {
+        if self.supply == Supply::Disconnected
+            || self.starting() && next != Supply::Disconnected
+            || next == Supply::Traction && self.supply == Supply::Off
+        {
             return;
+        }
+        if next == Supply::Disconnected {
+            if self.supply != Supply::Off {
+                return;
+            }
+            if self.equipment.cooling_s > 0. {
+                self.startup.pending_off = true;
+                return;
+            }
+            self.startup = Startup::default();
+        } else if next != Supply::Off {
+            self.startup.pending_off = false;
         }
         // Opening the battery circuit never re-enables power on reconnection.
         self.supply = next;
@@ -390,6 +408,7 @@ impl Controller {
             p.heaters[0] > 0.,
             self.wet as f32,
         );
+        p.tick_startup(dt);
         self.panel.lamp_test = (self.panel.lamp_test - dt).max(0.);
         self.feedback_left = (self.feedback_left - dt).max(0.);
         if self.feedback_left == 0. {
@@ -647,10 +666,13 @@ mod tests {
     #[test]
     fn desk_supply_door_and_points_cannot_create_uncommanded_traction() {
         let mut c = Controller::default();
+        c.panel.power(Supply::Off, 0.);
         c.panel.power(Supply::Disconnected, 0.);
         c.panel.power(Supply::Traction, 0.);
         assert_eq!(c.panel.supply, Supply::Disconnected);
-        for state in [Supply::Disconnected, Supply::Off, Supply::Standby] {
+        c.panel.hold_battery(BatteryKey::On, true, 5.);
+        c.tick_panel(60.);
+        for state in [Supply::Off, Supply::Standby] {
             c.panel.power(state, 0.);
             assert_eq!(c.step(0., 0.2, 1., false), 0.);
         }

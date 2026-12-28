@@ -63,8 +63,15 @@ normal driving position before starting the other movement. A new shift
 starts seated.
 
 * **Left wing.** At takeover the desk is energised and in drive. Change
-  the supply only at rest. After disconnecting the battery, reconnect it
-  and select traction to restore power. Off and standby inhibit traction.
+  the supply only at rest. To simulate a cold start, first select ZAPNUTO
+  and VYPNUTO, then BATERIE VYP. If the heating elements are hot, the fan
+  finishes its cooldown before the battery disconnects. The game caps
+  this delay at 30 s. Holding VYP for five seconds overrides it in game.
+  Hold **BATERIE ZAP for five continuous seconds** while parked. Releasing
+  early or sliding off the key cancels the hold. The central display runs
+  a 60 s self-test, then shows the gauges. Select ZAPNUTO, then TRAKCE.
+  A normal shift handover skips this sequence. The cab HUD shows the hold,
+  cooldown and startup times in simulation seconds.
   The upper K key opens the cab door at rest, the lower one closes it.
   Red passenger close also closes the cab. The door blocks power through
   the last part of its travel. The footrest has five positions. Each of
@@ -110,7 +117,7 @@ starts seated.
   braking. The left rescue switch rings the bell and uses mechanical and
   rail brakes independently of the electric brake. Once stationary, click
   the same cap again to simulate the twist release. After the left rescue
-  switch also select ZAPNUTO or VYPNUTO, then TRAKCE. Its separate circuit
+  switch also select ZAPNUTO, then TRAKCE. Its separate circuit
   needs battery power. Space stays momentary.
   C clears the display page and speed selection. Both latches survive C.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
@@ -308,7 +315,8 @@ coordinates of the isolated foot save to Anděl A, preserving clock and traffic
 settings. It waits for the scheduled 15T, exercises all 103 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
-includes door operations, station errors, departure times, vehicles beside
+includes battery contact times, passengers, vehicle mass, door operations,
+station errors, departure times, vehicles beside
 all three sections, track positions and waits of nearby trams and time
 spent over the speed limit. Both runs fail if
 a new road incident is reported or the overspeed counter increases.

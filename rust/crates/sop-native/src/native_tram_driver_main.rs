@@ -252,8 +252,13 @@ impl App {
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
-        if p.supply==Supply::Disconnected &&
-           !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
+        if matches!(button,BatteryOn|BatteryOff) {
+            // A release between two fixed ticks still separates two presses.
+            p.startup.key=sop_core::trams::t15::BatteryKey::Released;
+            p.startup.held_s=0.;
+        }
+        if (p.supply==Supply::Disconnected || p.starting()) &&
+           !matches!(button,BatteryOn|BatteryOff|Emergency|CabDoorClose|Close){return Ok(());}
         if !p.apex_powered() && matches!(button,
             Announce|RailAnnounce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
             Distress|ApexTraffic|ApexVehicle|ApexOperations) {
@@ -272,9 +277,7 @@ impl App {
         if button==Close {p.cab_open=false;}
         if matches!(button,Reset|Help|Volume) {p.gauges();}
         match button {
-            BatteryOn => {
-                if p.supply==Supply::Disconnected {p.power(Supply::Off,v.speed);}
-            }
+            BatteryOn => {} // Protected contact sampled on every physics step.
             BatteryOff => p.power(Supply::Disconnected,v.speed),
             SystemOff => p.power(Supply::Off,v.speed),
             Standby => p.power(Supply::Standby,v.speed),
@@ -451,6 +454,11 @@ impl App {
             }
             KeyCode::KeyX => {
                 let owner=self.tram_service.owner.as_mut().unwrap();
+                if owner.ride.vehicle.and_then(|id|owner.service.actor(id))
+                    .and_then(|v|v.manual.as_ref()).is_some_and(|d| !d.doors && d.t15.is_some_and(|c|
+                        c.panel.supply==sop_core::trams::t15::Supply::Disconnected || c.panel.starting())) {
+                    return Ok(true);
+                }
                 let run=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id))
                     .and_then(|v|v.manual.as_mut()).and_then(|d|d.duty.as_mut());
                 if let Some(r)=run && r.held!=0 {

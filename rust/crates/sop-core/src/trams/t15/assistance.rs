@@ -158,9 +158,12 @@ mod tests {
     #[test]
     fn rescue_needs_battery_then_twist_and_switch_at_rest() {
         let mut c = Controller::default();
+        c.panel.power(Supply::Off, 0.);
         c.panel.power(Supply::Disconnected, 0.);
         assert!(!c.rescue(0.) && !c.rescue_latched);
-        c.panel.power(Supply::Off, 0.);
+        c.panel
+            .hold_battery(crate::trams::t15::BatteryKey::On, true, 5.);
+        c.tick_panel(60.);
         assert!(c.rescue(0.));
         assert!(!c.rescue(3.) && c.rescue_latched);
         c.panel.power(Supply::Traction, 0.);
