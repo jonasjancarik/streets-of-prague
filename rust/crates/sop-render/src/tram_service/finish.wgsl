@@ -282,27 +282,42 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=.036*pow(shiny,72.)+.368*stripe+.12*skyline+.041*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
     }
-    if tag==87u {
-        // Moquette. Wrap a broken red and ochre band over the crown of the
-        // head support. Limit the fine loops by their projected footprint.
-        let u=p.z+.1*p.x;
-        let v0=p.y+.48*(p.x+.287)+.44*p.z*p.z;
-        let t=u+1.61*(v0-.18);
-        let wale=cos(u*567.)*.5+.5;
-        let loops=cos(u*4085.+v0*83.)*cos(v0*5260.);
-        let pile=loops*(1.-smoothstep(.00041,.0011,footprint));
-        let broken=1.-smoothstep(.028,.039,abs(t+.058));
-        let strip=1.-smoothstep(.011,.016,abs(t-.037));
-        let stripe=1.-smoothstep(.003,.005,abs(t-.076));
-        let backing=vec3f(.032,.030,.037)*(.79+.37*wale);
-        var yarn=mix(backing,vec3f(.315,.019,.012),max(broken,strip));
-        yarn=mix(yarn,vec3f(.397,.119,.024),broken*smoothstep(-.06,-.038,t));
-        yarn=mix(yarn,vec3f(.115,.108,.103),stripe);
-        let selvage=1.-smoothstep(.00058,.00146,abs(abs(p.z)-.134+.1*(p.y-.155)));
-        let loft=.74+.086*pile+.28*grain+.09*wale;
-        let edge=pow(1.-clamp(dot(n,v),0.,1.),3.)*.03;
-        let occlusion=.28+.64*smoothstep(-.12,.88,n.y);
-        return room*occlusion*(yarn*loft*(1.-.55*selvage)+sky*edge);
+    if tag==87u || tag==89u {
+        // The printed centre insert folds over the front of the pan
+        // and over the headrest. The rear remains dark, with a tighter
+        // weave at the sewn edge than on the blue-grey bolsters.
+        let pan=tag==89u;
+        let u=p.z;
+        let cap=p.y+.44*u*u+.48*(p.x+.287);
+        let x=select(cap,p.x+.43*u*u-.58*max(0.,-.56-p.y),pan);
+        let crown=select(smoothstep(-.032,.04,p.y),0.,pan);
+        let width=.144-crown*.041;
+        let hem=abs(u)-width;
+        let rolloff=1.-smoothstep(.00037,.0018,footprint);
+        let pile=cos(u*3725.+x*96.)*cos(x*4430.)*rolloff;
+        let warp=cos(u*1326.)*(1.-smoothstep(.0012,.0038,footprint));
+        let grain2=tram_noise(vec2f(u*517.+x*25.,x*388.))-.5;
+        let binding=1.-smoothstep(.0006,.0023,abs(hem-.009));
+        let stripe=1.-smoothstep(.0013,.0033,abs(hem-.016));
+        let nap=.92+.19*pile+.27*grain+.083*warp+.34*grain2;
+        let face=select(smoothstep(-.301,-.259,p.x-.4*u*u),1.,pan);
+        let accent=1.-smoothstep(-.004,.003,hem+.016);
+        let twill=vec3f(.184,.164,.297)*(.91+.14*warp);
+        var yarn=mix(vec3f(.092,.102,.136),twill,1.-smoothstep(-.001,.001,hem));
+        let bands=fract((x+.005)/.071);
+        let print=(1.-smoothstep(.209,.251,abs(bands-.5)))*accent;
+        let colours=mix(vec3f(.492,.004,.015),vec3f(.783,.191,.008),
+            1.-smoothstep(.021,.028,abs(u+.009)));
+        let edge=1.-smoothstep(.093,.131,abs(u));
+        yarn=mix(yarn,colours*(.42+.58*edge),print);
+        let seam=1.-smoothstep(.0006,.0023,abs(hem));
+        yarn*=1.-seam*.65-.23*binding+.41*stripe;
+        let insert=clamp(face+crown*.39,0.,1.);
+        yarn=mix(vec3f(.026,.029,.037),yarn,insert);
+        let fuzz=sky*(.01+.038*fresnel+.016*max(n.y,0.));
+        let shade=select(.67+.24*smoothstep(-.15,.88,n.y),
+            (.55+.45*smoothstep(-.17,.029,p.x))*(1.-.7*smoothstep(.204,.261,abs(u))),pan);
+        return room*shade*(yarn*nap+fuzz);
     }
     if tag==86u {
         // Small satin plunger inset into the back of the right grab.

@@ -33,7 +33,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
 /// changes we keep the original part instead of deleting unknown faces.
 pub(super) fn replaced_parts(
     source: &sop_world::models::tram_service::PreparedTrams,
-) -> [std::ops::Range<usize>; 4] {
+) -> [std::ops::Range<usize>; 5] {
     let section = &source.metadata.kinds[0].sections[0];
     let body = &source.metadata.draws[section.body];
     let first = body.first as usize;
@@ -94,11 +94,27 @@ pub(super) fn replaced_parts(
                 && ((0.019..0.02).contains(&v.colour[0]) || (0.304..0.306).contains(&v.colour[0]))
         },
     );
+    // The street chair has an upholstered shell, back, column, pan
+    // and cushion. Remove precisely this group behind the detailed desk.
+    let chair = group(
+        420,
+        |v| (v.glow - 0.57).abs() < 0.001 && (0.040..0.042).contains(&v.colour[0]),
+        |v| {
+            let [x, y, z] = v.position;
+            (3.57..4.07).contains(&x)
+                && (0.389..1.661).contains(&y)
+                && (-0.541..-0.139).contains(&z)
+                && [0.57, 0.44, 0.25, 0.24, 0.34]
+                    .iter()
+                    .any(|g| (v.glow - g).abs() < 0.001)
+        },
+    );
     [
         dash,
         plinth,
         blade.start as usize..blade.end as usize,
         mirrors,
+        chair,
     ]
 }
 
@@ -691,7 +707,10 @@ mod tests {
         // These must never reach the traveller branch in vs_tram.
         let (interior, _) = ranges[3];
         for (index, &id) in active.iter().enumerate() {
-            assert_eq!(points[usize::from(id)].glow == 256., index >= interior as usize);
+            assert_eq!(
+                points[usize::from(id)].glow == 256.,
+                index >= interior as usize
+            );
         }
         for tri in active.chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| &points[i as usize]);
