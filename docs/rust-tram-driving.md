@@ -10,7 +10,7 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
 * Use **X** at a platform to serve passengers. Press **X** again for the
   three-second departure warning. The warning repeats if boarding is still
   in progress. During closure each portal checks for people independently.
-  An obstruction reverses the affected door. Its indicator turns red and the
+  An obstruction reverses the affected door. Its indicator turns amber and the
   card gives the door number, counting from the front. Traction stays locked
   until all six doors are closed.
 * Hold **W** for power, release to coast and hold **S** to brake. **Space**
@@ -30,23 +30,39 @@ Inspect `trams.runtime.manual.t15` in diagnostics for the handle, force
 components in newtons, grade as a ratio and adhesion limit flag.
 Acceleration there is the drive model output before obstacle correction.
 
-The [desk](../rust/crates/sop-render/src/tram_service/cab.rs) follows the
-early Prague 15T [driver handbook, pp. 9–10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9).
-The screen shows speed, controller demand, brake and door indicators.
-The smaller terminal shows game time and line number. The two rear views
-use live side cameras with reduced scenery detail. The layout and proportions
-are approximations. In first person, click the raised row below the speedometer.
-Press and release on the same key. From left to right the buttons dim and
-brighten both screens, ring the bell, reset the emergency stop, open the
-doors, cancel a pending warning and start the warning to close the doors.
-The two brightness keys provide seven levels. The green key can also
-cancel a departure warning before the leaves begin to close.
+### 15T desk
 
-The large red mushroom on the right latches emergency braking. Release
-it with the fourth key **after stopping**. The momentary Space shortcut
-remains independent. The membrane keys around the displays, radio keypad
-and secondary switch bank are visual details. These assignments are
-game controls and the simulation is not a training aid.
+The [model](../rust/crates/sop-render/src/tram_service/cab.rs) follows the
+[2012 DPP handbook, pp. 7–10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=7).
+[Photos of demonstrator 9200](https://verejna-doprava.eu/mfoto/dpp-15t-bvv.htm)
+guide the panel folds, materials and trim. Dimensions are estimated. Press
+and release the same button in first person.
+
+* **Door cluster** on the right, top row. Green opens all doors at a stop
+  or cancels an active warning. Red warns and closes. On the lower row,
+  green selects just the first passenger door and yellow releases doors
+  on demand. In scheduled service, waiting people use their nearest entrance.
+  The game distributes alighters across the sections because it does not
+  track individual seats. The adjacent automatic switch starts the warning
+  once the exchange is complete in demand mode. This is a shared timer.
+  Free driving keeps the original grouped door behaviour.
+* **Mirrors** just right of the screen. Select L or P and use the four
+  arrows to trim the corresponding live rear camera. The views render
+  reduced scenery detail.
+* **Display**. The first top key switches day/night. Keys seven and eight
+  cycle backlight level and toggle automatic backlighting. The left +/−
+  pair adjusts brightness manually. TEST lights the indicators for two seconds.
+* **Speed**. The bottom keys select 10, 15, 20, 30, 40 or 50 km/h.
+  Repeat to clear the selection. The following pair adjusts by 5 km/h.
+  The simulated governor limits demand and can brake above the selection.
+  It never requests positive power on its own.
+* **Game shortcuts**. The upper yellow key on the right wing rings the
+  bell. The red stop button latches emergency braking. Use the top right
+  reset key beside the LCD after stopping to clear the latch and speed
+  selection. Space remains momentary.
+
+Other auxiliary circuits, the second terminal and unused membrane keys
+are scenery. This is a game layout with simplified behaviour.
 
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 
@@ -70,11 +86,13 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all eight controls using
+settings. It waits for the scheduled 15T, exercises all 28 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
-This is a scripted, muted correctness run with live traffic.
+This is a scripted, muted correctness run with live traffic. Use `--desk`
+for a shorter test of all 28 controls and handover at Újezd, or combine
+`--desk --pilot` to perform the same test at Anděl.
 
 ## Free driving
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits}){
+export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
  const manual=()=>s.trams.runtime.manual;
@@ -28,6 +28,37 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.equal(manual().t15.brightness,-1);
  await click(1);
  assert.equal(manual().t15.brightness,0);
+ const panel=()=>manual().t15.panel;
+ await click(10);
+ assert(panel().night);
+ await capture('night-display');
+ await click(10);
+ await click(11);
+ assert.equal(manual().t15.brightness,1);
+ await click(0);
+ await click(12);
+ assert(panel().automatic);
+ await click(12);
+ await click(13);
+ assert(panel().lamp_test>0);
+ await capture('lamp-test');
+ await click(15);
+ await click(16);
+ await click(19);
+ assert.deepEqual(panel().mirrors,[[0,0],[1,1]]);
+ await capture('right-mirror');
+ await click(17);
+ await click(18);
+ await click(14);
+ assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
+ for(const [i,speed] of [10,15,20,30,40,50].entries()){
+   await click(20+i);
+   assert.equal(panel().limit,speed);
+ }
+ await click(26);
+ assert.equal(panel().limit,55);
+ await click(27);
+ assert.equal(panel().limit,50);
  const old=actor().ring??0;
  await click(2);
  assert.equal(actor().ring,old+1);
@@ -82,7 +113,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click(6);
      await advance({throttle:1},20);
      assert(run().warning>0);
-     await click(5);
+     await click(4);
      assert.equal(run().warning,0);
      assert(manual().locked);
      await capture('andel-exterior','third');
@@ -102,7 +133,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),people:s.trams.runtime.passengers});
    if(i===0){
      const {on,off}=s.trams.runtime.passengers;
-     await click(4);
+     await click(5);
+     assert.equal(run().released,1);
      await advance({},60);
      assert(manual().locked);
      await click(6);
@@ -111,6 +143,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(run().served,1);
      assert.equal(s.trams.runtime.passengers.on,on);
      assert.equal(s.trams.runtime.passengers.off,off);
+     await click(9);
+     assert(run().automatic);
+     await click(8);
+     assert(run().demand);
+     for(let j=0;manual().locked&&j<90;j++)await advance({},30);
+     assert(!manual().locked);
+     await click(9);
+     assert(!run().automatic);
+     assert.equal(run().served,1);
+     if(deskOnly)break;
    }
  }
  await capture('finished');

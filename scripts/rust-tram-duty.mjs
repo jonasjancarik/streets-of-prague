@@ -31,7 +31,7 @@ async function relief({call,step,shot,id,before}){
  assert.equal(start,passenger(prior,id).station);
  s=await shot('cab','eye');
  check(s);
- if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits});
+ if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly});
  await key('doors');
  s=await step({},60);
  check(s);
@@ -92,9 +92,10 @@ async function relief({call,step,shot,id,before}){
 }
 
 const root=resolve(import.meta.dirname,'..');
-const pilot=process.argv.includes('--pilot');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--next-stop'&&a!=='--pilot');
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot]');
+const deskOnly=process.argv.includes('--desk');
+const pilot=deskOnly||process.argv.includes('--pilot');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--next-stop'&&a!=='--pilot'&&a!=='--desk');
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--desk]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
@@ -104,19 +105,24 @@ mkdirSync(profile,{recursive:true});
 const dest=join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json');
 let platform,stops,limits;
 if(pilot){
+ const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
  const line=JSON.parse(readFileSync(join(data,'lines.json'))).lines.find(l=>l.ref==='9');
  const start=line.stops.findIndex(([,name])=>name==='Anděl');
  stops=line.stops.slice(start,start+6);
  limits=line.speed;
  assert.deepEqual(stops.map(a=>a[1]),['Anděl','Arbesovo náměstí','Švandovo divadlo','Újezd','Národní divadlo','Národní třída']);
+ if(ujezd)stops=stops.slice(3,4);
  const [station,name,letter]=stops[0];
  const [west,south,east,north]=JSON.parse(readFileSync(join(data,'index.json'))).bbox_wgs84;
  const projection='+proj=tmerc +lat_0='+(south+north)/2+' +lon_0='+(west+east)/2+' +k=1 +ellps=WGS84 +units=m +x_0=0 +y_0=0';
  // Middle section at the outbound Anděl A sign, 2.6 metres to the right.
- const point=[-4451.65,1366.08];
+ const point=ujezd?null:[-4451.65,1366.08];
+ if(ujezd)copyFileSync(seed,dest);
+ else {
  const [lon,lat]=proj4(projection,'EPSG:4326',point);
  writeFileSync(dest,JSON.stringify({...JSON.parse(readFileSync(seed)),lon,lat,street:null}));
+ }
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
