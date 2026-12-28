@@ -2153,7 +2153,7 @@ impl Renderer {
         let rear_views = if let Some(tram) = self.tram_service.as_ref()
             && let Some(cab) = tram.cab_view(cab_origin)
             && !packet.navigation_map
-            && let Some(plan) = tram.cab_plan(cab,cab_look)
+            && let Some(plan) = tram.cab_plan(cab,cab_look,cab_camera.fov)
         {
             let mirrors = &tram.mirrors;
             let mut targets = mirrors.targets(&self.device, source.sample_count());

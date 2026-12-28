@@ -10,6 +10,7 @@ const CHANNELS: [[u32; 4]; 2] = [[4, 1, 8, 7], [2, 3, 5, 6]];
 pub(crate) enum Display {
     #[default]
     Mirrors,
+    Wing(usize),
     Quad,
     Pair([u32; 2]),
     Desk(u32),
@@ -30,11 +31,38 @@ pub(crate) struct Plan {
     auto: u32,
 }
 
+/// Anchor on the exterior model's two dark housings. Position in
+/// millimetres measured against the authored cab datum, then rotate the
+/// reflecting face part-way inwards, toward the seated driver's eye.
+fn wing(side: usize, u: f64, v: f64) -> DVec3 {
+    let s = if side == 0 { -1. } else { 1. };
+    let middle = dvec3(0.5737, 0.353, 0.34 + s * 1.39);
+    let toward = (dvec3(-0.136, 0., 0.) - middle).normalize();
+    let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
+    let right = DVec3::Y.cross(normal).normalize();
+    let up = normal.cross(right);
+    middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
+}
+
+fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Display> {
+    // Compact blind-spot aids only in the normal road view. Do not cover
+    // the left controls or mirror pad when reading the LCD close up.
+    if forward > 0.936 && up > -0.21 && fov >= 47. {
+        return Some(Display::Mirrors);
+    }
+    let side = usize::from(lateral > 0.);
+    let axis = (wing(side, 0.5, 0.5) + dvec3(0.136, 0., 0.)).normalize();
+    let alignment = axis.dot(dvec3(forward, up, lateral));
+    let threshold = (fov.to_radians() * 0.8 + 0.07).min(0.865).cos();
+    (alignment > threshold && lateral.abs() > 0.34).then_some(Display::Wing(side))
+}
+
 impl ReadyTrams {
-    pub(crate) fn cab_plan(&self, cab: DMat4, look: DVec3) -> Option<Plan> {
+    pub(crate) fn cab_plan(&self, cab: DMat4, look: DVec3, fov: f64) -> Option<Plan> {
         let forward = cab.x_axis.truncate().dot(look);
         let up = cab.y_axis.truncate().dot(look);
-        if forward < 0.24 {
+        let lateral = cab.z_axis.truncate().dot(look);
+        if forward < -0.32 {
             return None;
         }
         let rows = &self.frame.input;
@@ -47,25 +75,23 @@ impl ReadyTrams {
             .find(|r| r.draw == cab::LEVER && r.id == desk.id)?
             .instruments[5] as u32;
         let auto = channels >> 8;
-        let display = if up > 0.192 && (aux & 3) >= 2 {
+        let display = if up > 0.192 && forward > 0.24 && lateral.abs() < 0.64 && (aux & 3) >= 2 {
             if auto == 4 {
                 Display::Quad
             } else {
                 Display::Pair([channels & 15, (channels >> 4) & 15])
             }
-        } else if selected != 0 && (aux & 3) >= 2 {
+        } else if selected != 0 && (aux & 3) >= 2 && forward > 0.67 {
             Display::Desk(selected)
-        } else if forward > 0.936 {
-            Display::Mirrors
         } else {
-            return None;
+            exterior_display(forward, up, lateral, fov)?
         };
         let trim = std::array::from_fn(|s| {
             let v = mirror >> (s * 10);
             [v & 31, (v >> 5) & 31].map(|u| (f64::from(u) - 8.) * 0.024)
         });
         let mut parts = [DMat4::IDENTITY; 3];
-        if display != Display::Mirrors {
+        if !matches!(display, Display::Mirrors | Display::Wing(_)) {
             for (part, matrix) in parts.iter_mut().enumerate() {
                 let row = rows
                     .iter()
@@ -119,6 +145,13 @@ impl Views {
             let side = idx / 4;
             let x = (idx % 2) as f64;
             let y = ((idx / 2) % 2) as f64;
+            if let Display::Wing(mount) = self.display {
+                let face = wing(mount, x, y);
+                return Vertex {
+                    position: (clip * plan.cab * face.extend(1.)).as_vec4().to_array(),
+                    settings: (u32::from(plan.heated) << 24) | (1 << 25),
+                };
+            }
             if self.display == Display::Mirrors {
                 return Vertex {
                     position: [(x * 2. - 1.) as f32, (1. - y * 2.) as f32, 0., 1.],
@@ -145,7 +178,7 @@ impl Views {
                 }
                 Display::Pair(pair) => pair[side],
                 Display::Desk(channel) => channel,
-                Display::Mirrors => unreachable!(),
+                Display::Mirrors | Display::Wing(_) => unreachable!(),
             };
             Vertex {
                 position,
@@ -156,7 +189,7 @@ impl Views {
         strip
     }
     pub(crate) fn count(&self) -> usize {
-        if matches!(self.display, Display::Desk(_)) {
+        if matches!(self.display, Display::Desk(_) | Display::Wing(_)) {
             1
         } else {
             2
@@ -166,8 +199,13 @@ impl Views {
 
 impl Plan {
     pub(crate) fn project(&self, origin: [f64; 3], i: usize, strip: Option<Strip>) -> MirrorFrame {
+        let i = if let Display::Wing(side) = self.display {
+            side
+        } else {
+            i
+        };
         let channel = match self.display {
-            Display::Mirrors => 0,
+            Display::Mirrors | Display::Wing(_) => 0,
             Display::Quad => CHANNELS[i][strip.unwrap().row as usize],
             Display::Pair(pair) => pair[i],
             Display::Desk(ch) => ch,
@@ -225,6 +263,7 @@ impl Plan {
         // physical display. Project to the final panel aspect in all modes.
         let aspect = match self.display {
             Display::Mirrors => W as f64 / H as f64,
+            Display::Wing(_) => 0.158 / 0.294,
             Display::Desk(_) => 0.224 / 0.167,
             _ => 0.228 / 0.16,
         };
@@ -249,6 +288,25 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn head_checks_follow_the_mounted_mirrors_but_zoom_leaves_the_lcd_clear() {
+        assert_eq!(
+            exterior_display(0.995, -0.1, 0., 55.),
+            Some(Display::Mirrors)
+        );
+        assert_eq!(exterior_display(0.995, -0.1, 0., 22.), None);
+        assert_eq!(exterior_display(0.96, -0.28, 0., 55.), None);
+        for side in 0..2 {
+            let d = (wing(side, 0.5, 0.5) + dvec3(0.136, 0., 0.)).normalize();
+            assert_eq!(
+                exterior_display(d.x, d.y, d.z, 26.),
+                Some(Display::Wing(side))
+            );
+            assert!(wing(side, 0., 0.).y > wing(side, 0., 1.).y);
+            assert!(wing(side, 0., 0.).z < wing(side, 1., 0.).z);
+        }
+    }
+
     #[test]
     fn four_way_contains_every_channel_and_uses_each_car() {
         let mut all = CHANNELS.concat();
