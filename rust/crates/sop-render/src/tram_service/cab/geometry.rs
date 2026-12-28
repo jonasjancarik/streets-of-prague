@@ -25,6 +25,9 @@ const ARM: u32 = 15;
 const BLADE: u32 = 16;
 const RAIL: u32 = 17;
 const MUSHROOM: u32 = 18;
+const GRILLE: u32 = 19;
+const PEDAL: u32 = 12;
+const TOP: u32 = 14;
 const LIGHT: u32 = 20;
 const KEY: u32 = 100;
 
@@ -94,12 +97,22 @@ impl Mesh<'_> {
         profile: &[(f32, f32, Paint, u32)],
         segments: usize,
     ) {
+        self.arc(origin, axis, profile, segments, segments);
+    }
+    fn arc(
+        &mut self,
+        origin: Vec3,
+        axis: Vec3,
+        profile: &[(f32, f32, Paint, u32)],
+        segments: usize,
+        steps: usize,
+    ) {
         let q = Quat::from_rotation_arc(Vec3::X, axis.normalize());
         for ring in profile.windows(2) {
             let (a, r, c, id) = ring[0];
             let (b, s, _, _) = ring[1];
             let slope = vec3(r - s, b - a, 0.).normalize();
-            for i in 0..segments {
+            for i in 0..steps {
                 let radial = |j: usize| {
                     let (sn, cs) = (j as f32 * TAU / segments as f32).sin_cos();
                     vec3(0., sn, cs)
@@ -245,7 +258,11 @@ impl Mesh<'_> {
                 y as f32,
                 w as f32,
                 w as f32,
-                0.0019,
+                if (22..=24).contains(&id) {
+                    0.0122
+                } else {
+                    0.0032
+                },
                 LIGHT + id,
             );
         }
@@ -274,14 +291,14 @@ impl Mesh<'_> {
                             (-0.005, 0.023, BLACK, SEAL),
                             (0., 0.024, BLACK, 0),
                         ],
-                        20,
+                        16,
                     );
                     self.face(
                         p - Vec3::X * 0.0341,
                         0.042,
                         0.042,
                         RED,
-                        MUSHROOM + (button == Rescue) as u32 * 30,
+                        MUSHROOM + (button == Rescue) as u32 * 70,
                     );
                 }
                 Open | First | Close | Release => {
@@ -295,7 +312,7 @@ impl Mesh<'_> {
                             (-0.003, 0.018, BLACK, 0),
                             (0., 0.018, DARK, 0),
                         ],
-                        18,
+                        14,
                     );
                     self.panel_ink(side, x as f32, y as f32, 27., 27., button.depth(), KEY + id);
                 }
@@ -328,7 +345,226 @@ impl Mesh<'_> {
                 (-0.006, 0.017, BLACK, SEAL),
                 (0., 0.018, BLACK, SEAL),
             ],
-            12,
+            10,
+        );
+    }
+
+    fn shell(&mut self) {
+        self.place(Vec3::ZERO, Quat::IDENTITY);
+        // Reveals meet the existing 2.46 m shell. The desk is offset 34 cm
+        // toward the left side, so the offside sill is substantially wider.
+        for s in [-1., 1.] {
+            let z = 0.34 + s * 1.168;
+            let pillar = vec3(0.879, -0.356, 0.34 + s * 1.072);
+            let lintel = vec3(0.642, 0.707, 0.34 + s * 1.044);
+            self.tube(pillar, lintel, 0.052, BLACK, VINYL, 16);
+            self.tube(
+                pillar - vec3(0.029, 0., s * 0.044),
+                lintel - vec3(0.029, 0., s * 0.044),
+                0.012,
+                DARK,
+                SEAL,
+                10,
+            );
+            self.tube(
+                pillar + vec3(0.02, 0., s * 0.05),
+                lintel + vec3(0.02, 0., s * 0.05),
+                0.022,
+                GRAPHITE,
+                SATIN,
+                10,
+            );
+            let rear = if s < 0. { 0.142 } else { -0.49 };
+            let centre = (rear + 0.805) * 0.5;
+            self.block(
+                vec3(centre, -0.782, z),
+                vec3(0.805 - rear, 0.953, 0.08),
+                GRAPHITE,
+                SATIN,
+            );
+            self.block(
+                vec3(centre, -0.305, z),
+                vec3(0.805 - rear, 0.056, 0.124),
+                BLACK,
+                VINYL,
+            );
+            self.tube(
+                vec3(rear, -0.265, z),
+                vec3(0.809, -0.265, z),
+                0.013,
+                DARK,
+                SEAL,
+                10,
+            );
+            self.tube(
+                vec3(-0.423, -0.3, z),
+                vec3(-0.423, 0.743, z),
+                0.037,
+                BLACK,
+                VINYL,
+                12,
+            );
+            self.block(
+                vec3(0.071, 0.697, z),
+                vec3(1.235, 0.17, 0.095),
+                BLACK,
+                VINYL,
+            );
+            // Lower window return and the two demister outlets.
+            let ledge = vec3(0.87, -0.316, 0.34 + s * 0.915);
+            self.block(ledge, vec3(0.151, 0.072, 0.406), GRAPHITE, SATIN);
+            self.card(
+                ledge + Vec3::Y * 0.037,
+                Vec3::Z * 0.257,
+                Vec3::X * 0.041,
+                BLACK,
+                GRILLE,
+                [0., 0., 1., 1.],
+            );
+        }
+        // Separate cab door, hinged at the front. X/Z rotate together in
+        // cab_motion, independently of the six passenger thresholds.
+        for x in [-0.377, 0.11] {
+            self.block(
+                vec3(x, 0.155, -0.825),
+                vec3(0.029, 0.927, 0.048),
+                RUBBER,
+                52,
+            );
+        }
+        self.block(
+            vec3(-0.133, -0.824, -0.825),
+            vec3(0.515, 1.08, 0.052),
+            GREY,
+            52,
+        );
+        self.block(
+            vec3(-0.133, -0.306, -0.825),
+            vec3(0.515, 0.066, 0.089),
+            BLACK,
+            52,
+        );
+        self.block(
+            vec3(-0.133, 0.598, -0.825),
+            vec3(0.515, 0.041, 0.048),
+            BLACK,
+            52,
+        );
+        self.block(
+            vec3(-0.31, -0.415, -0.783),
+            vec3(0.072, 0.101, 0.036),
+            BLACK,
+            52,
+        );
+        self.tube(
+            vec3(-0.329, -0.414, -0.752),
+            vec3(-0.186, -0.414, -0.752),
+            0.011,
+            STEEL,
+            52,
+            10,
+        );
+        // Rounded scuttle. The upper face disappears behind the desk when seated.
+        self.block(
+            vec3(1.01, -0.414, 0.34),
+            vec3(0.18, 0.27, 1.606),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(0.704, -0.46, 1.016),
+            vec3(0.483, 0.27, 0.729),
+            GREY,
+            SATIN,
+        );
+        self.block(
+            vec3(0.235, -0.741, 1.12),
+            vec3(0.49, 0.87, 0.68),
+            IVORY,
+            SATIN,
+        );
+        self.block(
+            vec3(0.257, -0.326, 1.122),
+            vec3(0.451, 0.034, 0.691),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(0.708, -0.311, 1.052),
+            vec3(0.467, 0.022, 0.703),
+            GRAPHITE,
+            SATIN,
+        );
+        self.block(
+            vec3(0.41, -0.742, 0.872),
+            vec3(0.52, 0.586, 0.218),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(0.86, -0.435, -0.598),
+            vec3(0.17, 0.19, 0.4),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(0.657, -0.399, -0.714),
+            vec3(0.32, 0.044, 0.211),
+            GRAPHITE,
+            SATIN,
+        );
+        // The inner header, gasket and blind guide cables.
+        self.block(
+            vec3(0.56, 0.745, 0.34),
+            vec3(0.19, 0.18, 2.257),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(0.025, 0.819, 0.34),
+            vec3(1.31, 0.09, 2.29),
+            GREY,
+            VINYL,
+        );
+        for z in [-0.661, 1.343] {
+            self.tube(
+                vec3(0.655, -0.046, z),
+                vec3(0.655, 0.61, z),
+                0.0025,
+                BLACK,
+                SEAL,
+                6,
+            );
+        }
+        // Two recessed screws in the kick panel, just below the rail.
+        for z in [-0.29, 0.29] {
+            self.face(vec3(0.914, -0.543, z), 0.017, 0.017, BLACK, SCREW);
+        }
+        // Spring clip and microphone handset beside the equipment rack.
+        self.place(vec3(0.44, -0.566, 0.458), Quat::from_rotation_y(-0.31));
+        self.block(Vec3::ZERO, vec3(0.023, 0.203, 0.084), DARK, SEAL);
+        self.block(
+            vec3(-0.025, 0.002, 0.),
+            vec3(0.041, 0.157, 0.063),
+            BLACK,
+            VINYL,
+        );
+        for y in [-0.075, 0.075] {
+            self.block(
+                vec3(-0.049, y, 0.),
+                vec3(0.044, 0.054, 0.072),
+                RUBBER,
+                VINYL,
+            );
+            self.face(vec3(-0.072, y, 0.), 0.04, 0.029, BLACK, GRILLE);
+        }
+        self.tube(
+            vec3(-0.024, -0.088, 0.),
+            vec3(-0.033, -0.231, 0.),
+            0.007,
+            DARK,
+            SEAL,
+            10,
         );
     }
 
@@ -380,7 +616,7 @@ impl Mesh<'_> {
                 at(0.54, -0.411, 0.578),
                 vec3(0.73, 0.016, 0.456),
                 GRAPHITE,
-                SATIN,
+                TOP,
             );
             self.turned(
                 at(0.774, -0.57, 0.352),
@@ -391,7 +627,7 @@ impl Mesh<'_> {
                     (0.008, 0.047, DARK, SEAL),
                     (0.008, 0., DARK, 0),
                 ],
-                16,
+                12,
             );
             for j in -3..=3 {
                 let y = j as f32 * 0.011;
@@ -428,27 +664,27 @@ impl Mesh<'_> {
             }
             // Pedal, hinge rod and fluted cover.
             self.place(at(0.735, -1.154, 0.205), Quat::from_rotation_z(0.235));
-            self.block(Vec3::ZERO, vec3(0.155, 0.014, 0.101), BLACK, SEAL);
+            self.block(Vec3::ZERO, vec3(0.155, 0.014, 0.101), BLACK, 53);
             self.tube(
                 vec3(-0.066, -0.016, -0.064),
                 vec3(-0.066, -0.016, 0.064),
                 0.009,
                 STEEL,
-                CHROME,
+                53,
                 10,
             );
-            for j in -4..=4 {
-                self.block(
-                    vec3(j as f32 * 0.015, 0.008, 0.),
-                    vec3(0.006, 0.003, 0.09),
-                    GREY,
-                    VINYL,
-                );
-            }
+            self.card(
+                Vec3::Y * 0.0076,
+                Vec3::Z * 0.096,
+                Vec3::X * 0.145,
+                GREY,
+                PEDAL,
+                [0., 0., 1., 1.],
+            );
             self.place(Vec3::ZERO, Quat::IDENTITY);
         }
         // Radio cradle, front edge of the right-hand equipment rack.
-        self.place(vec3(0.32, -0.611, 0.628), Quat::from_rotation_y(-0.23));
+        self.place(vec3(0.412, -0.587, 0.696), Quat::from_rotation_y(-0.827));
         self.block(Vec3::ZERO, vec3(0.094, 0.31, 0.309), BLACK, VINYL);
         self.block(
             vec3(-0.053, 0.08, 0.),
@@ -456,7 +692,7 @@ impl Mesh<'_> {
             GREY,
             SATIN,
         );
-        self.face(vec3(-0.061, 0.084, -0.032), 0.106, 0.045, DARK, SEAL);
+        self.face(vec3(-0.061, 0.084, -0.032), 0.106, 0.045, DARK, 54);
         for z in [0.044, 0.081] {
             self.turned(
                 vec3(-0.062, 0.085, z),
@@ -480,24 +716,24 @@ impl Mesh<'_> {
         // Hidden end of the rolling blind and the hand rail on its hem.
         self.place(Vec3::ZERO, Quat::IDENTITY);
         self.tube(
-            vec3(0.884, 0.603, -0.675),
-            vec3(0.884, 0.603, 1.235),
+            vec3(0.67, 0.66, -0.665),
+            vec3(0.67, 0.66, 1.345),
             0.043,
             GRAPHITE,
             VINYL,
             16,
         );
-        self.face(vec3(0.877, 0.562, 0.28), 1.898, 0.07, GRAPHITE, BLIND);
+        self.face(vec3(0.655, 0.61, 0.34), 2.00, 0.07, GRAPHITE, BLIND);
         self.tube(
-            vec3(0.878, 0.526, -0.675),
-            vec3(0.878, 0.526, 1.235),
+            vec3(0.655, 0.575, -0.663),
+            vec3(0.655, 0.575, 1.343),
             0.009,
             BLACK,
             RAIL,
             12,
         );
         // The small red pen sits in a shallow recess under the switch sheet.
-        self.place(vec3(0.616, -0.397, -0.58), Quat::from_rotation_y(0.39));
+        self.place(vec3(0.665, -0.397, -0.582), Quat::from_rotation_y(0.39));
         self.turned(
             Vec3::ZERO,
             Vec3::Z,
@@ -520,7 +756,7 @@ impl Mesh<'_> {
         // Quadrant and fixed escutcheon of the master controller.
         self.place(PIVOT, Quat::IDENTITY);
         self.block(vec3(0., 0.019, 0.), vec3(0.201, 0.006, 0.079), DARK, SEAL);
-        self.turned(
+        self.arc(
             Vec3::ZERO,
             Vec3::Z,
             &[
@@ -535,7 +771,8 @@ impl Mesh<'_> {
                 (0.035, 0.079, BLACK, SATIN),
                 (0.035, 0.0001, BLACK, 0),
             ],
-            24,
+            28,
+            14,
         );
         self.card(
             vec3(0., 0.052, 0.0351),
@@ -560,7 +797,7 @@ impl Mesh<'_> {
                 (0.139, 0.014, BLACK, SEAL),
                 (0.147, 0.016, BLACK, 0),
             ],
-            20,
+            16,
         );
         // Traverse the grip from the headlight end to the horn button.
         self.turned(
@@ -583,7 +820,7 @@ impl Mesh<'_> {
                 (0.075, 0.014, BLACK, VINYL),
                 (0.077, 0.012, BLACK, 0),
             ],
-            22,
+            18,
         );
         self.place(BELL, Quat::from_rotation_y(FRAC_PI_2));
         self.face(Vec3::ZERO, 0.024, 0.024, BLACK, KEY + Button::Bell as u32);
@@ -594,21 +831,21 @@ impl Mesh<'_> {
         // The shader fits both parallel arms and the segmented rubber edge
         // to the curved screen. Arm Y interpolates from spindle to carrier.
         for z in [-0.015, 0.014] {
-            self.block(vec3(-0.009, 0.5, z), vec3(0.013, 1., 0.012), RUBBER, ARM);
+            self.block(vec3(-0.009, 0.5, z), vec3(0.008, 1., 0.007), RUBBER, ARM);
         }
         for j in -4..=4 {
             let y = j as f32 * 0.116;
-            self.block(vec3(0., y, 0.), vec3(0.012, 0.116, 0.012), DARK, BLADE);
+            self.block(vec3(0., y, 0.), vec3(0.009, 0.116, 0.011), DARK, BLADE);
         }
         self.block(
             vec3(-0.011, 0., 0.),
-            vec3(0.018, 0.488, 0.014),
+            vec3(0.011, 0.368, 0.010),
             BLACK,
             BLADE,
         );
         self.block(
             vec3(-0.017, 0., 0.),
-            vec3(0.022, 0.065, 0.054),
+            vec3(0.016, 0.036, 0.04),
             GRAPHITE,
             BLADE,
         );
@@ -622,6 +859,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         rot: Quat::IDENTITY,
     };
     m.plates();
+    m.shell();
     m.cabinet();
     let lever = m.n as u32;
     m.controller();

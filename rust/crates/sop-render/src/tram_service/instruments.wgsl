@@ -1,22 +1,33 @@
 // 15T desk materials. Layout and typography live in assets/tram-15t.
 // Only this close surface uses the ink atlas. The existing per-instance pose
 // carries live instrument values, including the two brake latches.
-fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec3u,blade:f32)->vec3f {
+fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     var at=p;
     if tag==11u || tag==17u {
-        let travel=f32((state.y>>12u)&255u)*(.486/255.);
-        at.y-=travel*select(clamp((.597-p.y)/.07,0.,1.),1.,tag==17u);
+        let travel=f32((state.y>>12u)&255u)*(.532/255.);
+        at.y-=travel*select(clamp((.645-p.y)/.07,0.,1.),1.,tag==17u);
     }
     if tag==15u || tag==16u {
-        let a=mix(-.925,.925,blade);
+        let a=mix(-.797,.797,blade);
         let crank=vec2f(cos(a),sin(a));
-        let yz=vec2f(-.651,.30)+crank*select(p.y,1.,tag==16u)+vec2f(select(0.,p.y,tag==16u),p.z);
+        let yz=vec2f(-.769,.34)+crank*1.049*select(p.y,1.,tag==16u)+vec2f(select(0.,p.y,tag==16u),p.z);
         let curve=yz.y-.34;
-        at=vec3f(1.235-.21*yz.x-.12*yz.x*yz.x-.26*curve*curve+p.x,yz);
+        at=vec3f(1.285-.206*yz.x-.121*yz.x*yz.x-.237*curve*curve+p.x,yz);
     }
-    let press=(flags>>17u)&63u;
+    if tag==52u {
+        let travel=f32((state.w>>8u)&255u)/255.;
+        let angle=1.09*smoothstep(0.,1.,travel);
+        let hinge=vec2f(.13,-.825);
+        let q=p.xz-hinge;
+        let door=hinge+vec2f(q.x*cos(angle)-q.y*sin(angle),q.y*cos(angle)+q.x*sin(angle));
+        at=vec3f(door.x,p.y,door.y);
+    }
+    if tag==12u || tag==53u || tag==9u {
+        at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
+    }
+    let press=(flags>>17u)&127u;
     if tag>=100u && tag-99u==press {at-=n*select(.0014,.0028,tag>=104u&&tag<=108u);}
-    if (tag==18u && (flags&65536u)!=0u) || (tag==48u && (state.x&1048576u)!=0u){
+    if (tag==18u && (flags&65536u)!=0u) || (tag==88u && (state.x&1048576u)!=0u){
         at-=n*.004;
     }
     return at;
@@ -104,9 +115,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let settings=i.settings.x;
     let signals=i.settings.y;
     let extra=i.settings.z;
-    let selected=settings&127u;
+    let selected=settings&63u;
     let speed=u32(round(i.forward.x));
-    let dark=(flags&8388608u)!=0u;
+    let dark=(settings&64u)!=0u;
     let page=(signals>>10u)&3u;
     let paper=select(vec3f(.691,.729,.705),vec3f(.009,.013,.019),dark);
     let ink=select(vec3f(.009,.017,.024),cab_white,dark);
@@ -115,6 +126,20 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if p.y<30.{
         let t=cab_clock(p,u32(i.forward.z),vec2f(214.,18.),23.,lod);
         return mix(col,ink,min(1.,t*1.46));
+    }
+    // The parked vehicle has a red ring. An emergency message overlays the
+    // top of the speed arc just as it does on the service display.
+    if cab_inside(p,vec2f(214.,62.),vec2f(111.,19.)) {
+        if (flags&4u)!=0u || (settings&1048576u)!=0u{
+            let t=cab_word(p,cab_status(flags,settings),vec2f(214.,62.),211.,lod);
+            return mix(vec3f(.945,.211,.03),vec3f(.014,.007,.004),min(1.,t*1.6));
+        }
+        if (i.settings.w&262144u)!=0u{
+            let volume=(i.settings.w>>16u)&3u;
+            let x=(p.x-122.)/46.;
+            let lit=x>=0. && x<f32(volume)+1. && fract(x)<.87 && abs(p.y-62.)<11.;
+            return select(vec3f(.036,.056,.075),select(cab_green,cab_red,volume==0u),lit);
+        }
     }
     // A selected maximum and the vehicle limit are separate indications.
     let q=p-vec2f(214.,130.);
@@ -180,6 +205,10 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         if page==1u {line1=54u;line2=select(46u,43u,(signals&8388608u)!=0u);}
         if page==2u {line1=53u;line2=select(60u,59u,(flags&1u)!=0u);}
         if page==3u {line1=57u;line2=37u;}
+        if (i.settings.w&524288u)!=0u {
+            line1=58u;
+            line2=select(select(56u,53u,(flags&65u)!=0u),55u,(i.settings.w&3u)<3u);
+        }
         let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
         var t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
         if page==3u {
@@ -214,6 +243,8 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
     let settings=i.settings.x;
     let signals=i.settings.y;
     let flash=fract(i.forward.z*1.35)<.52;
+    let supply=i.settings.w&3u;
+    if supply==0u{return false;}
     if (settings&65536u)!=0u{return true;}
     switch id {
         case 1u:{return (signals&80u)!=0u && flash;}
@@ -228,18 +259,27 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
         case 10u:{return (flags&16u)!=0u;}
         case 15u:{return (settings&128u)==0u;}
         case 16u:{return (settings&128u)!=0u;}
-        case 17u,18u:{return true;}
+        case 17u:{return true;}
+        case 18u:{return supply==3u;}
         case 19u:{return (flags&8u)!=0u;}
         case 20u:{return (settings&8388608u)!=0u;}
         case 21u:{return (settings&32768u)!=0u;}
+        // Green on Opening proves closed. Red on Closing means open.
+        case 22u:{return ((settings>>9u)&63u)==0u;}
+        case 23u:{return ((settings>>9u)&63u)!=0u && ((flags&2u)==0u||flash);}
+        case 24u:{return (i.settings.w&4194304u)!=0u && ((settings>>9u)&63u)!=0u;}
+        case 25u:{return supply==2u;}
+        case 26u:{return supply==1u;}
+        case 27u,28u,29u:{return (i.settings.w&(4u<<(id-27u)))!=0u;}
+        case 30u,31u:{return ((i.settings.w>>20u)&3u)==id-29u;}
         default:{return false;}
     }
 }
 fn cab_lens(id:u32)->vec3f{
     switch id {
         case 3u:{return cab_blue;}
-        case 6u,7u,10u,12u:{return cab_red;}
-        case 8u,9u,11u,13u,19u,20u:{return vec3f(1.,.51,.018);}
+        case 6u,7u,10u,12u,23u,26u,31u:{return cab_red;}
+        case 8u,9u,11u,13u,19u,24u,25u,27u,28u,29u,30u:{return vec3f(1.,.51,.018);}
         default:{return cab_green;}
     }
 }
@@ -260,6 +300,8 @@ fn cab_active(k:u32,i:TramOutput)->bool{
         case 42u:{return (signals&512u)!=0u;}
         case 43u,44u,45u,46u:{return (settings>>21u&3u)==k-43u;}
         case 50u,51u:{return (signals>>20u&3u)==k-49u;}
+        case 69u:{return (i.settings.w&8388608u)!=0u;}
+        case 72u:{return (i.settings.w&524288u)!=0u;}
         default:{return false;}
     }
 }
@@ -267,7 +309,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let tag=u32(round(i.glow));
     let flags=i.caption;
     let settings=i.settings.x;
-    let slot=(flags>>17u)&63u;
+    let slot=(flags>>17u)&127u;
     let day=clamp(light.radiance.y*.46,0.,1.);
     let sky=vec3f(.787,.881,1.);
     let warm=vec3f(1.,.85,.65);
@@ -287,6 +329,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let grain=tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*465.)-.5;
     let lamp_power=.59+.137*f32((settings>>17u)&7u);
     if tag==1u || tag==2u {
+        if (i.settings.w&3u)<=1u {return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;}
         var col=vec3f(0.);
         if tag==1u {col=cab_lcd(texel,i,lod);}
         else {col=cab_terminal(texel,i,lod);}
@@ -299,18 +342,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let room=vec3f(.047,.052,.061)+sky*day*(.45+.23*max(n.y,0.))+warm*(cabin*.57+sun*.28);
     let d=film*2.-1.;
     let r=length(d);
-    let lens=tag>=21u && tag<=41u;
+    let lens=tag>=21u && tag<=51u;
     let key=tag>=100u;
     if tag==3u || key || lens {
         let mask=cab_tex(i.uv,lod);
-        let paper=vec3f(.013,.016,.02)+vec3f(.82,.88,.94)*mask*mask;
+        let paper=vec3f(.007,.009,.012)+vec3f(.665,.696,.736)*pow(mask,2.4);
+        let vinyl=vec3f(.042,.039,.032)*smoothstep(.239,.298,mask)*(1.-smoothstep(.334,.54,mask));
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.087*lamp_power*(1.-day);
-        var surface=(paper*(1.+grain*.065))*room+text;
+        var surface=((paper+vinyl)*(1.+grain*.092))*room+text;
         if tag==3u {
             // Light falloff from the rolled top lip and the two panel returns.
-            let ao=(.52+.48*smoothstep(0.,.147,edge.y))*(.55+.45*smoothstep(0.,.045,edge.x));
-            let broad=.006+.013*(1.-film.y)+.027*fresnel+.025*pow(shiny,24.);
+            let ao=(.34+.66*smoothstep(0.,.17,edge.y))*(.53+.47*smoothstep(0.,.053,edge.x));
+            let broad=.001+.0035*(1.-film.y)+.018*fresnel+.013*pow(shiny,24.)+.004*pow(1.-film.x,3.);
             return (surface+sky*day*broad)*ao;
         }
         let k=tag-100u;
@@ -318,40 +362,43 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let selected_key=key && cab_active(k,i);
         let door=k==4u || k==5u || k==6u || k==8u;
         if lens || door || k==2u {
-            if r>1.{discard;}
+            let shape=select(r,max(abs(d.x),abs(d.y)),tag==30u||tag==31u);
+            if shape>1.{discard;}
             let symbol=smoothstep(.078,.82,mask);
-            let reflection_band=.13*smoothstep(.5,.99,-d.y)+.15*pow(r,6.);
+            let reflection_band=.066*smoothstep(.52,.98,-d.y)+.028*pow(shape,6.);
             if k==2u {return room*i.c+sky*reflection_band*.43*day;}
             let id=select(select(14u,12u,k==6u),tag-20u,lens);
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
-            let on=select(selected_key||pushed,cab_lamp(id,i),lens);
-            let face=.35+.65*symbol;
-            let shell=room*(colour*.24+vec3f(.014))*(.47+.53*symbol);
-            let bloom=colour*lamp_power*select(0.,1.5,on)*(.85+.42*(1.-r));
+            let on=select(pushed,cab_lamp(id,i),lens);
+            let face=.084+.916*symbol;
+            let shell=room*(colour*select(.215,.47,door)+vec3f(.015))*(.104+.896*symbol);
+            let source=mix(colour,vec3f(1.),.52*(1.-smoothstep(.24,.91,shape)));
+            let bloom=source*lamp_power*select(0.,2.55,on)*(1.07-.38*shape);
             return shell+face*bloom+sky*reflection_band*(.16+.84*day);
         }
-        let bevel=1.-smoothstep(.0,.121,min(edge.x,edge.y));
-        surface+=sky*(.011+.067*bevel)*day;
-        if pushed || selected_key {
-            let fill=select(vec3f(.037,.24,.082),vec3f(.12,.43,.214),pushed);
-            surface+=fill*lamp_power*(.36+.44*bevel+.2*mask);
+        let bevel=(1.-smoothstep(.7,1.,r))*.022*smoothstep(.03,.81,-d.y);
+        surface+=sky*day*bevel;
+        if selected_key && (i.settings.w&3u)!=0u{
+            let led=length(d-vec2f(-.51,-.49));
+            surface+=cab_green*lamp_power*(1.-smoothstep(.1,.34,led));
         }
+        if pushed {surface+=vec3f(.04,.08,.102)*(1.-smoothstep(.32,.91,r));}
         return surface;
     }
     if tag==13u {
         if r>1.{discard;}
         let head=normalize(vec3f(d.xy,sqrt(max(0.,1.-r*r))));
         let shine=pow(max(0.,dot(head,normalize(vec3f(-.37,-.61,.52)))),10.);
-        let slot_dir=abs(d.x+.45*d.y);
+        let slot_dir=min(abs(d.x+.45*d.y),abs(d.y-.45*d.x));
         let recess=slot_dir<.128 && r<.6;
-        let bolt=vec3f(.257+.84*shine-.158*d.y)*select(1.,.06,recess || r>.85);
+        let bolt=vec3f(.145+.84*shine-.097*d.y)*select(1.,.08,recess || r>.85);
         return bolt*(room+sky*day*.29);
     }
-    if tag==18u || tag==48u {
+    if tag==18u || tag==88u {
         if r>1.{discard;}
         let cap=vec3f(.75,.018,.012)*(.8+.41*smoothstep(.76,.94,r));
-        let arrow=(r>.57 && r<.65 && abs(d.x)>.23);
-        return mix(cap,vec3f(.8),select(0.,1.,arrow))*room+sky*day*(.083-.081*d.y);
+        let lettering=cab_tex(vec2f(1488.,320.)+i.uv*48.,lod+.15);
+        return mix(cap,vec3f(.791),lettering)*room+sky*day*(.046-.037*d.y);
     }
     if tag==11u {
         let thread=tram_noise(vec2f(p.z*390.,p.y*6600.));
@@ -365,18 +412,51 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let bands=.052+.51*glass+.25*smoothstep(.43,.85,up)+.72*pow(shiny,95.);
         return sky*bands*(.085+.92*day)+warm*(.045+.25*glass)*cabin+i.c*.057;
     }
+    if tag==12u || tag==19u {
+        let rib=abs(fract(select(film.y*9.,film.x*23.,tag==19u))-.5);
+        let comb=select(.13+.234*smoothstep(.15,.24,rib),.05+.71*smoothstep(.14,.28,rib),tag==19u);
+        return (i.c+vec3f(.083))*room*comb;
+    }
+    if tag==14u {
+        // Contact shadows at the roller, the end of the pen and the sheet.
+        let z=abs(p.z);
+        let recess=length(max(abs(p.xz-vec2f(.597,-.418))-vec2f(.108,.052),vec2f(0.)));
+        let cap=length(vec2f(p.x-.665+(p.z+.582)*.39,max(0.,abs(p.z+.582)-.065)));
+        let side=mix(.37,1.,smoothstep(.334,.417,z));
+        let lip=1.-.73*smoothstep(.616,.787,p.x+max(0.,z-.398)*.185);
+        let ao=(.35+.65*smoothstep(0.,.045,recess))*(.19+.81*smoothstep(.003,.019,cap));
+        let brushed=tram_noise(p.xz*vec2f(196.,9.));
+        let glow=.102*exp(-abs(p.z+.613+.21*p.x)*16.)*day;
+        return (i.c*(1.+grain*.07+brushed*.031)*room+sky*glow)*side*lip*ao;
+    }
+    if tag==54u {
+        let value=cab_number(i.uv*vec2f(106.,45.),28u,2u,vec2f(76.,23.),36.,1.);
+        let led=distance(fract(i.uv*vec2f(6.,1.)),vec2f(.5));
+        return i.c*room+select(vec3f(0.),cab_green,i.uv.x<.49 && led<.094)+cab_red*value;
+    }
     if tag==9u && n.y>.55 {
         let stitch=abs(fract(vec2f(p.x+p.z,p.z-p.x)*24.)-.5);
         let tread=(1.-smoothstep(.11,.18,stitch.x))*(1.-smoothstep(.26,.41,stitch.y));
         return (i.c+vec3f(.107*tread+grain*.03))*room*.73;
     }
+    if tag==8u {
+        let contact=1.-.62*smoothstep(.67,.942,p.x);
+        let edge_light=.03+.073*pow(shiny,36.)+.08*fresnel;
+        let fall=mix(.23,.82,smoothstep(.433,.611,-p.y))*(1.-.65*smoothstep(.67,1.22,-p.y));
+        let brushed=tram_noise(vec2f((p.x+p.z)*18.,p.y*830.))-.5;
+        let ao=select(1.,contact*fall,p.y<-.4);
+        return (i.c*room*(1.+brushed*.044)+sky*day*edge_light)*ao;
+    }
+    if tag==15u || tag==16u {
+        return i.c*room*.48+vec3f(.013)*max(n.y,0.)*day;
+    }
     let vinyl=tag==7u||tag==5u;
-    let polished=tag==6u||tag==8u;
-    let rough=select(select(.2,.37,vinyl),.12,polished);
-    let strength=select(select(.082,.036,vinyl),.27,polished);
+    let polished=tag==6u;
+    let rough=select(select(.2,.31,vinyl),.12,polished);
+    let strength=select(select(.052,.031,vinyl),.245,polished);
     let spec=pow(shiny,1./(rough*rough));
     let gloss=strength*(spec+.55*fresnel+.24*smoothstep(.14,.81,reflection.y));
-    let ao=select(1.,.31+.69*smoothstep(.372,.53,-p.y),tag==8u && p.y<-.34);
+    let ao=select(1.,.71+.29*smoothstep(-.01,.012,n.y),vinyl);
     let surface=i.c*(1.+grain*rough*.54);
     return (surface*room+sky*gloss*day+warm*gloss*cabin)*ao;
 }

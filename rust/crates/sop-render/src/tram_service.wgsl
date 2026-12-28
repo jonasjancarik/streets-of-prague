@@ -15,18 +15,18 @@ struct TramOutput {
     @location(7) @interpolate(flat) caption:u32,
     @location(8) local:vec3f,
     @location(9) local_n:vec3f,
-    @location(10) @interpolate(flat) settings:vec3u,
+    @location(10) @interpolate(flat) settings:vec4u,
     @location(11) facet:vec2f,
 };
 @vertex fn vs_tram(@location(0)p:vec3f,@location(1)n:vec3f,@location(2)c:vec3f,
     @location(3)opening:vec3f,@location(4)glow:f32,@location(5)uv0:vec2f,
-    @builtin(instance_index)i:u32)->TramOutput {
+    @builtin(instance_index)i:u32,@builtin(vertex_index)vertex:u32)->TramOutput {
     let pose=tram_poses[i];
     var o:TramOutput;
     o.surface=u32(pose.control.y);
     o.caption=u32(pose.control.z);
     o.forward=pose.model[0].xyz;
-    o.settings=vec3u(0);
+    o.settings=vec4u(0);
     o.facet=vec2f(0.);
     o.local_n=n;
     o.local=p;
@@ -34,10 +34,29 @@ struct TramOutput {
     o.glow=glow;
     o.uv=uv0;
     var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
+    if o.surface==1u && pose.text.y>0. {
+        // Collapse just the fixed wiper's triangles on the driven shell.
+        if vertex>=u32(pose.text.z) && vertex<u32(pose.text.w) {at=vec3f(0.);}
+        let switches=u32(pose.text.y)-1u;
+        if p.x>5. && p.y<1.1 && glow>2. {
+            let beam=switches&3u;
+            o.glow=glow*select(select(f32(beam)*.19,1.,beam==2u),1.48,(switches&4u)!=0u);
+            let dir=select(16u,32u,p.z>0.);
+            if (switches&(64u|dir))!=0u && fract(pose.text.x*1.35)<.52 && abs(p.z)>.94 {
+                o.glow=2.7;
+                o.c=vec3f(1.,.254,.016);
+            }
+        }
+    }
+    if o.surface==2u && pose.text.y>0. {
+        o.settings.y=u32(pose.text.y)-1u;
+        o.settings.x=1u;
+    }
     if o.surface==7u {
         o.caption=u32(pose.text.z);
-        o.forward=vec3f(pose.text.xy,pose.text.w);
-        o.settings=vec3u(pose.control.zxw);
+        let motion=u32(pose.text.x);
+        o.forward=vec3f(f32(motion&8191u)*.01,f32(motion>>13u)*.001-1.,pose.text.w);
+        o.settings=vec4u(vec3u(pose.control.zxw),u32(pose.text.y));
         o.facet=opening.xy;
         o.local_n=(pose.model*vec4f(n,0.)).xyz;
         at=cab_motion(p,n,u32(glow),o.caption,o.settings,pose.control.x);

@@ -134,7 +134,8 @@ mod tests {
         assert_eq!(cache.counts().cpu_bytes,old_cpu.bytes());assert_eq!(cache.counts().external_gpu_bytes,old_gpu.bytes());
         drop((old_cpu,old_gpu));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
         eprintln!("actual37routes/184layers/14144rows: storage={storage:?},portable={portable:?}; same96B and complete old/current+candidate+Queue invoice");
-        let mut frame = Frame::new();
+        let mut frame = Frame::new(&source);
+        assert_eq!(frame.stock_wiper.len(),192,"only the fitted links and rubber");
         for (kind, k) in source.metadata.kinds.iter().enumerate() {
             let matrix = glam::DMat4::from_translation(glam::dvec3(3., 5., -7.))
                 * glam::DMat4::from_rotation_y(0.7)

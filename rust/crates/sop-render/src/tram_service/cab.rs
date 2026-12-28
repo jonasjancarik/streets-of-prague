@@ -15,6 +15,49 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     geometry::fill(vertices)
 }
 
+/// Recognise the fitted wiper in the canonical, unindexed 15T front.
+/// Two 60-vertex links precede two 36-vertex rubber blade sections.
+/// The stock draw remains unchanged for every other tram. Fail closed
+/// if the bank no longer has the expected geometry.
+pub(super) fn stock_wiper(
+    source: &sop_world::models::tram_service::PreparedTrams,
+) -> std::ops::Range<u32> {
+    let section = &source.metadata.kinds[0].sections[0];
+    let body = &source.metadata.draws[section.body];
+    let first = body.first as usize;
+    let vertices = &source.vertices[first..first + body.count as usize];
+    let blade = |v: &Vertex| {
+        let [x, y, z] = v.position;
+        x > 4.9
+            && (1.48..2.6).contains(&y)
+            && (0.67..0.77).contains(&z)
+            && v.colour[0] < 0.006
+            && v.glow == 0.
+    };
+    let Some(at) = vertices.iter().position(blade) else {
+        return 0..0;
+    };
+    if at < 120
+        || at % 3 != 0
+        || at + 72 > vertices.len()
+        || !vertices[at..at + 72].iter().all(blade)
+    {
+        return 0..0;
+    }
+    if !vertices[at - 120..at].iter().all(|v| {
+        let [x, y, z] = v.position;
+        x > 5.08
+            && (1.2..2.04).contains(&y)
+            && (-0.04..0.76).contains(&z)
+            && (0.014..0.015).contains(&v.colour[0])
+            && v.glow == 0.
+    }) {
+        return 0..0;
+    }
+    let blade = body.first + at as u32;
+    blade - 120..blade + 72
+}
+
 macro_rules! define_controls {
     ($($name:ident = ($plate:expr,$x:expr,$y:expr,$w:expr,$h:expr),)*) => {
         #[repr(u8)]
@@ -29,7 +72,7 @@ macro_rules! define_controls {
                 match self { $(Self::$name=>stringify!($name),)* }
             }
         }
-        const _: ()=assert!(BUTTONS.len()<64);
+        const _: ()=assert!(BUTTONS.len()<128);
     };
 }
 include!("cab/layout.rs");

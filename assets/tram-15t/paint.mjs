@@ -41,6 +41,22 @@ export async function paint({font,width,height,stops}){
     const line=d=>path(d,c,1.3);
     const solid=d=>path(d,null,0,c);
     switch(id){
+      case 'rail1':case 'rail2':
+        box(-6,3,4,4,2,null,c);box(6,3,4,4,2,null,c);
+        line('M-3 2H3V5H-3Z');
+        for(const a of id==='rail1'?[0]:[-2.2,2.2])line('M'+a+' -6v6m-2 -2l2 2 2 -2');break;
+      case 'keyOpen':case 'keyClose':
+        box(0,0,9,16,2,null,c);box(0,-3,6,6,.5,null,c);
+        label('K',0,4,7,6,c);solid(id==='keyOpen'?'M6 -3L9 0L6 3Z':'M9 -3L6 0L9 3Z');break;
+      case 'brake':case 'relief':
+        box(0,0,9,9,4.5,null,c,.92);
+        line('M-6 -4Q-9 0 -6 4M6 -4Q9 0 6 4M-11 0H-7M7 0H11');
+        if(id==='relief')label('N',0,0,7,6,c);break;
+      case 'switch0':case 'switch1':
+        line('M-6 2H6L-6 6ZM-6 -2H6L6 -6Z');
+        if(id==='switch0')line('M-8 -7L8 7');break;
+      case 'ledtest':line('M-9 0H-4M4 0H9M-2.7 -2.7L2.7 2.7M-2.7 2.7L2.7 -2.7');
+        box(0,0,8,8,4,null,c);break;
       case 'sun':
         box(0,0,6,6,3,c);
         for(let i=0;i<8;i++){line('M0 -5V-7');g.rotate(Math.PI/4);}break;
@@ -86,7 +102,7 @@ export async function paint({font,width,height,stops}){
     buttons[id]=[side,x,y,w,h];
   }
   function lamp(name,x,y,id=0,n=20){
-    box(x,y,n,n,n/2,'#eeeeee');
+    box(x,y,n,n,(id===10||id===11)?2.4:n/2,'#eeeeee');
     if(name)symbol(name,x,y,n/24,black);
     lamps.push({label:name||'spare',data:[side,x,y,n,id]});
   }
@@ -140,7 +156,7 @@ export async function paint({font,width,height,stops}){
   }
   for(const x of [51,76,108,133,158])capsule(x,133,24,52);
   tactile('Bright',51,122,'+',17);tactile('Dim',51,144,'−',17);
-  label('TEST',76,117,5,20);symbol('sun',76,126,.64);
+  label('TEST',76,117,5,20);symbol('ledtest',76,126,.7);
   tactile('Test',76,144,'',17);
   label('JAS|SIGNÁLEK',51,166,4.8,23);label('TEST|SIGNÁLEK',76,166,4.8,23);
   lamp('',108,122,14,18);tactile(null,108,144,'',17);
@@ -148,7 +164,7 @@ export async function paint({font,width,height,stops}){
   lamp('rear',158,122,8,18);tactile('Fog',158,144,'',17);
   label('VAROVNÁ|SVĚTLA',133,166,5,24);label('ZADNÍ|MLHOVKA',158,166,5,24);
   capsule(73,204,24,50);
-  tactile(null,73,193,'K',16);tactile(null,73,215,'K',16);
+  tactile('CabDoorOpen',73,193,'keyOpen',16);tactile('CabDoorClose',73,215,'keyClose',16);
   label('DVEŘE|KABINY',73,237,5.1,30);
   selector(134,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
   symbol('tram',134,217,.76);
@@ -157,7 +173,7 @@ export async function paint({font,width,height,stops}){
   box(324,130,285,236,4,'#474747',black,1.8);
   box(317,130,232,174,3,black,'#252525',3);
   for(let i=0;i<12;i++)box(208+i*21,7,17,3,1.4,black);
-  const upper=[['Day','moon'],[null,'speaker'],[null,'i'],[null,'△'],[null,'V>0'],[null,'V=0'],['Brightness','sun'],['AutoBrightness','◐'],['Functions','F']];
+  const upper=[['Day','moon'],['Volume','speaker'],['Help','i'],[null,'△'],[null,'V>0'],[null,'V=0'],['Brightness','sun'],['AutoBrightness','◐'],['Functions','F']];
   upper.forEach(([id,mark],i)=>soft(id,218+26*i,28,mark,22,18));
   [[64,'Reset','C'],[96,'PageUp','up'],[126,'PageDown','down'],[164,'Enter','E'],[202,'Trip','•']].forEach(([y,id,mark])=>soft(id,449,y,mark,19,id==='Enter'?40:23));
   ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
@@ -169,7 +185,7 @@ export async function paint({font,width,height,stops}){
   for(let i=0;i<4;i++){
     const x=517+24*i;
     label('ABCD'[i],x,24,5.9);label('ABCD'[i],x,82,5.9);
-    lamp('axle',x,40,10,19);lamp('axle',x,68,11,17);
+    lamp('brake',x,40,10,21);lamp('relief',x,68,11,19);
   }
   // Mirror directional pad, with separate selection LEDs.
   for(const [i,id] of ['West','Up','East','Down'].entries()){
@@ -181,7 +197,9 @@ export async function paint({font,width,height,stops}){
   }
   box(553,137,9,14,2,null,ink);path('M559 141V130L564 127',ink);
   for(const [x,id,mark] of [[524,'Left','L'],[582,'Right','P']]){
-    box(x,166,18,17,2,key,ink);symbol(mark,x,166,.8);button(id,x,166,19);
+    g.save();g.translate(x,166);g.scale(id==='Left'?1:-1,1);
+    path('M-9 -16Q-9 -19 -6 -16L13 5Q15 7 11 7H-7Q-9 7 -9 5Z',ink,1.3,key);
+    g.restore();symbol(mark,x,165,.72);button(id,x,166,19);
     lamp('',x,107,id==='Left'?15:16,5);
   }
   label('ZRCÁTKA',553,180,5.8);
@@ -192,20 +210,22 @@ export async function paint({font,width,height,stops}){
   plate(-1,380);
   // Left electrical, heating and cab light groups.
   capsule(53,92,28,58);
-  tactile(null,53,79,'ZAP');tactile(null,53,105,'VYP');
+  tactile('BatteryOn',53,79);tactile('BatteryOff',53,105);
+  for(const [y,t] of [[79,'ZAP'],[105,'VYP']]){label(t,53,y-4,4.5);symbol('battery',53,y+2,.65);}
   capsule(81,92,27,58);lamp('battery',81,79,17);lamp('battery',81,105,13);
   label('BATERIE',67,56,6.6);label('BATERIE',53,128,5.4,28);label('PODPĚTÍ',81,128,5.4,28);
-  selector(71,184,[[null,'VYPNUTO'],[null,'ZAPNUTO'],[null,'TRAKCE']],'ŘÍZENÍ',112,69);
-  lamp('',113,179,18,4);
-  capsule(155,92,29,59);label('SOS',155,79,9);
+  selector(71,184,[['SystemOff','VYPNUTO'],['Standby','ZAPNUTO'],['Traction','TRAKCE']],'ŘÍZENÍ',112,69);
+  lamp('',112,179,18,4);lamp('',48,157,25,4);lamp('',26,210,26,4);
+  capsule(155,92,29,59);label('SOS',155,73,7);label('(( • ))',155,81,6);
   tactile(null,155,105);label('TÍSEŇ',155,128,6.2);
   capsule(207,92);lamp('',207,80,13);tactile(null,207,104);
   selector(305,87,[['CabOff','0'],['CabHalf','1/2'],['CabFull','2/2'],['CabReading','ULIČKA']],'OSVĚTLENÍ KABINY',102,64);
   symbol('sun',305,99,.8);
-  for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',13],[234,'mirror','TOPENÍ|ZRCÁTEK',13],[288,'air','TOPENÍ|PODNOŽKY',13]]){
-    capsule(x,180);lamp(mark,x,168,id);tactile(null,x,192);label(t,x,219,5.5,26);
+  for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',27],[234,'mirror','TOPENÍ|ZRCÁTEK',28],[288,'air','TOPENÍ|PODNOŽKY',29]]){
+    capsule(x,180);lamp(mark,x,168,id);tactile(({207:"HeatGlass",234:"HeatMirrors",288:"HeatFoot"})[x],x,192);label(t,x,219,5.5,26);
   }
-  capsule(315,180);tactile(null,315,168,'knob');tactile(null,315,192,'knob');
+  capsule(315,180);tactile('FootUp',315,168,'knob');tactile('FootDown',315,192,'knob');
+  symbol('up',320,170,.34);symbol('down',320,194,.34);
   label('PODNOŽKA',315,219,5,27);
 
   plate(1,360);
@@ -214,8 +234,8 @@ export async function paint({font,width,height,stops}){
     capsule(x,63);lamp(icon,x,51,id);tactile(null,x,75);
   }
   label('SKLUZ',40,98,6.2);
-  capsule(98,63);tactile('RailTwo',98,51,'axle');tactile('RailOne',98,75,'axle');
-  label('II',98,46,5.8);label('I',98,70,5.8);label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
+  capsule(98,63);tactile('RailTwo',98,51,'rail2');tactile('RailOne',98,75,'rail1');
+  label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
   capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
   capsule(40,217);lamp('speaker',40,205,20);tactile('Announce',40,229);
   label('HLÁŠENÍ ZASTÁVEK',40,251,5.3,61);
@@ -233,18 +253,19 @@ export async function paint({font,width,height,stops}){
       else path('M-1 -10L-10 0L-1 10Z',black,1.3,fill);
     }
     g.restore();
+    if(name!=='First')lamp('',x-11,y-11,({Open:22,Close:23,Release:24})[name],5);
     button(name,x,y,29);
     label(t,x,y+23,5.9,54);
   }
   label('DVEŘE',129,178,7.5);
   capsule(218,139);lamp('A',218,127,21);tactile('Automatic',218,151);label('DVEŘE|AUTOMAT',218,176,5.9);
   label('VYPNUTÍ|REKUPERACE',277,91,5.6);
-  for(const [x,id] of [[277,13],[304,12]]){
-    capsule(x,130);lamp('network',x,118,id);tactile(null,x,142);
-    label('VÝHYBKA|'+(id===13?'0':'I'),x,168,5,26);
+  for(const [x,j] of [[277,0],[304,1]]){
+    capsule(x,130);lamp('switch'+j,x,118,j+30);tactile(j?'PointThrow':'PointCoast',x,142);
+    label('VÝHYBKA|'+(j?'I':'0'),x,168,5,26);
   }
-  selector(292,211,[['Intermittent','–'],['WiperOff','0'],['Slow','1×'],['Fast','2×']],'STĚRAČ A OSTŘIKOVAČ',99,61);
-  symbol('wiper',292,224,.87);button('Wash',292,224,19);
+  selector(292,211,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',104,67);
+  box(292,224,19,19,10,key,ink,1);symbol('wiper',292,224,.83);button('Wash',292,224,19);
   button('TurnLeft',204,208,23,34);button('TurnRight',232,208,23,34);
   label('SMĚROVKY',218,239,6.2);
 
@@ -300,6 +321,15 @@ export async function paint({font,width,height,stops}){
   g.fillStyle='black';g.fillRect(0,0,672,320);
   [...'0123456789:−'].forEach((n,i)=>label(n,16+32*i,25,42,30,ink,740));
   ['AUTO','DISP','+5','−5'].forEach((n,i)=>label(n,414+60*i,25,19,55));
+  // Three curved STOP legends around each red mushroom.
+  g.save();g.translate(648,24);
+  for(let i=0;i<3;i++){
+    for(const [j,l] of [...'STOP'].entries()){
+      g.save();g.rotate((j-1.5)*.352);label(l,0,-16,8.5,6.6,ink,770);g.restore();
+    }
+    g.rotate(Math.PI*2/3);
+  }
+  g.restore();
   const messages=[
     'BLOKOVÁNÍ JÍZDY','ZAVÍRÁNÍ DVEŘÍ','NOUZOVÁ BRZDA','ZÁCHRANNÁ BRZDA',
     'PŘEKÁŽKA VE DVEŘÍCH','ZASTÁVKA','PŘÍŠTÍ ZASTÁVKA','BEZ CESTUJÍCÍCH',

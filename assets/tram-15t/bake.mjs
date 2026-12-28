@@ -15,7 +15,9 @@ Ten Fifteen Twenty Thirty Forty Fifty Plus Minus
 CameraLeft CameraRight Hazard Fog LightsOff Position Dipped Beam
 ShadeUp ShadeDown WiperOff Intermittent Slow Fast Wash
 CabOff CabHalf CabFull CabReading TurnLeft TurnRight Rescue RailOne RailTwo
-Announce Functions PageUp PageDown Enter Trip`.split(/\s+/);
+Announce Functions PageUp PageDown Enter Trip Single
+BatteryOn BatteryOff SystemOff Standby Traction HeatGlass HeatMirrors HeatFoot
+FootUp FootDown CabDoorOpen CabDoorClose Volume Help PointCoast PointThrow`.split(/\s+/);
 const stops=`Sídliště Řepy|Blatiny|Slánská|Hlušičkova|Krematorium Motol|Motol|Vozovna Motol|Hotel Golf|Poštovka|Kotlářka|Kavalírka|Klamovka|U Zvonu|Bertramka|Anděl|Arbesovo náměstí|Švandovo divadlo|Újezd|Národní divadlo|Národní třída|Lazarská|Vodičkova|Václavské náměstí|Jindřišská|Hlavní nádraží|Viktoria Žižkov|Lipanská|Olšanské náměstí|Olšanská|Nákladové nádraží Žižkov|Biskupcova|Ohrada|Vozovna Žižkov|Strážní|Chmelnice|Kněžská luka|Spojovací`.split('|');
 const font=readFileSync(resolve(root,'rust/assets/fonts/Inter.ttf')).toString('base64');
 const browser=await chromium.launch({channel:'chrome',headless:true,

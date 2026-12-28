@@ -100,6 +100,7 @@ pub struct Status {
     pub sequence: u64,
 }
 struct Frame {
+    stock_wiper: Range<u32>,
     rows: Vec<Packed>,
     input: Vec<Instance>,
     // Scratch stays separate so rejected packets leave the last picture intact.
@@ -109,8 +110,9 @@ struct Frame {
     status: Status,
 }
 impl Frame {
-    fn new() -> Self {
+    fn new(source:&PreparedTrams) -> Self {
         Self {
+            stock_wiper: cab::stock_wiper(source),
             rows: Vec::with_capacity(MAX_INSTANCES),
             input: Vec::with_capacity(MAX_INSTANCES),
             keys: Vec::with_capacity(MAX_INSTANCES),
@@ -200,6 +202,7 @@ impl Frame {
             *range = first..first;
             first += count;
         }
+        let driver=input.iter().find(|r|r.draw==cab::DESK);
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
@@ -225,7 +228,11 @@ impl Frame {
                     } as f32,
                     if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
                 ],
-                text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() } else { [
+                text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() }
+                    else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
+                        && let Some(desk)=driver.filter(|d|d.id==i.id) {
+                        [desk.instruments[3],desk.instruments[6]+1.,self.stock_wiper.start as f32,self.stock_wiper.end as f32]
+                    } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
                     0.,
@@ -652,7 +659,7 @@ impl Renderer {
         }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let mut frame = Frame::new();
+        let mut frame = Frame::new(source);
         frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes() + CAMERA_BYTES;
         frame.status.texture_bytes = texture_bytes(source.images.len())+cab::mask::BYTES as u64+poses.texture_bytes()+mirrors::TARGET_BYTES;
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
