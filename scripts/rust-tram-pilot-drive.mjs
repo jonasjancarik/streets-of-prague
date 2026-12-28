@@ -552,7 +552,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click('Automatic');
      assert(!run().automatic);
      assert.equal(run().served,1);
-     if(deskOnly){await drag('cruise');break;}
+     if(deskOnly){
+       const halt=actor().halt;
+       const stationBefore=actor().station;
+       await drag('cruise');
+       assert(actor().station>stationBefore+.5);
+       assert.equal(actor().halt,halt,'alignment changed stop');
+       assert.equal(run().served,1);
+       assert(run().exchanged);
+       break;
+     }
    }
  }
  if(routeOnly)assert.deepEqual([...clicked],['Open','Close']);

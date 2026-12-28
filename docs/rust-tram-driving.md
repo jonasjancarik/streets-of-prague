@@ -21,6 +21,8 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
   signed distance, track speed and served or skipped stops. Pass the marker
   by more than nine metres without serving it and the stop counts as missed.
 * To hand back the run, press **E** at a stop with the doors fully closed.
+  If you inch forwards and stop within the same nine-metre window you can
+  still hand over. Opening again does not count a second service.
 
 The [controller](../rust/crates/sop-core/src/trams/t15.rs) uses estimated
 forces and a fixed loaded mass. It blends electric and mechanical braking,

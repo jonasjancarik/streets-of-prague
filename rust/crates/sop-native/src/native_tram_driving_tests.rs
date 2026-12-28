@@ -63,6 +63,23 @@ fn actual_driver(){
         assert_eq!(run.missed,0);
         if i==5 {break;}
         run.exchanged=true;
+        run.served=(i+1) as u32;
+        if i==3 {
+            // At Újezd a short adjustment after closing must keep the same
+            // platform eligible for handover, without a second boarding.
+            let start=v.station;
+            for k in 0..250 {
+                let movement=if k<80 {1.}else{-1.};
+                owner.service.drive_steps(1./60.,Some(id),sop_core::trams::manual::Controls{movement,..Default::default()},&owner.net).unwrap();
+            }
+            let v=owner.service.actor(id).unwrap();
+            let duty=v.manual.as_ref().unwrap().duty.as_ref().unwrap();
+            assert!(v.station>start+0.5 && v.speed==0.);
+            assert_eq!(v.halt, first+i);
+            assert!(route.stop_gap(v).abs()<=9. && v.dwell>0.);
+            assert!(duty.exchanged);
+            assert_eq!(duty.served,4);
+        }
         let marker=route.halts[first+i+1].station;
         for _ in 0..12000 {
             let v=owner.service.actor(id).unwrap();

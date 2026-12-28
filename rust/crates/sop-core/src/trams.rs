@@ -708,7 +708,10 @@ impl Service {
             let front = v.station + HALF;
             if v.speed > line.speed_limit(front) + 0.28 { run.overspeed_s += dt; }
             let distance = line.ahead(front, line.halts[v.halt].station);
-            if (distance > line.length / 2. && distance < line.length - 9.) || (run.exchanged && v.speed > 0.) {
+            // The first notch may only align a doorway or close a short
+            // gap. Keep this platform and its single passenger exchange until
+            // the front actually leaves the same zone used for handover.
+            if distance > line.length / 2. && distance < line.length - 9. {
                 if !run.exchanged { run.missed += 1; }
                 run.exchanged = false;
                 v.halt = (v.halt + 1) % line.halts.len();
