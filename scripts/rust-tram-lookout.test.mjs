@@ -86,6 +86,50 @@ test('brake for the next estate across the tracks between Švandovo and Újezd',
   }
 });
 
+test('the tram still occupies the crossing one second after the nose reaches it',()=>{
+  const sedan={...car,class:'sedan',x:8.2,y:-12,h:Math.PI/2,vx:0,vy:4.3};
+  const alert=straight(0,4.4,[sedan],-.008);
+  assert(alert.cars[0].conflicting && !alert.emergency && alert.limit<4);
+  assert.equal(straight(0,4.4,[{...sedan,vy:1}]).limit,Infinity);
+  const close={...sedan,x:3.62,y:-6.45,h:Math.acos(-.08),vx:.56,vy:4.04};
+  assert(straight(0,3.83,[close],-.008).emergency);
+  // A driver reaching only the side of the tram merits caution, not a
+  // rail brake. If a car will enter the nose envelope, use the latter.
+  assert(!straight(0,3.83,[{...close,y:-8.5}],-.008).emergency);
+});
+
+test('hold service braking as a hatch straightens onto the opposite track',()=>{
+  const hatch={...car,x:14.40,y:2.46,h:-Math.acos(-.97),vx:-5.58,vy:1.06,angular_velocity:.28};
+  const road=straight(0,4.91,[hatch],-.001);
+  assert(road.limit<2 && !road.emergency && road.cars[0].conflicting);
+  for(const changed of [{vy:-.8},{braking:true},{y:2.11},{x:9},{vy:.1}]){
+    assert(straight(0,4.91,[{...hatch,...changed}],-.001).emergency);
+  }
+  assert.equal(straight(0,4.0,[{...hatch,y:2.8,h:Math.acos(-.99)}]).limit,Infinity);
+});
+
+test('anticipate an oncoming turn and hold the brake across marginal samples',()=>{
+  const suv={...car,class:'suv',x:31.6,y:5.72,h:Math.acos(-.99),
+    vx:-4.6,vy:-.53,angular_velocity:.19,braking:true};
+  const early=straight(0,7.91,[suv],.009);
+  assert(early.limit<4.5 && !early.emergency);
+  assert.equal(straight(0,7.91,[{...suv,angular_velocity:0,vy:0}],.009).limit,Infinity);
+  const first={...suv,x:20.15,y:4.44,h:Math.acos(-.89),vx:-2.22,vy:-1.79,
+    angular_velocity:.42,braking:false};
+  const hard=straight(0,7.41,[first],.008,0,47475);
+  assert(hard.emergency && hard.cars[0].brakeNow);
+  const next={...first,x:16.58,y:3.56,h:Math.acos(-.78),vx:-2.10,vy:-2.57,
+    angular_velocity:.53};
+  const another={...next,id:{slot:69,generation:3}};
+  const frame=(car,speed)=>straight(0,speed,[car],.008,0,47475,hard.cars);
+  // No gap at the intermediate heading. With slightly less speed
+  // only the previous emergency application needs to be sustained.
+  assert(frame(next,6.20).emergency);
+  assert(!frame(another,5.55).emergency);
+  assert(frame(next,5.55).emergency);
+  assert(!frame(next,5.25).emergency);
+});
+
 test('the same obstruction on wet rails can require the emergency input sooner',()=>{
   const stalled={...car,x:16,y:0,vx:0};
   assert(!straight(0,5,[stalled],0,0).emergency);
@@ -96,7 +140,12 @@ test('the same obstruction on wet rails can require the emergency input sooner',
 test('follow the rails round a corner and ignore cars on their tangent',()=>{
   const turn=lookout([[0,0],[10,0],[10,0],[10,65]]);
   const cutting={...car,x:10,y:14,h:Math.PI/2,vx:0,vy:0};
-  const result=turn(7,7,[cutting,car]);
+  // A car parked on the approach tangent is clear. A car moving
+  // towards the exit at 10 m/s crosses just behind the cab after 1 s.
+  const result=turn(7,7,[cutting,{...car,vx:0}]);
+  const entering=turn(7,7,[car]);
+  assert(entering.cars[0].conflicting && !entering.emergency);
+  assert.equal(turn(7,7,[{...car,vx:10,h:0}]).limit,Infinity);
   assert.equal(result.cars.length,1);
   assert.equal(result.cars[0].ahead,17);
   assert(result.limit < 7);

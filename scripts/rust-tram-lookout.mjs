@@ -17,7 +17,7 @@ export function lookout(pts){
     segments.push({start:length,x,y,fx:(u-x)/d,fy:(v-y)/d,d});
     length+=d;
   }
-  return (front,speed,traffic,grade=0,wet=0,mass=48000)=>{
+  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[])=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+60);
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
@@ -58,22 +58,27 @@ export function lookout(pts){
       const enters=left*across<0 && Math.abs(parallel)<.67 && Math.abs(across)>.8;
       if(closest>11&&!enters)continue;
       const meeting=Math.min(enters?3.2:2.2,Math.max(0,gap)/Math.max(1,speed-forward));
-      const side=left+across*meeting;
+      // The rest of the 31 m car is still crossing after the cab
+      // reaches this point. Look up to one more second into a side
+      // street for service braking. Keep the hard-stop check at the nose.
+      const horizonSide=enters?Math.min(3.2,meeting+1.05):meeting;
+      const side=left+across*horizonSide;
       const nearest=left*side<0 ? 0 : Math.min(Math.abs(left),Math.abs(side));
       // A yielding lane can become a crossing as the car starts to turn.
       // Bound the short extrapolation to the next part of the manoeuvre.
       const yaw=c.angular_velocity??0;
       const horizon=Math.min(1.35,meeting);
-      const turnIn=Math.abs(parallel)>.80 && left*forward*yaw<0 && left*across<0 &&
-        Math.abs(yaw)>.08 && Math.abs(left)<radius+1.6;
+      const steering=left*forward*yaw<0 && left*across<0 && Math.abs(yaw)>.08;
+      const turnIn=Math.abs(parallel)>.63 && steering && Math.abs(left)<radius+3.4;
       const predicted=left+horizon*(across+.5*forward*yaw*horizon);
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
       const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
       // Approach a braking car on the opposite track at a speed that
       // leaves a margin for a turn. Release once it stops clear of us.
-      const oncoming=left>0 && left<radius+1.23 && parallel<-.92 &&
-        forward<-1.2 && across<.1;
+      const turningAcross=steering && across<-.32 && left<radius+3.8;
+      const oncoming=left>0 && (left<radius+1.23 || turningAcross) &&
+        parallel<-.92 && forward<-1.2 && across<.1;
       // The rider ahead on the right can be braking for a turn before
       // any measurable yaw. Ease off while passing. Let a stopped rider
       // on a clear parallel lane go, and never demand the rail brake here.
@@ -81,6 +86,7 @@ export function lookout(pts){
         forward>.45 && across>-.16 && forward<speed+1.5;
       const caution=c.braking===true && ahead<39 && (oncoming||passing);
       if(caution)limit=Math.min(limit,passing?Math.max(4.35,forward-.8):4.35);
+      let brakeNow=false;
       if(conflicting){
         // A turning vehicle can stop broadside with its rear still on the
         // tracks. Wait for actual clearance. For a straight leader allow
@@ -88,20 +94,34 @@ export function lookout(pts){
         const following=parallel>.92 && Math.abs(across)<.35 && Math.abs(yaw)<.14;
         const extra=following ? Math.max(0,forward)**2/9 : 0;
         const remaining=Math.max(0,gap-2.7-.5*speed+extra);
-        const closing=parallel<-.7 ? Math.max(0,-forward) : 0;
+        // An oncoming driver turning broadside gradually ceases to
+        // close head-on. A binary heading threshold pumps the brake.
+        const closing=Math.max(0,-forward)*Math.min(1,Math.max(0,(-parallel-.22)/.58));
         const vmax=Math.sqrt(2*brake*remaining+closing**2)-closing;
         limit=Math.min(limit,vmax);
         // A vehicle can still enter too late for service braking. Use
         // the actual emergency input while it occupies or is closing on
         // the conflict. Do not demand a rail stop for a clear parallel lane.
         const hard=Math.max(.56,service+9.81*grade);
-        const intrusion=enters || sweep || Math.abs(left)<radius;
+        const imminent=enters && (left*(left+across*meeting)<=0 ||
+          Math.abs(left+across*meeting)<radius+.12);
+        // Keep service braking until the tail has visibly cleared. Don't
+        // add a rail brake for a car straightening onto the opposite
+        // track if it clears with at least half a second in hand.
+        const separating=parallel<-.95 && meeting>.85 && !c.braking &&
+          Math.abs(left)>1.25+half+.12 && left*across>0 &&
+          Math.abs(left)+.4*Math.abs(across)>radius+.035 &&
+          Math.abs(across)>.6 && Math.abs(yaw)<.45;
+        const intrusion=imminent || sweep || Math.abs(left)<radius && !separating;
+        const active=previous.some(p=>p.brakeNow && p.id===c.id.slot && p.gen===c.id.generation);
         const margin=gap+extra-1.42-.21*speed-.36*closing;
-        if(intrusion && speed>1.1 && margin<speed*speed/(2*hard))emergency=true;
+        const reserve=active?Math.max(.7,.25*speed):0;
+        brakeNow=intrusion && speed>1.1 && margin<speed*speed/(2*hard)+reserve;
+        if(brakeNow)emergency=true;
       }
       if(conflicting || caution || Math.abs(left)<radius+(rider?2.45:1.16)){
         cars.push({id:c.id.slot,gen:c.id.generation,kind,
-          ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution});
+          ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow});
       }
     }
     return {limit,cars,emergency};

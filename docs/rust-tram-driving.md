@@ -339,7 +339,11 @@ records bodies transferred out of traffic near the three sections. It
 allows for the gradient and controller travel on descents and waits for
 the tail of a turning car to clear the rails. It eases off when catching
 up with a braking rider on the right. For side streets it looks up
-to 3.2 seconds ahead. An imminent collision inside the estimated service
+to 3.2 seconds ahead, including possible contact just behind the cab.
+It keeps service braking for a car leaving the crossing and uses a small
+release margin for an emergency stop against the same vehicle. The trace
+identifies the cause with `brakeNow` on individual vehicles. An imminent
+collision inside the estimated service
 braking distance calls for the same space-bar brake available to the
 player, logged as `emergency`. Check the lookahead
 with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers

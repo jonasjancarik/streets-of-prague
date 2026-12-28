@@ -820,7 +820,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  for(const [i,[station,name]] of stops.entries()){
    if(i>0){
-     let waiting=null,still=0,bridge=false;
+     let waiting=null,still=0,bridge=false,previous=[];
      for(let k=0;k<1100;k++){
        const a=actor(),distance=gap(station);
        if(distance<=8&&a.speed===0)break;
@@ -828,7 +828,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const {grade,handle,acceleration,effort,ema,load}=manual().t15;
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
-       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous);
+       previous=sight.cars;
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
          nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
