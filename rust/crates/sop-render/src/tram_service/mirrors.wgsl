@@ -9,8 +9,20 @@ struct Screen { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
     let q = abs(s.uv-.5)*size - size*.5 + 21.;
     let rim = length(max(q,vec2f(0.))) + min(max(q.x,q.y),0.) - 21.;
     if rim > 0. { discard; }
-    if rim > -6. { return vec4f(vec3f(select(.075,.26,rim > -1.6)),1.); }
-    let hdr = max(textureLoad(rear,vec2i(s.uv*size),0).rgb,vec3f(0.));
-    let rgb = pow(hdr/(hdr+.78),vec3f(0.4545));
-    return vec4f(rgb*vec3f(.94,.99,1.)+.022,1.);
+    let t=s.uv-.5;
+    let bevel=clamp(1.-abs(rim+3.)*.28,0.,1.);
+    let shine=bevel*(.12-.108*t.y);
+    if rim > -7. {
+        let seal=select(.058,.136+shine,rim > -5.);
+        return vec4f(vec3f(seal*.94,seal,seal*1.12),1.);
+    }
+    let texel=(.5+t*(.921+.23*dot(t,t)))*size-.5;
+    let xy=vec2i(floor(texel));
+    let f=fract(texel);
+    let a=mix(textureLoad(rear,xy,0).rgb,textureLoad(rear,xy+vec2i(1,0),0).rgb,f.x);
+    let b=mix(textureLoad(rear,xy+vec2i(0,1),0).rgb,textureLoad(rear,xy+vec2i(1,1),0).rgb,f.x);
+    let hdr=max(mix(a,b,f.y),vec3f(0.));
+    let rgb=pow(hdr/(hdr+.78),vec3f(.4545));
+    let shadow=.66+.34*smoothstep(7.,15.,-rim);
+    return vec4f((rgb*vec3f(.94,.99,1.)+.022)*shadow,1.);
 }

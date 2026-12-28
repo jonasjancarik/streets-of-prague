@@ -148,12 +148,12 @@ impl Mirrors {
     ) {
         let w = extent.width() as f32;
         let h = extent.height() as f32;
-        let height = (h * 0.32).min(w * 0.30);
+        let height = (h * 0.272).min(w * 0.30);
         let width = height * W as f32 / H as f32;
         pass.set_pipeline(&self.pipeline[index]);
         for (i, s) in views.sides.iter().enumerate() {
             let x = if i == 0 { w * 0.012 } else { w * 0.988 - width };
-            pass.set_viewport(x, h * 0.285, width, height, 0., 1.);
+            pass.set_viewport(x, h * 0.26, width, height, 0., 1.);
             pass.set_bind_group(0, &s.bind, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -162,11 +162,18 @@ impl Mirrors {
 }
 /// Driver sits 34 cm left of centre. Aim down the body with a slight
 /// outward cant so the side panels occupy the inboard edge of each image.
-pub(crate) fn camera(cab: DMat4, origin: [f64; 3], side: f64, trim:[f64;2]) -> MirrorFrame {
+pub(crate) fn camera(cab: DMat4, origin: [f64; 3], side: f64, (trim,mode):([f64;2],u32)) -> MirrorFrame {
     let eye = cab.transform_point3(dvec3(1.05, 0.68, 0.34 + side * 1.72));
-    let direction = cab.transform_vector3(dvec3(-1., -0.31+trim[1], side * 0.185+trim[0]));
+    // Wide road view, first platform edge or the rear of the consist.
+    // Moving the hand control keeps its fine adjustment across presets.
+    let (fall,cant,fov) = match mode {
+        1 => (-0.65,0.22,1.24),
+        2 => (-0.17,0.115,0.74),
+        _ => (-0.31,0.185,1.13),
+    };
+    let direction = cab.transform_vector3(dvec3(-1.,fall+trim[1],side*cant+trim[0]));
     let view = DMat4::look_to_rh(eye, direction, DVec3::Y);
-    let projection = DMat4::perspective_rh(1.13, W as f64 / H as f64, 0.09, 115.);
+    let projection = DMat4::perspective_rh(fov, W as f64 / H as f64, 0.09, 115.);
     let vp = projection * view;
     MirrorFrame {
         view_projection: vp.as_mat4().to_cols_array_2d(),

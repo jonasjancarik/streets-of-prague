@@ -12,6 +12,8 @@ pub struct LightPicture {
     pub sequence: u64,
     pub kind: usize,
     pub fitted: Option<FittedLight>,
+    /// Low seven switch bits on a driven 15T. Other cars follow the city clock.
+    pub switches: Option<u8>,
 }
 impl Frame {
     fn light_picture(&self, source: &PreparedTrams, id: u64) -> Result<Option<LightPicture>> {
@@ -61,6 +63,11 @@ impl Frame {
             sequence: self.status.sequence,
             kind: front.kind,
             fitted,
+            switches: self.input.iter().find(|r|r.id==id && r.draw==cab::DESK)
+                .map(|r|{
+                    let on=(r.instruments[3]*1.35).fract()<0.52;
+                    (r.instruments[6] as u32 & if on {127}else{15}) as u8
+                }),
         }))
     }
 }
@@ -146,7 +153,7 @@ mod tests {
                     model: matrix.to_cols_array_2d(),
                     opening: 0.,
                     aft_opening: 0.,
-                    instruments: [0.;6],
+                    instruments: [0.;8],
                     destination: 0,
                 })
                 .collect();

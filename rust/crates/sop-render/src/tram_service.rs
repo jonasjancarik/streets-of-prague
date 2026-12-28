@@ -15,11 +15,11 @@ pub(crate) mod mirrors;
 mod lights;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = cab::GRIP + 1;
+const DRAWS: usize = cab::WIPER + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
-    + (cab::VERTICES * size_of::<sop_world::models::tram_service::Vertex>()) as u64;
+    + (cab::VERTICES * size_of::<sop_world::models::tram_service::Vertex>() + cab::mask::BYTES) as u64;
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
     (0..MIPS)
@@ -56,7 +56,7 @@ pub struct Instance {
     pub model: [[f64; 4]; 4],
     pub opening: f32,
     pub aft_opening: f32,
-    pub instruments: [f32;6],
+    pub instruments: [f32;8],
     pub destination: usize,
 }
 #[repr(C)]
@@ -80,13 +80,13 @@ pub struct PreparationQuote {
 fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQuote>{
     let vertices=(source.vertices.len()+cab::VERTICES).checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
     let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
-    let upload=vertices.checked_add(texture_bytes(source.images.len())).context("tram actual upload invoice")?;
+    let upload=vertices.checked_add(texture_bytes(source.images.len()) + cab::mask::BYTES as u64).context("tram actual upload invoice")?;
     let resident=upload.checked_add(pose + mirrors::TARGET_BYTES + CAMERA_BYTES).context("tram actual resident invoice")?;
     ensure!(resident<=GPU_LIMIT,"tram GPU family byte bound");
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
-        cpu_bytes:cab::VERTICES*size_of::<sop_world::models::tram_service::Vertex>()+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
+        cpu_bytes:(cab::VERTICES*size_of::<sop_world::models::tram_service::Vertex>()+cab::mask::BYTES)+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
         resident_gpu:resident,recurring_gpu:POSE_BYTES + CAMERA_BYTES,upload_gpu:upload,
     })
 }
@@ -209,7 +209,7 @@ impl Frame {
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
                 control: [
-                    i.opening,
+                    if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
                     i.surface as u32 as f32,
                     match i.surface {
                         Surface::Cab => i.instruments[4] as usize,
@@ -223,7 +223,7 @@ impl Frame {
                             }
                         }
                     } as f32,
-                    i.aft_opening,
+                    if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
                 ],
                 text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
@@ -255,6 +255,7 @@ pub struct ReadyTrams {
     bind: wgpu::BindGroup,
     environment: Arc<()>,
     _texture: wgpu::Texture,
+    print: wgpu::TextureView,
     opaque: crate::antialiasing::Pipeline,
     glass: crate::antialiasing::Pipeline,
     fleet: crate::antialiasing::Pipeline,
@@ -266,10 +267,11 @@ pub struct Admission<'a> {
     _bank: &'a ReadyTrams,
 }
 impl ReadyTrams {
-    pub(crate) fn mirror_trim(&self,side:usize)->[f64;2] {
-        let Some(row)=self.frame.input.iter().find(|r|r.draw==cab::DESK) else {return [0.;2]};
+    pub(crate) fn mirror_trim(&self,side:usize)->([f64;2],u32) {
+        let Some(row)=self.frame.input.iter().find(|r|r.draw==cab::DESK) else {return ([0.;2],0)};
         let packed=(row.instruments[5] as u32)>>(side*10);
-        [packed&31,(packed>>5)&31].map(|v|(f64::from(v)-8.)*0.024)
+        let mode=(row.instruments[5] as u32>>(20+side*2))&3;
+        ([packed&31,(packed>>5)&31].map(|v|(f64::from(v)-8.)*0.024),mode)
     }
     pub(crate) fn cab_view(&self, eye: [f64;3]) -> Option<glam::DMat4> {
         if self.frame.ranges[cab::DESK].is_empty() { return None; }
@@ -383,10 +385,10 @@ pub fn shader() -> Result<String> {
     ))
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
-pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;3]{
+pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;4]{
     [mode.entry(0,POSE_BYTES),
      wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},count:None},
-     wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None}]
+     wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},cab::mask::ENTRY]
 }
 
 fn pipeline(
@@ -455,7 +457,7 @@ impl Renderer {
     pub fn tram_preparation_quote(&self,source:&PreparedTrams)->Result<PreparationQuote>{
         let mode=crate::road_pose::Mode::for_renderer(self);let q=quote(source,mode)?;
         let l=self.device.limits();
-        ensure!(l.max_inter_stage_shader_variables>=10,"tram actual vertex/fragment interface");
+        ensure!(l.max_inter_stage_shader_variables>=12,"tram actual vertex/fragment interface");
         if mode==crate::road_pose::Mode::Storage{
             ensure!(l.max_storage_buffers_per_shader_stage>=1&&l.max_storage_buffer_binding_size>=POSE_BYTES&&l.max_buffer_size>=POSE_BYTES,"tram storage pose limits");
         }else{
@@ -485,7 +487,7 @@ impl Renderer {
         let mode=crate::road_pose::Mode::for_renderer(self);
         ensure!(
             source.images.len() <= self.device.limits().max_texture_array_layers as usize
-                && 448 <= self.device.limits().max_texture_dimension_2d,
+                && cab::mask::WIDTH <= self.device.limits().max_texture_dimension_2d,
             "actual tram atlas exceeds adapter layer/dimension limits"
         );
         let shared = &self
@@ -585,6 +587,7 @@ impl Renderer {
             anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
+        let print = cab::mask::prepare(&self.device,&self.queue)?;
         let frame_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -607,6 +610,7 @@ impl Renderer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::TextureView(&print)},
             ],
         });
         let layout = self
@@ -650,7 +654,7 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
         frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes() + CAMERA_BYTES;
-        frame.status.texture_bytes = texture_bytes(source.images.len())+poses.texture_bytes()+mirrors::TARGET_BYTES;
+        frame.status.texture_bytes = texture_bytes(source.images.len())+cab::mask::BYTES as u64+poses.texture_bytes()+mirrors::TARGET_BYTES;
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
         let mirrors = mirrors::Mirrors::prepare(self, scene.sample_count()).await?;
         Ok(ReadyTrams {
@@ -665,6 +669,7 @@ impl Renderer {
             bind,
             environment: environment.token.clone(),
             _texture: texture,
+            print,
             opaque,
             glass,
             fleet,

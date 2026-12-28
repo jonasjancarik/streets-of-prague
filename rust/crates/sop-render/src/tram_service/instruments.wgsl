@@ -1,229 +1,382 @@
-// Early Prague 15T display. All segments live on the actual recessed panel.
-// Top, upper-right, lower-right, bottom, lower-left, upper-left, centre.
-fn cab_digit(p:vec2f, n:u32) -> bool {
-    if any(p<vec2f(0.)) || any(p>vec2f(1.)){return false;}
-    let bits=array<u32,10>(63u,6u,91u,79u,102u,109u,125u,7u,127u,111u)[n%10u];
-    let x=abs(p.x-.5);
-    let y=abs(p.y-.5);
-    let mid=select(64u,select(8u,1u,p.y<.5),y>.25);
-    let side=select(select(16u,32u,p.y<.5),select(4u,2u,p.y<.5),p.x>.5);
-    return (x<.36 && (y<.074 || y>.38) && (bits&mid)!=0u) ||
-        (x>.364 && y>.055 && y<.432 && (bits&side)!=0u);
-}
-fn cab_pair(p:vec2f,n:u32)->bool{
-    return cab_digit(p,n/10u) || cab_digit(p-vec2f(1.24,0.),n);
-}
-fn cab_colour(p:vec2f,c:vec3f,n:vec3f,info:vec3f,flags:u32,tag:u32)->vec3f{
-    let blink=(flags&2u)!=0u && fract(info.z*2.)<.5;
-    let settings=u32(n.x);
-    if tag==1u || tag==2u {
-        let level=select(.40+.20*f32((flags>>13u)&7u),.35+.75*clamp(light.radiance.y*.45,0.,1.),(settings&256u)!=0u);
-        return level*cab_lcd(p,info,flags,settings,tag);
+// 15T desk materials. Layout and typography live in assets/tram-15t.
+// Only this close surface uses the ink atlas. The existing per-instance pose
+// carries live instrument values, including the two brake latches.
+fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec3u,blade:f32)->vec3f {
+    var at=p;
+    if tag==11u || tag==17u {
+        let travel=f32((state.y>>12u)&255u)*(.486/255.);
+        at.y-=travel*select(clamp((.597-p.y)/.07,0.,1.),1.,tag==17u);
     }
-    return cab_switch(p,c,flags,settings,tag,blink);
+    if tag==15u || tag==16u {
+        let a=mix(-.925,.925,blade);
+        let crank=vec2f(cos(a),sin(a));
+        let yz=vec2f(-.651,.30)+crank*select(p.y,1.,tag==16u)+vec2f(select(0.,p.y,tag==16u),p.z);
+        let curve=yz.y-.34;
+        at=vec3f(1.235-.21*yz.x-.12*yz.x*yz.x-.26*curve*curve+p.x,yz);
+    }
+    let press=(flags>>17u)&63u;
+    if tag>=100u && tag-99u==press {at-=n*select(.0014,.0028,tag>=104u&&tag<=108u);}
+    if (tag==18u && (flags&65536u)!=0u) || (tag==48u && (state.x&1048576u)!=0u){
+        at-=n*.004;
+    }
+    return at;
 }
-fn cab_lcd(p:vec2f,info:vec3f,flags:u32,settings:u32,tag:u32)->vec3f{
-    let green=vec3f(.09,1.0,.38);
-    let amber=vec3f(1.,.51,.028);
-    let red=vec3f(1.,.04,.015);
-    let white=vec3f(.85,.95,1.);
-    let open=(flags&1u)!=0u;
-    let warn=(flags&2u)!=0u;
-    let emergency=(flags&4u)!=0u;
-    let slip=(flags&8u)!=0u;
-    let held=(flags&16u)!=0u;
-    let duty=(flags&32u)!=0u;
-    let locked=(flags&64u)!=0u;
-    let blink=warn && fract(info.z*2.)<.5;
-    let back=vec3f(.004,.012,.021);
 
-    let limit=settings&127u;
-    let night=(flags&4194304u)!=0u;
-    let test=(flags&8388608u)!=0u;
-    let ink=select(vec3f(.009,.014,.026),white,night);
-    let paper=select(vec3f(.47,.55,.69),back,night);
-    let t=u32(info.z);
-    if tag==1u {
-        // Skoda display: motor currents, dial, six portals and soft-key strip.
-        let q=(p-vec2f(.502,.405))*vec2f(1.50,1.);
-        let r=length(q);
-        let a=atan2(q.x,-q.y);
-        let km=u32(round(info.x));
-        if p.y<.103 {
-            let time=(p-vec2f(.36,.019))/vec2f(.036,.065);
-            if cab_pair(time,t/3600u)||cab_pair(time-vec2f(2.8,0.),t/60u%60u)||cab_pair(time-vec2f(5.6,0.),t%60u){return ink;}
-            if min(abs(time.x-2.5),abs(time.x-5.3))<.09 && abs(abs(time.y-.5)-.24)<.1{return ink;}
-        }
-        if r<.116 {
-            if cab_pair((q+vec2f(.081,.055))/vec2f(.071,.11),km){return vec3f(.003);}
-            if r>.095 && (info.x<.05 || held){return red;}
-            return vec3f(.035,.48,.128);
-        }
-        if abs(a)<2.33 {
-            if abs(r-.286)<.004 {return ink;}
-            let step=round(a/.29);
-            if r<.285 && r>select(.26,.236,i32(abs(step))%2==0) && abs(a-step*.29)<.019 {return ink;}
-            let major=round(a/.58);
-            let xy=q-vec2f(sin(major*.58),-cos(major*.58))*.205;
-            if cab_pair((xy+vec2f(.032,.023))/vec2f(.029,.046),u32(major+4.)*10u){return ink;}
-            if limit>0u && abs(a-(f32(limit)-40.)*.058)<.053 && r>.241 && r<.299{return red;}
-            if abs(a-(info.x-40.)*.058)<.027 && r<.282{return ink;}
-        }
-        if p.x<.209 && p.x>.035 {
-            let b=fract((p.x-.035)*23.);
-            if abs(p.y-.376)<.005 {return ink;}
-            let bar=(.376-p.y)*4.;
-            if b<.7 && abs(bar)<1. {
-                if bar*info.y>0. && abs(bar)<abs(info.y){return select(vec3f(.024,.32,.067),amber,slip);}
-                return mix(paper,ink,.12);
-            }
-            if p.y>.697 && p.y<.818 && b<.64 {return select(ink,red,held);}
-        }
-        let car=abs(p.x-.886);
-        if p.y>.063 && p.y<.844 && car<.076 {
-            if car>.069 || abs(fract((p.y-.063)*3.84)-.5)>.457 {return ink;}
-            let door=u32((p.y-.063)*7.68);
-            if p.x>.929 && abs(fract((p.y-.063)*7.68)-.5)<.29 {
-                let mask=(settings>>9u)&63u;
-                let enabled=mask==0u || (mask&(1u<<door))!=0u;
-                if (flags&(128u<<door))!=0u {return amber;}
-                return select(vec3f(.008,.26,.048),select(red,amber,blink),locked&&enabled);
-            }
-            return mix(paper,ink,.18);
-        }
-        if p.y>.87 {
-            let cell=p.x*8.;
-            let k=array<u32,8>(10u,15u,20u,30u,40u,50u,5u,5u)[min(7u,u32(cell))];
-            if abs(fract(cell)-.5)>.473 || abs(p.y-.935)>.059 {return ink;}
-            if cab_pair((vec2f(fract(cell),p.y)-vec2f(.18,.904))/vec2f(.29,.064),k){return ink;}
-            if k==limit{return amber;}
-        }
-        if abs(q.x)<.24 && abs(p.y-.758)<.057 {
-            if emergency {return red;}
-            if limit>0u && cab_pair((q-vec2f(-.041,.31))/vec2f(.038,.075),limit){return ink;}
-            return mix(paper,ink,.12);
-        }
-        return paper;
-    }
-    if tag==2u {
-        let pos=(p-vec2f(.35,.114))/vec2f(.10,.19);
-        if cab_pair(pos,t/3600u)||cab_pair(pos-vec2f(2.78,0.),(t/60u)%60u) {return ink;}
-        if abs(pos.x-2.5)<.058 && abs(abs(pos.y-.5)-.23)<.048 {return ink;}
-        if abs(p.y-.39)<.008 {return ink;}
-        if cab_digit((p-vec2f(.07,.1))/vec2f(.17,.21),9u) {return ink;}
-        if p.x>.08 && p.x<.9 && abs(p.y-.584)<.044 {return select(amber,green,duty);}
-        if p.x>.08 && p.x<.9 && abs(p.y-.775)<.044 {return select(green,red,locked);}
-        return paper;
-    }
-    return paper;
+const cab_size=vec2f(1536.,640.);
+const cab_green=vec3f(.061,.87,.098);
+const cab_red=vec3f(1.,.026,.018);
+const cab_blue=vec3f(.046,.314,1.);
+const cab_yellow=vec3f(1.,.782,.029);
+const cab_white=vec3f(.97,.939,.878);
+fn cab_tex(p:vec2f,lod:f32)->f32{
+    return textureSampleLevel(cab_ink,tram_sampler,p/cab_size,lod).r;
 }
-fn cab_switch(p:vec2f,c:vec3f,flags:u32,settings:u32,tag:u32,blink:bool)->vec3f{
-    let green=vec3f(.09,1.0,.38);
-    let amber=vec3f(1.,.51,.028);
-    let red=vec3f(1.,.04,.015);
-    let white=vec3f(.85,.95,1.);
-    let open=(flags&1u)!=0u;
-    let emergency=(flags&4u)!=0u;
-    let held=(flags&16u)!=0u;
-    let locked=(flags&64u)!=0u;
-    let test=(flags&8388608u)!=0u;
-    if tag==3u{return white*.72;}
-    if tag>=60u && tag<80u {
-        let on=test||(tag==71u&&locked)||(tag==72u&&held)||(tag==73u&&emergency)||tag==68u;
-        return c*select(.26,2.4,on);
-    }
-    if tag>=110u {
-        let id=tag-110u;
-        let v=p-.5;
-        let d=abs(v);
-        let r=length(v);
-        let border=max(d.x,d.y);
-        let cap=id>=4u && id<=8u;
-        let mark=vec3f(.005);
-        let ring=abs(r-.41)<.041;
-        if cap {
-            if r>.52 {return vec3f(.036);}
-            let lens=1.09-.76*r+.40*smoothstep(.22,.41,-v.y);
-            if id==7u {return select(red,white,ring || (d.x<.19&&d.y<.051));}
-            let arrow=select(.13+d.y,.34-d.y,id==4u||id==5u);
-            let shape=abs(d.x-arrow)<.058 && d.y<.22 && (id!=5u || v.x>0.);
-            let icon=select(shape,abs(d.x-d.y)<.064&&d.x<.27,id==6u);
-            let colour=select(select(green,red,id==6u),amber,id==8u);
-            let on=test||(open&&id==4u)||(blink&&id==6u)||(id==8u&&((settings>>9u)&63u)!=0u);
-            return select(colour*lens*select(.42,1.3,on),mark,ring||icon||d.x<.024);
-        }
-        let pressed=((flags>>17u)&31u)==id+1u;
-        let on=pressed||test||(id==9u && (settings&32768u)!=0u)||(id==12u && (settings&256u)!=0u)
-            ||(id==14u+(settings>>7u&1u));
-        var symbol=false;
-        if id==0u || id==1u || id==26u || id==27u {
-            symbol=(d.y<.062&&d.x<.26)||((id==1u||id==26u)&&d.x<.062&&d.y<.26);
-        } else if id==3u {symbol=abs(r-.24)<.07 && v.x<.14;}
-        else if id==14u {symbol=(abs(v.x+.13)<.06&&d.y<.25)||(abs(v.y-.22)<.055&&d.x<.2);}
-        else if id==15u {symbol=(abs(v.x+.13)<.06&&d.y<.25)||(abs(length(v-vec2f(0.,-.1))-.14)<.06);}
-        else if (id>=16u && id<=19u)||id==51u||id==52u {
-            let axis=select(v,v.yx,id==18u||id==19u);
-            symbol=abs(axis.y*select(1.,-1.,id==17u||id==19u||id==52u)+.21-abs(axis.x))<.075 && abs(axis.x)<.28;
-        } else if id>=20u && id<=27u {
-            symbol=cab_digit((p-vec2f(.30,.19))/vec2f(.4,.62),id-19u);
-        } else if id>=68u {symbol=cab_digit((p-vec2f(.3,.19))/vec2f(.4,.62),id-59u);}
-        else if id==10u {symbol=r<.26&&v.x<0.;}
-        else if id==2u {
-            symbol=(abs(r-.20)<.052&&v.y<.05)||(d.x<.28&&abs(v.y-.10)<.055)||length(v-vec2f(0.,.23))<.07;
-        } else if id==11u||id==13u {
-            symbol=r<.114 || (r>.17 && r<.32 && (min(d.x,d.y)<.045 || abs(d.x-d.y)<.055));
-        } else if id==12u||id==9u {
-            symbol=(abs(d.x-(v.y+.26)*.46)<.052&&d.y<.27)||(d.x<.17&&abs(v.y-.08)<.04);
-        } else if id==41u {
-            symbol=(d.x<.15 && d.y<.12+v.x*.7)||(abs(r-.31)<.05&&v.x>.13);
-        } else if id==42u||id==43u {
-            symbol=d.x<.068&&(abs(v.y-.08)<.17||abs(v.y+.21)<.05);
-        } else if id==44u||id==45u {
-            symbol=abs(d.x-.16)<.045&&d.y<.19||d.y<.06&&d.x<.12;
-        } else if id==48u||id==53u {
-            symbol=(abs(v.x+.16)<.05&&d.y<.27)||(d.x<.20&&(d.y<.04||abs(v.y+.23)<.04||(id==53u&&abs(v.y-.23)<.04)));
-        } else {symbol=r<.10;}
-        if id==2u {return select(amber,mark,symbol||ring);}
-        let key=select(vec3f(.022,.028,.034),green*.56,on);
-        return select(key,white*.83,symbol||border>.415);
-    }
-    return c;
+fn cab_word(p:vec2f,id:u32,centre:vec2f,width:f32,lod:f32)->f32 {
+    let q=(p-centre)*(168./width)+vec2f(84.,8.5);
+    if any(q<vec2f(0.)) || any(q>=vec2f(168.,17.)){return 0.;}
+    let corner=vec2f(864.+168.*f32(id%4u),367.5+17.*f32(id/4u));
+    return cab_tex(corner+q,lod);
 }
-fn cab_finish(uv:vec2f,p:vec3f,n:vec3f,v:vec3f,base:vec3f,flags:u32,tag:u32)->vec3f{
-    let edge=pow(1.-clamp(dot(n,v),0.,1.),4.);
-    let sky=vec3f(.64,.77,.94);
-    let lit=clamp(light.radiance.y*.45,0.,1.);
-    let h=normalize(v+normalize(light.sun.xyz));
-    if tag==1u || tag==2u {
+fn cab_glyph(uv:vec2f,idx:u32,lod:f32)->f32{
+    return cab_tex(vec2f(864.,320.)+vec2f(32.,48.)*(uv+vec2f(f32(idx),0.)),lod);
+}
+fn cab_number(p:vec2f,value:u32,digits:u32,centre:vec2f,h:f32,lod:f32)->f32{
+    let q=(p-centre)/vec2f(h*.637,h)+vec2f(f32(digits)*.5,.5);
+    if any(q<vec2f(0.)) || q.x>=f32(digits) || q.y>=1. {return 0.;}
+    let place=digits-1u-u32(q.x);
+    let scale=array<u32,7>(1,10,100,1000,10000,100000,1000000);
+    return cab_glyph(fract(q),value/scale[place]%10u,lod);
+}
+fn cab_clock(p:vec2f,seconds:u32,centre:vec2f,h:f32,lod:f32)->f32{
+    let q=(p-centre)/vec2f(h*.57,h)+vec2f(4.,.5);
+    if any(q<vec2f(0.)) || q.x>=8. || q.y>=1. {return 0.;}
+    let units=array<u32,8>(36000,3600,1,600,60,1,10,1);
+    let k=u32(q.x);
+    let digit=(seconds/units[k])%select(10u,6u,k==3u||k==6u);
+    return cab_glyph(fract(q),select(digit,10u,k==2u||k==5u),lod);
+}
+fn cab_inside(p:vec2f,centre:vec2f,half_size:vec2f)->bool{
+    return all(abs(p-centre)<half_size);
+}
+fn cab_status(flags:u32,settings:u32)->u32 {
+    if (settings&1048576u)!=0u{return 41u;}
+    if (flags&4u)!=0u{return 40u;}
+    if (flags&8064u)!=0u{return 42u;}
+    if (flags&2u)!=0u{return 39u;}
+    if (flags&65u)!=0u{return 38u;}
+    if (settings&8388608u)!=0u{return 51u;}
+    return 46u;
+}
+// The passenger information terminal lives on the right-most fold. Its text
+// runs share glyphs with the diagnostic pages on the desk LCD.
+fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
+    let stop=i.settings.z&63u;
+    let service=(i.caption&32u)!=0u;
+    let dest=select(0u,36u,(i.settings.y&4194304u)!=0u);
+    let announcing=(i.settings.x&8388608u)!=0u;
+    var ink=vec3f(.094,.144,.171);
+    var paper=vec3f(.636,.754,.74);
+    var alpha=0.;
+    if p.y<61. {
+        paper=vec3f(.035,.166,.216);
+        ink=vec3f(.78,.93,.896);
+        if service{alpha=cab_number(p,9u,1u,vec2f(44.,31.),55.,lod);}
+        alpha+=cab_clock(p,u32(i.forward.z),vec2f(305.,30.),38.,lod);
+    }else if p.y<144.{
+        alpha=cab_word(p,select(45u,dest,service),vec2f(212.,104.),299.,lod);
+    }else if p.y<249.{
+        paper=select(vec3f(.175,.312,.354),vec3f(.048,.321,.183),announcing);
+        ink=vec3f(.926,1.,.925);
+        alpha=cab_word(p,select(44u,51u,announcing),vec2f(212.,165.),191.,lod);
+        alpha+=cab_word(p,stop,vec2f(212.,208.),322.,lod);
+    }else{
+        alpha=cab_word(p,cab_status(i.caption,i.settings.x),vec2f(212.,284.),241.,lod);
+    }
+    return mix(paper,ink,clamp(alpha*1.35,0.,1.));
+}
+fn cab_marker(q:vec2f,kmh:f32,w:f32)->bool{
+    let a=(kmh-40.)*.058;
+    let along=dot(q,vec2f(sin(a),-cos(a)));
+    return along>72. && along<91. && abs(dot(q,vec2f(cos(a),sin(a))))<w;
+}
+fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
+    let flags=i.caption;
+    let settings=i.settings.x;
+    let signals=i.settings.y;
+    let extra=i.settings.z;
+    let selected=settings&127u;
+    let speed=u32(round(i.forward.x));
+    let dark=(flags&8388608u)!=0u;
+    let page=(signals>>10u)&3u;
+    let paper=select(vec3f(.691,.729,.705),vec3f(.009,.013,.019),dark);
+    let ink=select(vec3f(.009,.017,.024),cab_white,dark);
+    let white=cab_tex(vec2f(440.,320.)+p,lod);
+    var col=mix(paper,ink,min(1.,white*1.23));
+    if p.y<30.{
+        let t=cab_clock(p,u32(i.forward.z),vec2f(214.,18.),23.,lod);
+        return mix(col,ink,min(1.,t*1.46));
+    }
+    // A selected maximum and the vehicle limit are separate indications.
+    let q=p-vec2f(214.,130.);
+    let r=length(q);
+    if r<37. {
+        let held=(flags&16u)!=0u;
+        let ring=select(cab_green,cab_red,held);
+        let centre=select(vec3f(.069,.401,.049),cab_red,(flags&4u)!=0u);
+        let value=cab_number(p,speed,select(1u,2u,speed>9u),vec2f(214.,130.),47.,lod);
+        col=mix(centre,ring,smoothstep(29.,31.,r));
+        col=mix(col,cab_white,min(1.,1.31*value));
+        return mix(col,paper,smoothstep(35.,37.,r));
+    }
+    if r<94. {
+        if cab_marker(q,60.,3.2){return cab_red;}
+        if selected!=0u && cab_marker(q,f32(selected),3.2){return cab_yellow;}
+        if cab_marker(q,f32((extra>>6u)&63u),2.3){return cab_blue;}
+        let a=(i.forward.x-40.)*.058;
+        let axis=vec2f(sin(a),-cos(a));
+        if dot(q,axis)>36. && dot(q,axis)<88. && abs(dot(q,vec2f(-axis.y,axis.x)))<1.6 {
+            return cab_green;
+        }
+        let meters=cab_number(p,(extra>>12u)*10u,6u,vec2f(214.,184.),12.,lod);
+        let preset=cab_number(p,selected,2u,vec2f(214.,200.),12.,lod);
+        col=mix(col,ink,min(1.,1.45*(meters+preset)));
+    }
+    if p.x<90. && p.y>43. && p.y<222. {
+        // Four drive channels. Regenerative braking grows below zero.
+        let force=select(i.forward.y,-.087,(flags&16u)!=0u && speed==0u);
+        let d=134.-p.y;
+        let x=p.x-21.;
+        if x>0. && x<56. && x%14.>2. && d*force>0. && abs(d)<abs(force)*86. {
+            return select(cab_red,cab_green,force>0.);
+        }
+    }
+    if p.y>258. && p.y<291. && p.x<86. {
+        if (abs(p.x-33.)<6. && p.y>271.) || (abs(p.x-62.)<6. && p.y>262.) {
+            return cab_green*.8;
+        }
+    }
+    if p.x>340. && p.y<291. {
+        let y=array<f32,6>(66.,93.,135.,162.,210.,239.);
+        for(var j=0u;j<6u;j++){
+            if cab_inside(p,vec2f(394.,y[j]),vec2f(4.5,10.)) {
+                let open=(settings&(512u<<j))!=0u;
+                let warning=(flags&(128u<<j))!=0u;
+                return select(select(cab_green*.44,cab_red,open),cab_yellow,warning);
+            }
+        }
+        if abs(p.x-375.)<22. && (abs(p.y-54.)<5. || abs(p.y-112.)<5. ||
+            abs(p.y-188.)<5. || abs(p.y-253.)<5.) {
+            return select(cab_green*.18,cab_yellow,(signals&3145728u)!=0u);
+        }
+    }
+    if cab_inside(p,vec2f(307.,198.),vec2f(27.,15.)) && selected>0u{
+        let value=cab_number(p,selected,2u,vec2f(307.,198.),29.,lod);
+        return mix(paper,cab_blue,min(1.,value*1.52));
+    }
+    if cab_inside(p,vec2f(208.,259.),vec2f(112.,29.)){
+        let stop=extra&63u;
+        var line1=cab_status(flags,settings);
+        var line2=stop;
+        if page==1u {line1=54u;line2=select(46u,43u,(signals&8388608u)!=0u);}
+        if page==2u {line1=53u;line2=select(60u,59u,(flags&1u)!=0u);}
+        if page==3u {line1=57u;line2=37u;}
+        let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
+        var t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
+        if page==3u {
+            t2=cab_number(p,extra>>12u,4u,vec2f(208.,271.),21.,lod);
+            if cab_inside(p,vec2f(208.,279.),vec2f(1.6,1.8)) {t2=1.;}
+        }
+        let warning=page==0u && line1<=42u;
+        let tint=select(ink,select(cab_red,cab_yellow,dark),warning);
+        col=mix(col,tint,min(1.,t1*1.53));
+        return mix(col,ink,min(1.,t2*1.51));
+    }
+    if p.y>295. && p.y<315. && p.x>=2. {
+        let x=p.x-2.;
+        let key=u32(x/42.);
+        let presets=array<u32,10>(10,15,20,30,40,50,0,0,0,0);
+        if key<10u && selected>0u && presets[key]==selected && abs(x%42.-21.)<19.{
+            return mix(cab_yellow,vec3f(.008),min(1.,white*1.53));
+        }
+        if (key==6u || key==7u) && abs(x%42.-21.)<18. && abs(p.y-305.)<9.{
+            let glyph=(key-6u)+select(0u,2u,i.forward.x>5.);
+            let uv=vec2f((x%42.-3.)/36.,(p.y-296.)/18.);
+            let mask=cab_tex(vec2f(1248.+60.*f32(glyph),320.)+uv*vec2f(60.,48.),lod+.65);
+            let tint=select(ink,cab_green,key==6u && (signals&8388608u)!=0u);
+            return mix(paper,tint,min(1.,mask*1.68));
+        }
+    }
+    return col;
+}
 
-        let frame=smoothstep(0.,.028,min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y)));
-        let sheen=.006+.027*(1.-uv.y)+.11*edge+.022*smoothstep(.67,.70,uv.x-.23*uv.y);
-        return base*(.66+.34*frame)+sky*lit*sheen;
+fn cab_lamp(id:u32,i:TramOutput)->bool{
+    let flags=i.caption;
+    let settings=i.settings.x;
+    let signals=i.settings.y;
+    let flash=fract(i.forward.z*1.35)<.52;
+    if (settings&65536u)!=0u{return true;}
+    switch id {
+        case 1u:{return (signals&80u)!=0u && flash;}
+        case 2u:{return (signals&96u)!=0u && flash;}
+        case 3u:{return (signals&4u)!=0u;}
+        case 4u:{return (signals&3u)!=0u;}
+        case 5u:{return (signals&3u)==2u;}
+        case 6u:{return (flags&69u)!=0u;}
+        case 7u:{return (signals&64u)!=0u && flash;}
+        case 8u:{return (signals&8u)!=0u;}
+        case 9u:{return (settings&256u)!=0u;}
+        case 10u:{return (flags&16u)!=0u;}
+        case 15u:{return (settings&128u)==0u;}
+        case 16u:{return (settings&128u)!=0u;}
+        case 17u,18u:{return true;}
+        case 19u:{return (flags&8u)!=0u;}
+        case 20u:{return (settings&8388608u)!=0u;}
+        case 21u:{return (settings&32768u)!=0u;}
+        default:{return false;}
     }
-    if tag>=110u||tag==3u{return base*(.51+.46*lit)+sky*.03*edge;}
-    // Shadow under the return lip falls over the brushed kick plate.
-    if tag==4u||tag==5u {
-        let grain=tram_noise(vec2f(p.z*54.,p.y*950.));
-        let bevel=abs(fract(p.y*123.)-.5);
-        let rib=select(.16,.06+.064*bevel,tag==4u);
-        return (rib+grain*.027)*sky*(.42+.58*lit)*smoothstep(.42,.56,-p.y);
+}
+fn cab_lens(id:u32)->vec3f{
+    switch id {
+        case 3u:{return cab_blue;}
+        case 6u,7u,10u,12u:{return cab_red;}
+        case 8u,9u,11u,13u,19u,20u:{return vec3f(1.,.51,.018);}
+        default:{return cab_green;}
     }
-    if tag==6u {
-        let highlight=pow(max(0.,dot(n,normalize(vec3f(-1.,.51,.1)))),28.);
-        return base*vec3f(.95,.50,.40)*(.42+.47*lit)+sky*(.19*highlight+.05*edge);
+}
+fn cab_active(k:u32,i:TramOutput)->bool{
+    let flags=i.caption;
+    let settings=i.settings.x;
+    let signals=i.settings.y;
+    switch k {
+        case 4u:{return (flags&3u)==1u && ((settings>>9u)&63u)==63u;}
+        case 5u:{return (flags&3u)==1u && ((settings>>9u)&63u)==1u;}
+        case 6u:{return (flags&1u)==0u || (flags&2u)!=0u && fract(i.forward.z*2.)<.5;}
+        case 8u:{return (flags&3u)==1u && ((settings>>9u)&63u)!=63u;}
+        case 12u:{return (settings&256u)!=0u;}
+        case 14u,15u:{return (settings>>7u&1u)==k-14u;}
+        case 32u,33u,34u:{return (signals&3u)==k-32u;}
+        case 35u:{return (signals&4u)!=0u;}
+        case 38u,39u,40u,41u:{return (signals>>7u&3u)==k-38u;}
+        case 42u:{return (signals&512u)!=0u;}
+        case 43u,44u,45u,46u:{return (settings>>21u&3u)==k-43u;}
+        case 50u,51u:{return (signals>>20u&3u)==k-49u;}
+        default:{return false;}
     }
-    let enamel=base.r>.52||base.g>.36;
-    let rubber=max(base.r,max(base.g,base.b))<.021;
-    let grain=tram_noise(vec2f(p.z+p.x*.61,p.y+p.x*.84)*520.)-.5;
-    let rough=select(select(.19,.08,enamel),.26,rubber);
-    let bounce=.31+.23*max(n.y,0.)+.10*max(n.z,0.);
-    let day=.36+.64*lit;
-    let shade=smoothstep(-.49,-.18,p.y);
-    let spec=pow(max(dot(n,h),0.),1./(rough*rough));
-    let gloss=select(select(.08,.27,enamel),.021,rubber);
-    let colour=base*(bounce+shade*.22+rough*grain+lit*.31*max(dot(n,light.sun.xyz),0.))*day;
-    let reflection=sky*gloss*(spec*lit+.35*edge+.09*shade);
-    let ao=1.-.37*smoothstep(-.245,-.177,p.y)-.23*smoothstep(.364,.442,-p.y);
-    let sweep=.017*exp(-abs(p.z+.51+p.y*.38)*7.);
-    return (colour+reflection)*ao+sky*sweep*lit+select(vec3f(0.),base*.24,tag>=60u);
+}
+fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
+    let tag=u32(round(i.glow));
+    let flags=i.caption;
+    let settings=i.settings.x;
+    let slot=(flags>>17u)&63u;
+    let day=clamp(light.radiance.y*.46,0.,1.);
+    let sky=vec3f(.787,.881,1.);
+    let warm=vec3f(1.,.85,.65);
+    let lamp=f32((settings>>21u)&3u);
+    let p=i.local;
+    let reading=smoothstep(-.47,-.15,p.z);
+    let cabin=select(lamp*.32,.65*reading,lamp==3.);
+    let film=i.facet;
+    let edge=min(film,vec2f(1.)-film);
+    let n=normalize(i.local_n);
+    let fresnel=pow(1.-clamp(dot(n,v),0.,1.),3.);
+    let reflection=reflect(-v,n);
+    let h=normalize(v+light.sun.xyz);
+    let shiny=max(0.,dot(n,h));
+    let texel=select(i.uv,i.uv*vec2f(424.,320.),tag==1u||tag==2u);
+    let lod=clamp(log2(max(.01,max(length(dpdx(texel)),length(dpdy(texel)))))-.23,0.,5.);
+    let grain=tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*465.)-.5;
+    let lamp_power=.59+.137*f32((settings>>17u)&7u);
+    if tag==1u || tag==2u {
+        var col=vec3f(0.);
+        if tag==1u {col=cab_lcd(texel,i,lod);}
+        else {col=cab_terminal(texel,i,lod);}
+        let frame=smoothstep(0.,.027,min(edge.x,edge.y));
+        let sheen=.005+.017*(1.-film.y)+.08*fresnel+.013*smoothstep(.57,.74,film.x-.31*film.y);
+        let backlight=select(.47+.17*f32((flags>>13u)&7u),.54+.66*day,(settings&256u)!=0u);
+        return col*(.64+.36*frame)*backlight+sky*day*sheen+warm*.013*cabin;
+    }
+    let sun=day*max(0.,dot(n,light.sun.xyz));
+    let room=vec3f(.047,.052,.061)+sky*day*(.45+.23*max(n.y,0.))+warm*(cabin*.57+sun*.28);
+    let d=film*2.-1.;
+    let r=length(d);
+    let lens=tag>=21u && tag<=41u;
+    let key=tag>=100u;
+    if tag==3u || key || lens {
+        let mask=cab_tex(i.uv,lod);
+        let paper=vec3f(.013,.016,.02)+vec3f(.82,.88,.94)*mask*mask;
+        let tint=smoothstep(.19,.62,mask);
+        let text=warm*tint*.087*lamp_power*(1.-day);
+        var surface=(paper*(1.+grain*.065))*room+text;
+        if tag==3u {
+            // Light falloff from the rolled top lip and the two panel returns.
+            let ao=(.52+.48*smoothstep(0.,.147,edge.y))*(.55+.45*smoothstep(0.,.045,edge.x));
+            let broad=.006+.013*(1.-film.y)+.027*fresnel+.025*pow(shiny,24.);
+            return (surface+sky*day*broad)*ao;
+        }
+        let k=tag-100u;
+        let pushed=key && slot==k+1u;
+        let selected_key=key && cab_active(k,i);
+        let door=k==4u || k==5u || k==6u || k==8u;
+        if lens || door || k==2u {
+            if r>1.{discard;}
+            let symbol=smoothstep(.078,.82,mask);
+            let reflection_band=.13*smoothstep(.5,.99,-d.y)+.15*pow(r,6.);
+            if k==2u {return room*i.c+sky*reflection_band*.43*day;}
+            let id=select(select(14u,12u,k==6u),tag-20u,lens);
+            let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
+            let on=select(selected_key||pushed,cab_lamp(id,i),lens);
+            let face=.35+.65*symbol;
+            let shell=room*(colour*.24+vec3f(.014))*(.47+.53*symbol);
+            let bloom=colour*lamp_power*select(0.,1.5,on)*(.85+.42*(1.-r));
+            return shell+face*bloom+sky*reflection_band*(.16+.84*day);
+        }
+        let bevel=1.-smoothstep(.0,.121,min(edge.x,edge.y));
+        surface+=sky*(.011+.067*bevel)*day;
+        if pushed || selected_key {
+            let fill=select(vec3f(.037,.24,.082),vec3f(.12,.43,.214),pushed);
+            surface+=fill*lamp_power*(.36+.44*bevel+.2*mask);
+        }
+        return surface;
+    }
+    if tag==13u {
+        if r>1.{discard;}
+        let head=normalize(vec3f(d.xy,sqrt(max(0.,1.-r*r))));
+        let shine=pow(max(0.,dot(head,normalize(vec3f(-.37,-.61,.52)))),10.);
+        let slot_dir=abs(d.x+.45*d.y);
+        let recess=slot_dir<.128 && r<.6;
+        let bolt=vec3f(.257+.84*shine-.158*d.y)*select(1.,.06,recess || r>.85);
+        return bolt*(room+sky*day*.29);
+    }
+    if tag==18u || tag==48u {
+        if r>1.{discard;}
+        let cap=vec3f(.75,.018,.012)*(.8+.41*smoothstep(.76,.94,r));
+        let arrow=(r>.57 && r<.65 && abs(d.x)>.23);
+        return mix(cap,vec3f(.8),select(0.,1.,arrow))*room+sky*day*(.083-.081*d.y);
+    }
+    if tag==11u {
+        let thread=tram_noise(vec2f(p.z*390.,p.y*6600.));
+        return (i.c+vec3f(thread*.023))*room+sky*day*(.022+.06*film.y);
+    }
+    if tag==4u {
+        // Rounded chrome reflects the bright window, its dark header and the
+        // lower desk. The highlight travels with the quadrant.
+        let up=reflection.y;
+        let glass=smoothstep(.01,.18,up)*(1.-smoothstep(.51,.68,up));
+        let bands=.052+.51*glass+.25*smoothstep(.43,.85,up)+.72*pow(shiny,95.);
+        return sky*bands*(.085+.92*day)+warm*(.045+.25*glass)*cabin+i.c*.057;
+    }
+    if tag==9u && n.y>.55 {
+        let stitch=abs(fract(vec2f(p.x+p.z,p.z-p.x)*24.)-.5);
+        let tread=(1.-smoothstep(.11,.18,stitch.x))*(1.-smoothstep(.26,.41,stitch.y));
+        return (i.c+vec3f(.107*tread+grain*.03))*room*.73;
+    }
+    let vinyl=tag==7u||tag==5u;
+    let polished=tag==6u||tag==8u;
+    let rough=select(select(.2,.37,vinyl),.12,polished);
+    let strength=select(select(.082,.036,vinyl),.27,polished);
+    let spec=pow(shiny,1./(rough*rough));
+    let gloss=strength*(spec+.55*fresnel+.24*smoothstep(.14,.81,reflection.y));
+    let ao=select(1.,.31+.69*smoothstep(.372,.53,-p.y),tag==8u && p.y<-.34);
+    let surface=i.c*(1.+grain*rough*.54);
+    return (surface*room+sky*gloss*day+warm*gloss*cabin)*ao;
 }

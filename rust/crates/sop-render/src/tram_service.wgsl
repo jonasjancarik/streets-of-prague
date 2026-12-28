@@ -2,22 +2,51 @@ struct TramPose{model:mat4x4<f32>,control:vec4<f32>,text:vec4<f32>};
 @group(1) @binding(0) var<storage,read> tram_poses:array<TramPose>;
 @group(1) @binding(1) var tram_labels:texture_2d_array<f32>;
 @group(1) @binding(2) var tram_sampler:sampler;
-struct TramOutput{@builtin(position)clip:vec4<f32>,@location(0)@interpolate(flat)forward:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)glow:f32,@location(6)@interpolate(flat)surface:u32,@location(7)@interpolate(flat)caption:u32,@location(8)local:vec3<f32>,@location(9)local_n:vec3<f32>};
-@vertex fn vs_tram(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@location(3)opening:vec3<f32>,@location(4)glow:f32,@location(5)uv0:vec2<f32>,@builtin(instance_index)i:u32)->TramOutput{let pose=tram_poses[i];var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
-if pose.control.y==7. && glow>=10. {
-    let press=(u32(pose.text.z)>>17u)&31u;
-    let key=1u+u32(glow)%100u-10u;
-    if key==press || (key==8u && (u32(pose.text.z)&65536u)!=0u) {
-        let wing=(key>=5u && key<=10u)||key==3u;
-        at+=select(vec3f(.952,-.305,0.),vec3f(.88,-.305,.362),wing)*select(.0012,.003,key==8u);
+@group(1) @binding(3) var cab_ink:texture_2d<f32>;
+struct TramOutput {
+    @builtin(position) clip:vec4f,
+    @location(0) @interpolate(flat) forward:vec3f,
+    @location(1) c:vec3f,
+    @location(2) world:vec3f,
+    @location(3) depth:f32,
+    @location(4) uv:vec2f,
+    @location(5) glow:f32,
+    @location(6) @interpolate(flat) surface:u32,
+    @location(7) @interpolate(flat) caption:u32,
+    @location(8) local:vec3f,
+    @location(9) local_n:vec3f,
+    @location(10) @interpolate(flat) settings:vec3u,
+    @location(11) facet:vec2f,
+};
+@vertex fn vs_tram(@location(0)p:vec3f,@location(1)n:vec3f,@location(2)c:vec3f,
+    @location(3)opening:vec3f,@location(4)glow:f32,@location(5)uv0:vec2f,
+    @builtin(instance_index)i:u32)->TramOutput {
+    let pose=tram_poses[i];
+    var o:TramOutput;
+    o.surface=u32(pose.control.y);
+    o.caption=u32(pose.control.z);
+    o.forward=pose.model[0].xyz;
+    o.settings=vec3u(0);
+    o.facet=vec2f(0.);
+    o.local_n=n;
+    o.local=p;
+    o.c=c;
+    o.glow=glow;
+    o.uv=uv0;
+    var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
+    if o.surface==7u {
+        o.caption=u32(pose.text.z);
+        o.forward=vec3f(pose.text.xy,pose.text.w);
+        o.settings=vec3u(pose.control.zxw);
+        o.facet=opening.xy;
+        o.local_n=(pose.model*vec4f(n,0.)).xyz;
+        at=cab_motion(p,n,u32(glow),o.caption,o.settings,pose.control.x);
     }
-}let world=pose.model*vec4(at,1.);var o:TramOutput;o.clip=eye_clip(camera.view_projection,eye_offset(pose.model,at,camera.eye.xyz),camera.eye.xyz);o.world=world.xyz;o.forward=pose.model[0].xyz;o.c=c;o.depth=o.clip.w;o.glow=glow;o.surface=u32(pose.control.y);o.caption=u32(pose.control.z);o.uv=uv0;o.local=p;o.local_n=n;
-if o.surface==7u {
-    o.local=vec3f(pose.text.xy,pose.text.w);
-    o.local_n.x=pose.control.z;
-    o.caption=u32(pose.text.z);
-}
-if o.surface==4u{let num=u32(pose.text.x);let slot=u32(glow);var digit=0u;if slot==0u{digit=num/1000u;}else if slot==1u{digit=(num/100u)%10u;}else if slot==2u{digit=(num/10u)%10u;}else{digit=num%10u;}o.uv.x=(f32(digit)+uv0.x)/10.;}return o;}
+    let world=pose.model*vec4f(at,1.);
+    o.clip=eye_clip(camera.view_projection,eye_offset(pose.model,at,camera.eye.xyz),camera.eye.xyz);
+    o.world=world.xyz;
+    o.depth=o.clip.w;
+    if o.surface==4u{let num=u32(pose.text.x);let slot=u32(glow);var digit=0u;if slot==0u{digit=num/1000u;}else if slot==1u{digit=(num/100u)%10u;}else if slot==2u{digit=(num/10u)%10u;}else{digit=num%10u;}o.uv.x=(f32(digit)+uv0.x)/10.;}return o;}
 fn tram_label(uv:vec2<f32>,layer:u32,surface:u32)->vec4<f32>{var size=vec2(448.,72.);if surface==4u{size=vec2(400.,64.);}if surface==6u{size=vec2(128.,64.);}let coord=(vec2(uv.x,1.-uv.y)*(size-1.)+.5)/vec2(448.,72.);return textureSample(tram_labels,tram_sampler,coord,i32(layer));}
 // wear.ts VEHICLE_WEAR, with tramStreet's lower foot/grime on fitted enamel.
 fn tram_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -37,12 +66,7 @@ fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.
 
 @fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;
 if i.surface==7u {
-    let tag=u32(round(i.glow));
-    let offset=i.world-camera.eye.xyz;
-    let side=normalize(vec3f(-i.forward.z,0.,i.forward.x));
-    let local=vec3f(dot(offset,i.forward),dot(offset,cross(side,i.forward)),dot(offset,side));
-    let paint=cab_colour(i.uv,i.c,i.local_n,i.local,i.caption,tag);
-    return vec4f(cab_finish(i.uv,local,n,v,paint,i.caption,tag),1.);
+    return vec4f(cab_finish(i,v),1.);
 }
 let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);let film=tram_film(i.local,fine);alpha=mix(.36,.25,lamp_frame.control.y)+.40*graze+.5*film;lit+=illumination.diffuse/max(c,vec3(.02))*vec3(.36,.34,.30)*film;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
 

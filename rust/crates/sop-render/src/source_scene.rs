@@ -1657,6 +1657,7 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
         let cab_origin=camera.eye;
+        let cab_look=(glam::DVec3::from(camera.target)-glam::DVec3::from(camera.eye)).normalize();
         #[cfg(not(target_arch="wasm32"))]
         let gi_camera = camera;
         let source = self
@@ -2150,6 +2151,9 @@ impl Renderer {
         }
         let rear_views = if let Some(tram) = self.tram_service.as_ref()
             && let Some(cab) = tram.cab_view(cab_origin)
+            // Looking down at the wing places the exterior mirrors outside
+            // the field of view. Leave the key faces clear for the pointer.
+            && cab.x_axis.truncate().dot(cab_look)>0.936
             && !packet.navigation_map
         {
             let mirrors = &tram.mirrors;
