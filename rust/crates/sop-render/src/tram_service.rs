@@ -253,9 +253,10 @@ impl Frame {
                         if let Some(aux)=blade.filter(|r|r.id==i.id) {
                             if i.surface==Surface::Glass {
                                 text[3]=aux.instruments[5];
-                                // The glass only needs the rate bits from the switch word.
+                                // Rate, mist and illumination of the reflected red lip.
                                 let mist=(aux.instruments[6] as u32 >>9)&255;
-                                text[1]=(((desk.instruments[6] as u32 & (3<<7)) | (mist<<9))+1) as f32;
+                                let lamps=(desk.instruments[4] as u32 >>21)&3;
+                                text[1]=((lamps | (desk.instruments[6] as u32 & (3<<7)) | (mist<<9))+1) as f32;
                             } else {
                                 text[3]=(aux.instruments[6] as u32 & 511) as f32;
                             }

@@ -44,6 +44,52 @@ fn cab_beads(p:vec2f, time:f32, water:f32, pixel:f32)->vec2f {
     return vec2f(ball,ball*(.19+.78*smoothstep(-.2,.95,ray)));
 }
 
+// Project the view ray reflected by the actual curved windscreen back
+// into the front section. The light edge follows the seven folds of the
+// moulding even when the driver leans back. No extra scene pass or
+// screen-space texture. All distances below are in cab coordinates.
+fn cab_reflection(i:TramOutput,n:vec3f,v:vec3f,sky:f32,dust:f32)->vec3f {
+    let z=normalize(vec3f(-i.forward.z,0.,i.forward.x));
+    let reflected=reflect(-v,n);
+    let ray=vec3f(dot(i.forward,reflected),dot(cross(z,i.forward),reflected),dot(z,reflected));
+    let p=i.local-vec3f(3.935,1.99,-.34);
+    let lamp=select(0u,i.settings.y&3u,(i.settings.z&3u)>1u);
+    let glow=select(f32(lamp)*.43,.57,lamp==3u);
+    // Specular return from daylight entering the left and right side
+    // windows. Fade the pillars into a broad penumbra on the laminate.
+    let side=select(-.89,1.57,ray.z>=0.);
+    let at=abs(side-p.z)/max(.03,abs(ray.z));
+    let opening=p.xy+at*ray.xy;
+    let reveal=smoothstep(-.86,-.47,opening.x)*(1.-smoothstep(.59,.87,opening.x));
+    let sky_band=smoothstep(-.44,-.13,opening.y)*(1.-smoothstep(.47,.78,opening.y));
+    let frame=1.-.52*(1.-smoothstep(.015,.074,abs(opening.x-.201)));
+    let light=vec3f(.745,.844,.987)*sky*(.011+.023*abs(ray.z));
+    var image=light*frame*reveal*sky_band*smoothstep(.04,.22,abs(ray.z));
+    if ray.y<-.028 && p.y>-.165 {
+        // First intersection at the crown, then one correction for the
+        // fall towards the ends. Model both sides of the rolled red lip.
+        let ref_y=p.y+.119;
+        let z0=p.z-ray.z*ref_y/ray.y;
+        let fall=.029*smoothstep(.13,.72,abs(z0));
+        let t=(ref_y+fall)/-ray.y;
+        let q=p.xz+t*ray.xz;
+        let l=max(-q.y-.162,0.);
+        let r=max(q.y-.162,0.);
+        let depth=.907-.121*l-.981*max(l-.25,0.)-.06*r
+                         -.385*max(r-.126,0.)-.849*max(r-.448,0.);
+        let curve=abs(q.x-depth);
+        let width=.026+.016*smoothstep(.34,.69,abs(q.y));
+        let rim=1.-smoothstep(.008,width+.041,curve);
+        let highlight=1.-smoothstep(.003,.018,abs(q.x-depth+.023));
+        let ends=1.-smoothstep(.706,.828,abs(q.y));
+        let parallax=smoothstep(.0,.08,t)*(1.-smoothstep(1.03,1.56,t));
+        let intensity=.022*sky+.009*glow+.0007;
+        let tint=vec3f(.91,.033,.052)*rim+vec3f(.193,.139,.129)*highlight;
+        image+=tint*ends*parallax*intensity;
+    }
+    return image*(1.-min(.3,dust));
+}
+
 fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
     let p=i.local.zy;
     let windshield=i.local.x>4.5;
@@ -76,5 +122,10 @@ fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
         +vec3f(.32,.367,.4)*indoor*(.21+.79*sky);
     let gleam=vec3f(.76,.87,1.)*(.105+sky*.96)*(bead.y+.31*contact);
     let opacity=.035+.17*graze+.21*dusty+mist+water*.045+bead.x*.58+smear;
-    return vec4f(reflection+gleam,clamp(opacity,.015,.85));
+    let a=clamp(opacity,.015,.85);
+    var inside=vec3f(0.);
+    if windshield {
+        inside=cab_reflection(i,n,v,sky,dusty)*(1.-.6*mist);
+    }
+    return vec4f(reflection+gleam+inside/a,a);
 }
