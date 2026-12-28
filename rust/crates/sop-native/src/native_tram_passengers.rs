@@ -38,6 +38,11 @@ fn key(p: Part) -> i64 {
     (p.x / 50.).floor() as i64 * 131072 + (p.y / 50.).floor() as i64
 }
 const MAX_ON: usize = 8;
+const WAVE: usize = 7;
+
+fn alighters(aboard:usize,terminal:bool,draw:f64)->usize {
+    if terminal {aboard} else {(1+(draw * WAVE as f64).floor() as usize).min(aboard)}
+}
 
 // passengers.ts filters, stable-sorts and slices at most MAX_ON people.
 // Keep exactly that prefix in the prepaid boarding list before the RNG draw.
@@ -233,7 +238,9 @@ impl Passengers {
         }
         let v = service.actor(id).unwrap();
         let load = v.manual.as_ref().and_then(|d| d.t15.as_ref()).map(|c| c.load);
-        let wave = load.map_or(7, |l| l.aboard().min(7));
+        let terminal=service.trip().is_some_and(|t|t.active_for(id) && t.last==v.halt);
+        let aboard=load.map_or(WAVE, |l|l.aboard());
+        let wave=aboard.min(WAVE);
         if crowd.tram_available()<wave || crowd.pending().is_some() {
             self.open_requested=Some(id);
             return Ok(false);
@@ -246,13 +253,13 @@ impl Passengers {
         self.timer = 0.;
         self.spawn_t = 0.;
         self.pending = None;
-        self.leaving = (1 + (random() * 7.).floor() as usize).min(wave);
-        ensure!(self.leaving == 0 || crowd.reserve_tram_wave(self.leaving),"actual tram alighter wave capacity");
+        self.leaving=alighters(aboard,terminal,random());
+        ensure!(self.leaving == 0 || crowd.reserve_tram_wave(self.leaving.min(WAVE)),"actual tram alighter wave capacity");
         waiting_people(&mut self.boarding, mid, crowd.tram_candidates());
         let count = 1 + (random() * MAX_ON as f64).floor() as usize;
         // A booked alighter can free one space later during the stop.
         let places = load.map_or(MAX_ON, |l| l.free() + self.leaving);
-        self.boarding.truncate(count.min(places));
+        self.boarding.truncate(if terminal {0} else {count.min(places)});
         let gates=thresholds(service,v);
         let d=service.actor_mut(id).unwrap().manual.as_mut().unwrap();
         d.doors=true;
@@ -347,6 +354,7 @@ impl Passengers {
             .actor(id)
             .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
         let duty = v.on_duty();
+        let terminal=service.trip().is_some_and(|t|t.active_for(id) && t.last==v.halt);
         let gates = thresholds(service, v);
         let run=v.manual.as_ref().and_then(|d|d.duty.as_ref());
         let demand=run.is_some_and(|r|r.demand);
@@ -371,7 +379,16 @@ impl Passengers {
             let door = if let Some(p) = self.pending {
                 p
             } else {
-                self.spawn_t = 0.6 + random() * 0.6;
+                // A terminus can empty a full car. Each published pedestrian
+                // becomes part of the city before we request another bounded
+                // batch of identities. Retry the same pending spawn only once.
+                if self.off>0 && self.off.is_multiple_of(WAVE)
+                    && !crowd.reserve_tram_wave(self.leaving.min(WAVE)) {
+                    self.step_dt=None;
+                    return Ok(true);
+                }
+                let interval=0.6+random()*0.6;
+                self.spawn_t=if terminal {interval/portal.len().min(4) as f64}else{interval};
                 // Use the portal assigned on release. Keep the same random
                 // draw count for a wave, including a held/retried spawn.
                 let pick = (random()*portal.len() as f64).floor() as usize;
@@ -498,6 +515,23 @@ impl Passengers {
 mod tests {
     use super::*;
     use sop_core::city_identity::CityIds;
+
+    #[test]
+    fn line9_final_platform_alights_everyone_even_across_waves() {
+        for aboard in 0..=200 {
+            let mut left=alighters(aboard,true,0.12);
+            assert_eq!(left,aboard);
+            let mut on_street=0;
+            while left>0 {
+                let wave=left.min(WAVE);
+                on_street+=wave;
+                left-=wave;
+            }
+            assert_eq!(on_street,aboard);
+            assert_eq!(alighters(aboard,false,0.99),aboard.min(WAVE));
+            assert_eq!(alighters(aboard,false,0.),aboard.min(1));
+        }
+    }
 
     #[test]
     fn boarding_prefix_matches_source_stable_sort_for_every_draw() {

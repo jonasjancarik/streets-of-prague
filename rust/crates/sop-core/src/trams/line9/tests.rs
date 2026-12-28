@@ -77,6 +77,17 @@ fn roster(dir: Direction) -> (Service, Ride, TrackNet) {
     let tram = ride.actual(&service).unwrap();
     assert_eq!(tram.halt, dir.first());
     assert!(tram.on_duty() && tram.rider && tram.scheduled());
+    assert_eq!(
+        tram.manual
+            .as_ref()
+            .unwrap()
+            .t15
+            .as_ref()
+            .unwrap()
+            .load
+            .aboard(),
+        0
+    );
     assert!(service.line_for(tram).stop_gap(tram).abs() < 0.001);
     assert_eq!(
         service.trip().unwrap().calls[COUNT - 1].minute,

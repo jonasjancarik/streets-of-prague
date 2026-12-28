@@ -357,6 +357,11 @@ impl Service {
         // passenger boarding on the street still requires a pictured body.
         ride.take_seat(self, id)?;
         self.start_duty(id, drive)?;
+        let controller = self
+            .actor_mut(id)
+            .and_then(|v| v.manual.as_mut()?.t15.as_mut())
+            .ok_or(NetworkError::Invalid("line 9 controller"))?;
+        controller.load = t15::Load::empty();
         let run = self
             .actor(id)
             .and_then(|v| v.manual.as_ref())

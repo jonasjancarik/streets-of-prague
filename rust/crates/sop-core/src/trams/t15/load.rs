@@ -20,6 +20,10 @@ impl Default for Load {
 }
 
 impl Load {
+    /// A newly rostered tram starts at its first boarding platform.
+    pub(in crate::trams) fn empty() -> Self {
+        Self(0)
+    }
     pub fn aboard(self) -> usize {
         usize::from(self.0)
     }
