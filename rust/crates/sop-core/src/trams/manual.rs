@@ -469,6 +469,7 @@ impl Drive {
             self.nudge(turn);
         }
         self.turning = turn;
+        if let Some(c) = &mut self.t15 { c.tick_panel(dt); }
         if self.locked {
             if let Some(c) = &mut self.t15 {
                 c.park();

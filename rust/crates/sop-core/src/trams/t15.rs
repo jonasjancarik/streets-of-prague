@@ -2,6 +2,10 @@
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct Controller {
     pub handle: f64,
+    pub emergency_latched: bool,
+    pub brightness: i8,
+    pub pressed: u8,
+    pub feedback_left: f64,
     pub grade: f64,
     pub emergency: bool,
     pub wet: f64,
@@ -13,8 +17,25 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub fn feedback(&mut self, button: u8) {
+        self.pressed = button;
+        self.feedback_left = 0.24;
+    }
+
+    pub fn tick_panel(&mut self, dt: f64) {
+        self.feedback_left = (self.feedback_left - dt).max(0.);
+        if self.feedback_left == 0. {
+            self.pressed = 0;
+        }
+    }
+
     pub fn park(&mut self) {
         *self = Self {
+            brightness: self.brightness,
+            emergency_latched: self.emergency_latched,
+            emergency: self.emergency_latched,
+            pressed: self.pressed,
+            feedback_left: self.feedback_left,
             grade: self.grade,
             wet: self.wet,
             ..Self::default()
@@ -29,6 +50,7 @@ impl Controller {
         } else {
             1.4
         };
+        let emergency = emergency || self.emergency_latched;
         self.emergency = emergency;
         self.handle = if emergency {
             -1.
@@ -65,6 +87,19 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mushroom_holds_through_door_cycle() {
+        let mut c = Controller { emergency_latched: true, brightness: -2, ..Default::default() };
+        c.feedback(8);
+        assert!(c.step(5., 0.1, 1., false) < 5.);
+        c.park();
+        assert_eq!(c.step(0., 0.2, 1., false), 0.);
+        assert_eq!(c.brightness, -2);
+        c.tick_panel(0.3);
+        assert_eq!(c.pressed, 0);
+        c.emergency_latched = false;
+        assert!(c.step(0., 0.5, 1., false) > 0.);
+    }
     #[test]
     fn coast_and_hold() {
         let mut c = Controller::default();
