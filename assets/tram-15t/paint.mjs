@@ -1,0 +1,320 @@
+// The same millimetre positions feed the print, raised faces and ray picking.
+// The atlas uses linear coverage. Lamps and button lenses receive colour in WGSL.
+export async function paint({font,width,height,stops}){
+  const face=await new FontFace('Inter','url(data:font/ttf;base64,'+font+')',{weight:'100 900'}).load();
+  document.fonts.add(face);
+  const surface=document.createElement('canvas'),s=4;
+  surface.width=width*s;surface.height=height*s;
+  const g=surface.getContext('2d',{alpha:false,willReadFrequently:true});
+  const buttons={},lamps=[];
+  // Terminal and left rescue switch use the same material beyond the two folds.
+  const tiles={'-2':[1256,0,280,320],'-1':[796,0,460,320],0:[0,0,796,320],
+               1:[0,320,440,320],2:[1256,0,280,320]};
+  let side;
+  const black='#060606',grey='#393939',ink='#e8e8e8',foil='#505050',key='#111111';
+  function plate(n,w){
+    side=n;
+    const [x,y,tw,th]=tiles[n];
+    g.setTransform(s*tw/w,0,0,s*th/260,s*x,s*y);
+    g.fillStyle=grey;
+    g.fillRect(0,0,w,260);
+    g.lineJoin=g.lineCap='round';
+  }
+  function box(x,y,w,h,r,fill,line=null,weight=1){
+    g.beginPath();g.roundRect(x-w/2,y-h/2,w,h,r);
+    if(fill){g.fillStyle=fill;g.fill();}
+    if(line){g.strokeStyle=line;g.lineWidth=weight;g.stroke();}
+  }
+  function label(msg,x,y,px=5.8,max=100,colour=ink,weight=630){
+    g.textAlign='center';g.textBaseline='middle';g.fillStyle=colour;
+    g.font=weight+' '+px+'px Inter';
+    const lines=msg.split('|');
+    lines.forEach((v,i)=>g.fillText(v,x,y+(i-(lines.length-1)/2)*px*1.1,max));
+  }
+  function path(d,c=ink,t=1.1,fill=null){
+    const p=new Path2D(d);
+    if(fill){g.fillStyle=fill;g.fill(p);}
+    if(c){g.strokeStyle=c;g.lineWidth=t;g.stroke(p);}
+  }
+  function symbol(id,x,y,scale=1,c=ink){
+    g.save();g.translate(x,y);g.scale(scale,scale);
+    const line=d=>path(d,c,1.3);
+    const solid=d=>path(d,null,0,c);
+    switch(id){
+      case 'sun':
+        box(0,0,6,6,3,c);
+        for(let i=0;i<8;i++){line('M0 -5V-7');g.rotate(Math.PI/4);}break;
+      case 'moon':solid('M0 -6A6 6 0 0 0 0 6Z');box(0,0,12,12,6,null,c);break;
+      case 'up':solid('M-7 0L0 -7L7 0H2V7H-2V0Z');break;
+      case 'down':g.rotate(Math.PI);symbol('up',0,0,1,c);break;
+      case 'left':g.scale(-1,1);symbol('right',0,0,1,c);break;
+      case 'right':line('M-7 -2H1V-6L7 0L1 6V2H-7Z');break;
+      case 'warning':line('M-8 6L0 -8L8 6ZM-4 4L0 -3L4 4Z');break;
+      case 'speaker':line('M-7 -2H-4L1 -6V6L-4 2H-7ZM4 -3Q7 0 4 3M6 -5Q11 0 6 5');break;
+      case 'wiper':line('M-9 -4Q0 -10 9 -4L5 5Q0 3 -5 5ZM-4 4L2 -2M0 -5V-9M-4 -5L-6 -8M4 -5L6 -8');break;
+      case 'network':solid('M1 -8L-5 1H-1L-2 8L5 -2H1L4 -8Z');break;
+      case 'lamp':case 'dip':case 'rear':
+        if(id==='rear')g.scale(-1,1);
+        line('M1 -6Q10 -6 8 2Q7 6 1 6Q-2 0 1 -6Z');
+        for(let i=-5;i<=5;i+=3.3)line('M-3 '+i+'l-5 '+(id==='dip'?2:0));
+        if(id==='rear')line('M-6 -7Q-8 -4 -6 0T-6 7');
+        break;
+      case 'position':
+        line('M-1 -5Q-8 -4 -4 3L-1 5ZM1 -5Q8 -4 4 3L1 5ZM-7 -3L-9 -5M-7 0H-10M-7 3L-9 5M7 -3L9 -5M7 0H10M7 3L9 5');break;
+      case 'battery':line('M-7 -4H7V5H-7ZM-5 -6H-3M3 -6H5M-5 0H-2M2 0H5M3.5 -1.5V1.5');break;
+      case 'axle':case 'slip':
+        box(-5,2,4,4,2,null,c);box(5,2,4,4,2,null,c);
+        line('M-7 -2H7M-2 2H2');
+        if(id==='slip')line('M-9 6L-4 5L0 6L4 5L9 6');break;
+      case 'tram':case 'lock':
+        box(0,0,11,11,2,null,c);line('M-4 6L-7 8M4 6L7 8M-5 1H5M-4 -7H4');
+        if(id==='lock')line('M-8 -8L8 8M-8 8L8 -8');break;
+      case 'glass':case 'mirror':
+        box(0,0,id==='glass'?15:11,13,2,null,c);
+        for(let i=-3;i<=3;i+=3)line('M'+i+' 4q2 -2 0 -4t0 -4');break;
+      case 'shadeup':case 'shadedown':
+        line('M-7 -7H7V6H-7Z');solid('M-6 -6H6V-2H-6Z');symbol(id==='shadeup'?'up':'down',0,2,.48,c);break;
+      case 'knob':line('M-7 -2H-3L3 -6L7 -3L-3 3L-7 2Z');break;
+      case 'air':line('M-5 7Q0 4 -3 0T-4 -7M0 7Q5 4 2 0T1 -7M5 7Q10 4 7 0T6 -7');break;
+      default:label(id,0,0,id.length>2?6.6:12,16,c,700);
+    }
+    g.restore();
+  }
+  function button(id,x,y,w=20,h=w){
+    if(!id)return;
+    if(buttons[id])throw Error('repeated '+id);
+    buttons[id]=[side,x,y,w,h];
+  }
+  function lamp(name,x,y,id=0,n=20){
+    box(x,y,n,n,n/2,'#eeeeee');
+    if(name)symbol(name,x,y,n/24,black);
+    lamps.push({label:name||'spare',data:[side,x,y,n,id]});
+  }
+  function capsule(x,y,w=26,h=56){
+    box(x,y,w,h,Math.min(w,h)*.42,foil,'#dddddd',1.15);
+  }
+  function tactile(id,x,y,mark='',d=19){
+    box(x,y,d+2,d+2,d/2+1,'#aaaaaa');
+    box(x,y,d,d,d/2,key);
+    if(mark)symbol(mark,x,y,d/22);
+    button(id,x,y,d,d);
+  }
+  function selector(x,y,keys,caption,w=83,h=62){
+    box(x,y,w,h,7,foil,ink);
+    const count=keys.length,da=2.58/count,outer=h*.78,inner=h*.4;
+    g.save();g.translate(x,y+h*.32);
+    keys.forEach(([id,mark],i)=>{
+      const a=da*(i-(count-1)/2),b=da*.45;
+      g.save();g.rotate(a);g.beginPath();g.arc(0,0,outer,-Math.PI/2-b,-Math.PI/2+b);
+      g.arc(0,0,inner,-Math.PI/2+b,-Math.PI/2-b,true);
+      g.closePath();g.fillStyle=key;g.fill();g.strokeStyle=ink;g.lineWidth=1;g.stroke();
+      const r=(outer+inner)*.5;
+      if(mark.length<3)symbol(mark,0,-r,.65);
+      else label(mark,0,-r,5.2,da*r*.76);
+      if(id)button(id,Math.round(x+Math.sin(a)*r),Math.round(y+h*.32-Math.cos(a)*r),Math.floor(da*r*.89),Math.round(outer-inner));
+      g.restore();
+    });
+    g.restore();
+    if(caption)label(caption,x,y+h*.5+6,5.8,w+5);
+  }
+  function soft(id,x,y,mark,w=20,h=19){
+    box(x,y,w,h,1.6,key,ink,1.45);
+    symbol(mark,x,y,.81);
+    button(id,x,y,w,h);
+  }
+  // Forward plate. Status indicators and the physical keys are independent.
+  plate(0,648);
+  const signals=[
+    ['left','HP',1,12],['','',12,13],['','network',13,13],
+    ['','lamp',14,3],['position','dip',4,5],['right','lock',2,6]
+  ];
+  signals.forEach(([a,b,i,j],k)=>{
+    const x=42+k*23;
+    capsule(x,58,23,49);lamp(a,x,47,i,19);lamp(b,x,69,j,19);
+  });
+  label('VLEVO',42,27,5,23);label('VPRAVO',157,27,5,23);
+  label('POZIČNÍ|SVĚTLA',134,24,5.1,23);
+  ['HAVARIJNÍ|POJEZD','','SÍŤ','DÁLKOVÁ|SVĚTLA','TLUMENÁ|SVĚTLA','BLOKOVÁNÍ|ROZJEZDU'].forEach((t,i)=>label(t,42+23*i,90,4.7,22));
+  for(const [y,id] of [[121,12],[198,13]]){
+    capsule(17,y,24,51);lamp('',17,y-11,id,18);tactile(null,17,y+11,'',16);
+  }
+  for(const x of [51,76,108,133,158])capsule(x,133,24,52);
+  tactile('Bright',51,122,'+',17);tactile('Dim',51,144,'−',17);
+  label('TEST',76,117,5,20);symbol('sun',76,126,.64);
+  tactile('Test',76,144,'',17);
+  label('JAS|SIGNÁLEK',51,166,4.8,23);label('TEST|SIGNÁLEK',76,166,4.8,23);
+  lamp('',108,122,14,18);tactile(null,108,144,'',17);
+  lamp('warning',133,122,7,18);tactile('Hazard',133,144,'',17);
+  lamp('rear',158,122,8,18);tactile('Fog',158,144,'',17);
+  label('VAROVNÁ|SVĚTLA',133,166,5,24);label('ZADNÍ|MLHOVKA',158,166,5,24);
+  capsule(73,204,24,50);
+  tactile(null,73,193,'K',16);tactile(null,73,215,'K',16);
+  label('DVEŘE|KABINY',73,237,5.1,30);
+  selector(134,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
+  symbol('tram',134,217,.76);
+
+  // LCD and membrane. The F display has nine keys above and ten below.
+  box(324,130,285,236,4,'#474747',black,1.8);
+  box(317,130,232,174,3,black,'#252525',3);
+  for(let i=0;i<12;i++)box(208+i*21,7,17,3,1.4,black);
+  const upper=[['Day','moon'],[null,'speaker'],[null,'i'],[null,'△'],[null,'V>0'],[null,'V=0'],['Brightness','sun'],['AutoBrightness','◐'],['Functions','F']];
+  upper.forEach(([id,mark],i)=>soft(id,218+26*i,28,mark,22,18));
+  [[64,'Reset','C'],[96,'PageUp','up'],[126,'PageDown','down'],[164,'Enter','E'],[202,'Trip','•']].forEach(([y,id,mark])=>soft(id,449,y,mark,19,id==='Enter'?40:23));
+  ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
+  label('ČIDLO',191,65,4.3,14);lamp('',191,199,9,4);
+
+  label('MECHANICKÁ BRZDA',553,18,6.1,98);
+  label('NOUZOVÉ ODBRZDĚNÍ',553,89,6,100);
+  capsule(553,40,103,24);capsule(553,68,103,21);
+  for(let i=0;i<4;i++){
+    const x=517+24*i;
+    label('ABCD'[i],x,24,5.9);label('ABCD'[i],x,82,5.9);
+    lamp('axle',x,40,10,19);lamp('axle',x,68,11,17);
+  }
+  // Mirror directional pad, with separate selection LEDs.
+  for(const [i,id] of ['West','Up','East','Down'].entries()){
+    const a=(i-1)*Math.PI/2;
+    g.save();g.translate(553,137);g.rotate(a);
+    path('M-13 -21L-2 -34Q0 -36 2 -34L13 -21V-14H-13Z',ink,1.2,key);
+    g.restore();
+    button(id,Math.round(553+24*Math.sin(a)),Math.round(137-24*Math.cos(a)),20,20);
+  }
+  box(553,137,9,14,2,null,ink);path('M559 141V130L564 127',ink);
+  for(const [x,id,mark] of [[524,'Left','L'],[582,'Right','P']]){
+    box(x,166,18,17,2,key,ink);symbol(mark,x,166,.8);button(id,x,166,19);
+    lamp('',x,107,id==='Left'?15:16,5);
+  }
+  label('ZRCÁTKA',553,180,5.8);
+  capsule(529,215);lamp('',529,203,14,19);tactile(null,529,227);
+  capsule(576,215);tactile('ShadeUp',576,203,'shadeup');tactile('ShadeDown',576,227,'shadedown');
+  label('SLUNEČNÍ CLONA',576,250,5.6,64);
+
+  plate(-1,380);
+  // Left electrical, heating and cab light groups.
+  capsule(53,92,28,58);
+  tactile(null,53,79,'ZAP');tactile(null,53,105,'VYP');
+  capsule(81,92,27,58);lamp('battery',81,79,17);lamp('battery',81,105,13);
+  label('BATERIE',67,56,6.6);label('BATERIE',53,128,5.4,28);label('PODPĚTÍ',81,128,5.4,28);
+  selector(71,184,[[null,'VYPNUTO'],[null,'ZAPNUTO'],[null,'TRAKCE']],'ŘÍZENÍ',112,69);
+  lamp('',113,179,18,4);
+  capsule(155,92,29,59);label('SOS',155,79,9);
+  tactile(null,155,105);label('TÍSEŇ',155,128,6.2);
+  capsule(207,92);lamp('',207,80,13);tactile(null,207,104);
+  selector(305,87,[['CabOff','0'],['CabHalf','1/2'],['CabFull','2/2'],['CabReading','ULIČKA']],'OSVĚTLENÍ KABINY',102,64);
+  symbol('sun',305,99,.8);
+  for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',13],[234,'mirror','TOPENÍ|ZRCÁTEK',13],[288,'air','TOPENÍ|PODNOŽKY',13]]){
+    capsule(x,180);lamp(mark,x,168,id);tactile(null,x,192);label(t,x,219,5.5,26);
+  }
+  capsule(315,180);tactile(null,315,168,'knob');tactile(null,315,192,'knob');
+  label('PODNOŽKA',315,219,5,27);
+
+  plate(1,360);
+  // Right wing. The first amber indication is a slip light, not the bell.
+  for(const [x,icon,id] of [[40,'slip',19],[155,'',13]]){
+    capsule(x,63);lamp(icon,x,51,id);tactile(null,x,75);
+  }
+  label('SKLUZ',40,98,6.2);
+  capsule(98,63);tactile('RailTwo',98,51,'axle');tactile('RailOne',98,75,'axle');
+  label('II',98,46,5.8);label('I',98,70,5.8);label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
+  capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
+  capsule(40,217);lamp('speaker',40,205,20);tactile('Announce',40,229);
+  label('HLÁŠENÍ ZASTÁVEK',40,251,5.3,61);
+  box(129,175,111,125,9,foil,ink);
+  for(const [name,x,y,t] of [['Open',98,139,'OTEVÍRÁNÍ'],['Close',160,139,'ZAVÍRÁNÍ'],['First',98,205,'PRVNÍ'],['Release',160,205,'UVOLNĚNÍ']]){
+    box(x,y,35,35,18,black,ink,1.8);
+    box(x,y,28,28,14,'#eeeeee');
+    g.save();g.translate(x,y);
+    if(name==='Close'){
+      path('M-10 -9L-1 0L-10 9ZM10 -9L1 0L10 9Z',black,1.1,black);
+    }else{
+      const fill=name==='Release'?null:black;
+      path('M1 -10L10 0L1 10Z',black,1.3,fill);
+      if(name==='First')label('1',-5,0,13,9,black,850);
+      else path('M-1 -10L-10 0L-1 10Z',black,1.3,fill);
+    }
+    g.restore();
+    button(name,x,y,29);
+    label(t,x,y+23,5.9,54);
+  }
+  label('DVEŘE',129,178,7.5);
+  capsule(218,139);lamp('A',218,127,21);tactile('Automatic',218,151);label('DVEŘE|AUTOMAT',218,176,5.9);
+  label('VYPNUTÍ|REKUPERACE',277,91,5.6);
+  for(const [x,id] of [[277,13],[304,12]]){
+    capsule(x,130);lamp('network',x,118,id);tactile(null,x,142);
+    label('VÝHYBKA|'+(id===13?'0':'I'),x,168,5,26);
+  }
+  selector(292,211,[['Intermittent','–'],['WiperOff','0'],['Slow','1×'],['Fast','2×']],'STĚRAČ A OSTŘIKOVAČ',99,61);
+  symbol('wiper',292,224,.87);button('Wash',292,224,19);
+  button('TurnLeft',204,208,23,34);button('TurnRight',232,208,23,34);
+  label('SMĚROVKY',218,239,6.2);
+
+  plate(2,280);
+  box(105,119,189,147,8,key,ink,1.35);
+  box(105,119,180,137,6,black,'#878787');
+  tactile(null,222,67);
+  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(217+j*3,98+i*3,1.15,1.15,.5,black);
+  box(222,141,16,13,2,key,ink);label('▥',222,141,9);
+  label('NOUZOVÁ BRZDA',239,228,6.1,58);
+  button('Emergency',239,194,44);
+  buttons.Rescue=[-2,49,185,44,44];
+  buttons.Bell=[3,0,0,31,31];
+
+  // LCD underprint. Bold numerals and rules retain their weight at cab distance.
+  g.setTransform(s,0,0,s,440*s,320*s);
+  g.fillStyle='black';g.fillRect(0,0,424,320);
+  const x=214,y=130,rad=90;
+  label('TAH [%]',49,18,11);
+  label('A    B    C    D',49,33,10.5);
+  for(let i=-10;i<=10;i++){
+    const t=134+i*8.6;
+    path('M16 '+t+'h'+(i%5===0?10:4)+'M80 '+t+'h'+(i%5===0?-10:-4),ink,.9);
+  }
+  path('M16 134H80',ink,1.4);
+  label('BRZDA [%]',49,233,10.3,76);label('SÍŤ   [V]   BAT',49,251,9.3,74);
+  g.save();g.translate(x,y);
+  g.beginPath();g.arc(0,0,rad,-Math.PI/2-2.32,-Math.PI/2+2.32);
+  g.lineWidth=2;g.strokeStyle=ink;g.stroke();
+  for(let n=0;n<=16;n++){
+    const a=(n-8)*.29,outer=n%2===0?69:80;
+    g.save();g.rotate(a);path('M0 -90V-'+outer,ink,n%2===0?2.7:1.55);g.restore();
+    if(n%2===0)label(String(n*5),Math.sin(a)*58,-Math.cos(a)*58,13,24,ink,690);
+  }
+  g.restore();
+  box(214,184,56,14,1,null,ink);box(214,200,40,13,1,null,ink);
+  box(208,259,227,61,1,null,ink,1.7);
+  // Roof plan of the three-section vehicle.
+  box(375,155,50,253,17,null,ink,1.6);
+  for(const l of [54,112,188,253])box(375,l,48,13,1,null,ink,1.5);
+  for(const l of [116,192])box(375,l,52,5,1,null,ink,1);
+  [66,93,135,162,210,239].forEach((t,i)=>{
+    box(394,t,10,22,1,null,ink,1.4);label(String(i+1),409,t,9.8);
+  });
+  for(let i=0;i<10;i++){
+    box(23+42*i,305,38,19,1,null,ink,1.6);
+    if(i<6)label(String([10,15,20,30,40,50][i]),23+42*i,305,13);
+    if(i>7)label(i===8?'L':'P',23+42*i,305,13);
+  }
+
+  // Reusable text runs. The shader never has to synthesize a 7-segment number.
+  g.setTransform(s,0,0,s,864*s,320*s);
+  g.fillStyle='black';g.fillRect(0,0,672,320);
+  [...'0123456789:−'].forEach((n,i)=>label(n,16+32*i,25,42,30,ink,740));
+  ['AUTO','DISP','+5','−5'].forEach((n,i)=>label(n,414+60*i,25,19,55));
+  const messages=[
+    'BLOKOVÁNÍ JÍZDY','ZAVÍRÁNÍ DVEŘÍ','NOUZOVÁ BRZDA','ZÁCHRANNÁ BRZDA',
+    'PŘEKÁŽKA VE DVEŘÍCH','ZASTÁVKA','PŘÍŠTÍ ZASTÁVKA','BEZ CESTUJÍCÍCH',
+    'JÍZDA','ČAS','LINKA','CÍL','SLUŽBA','OHLÁŠENO','RYCHLOST','DVEŘE',
+    'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA',
+  ];
+  [...stops,'', ...messages].forEach((t,i)=>{
+    label(t,84+(i%4)*168,56+17*Math.floor(i/4),14.1,164,ink,680);
+  });
+
+  // Supersample type and single-pixel line art independently of game AA.
+  const out=document.createElement('canvas');out.width=width;out.height=height;
+  const c=out.getContext('2d',{alpha:false});
+  c.imageSmoothingQuality='high';c.drawImage(surface,0,0,width,height);
+  const a=c.getImageData(0,0,width,height).data;
+  let str='';for(let i=0;i<a.length;i+=4)str+=String.fromCharCode(a[i]);
+  return {buttons,lamps,tiles,pixels:btoa(str)};
+}
