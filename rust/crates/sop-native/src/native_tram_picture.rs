@@ -246,7 +246,10 @@ impl Pictures {
                 let [forward_door, aft_door] = v.manual.as_ref().and_then(|d| d.duty.as_ref())
                     .filter(|r| r.closing > 0. && part < 3)
                     .map(|r| [r.strokes[2*part]/0.8, r.strokes[2*part+1]/0.8])
-                    .unwrap_or([row.opening;2]);
+                    .unwrap_or_else(|| {
+                        let mask=v.manual.as_ref().and_then(|d|d.duty.as_ref()).map_or(0,|r|r.released);
+                        std::array::from_fn(|i|if mask==0 || mask&(1<<(2*part+i))!=0 {row.opening} else {0.})
+                    });
                 let mut push = |draw, surface, matrix: glam::DMat4| -> Result<()> {
                     ensure!(
                         self.rows.len() < MAX_INSTANCES,

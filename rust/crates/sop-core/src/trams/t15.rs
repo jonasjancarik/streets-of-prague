@@ -3,6 +3,7 @@
 pub struct Controller {
     pub handle: f64,
     pub emergency_latched: bool,
+    pub panel: Panel,
     pub brightness: i8,
     pub pressed: u8,
     pub feedback_left: f64,
@@ -16,6 +17,21 @@ pub struct Controller {
     pub acceleration: f64,
 }
 
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Panel {
+    pub night: bool,
+    pub automatic: bool,
+    pub lamp_test: f64,
+    pub limit: u8,
+    pub right: bool,
+    pub mirrors: [[i8;2];2],
+}
+impl Panel {
+    pub fn adjust(&mut self, axis:usize, delta:i8) {
+        let v=&mut self.mirrors[self.right as usize][axis];
+        *v=(*v+delta).clamp(-8,8);
+    }
+}
 impl Controller {
     pub fn feedback(&mut self, button: u8) {
         self.pressed = button;
@@ -23,6 +39,7 @@ impl Controller {
     }
 
     pub fn tick_panel(&mut self, dt: f64) {
+        self.panel.lamp_test=(self.panel.lamp_test-dt).max(0.);
         self.feedback_left = (self.feedback_left - dt).max(0.);
         if self.feedback_left == 0. {
             self.pressed = 0;
@@ -31,6 +48,7 @@ impl Controller {
 
     pub fn park(&mut self) {
         *self = Self {
+            panel:self.panel,
             brightness: self.brightness,
             emergency_latched: self.emergency_latched,
             emergency: self.emergency_latched,
@@ -44,7 +62,12 @@ impl Controller {
 
     pub fn step(&mut self, speed: f64, dt: f64, movement: f64, emergency: bool) -> f64 {
         // Keyboard commands slew through the range; neutral returns to coast.
-        let target = movement.clamp(-1., 1.);
+        let mut target = movement.clamp(-1., 1.);
+        // Selected speed is a ceiling, never a request to accelerate.
+        if self.panel.limit != 0 {
+            let error = f64::from(self.panel.limit)/3.6 - speed;
+            target = target.min((error * 1.6).clamp(-1.,1.));
+        }
         let rate = if target == 0. || self.handle * target < 0. {
             3.5
         } else {
@@ -87,6 +110,18 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn speed_selection_and_mirrors_survive_a_stop() {
+        let mut c = Controller::default();
+        c.panel.limit=15;
+        for _ in 0..15 {c.panel.adjust(0,-1);}
+        c.park();
+        assert_eq!(c.panel.mirrors,[[-8,0],[0,0]]);
+        let mut v=0.;
+        for _ in 0..900 { v=c.step(v,1./60.,1.,false); }
+        assert!((v*3.6-15.).abs()<0.3);
+        assert!(c.step(v,0.2,-1.,false)<v);
+    }
     #[test]
     fn mushroom_holds_through_door_cycle() {
         let mut c = Controller { emergency_latched: true, brightness: -2, ..Default::default() };

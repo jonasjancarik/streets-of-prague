@@ -244,13 +244,26 @@ impl Passengers {
         waiting_people(&mut self.boarding, mid, crowd.tram_candidates());
         let count = 1 + (random() * MAX_ON as f64).floor() as usize;
         self.boarding.truncate(count);
-        service
-            .actor_mut(id)
-            .unwrap()
-            .manual
-            .as_mut()
-            .unwrap()
-            .doors = true;
+        let gates=thresholds(service,v);
+        let d=service.actor_mut(id).unwrap().manual.as_mut().unwrap();
+        d.doors=true;
+        if let Some(run)=&mut d.duty && run.demand {
+            // No passenger seats are tracked. Spread alighters over the car,
+            // then release the nearest entrance for each actual platform request.
+            run.released=0;
+            for i in 0..self.leaving {
+                run.released |= 1 << ((i*5+2)%6);
+            }
+            for &id in &self.boarding {
+                if let Some((person,_))=crowd.contact_person(id) {
+                    let distance=|p:&Part|(p.x-person.x).hypot(p.y-person.y);
+                    if let Some((i,_))=gates.iter().enumerate()
+                        .min_by(|(_,a),(_,b)|distance(a).total_cmp(&distance(b))) {
+                        run.released |= 1<<i;
+                    }
+                }
+            }
+        }
         Ok(true)
     }
     pub fn close(&mut self, service: &mut Service, crowd: &mut NativeCrowd) -> Result<()> {
@@ -307,8 +320,16 @@ impl Passengers {
             .actor(id)
             .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
         let duty = v.on_duty();
-        let doors = thresholds(service, v);
-        let doors = &doors[..if duty {6} else {3}];
+        let mut doors = thresholds(service, v);
+        let mask=v.manual.as_ref().and_then(|d|d.duty.as_ref()).map_or(0,|r|r.released);
+        let mut count=0;
+        for i in 0..if duty {6} else {3} {
+            if mask==0 || mask&(1<<i)!=0 {
+                doors[count]=doors[i];
+                count+=1;
+            }
+        }
+        let doors=&doors[..count];
         if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
         else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
         if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
@@ -380,6 +401,10 @@ impl Passengers {
             let run = d.duty.as_mut().unwrap();
             // The warning may run while passengers finish crossing. Keep the
             // interlock until the last admitted person and the closing stroke.
+            if run.automatic && run.demand && run.warning==0. && self.timer>=3.
+                && self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.) {
+                run.warning=3.;
+            }
             if run.warning > 0. {
                 run.warning = (run.warning - dt).max(0.);
                 if run.warning == 0. {

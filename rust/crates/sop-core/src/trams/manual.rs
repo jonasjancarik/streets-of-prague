@@ -271,11 +271,17 @@ pub struct Duty {
     pub warning: f64,
     pub closing: f64,
     pub obstructed: u8,
+    /// Zero selects all doors. Otherwise one bit per released portal.
+    pub released: u8,
+    pub demand: bool,
+    pub automatic: bool,
     pub strokes: [f64; 6],
 }
 impl Duty {
     pub fn close_doors(&mut self) {
-        self.strokes = [0.8; 6];
+        self.strokes = std::array::from_fn(|i|if self.released==0 || self.released&(1<<i)!=0 {0.8} else {0.});
+        self.released=0;
+        self.demand=false;
         self.closing = 0.8;
     }
     /// Closing time left per portal. Reversing one door does not release
@@ -295,6 +301,15 @@ impl Duty {
     }
 }
 
+#[test]
+fn first_only_does_not_open_or_check_other_thresholds() {
+    let mut run=Duty{released:1,..Default::default()};
+    run.close_doors();
+    run.advance_doors(0.2,62);
+    assert_eq!(run.obstructed,0);
+    assert_eq!(run.strokes[1..],[0.;5]);
+    assert!(run.strokes[0]>0.);
+}
 #[test]
 fn rear_threshold_holds_traction_until_clear() {
     let mut run = Duty::default();
