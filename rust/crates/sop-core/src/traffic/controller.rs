@@ -3,6 +3,7 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 #[path="controller/external_motion.rs"]
 mod external_motion;
+mod tram_meeting;
 pub(super) mod narrow;
 pub use external_motion::MotionIntent;
 
@@ -78,10 +79,21 @@ impl Obstacle {
 pub struct ObstacleBuffer {
     values: Vec<Obstacle>,
     cap: usize,
+    rails: Option<tram_meeting::Approach>,
 }
 impl ObstacleBuffer {
     pub fn clear(&mut self) {
         self.values.clear();
+        self.rails = None;
+    }
+    /// Same frozen circle, with the heading of its own tram section.
+    /// Keep a stopped tram distinguishable from a queue in our own lane.
+    pub fn push_rail(&mut self, o: Obstacle, tangent: Point) -> Result<(), NetworkError> {
+        self.push(o)?;
+        if let Some(approach) = &mut self.rails {
+            approach.observe(o, tangent);
+        }
+        Ok(())
     }
     pub fn push(&mut self, o: Obstacle) -> Result<(), NetworkError> {
         if !o.valid() {
@@ -269,11 +281,12 @@ impl Scratch {
         if bytes.checked_add(limits.lane_pieces.checked_mul(LANE_PIECE_GROWTH_BYTES).ok_or(NetworkError::Limit("traffic lane bytes"))?).is_none_or(|n|n>limits.bytes){return Err(NetworkError::Limit("traffic controller bytes"));}
         let allocation = g.budget().reserve_owned(0, bytes)?;
         Ok(Self {
-            tick:0,run_obstacles:ObstacleBuffer{values:Vec::new(),cap:limits.obstacles},run_credit:None,
+            tick:0,run_obstacles:ObstacleBuffer{values:Vec::new(),cap:limits.obstacles,rails:None},run_credit:None,
             limits,
             obstacles: ObstacleBuffer {
                 values: Vec::new(),
                 cap: limits.obstacles,
+                rails: None,
             },
             lane: Vec::new(),
             pieces: Vec::new(),
@@ -868,7 +881,17 @@ fn step(
     let (mut oncoming, mut passing_you, mut nudge) = (false, false, f64::INFINITY);
     work.seen.clear();
     work.obstacles.clear();
+    if migrated && edge.is_some() && a.kerb.is_none() && c.four_wheel().is_some() {
+        work.obstacles.rails = Some(tram_meeting::Approach::new(
+            [here.x, here.y], [hx, hy], length, width, reach + 8.,
+        ));
+    }
     (inputs.near)([c.x, c.y], reach + 8., &mut work.obstacles)?;
+    if let Some(rails) = &work.obstacles.rails {
+        // Use the ordinary bounded steering aim. Parked cars, kerbs,
+        // junction decisions, braking and the physical solve still apply.
+        meeting = meeting.max(rails.offset());
+    }
     for oi in 0..work.obstacles.values.len() {
         let o = work.obstacles.values[oi];
         let c = &a.vehicle.car;

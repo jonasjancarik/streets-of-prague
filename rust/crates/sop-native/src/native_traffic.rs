@@ -2094,6 +2094,7 @@ impl NativeTraffic {
                 piece_key: None,
             })?;
         }
+        let tram_start=self.snapshot.circles.len();
         for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
         stops::insert(world,&self.tram_obstacles,&mut self.snapshot)?;
         for &v in &self.funicular_obstacles {self.snapshot.push(v)?;}
@@ -2125,7 +2126,18 @@ impl NativeTraffic {
         }
         let snapshot = &self.snapshot;
         let parked=&self.parking_frozen;
-        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.visit_combined(parked,p,r,&mut |c|out.push(c.value));
+        let trams=&self.tram_obstacles;
+        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.visit_combined(parked,p,r,&mut |c|{
+            if c.value.kind==ObstacleKind::Tram {
+                // Insertion order survives the spatial sort. Each seven
+                // points run tail to nose along one frozen section.
+                if let Some(i)=(c.order as usize).checked_sub(tram_start).filter(|&i|i<trams.len()) {
+                    let section=&trams[i/7*7..][..7];
+                    return out.push_rail(c.value,[section[6].x-section[0].x,section[6].y-section[0].y]);
+                }
+            }
+            out.push(c.value)
+        });
         let parked_car=|key|parked.iter().find_map(|f|f.car(key));
         let signal_time = self.signals.take_time();
         let mut signal_queries = signals::Queries::default();
