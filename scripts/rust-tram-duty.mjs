@@ -93,9 +93,10 @@ async function relief({call,step,shot,id,before}){
 
 const root=resolve(import.meta.dirname,'..');
 const deskOnly=process.argv.includes('--desk');
+const hd=process.argv.includes('--hd');
 const pilot=deskOnly||process.argv.includes('--pilot');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--next-stop'&&a!=='--pilot'&&a!=='--desk');
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--desk]');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--hd'&&a!=='--next-stop'&&a!=='--pilot'&&a!=='--desk');
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--desk] [--hd]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
@@ -133,7 +134,7 @@ try{
  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
- const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','1280','--height','800','--rapier-r1','--rapier-r2'];
+ const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
  child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
  done=new Promise(ok=>child.once('close',ok));
  child.once('error',e=>console.error(e));

@@ -12,65 +12,158 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const advance=async (input,count)=>{s=await step(input,count);};
  const capture=async (label,view='eye')=>{s=await shot(label,view);};
  const clicked=new Set();
- const click=async index=>{
-   const panel=(await call({op:'status'})).pointer_ui?.tram_panel;
-   assert(panel?.[index],'key not visible '+index+' '+JSON.stringify(panel));
-   const [x,y]=panel[index];
+ const layout=(await call({op:'status'})).pointer_ui.tram_keys;
+ assert.equal(layout.length,58);
+ const panel=()=>manual().t15.panel;
+ const click=async name=>{
+   const index=layout.indexOf(name);
+   assert(index>=0,'unknown control '+name);
+   let points=(await call({op:'status'})).pointer_ui?.tram_panel;
+   if(!points?.[index]){
+     // Turn the actual driver's head. The side wings can be outside
+     // the current aspect and the bell travels with the parked handle.
+     const left=['Bell','Rescue','CabHalf','CabReading','CabOff','CabFull'].includes(name);
+     s=await shot('look-'+name,'eye',left ? .62 : -.62,-.25);
+     points=s.pointer_ui?.tram_panel;
+   }
+   assert(points?.[index],'key not visible '+name+' '+JSON.stringify(points));
+   const [x,y]=points[index];
    for(const kind of ['move','press','release']){
      s=await call({op:'pointer',kind,...(kind==='move'?{x,y}:{})});
      assert(!s.error,s.error);
-     if(kind!=='move')assert(s.pointer_consumed,'missed button '+index);
+     if(kind!=='move')assert(s.pointer_consumed,'missed button '+name);
    }
-   assert.equal(manual().t15.pressed,index+1);
-   clicked.add(index);
-   trace('click',{index,x,y,time:s.progress.clock});
+   assert.equal(manual().t15.pressed,index+1,'wrong control '+name);
+   clicked.add(name);
+   trace('click',{index,name,x,y,time:s.progress.clock});
  };
  check(s);
- await click(0);
- assert.equal(manual().t15.brightness,-1);
- await click(1);
+ if(deskOnly){
+   s=await shot('desk-left','eye',.58,-.21);
+   s=await shot('desk-right','eye',-.58,-.21);
+   s=await shot('desk-detail','eye',0,-.16);
+ }
+ await click('Dim');
+ assert.equal(panel().lamp_level,-1);
+ await click('Bright');
+ assert.equal(panel().lamp_level,0);
  assert.equal(manual().t15.brightness,0);
- const panel=()=>manual().t15.panel;
- await click(10);
- assert(panel().night);
- await capture('night-display');
- await click(10);
- await click(11);
+ await click('Day');
+ assert(!panel().night);
+ await capture('day-display');
+ await click('Day');
+ await click('Brightness');
  assert.equal(manual().t15.brightness,1);
- await click(0);
- await click(12);
+ await click('AutoBrightness');
  assert(panel().automatic);
- await click(12);
- await click(13);
+ await click('Test');
  assert(panel().lamp_test>0);
  await capture('lamp-test');
- await click(15);
- await click(16);
- await click(19);
+ await click('Right');
+ await click('Up');
+ await click('East');
  assert.deepEqual(panel().mirrors,[[0,0],[1,1]]);
  await capture('right-mirror');
- await click(17);
- await click(18);
- await click(14);
+ await click('Down');
+ await click('West');
+ await click('Left');
  assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
- for(const [i,speed] of [10,15,20,30,40,50].entries()){
-   await click(20+i);
+ for(const [name,speed] of Object.entries({Ten:10,Fifteen:15,Twenty:20,Thirty:30,Forty:40,Fifty:50})){
+   await click(name);
    assert.equal(panel().limit,speed);
  }
- await click(26);
- assert.equal(panel().limit,55);
- await click(27);
- assert.equal(panel().limit,50);
+ await click('Fifty');
+ assert.equal(panel().limit,0);
+ await click('Plus');
+ assert(panel().camera_auto);
+ assert.equal(panel().limit,0);
+ await click('Minus');
+ assert.equal(panel().page,1);
+ await click('CameraLeft');
+ await click('CameraRight');
+ await click('CameraLeft');
+ assert.deepEqual(panel().camera,[2,1]);
+ assert(!panel().camera_auto);
+ await capture('rear-and-doors');
+ await click('CameraLeft');
+ await click('CameraRight');
+ await click('CameraRight');
+ assert.deepEqual(panel().camera,[0,0]);
+ await click('PageDown');
+ assert.equal(panel().page,2);
+ await click('PageUp');
+ await click('Functions');
+ assert.equal(panel().page,0);
+ await click('Trip');
+ assert.equal(panel().page,3);
+ await click('Enter');
+ assert.equal(panel().page,0);
+ for(const [name,value] of [['LightsOff','Off'],['Position','Position'],['Dipped','Dipped']]){
+   await click(name);
+   assert.equal(panel().exterior,value);
+ }
+ await click('Fog');
+ await click('Hazard');
+ await click('ShadeDown');
+ await click('ShadeDown');
+ await advance({},42);
+ assert.equal(panel().shade,.5);
+ s=await shot('wing','eye',-.47,-.19);
+ await click('Beam');
+ await click('TurnLeft');
+ assert.equal(panel().turn,-1);
+ await click('TurnRight');
+ assert.equal(panel().turn,1);
+ await click('TurnRight');
+ assert.equal(panel().turn,0);
+ for(const [name,mode] of [['Intermittent',1],['Slow',2],['Fast',3]]){
+   await click(name);
+   assert.equal(panel().sweep.mode,mode);
+ }
+ await click('Wash');
+ assert.equal(panel().sweep.washes,3);
+ assert(panel().fog && panel().hazards && panel().high_beam);
+ await click('RailOne');
+ assert.equal(panel().rail_stage,1);
+ await click('RailTwo');
+ assert.equal(panel().rail_stage,2);
+ await click('Announce');
+ assert(panel().announcement>0);
+ await capture('sweep');
+ await click('WiperOff');
+ await click('Beam');
+ await click('ShadeUp');
+ await click('ShadeUp');
+ await click('Hazard');
+ await click('Fog');
+ await advance({},30);
+ assert.equal(panel().rail_stage,0);
+ assert.equal(panel().shade,0);
+ s=await shot('controller','eye',.58,-.33);
+ for(const [i,name] of ['CabHalf','CabFull','CabReading','CabOff'].entries()){
+   await click(name);
+   assert.equal(panel().cabin,(i+1)%4);
+   if(name==='CabFull')s=await shot('light','eye',.47,-.28);
+ }
  const old=actor().ring??0;
- await click(2);
+ await click('Bell');
  assert.equal(actor().ring,old+1);
- await click(7);
+ await click('Rescue');
+ assert(manual().t15.rescue_latched);
+ assert.equal(actor().ring,old+2);
+ await click('Rescue');
+ assert(!manual().t15.rescue_latched);
+ s=await shot('terminal','eye',-.83,-.23);
+ await click('Emergency');
  await advance({throttle:1},30);
  assert.equal(actor().speed,0);
  assert(manual().t15.emergency_latched);
  await capture('emergency');
- await click(3);
+ await click('Reset');
+ assert(manual().t15.emergency_latched);
+ await click('Emergency');
  assert(!manual().t15.emergency_latched);
+ await capture('ready');
  for(const [i,[station,name]] of stops.entries()){
    if(i>0){
      let waiting=null,still=0;
@@ -104,18 +197,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(Math.abs(gap(station))<=9,'stop position '+name);
    console.log('Arrived',id,name,gap(station));
    await capture('stop-'+i);
-   await click(4);
+   await click('Open');
    for(let j=0;j<80&&!manual().locked;j++)await advance({},15);
    if(!manual().locked)await capture('no-release-'+i);
    assert(manual().locked);
    await advance({},75);
    if(i===0){
-     await click(4);
+     await click('Open');
      assert.equal(run().warning,0);
-     await click(6);
+     await click('Close');
      await advance({throttle:1},20);
      assert(run().warning>0);
-     await click(4);
+     await click('Open');
      assert.equal(run().warning,0);
      assert(manual().locked);
      const prefix=name==='Újezd'?'ujezd':'andel';
@@ -123,7 +216,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await capture(prefix+'-overhead','overhead');
      await capture(prefix+'-open');
    }
-   await click(6);
+   await click('Close');
    await advance({throttle:1},60);
    assert.equal(actor().speed,0);
    assert(run().warning>0);
@@ -136,34 +229,31 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),people:s.trams.runtime.passengers});
    if(i===0){
      const {on,off}=s.trams.runtime.passengers;
-     await click(5);
+     await click('First');
      assert.equal(run().released,1);
      await advance({},60);
      assert(manual().locked);
-     await click(6);
+     await click('Close');
      for(let j=0;manual().locked&&j<90;j++)await advance({},30);
      assert(!manual().locked);
      assert.equal(run().served,1);
      assert.equal(s.trams.runtime.passengers.on,on);
      assert.equal(s.trams.runtime.passengers.off,off);
-     await click(9);
+     await click('Automatic');
      assert(run().automatic);
-     await click(8);
+     await click('Release');
      assert(run().demand);
      for(let j=0;manual().locked&&j<90;j++)await advance({},30);
      assert(!manual().locked);
-     await click(9);
+     await click('Automatic');
      assert(!run().automatic);
      assert.equal(run().served,1);
      if(deskOnly)break;
    }
  }
- assert.equal(clicked.size,28);
- if(deskOnly){
-   await shot('desk-left','eye',.43,-.18);
-   await shot('desk-right','eye',-.43,-.18);
-   await shot('desk-detail','eye',0,-.16);
- }
+ assert.deepEqual([...layout].filter(k=>!clicked.has(k)),[]);
+ assert.equal(panel().sweep.phase,0);
+ assert.equal(panel().sweep.washes,0);
  await capture('finished');
  s=await call({op:'tram',key:'interact'});
  for(let i=0;s.trams.runtime.active&&i<30;i++)await advance({},6);

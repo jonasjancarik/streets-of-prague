@@ -34,11 +34,11 @@ Acceleration there is the drive model output before obstacle correction.
 
 See the [15T reference index](tram-15t-references.md) for individual cab views, control groups and handbook pages.
 
-The [model](../rust/crates/sop-render/src/tram_service/cab.rs) follows the
-[2012 DPP handbook, pp. 7–10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=7).
-[Photos of demonstrator 9200](https://verejna-doprava.eu/mfoto/dpp-15t-bvv.htm)
-guide the panel folds, materials and trim. Dimensions are estimated. Press
-and release the same button in first person.
+The [model](../rust/crates/sop-render/src/tram_service/cab.rs) uses the
+2021 service-car photographs for the folds, finish and switch positions.
+The display and the simulated responses draw on the 2012 DPP handbook.
+Dimensions are estimates. In first person, look towards a wing and press
+and release the same control. The bell moves with the handle.
 
 * **Door cluster** on the right, top row. Green opens all doors at a stop
   or cancels an active warning. Red warns and closes. On the lower row,
@@ -48,23 +48,49 @@ and release the same button in first person.
   track individual seats. The adjacent automatic switch starts the warning
   once the exchange is complete in demand mode. This is a shared timer.
   Free driving keeps the original grouped door behaviour.
-* **Mirrors** just right of the screen. Select L or P and use the four
-  arrows to trim the corresponding live rear camera. The views render
-  reduced scenery detail.
-* **Display**. The first top key switches day/night. Keys seven and eight
-  cycle backlight level and toggle automatic backlighting. The left +/−
-  pair adjusts brightness manually. TEST lights the indicators for two seconds.
-* **Speed**. The bottom keys select 10, 15, 20, 30, 40 or 50 km/h.
-  Repeat to clear the selection. The following pair adjusts by 5 km/h.
-  The simulated governor limits demand and can brake above the selection.
-  It never requests positive power on its own.
-* **Game shortcuts**. The upper yellow key on the right wing rings the
-  bell. The red stop button latches emergency braking. Use the top right
-  reset key beside the LCD after stopping to clear the latch and speed
-  selection. Space remains momentary.
+* **Master controller** on the left. The inboard end of its grip rings the
+  bell. The handle sits back when parked and returns to a vertical coast
+  position while rolling. The amber wheel symbol on the right wing lights
+  when the simulated adhesion limit is reached.
+* **Brakes.** The lower rail key I requests a short two-bogie pulse. The
+  upper one II uses both pairs. The right red mushroom latches emergency
+  braking. The left rescue switch rings the bell and uses mechanical and
+  rail brakes independently of the electric brake. Once stationary, click
+  the same cap again to simulate the twist release. Space stays momentary.
+  C clears the display page and speed selection. Both latches survive C.
+* **Mirrors.** Select L or P next to the directional pad to trim that side.
+  The last two numbered keys below the LCD cycle road, near platform and
+  rear views for each side. At up to 5 km/h key 7 selects automatic framing
+  for both sides on door release, and key 8 switches display pages. These
+  are gameplay views from two live exterior cameras with reduced detail.
+* **Speed.** Keys 1 through 6 below the LCD select 10, 15, 20, 30, 40 or
+  50 km/h. Press the active key again to clear. Above 5 km/h keys 7 and 8
+  step the selection up and down by 5 km/h within 5–55. The governor can
+  brake above the selection and never requests power. Yellow marks the
+  selection, blue the route limit and red the 60 km/h vehicle ceiling.
+* **Display.** The first top key inverts the LCD. Keys 7 and 8 above the
+  glass cycle backlight level and toggle automatic brightness. F and the
+  arrows beside the LCD select additional status pages. The dot key shows
+  trip distance and E clears it when stopped. These auxiliary pages are
+  simplified. The right terminal displays the scheduled destination, stop,
+  clock and service status. The announcement key shows a visual cue.
+* **Lights.** The +/− pair left of the LCD changes indicator intensity
+  separately from the backlight. TEST lights the lenses for two seconds.
+  The adjacent keys control hazards and rear fog light. Select exterior
+  lights below, high beams and turn signals on the right wing, and cab
+  illumination on the left. The street lighting system renders the pools
+  and markers when night lighting is active.
+* **Visibility.** Use the two sunblind keys under the mirror pad to move
+  the hem in four steps. The wiper selector has intermittent, off, slow
+  and fast settings. The wash key requests three strokes. The motor parks
+  the blade after finishing the current cycle.
 
-Other auxiliary circuits, the second terminal and unused membrane keys
-are scenery. This is a game layout with simplified behaviour.
+The [artwork](../assets/tram-15t/paint.mjs) and millimetre positions feed
+the same generated control table used for geometry and pointer picking.
+Rebuild the one-channel print and tables with
+`node assets/tram-15t/bake.mjs`. Unassigned legends are scenery. The
+line terminal, camera modes, brake pulses and message pages use game logic.
+The game does not simulate a full electrical system or onboard CCTV.
 
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 
@@ -88,13 +114,13 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 28 controls using
+settings. It waits for the scheduled 15T, exercises all 58 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 28 controls and handover, or combine
-`--desk --pilot` to perform the same test at Anděl.
+to position the isolated foot save at Újezd for a shorter test of all 58 controls and handover, or combine
+`--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 
 ## Free driving
 
