@@ -35,7 +35,18 @@ early Prague 15T [driver handbook, pp. 9–10](https://www.prazsketramvaje.cz/ob
 The screen shows speed, controller demand, brake and door indicators.
 The smaller terminal shows game time and line number. The two rear views
 use live side cameras with reduced scenery detail. The layout and proportions
-are approximations. Use the keyboard to operate the controls.
+are approximations. In first person, click the raised row below the speedometer.
+Press and release on the same key. From left to right the buttons dim and
+brighten both screens, ring the bell, reset the emergency stop, open the
+doors, cancel a pending warning and start the warning to close the doors.
+The two brightness keys provide seven levels. The green key can also
+cancel a departure warning before the leaves begin to close.
+
+The large red mushroom on the right latches emergency braking. Release
+it with the fourth key **after stopping**. The momentary Space shortcut
+remains independent. The membrane keys around the displays, radio keypad
+and secondary switch bank are visual details. These assignments are
+game controls and the simulation is not a training aid.
 
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 
@@ -51,10 +62,19 @@ For the native test, use `node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE]`.
 BANK contains praha_now and both native caches. FOOT_SAVE is a hand save or autosave on foot
 near the Újezd platform. The tested starting point is the autosave under
 `docs/evidence/rust-tram-passenger-smoke/1796221694176-19416/profile/`.
-Append `--next-stop` to drive on to Národní divadlo and hand the train back. The runner
+Append `--next-stop` to drive on to Národní divadlo and hand the train back.
+The runner
 copies it to a new profile, takes the benchmark lease via game-lock.mjs,
 walks to the platform and waits for a scheduled 15T. Screenshots, logs
 and the isolated save go to docs/evidence/tram-duty.
+
+For the whole route, append `--pilot` instead. The runner sets the starting
+coordinates of the isolated foot save to Anděl A, preserving clock and traffic
+settings. It waits for the scheduled 15T, exercises all eight controls using
+pointer events, drives with throttle and brake inputs and serves each of
+the six stops before handing the vehicle back. The trace in `pilot.jsonl`
+includes door operations, station errors and time spent over the speed limit.
+This is a scripted, muted correctness run with live traffic.
 
 ## Free driving
 

@@ -1,11 +1,13 @@
-// Real line 9 relief. Requires a native build, a matching bank and an ordinary Újezd foot save.
+// Real line 9 relief. --pilot relocates only the isolated foot save to Anděl. Requires a native build, a matching bank and an ordinary Újezd foot save.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {mkdirSync,copyFileSync,readFileSync,appendFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import proj4 from 'proj4';
+import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
@@ -27,7 +29,9 @@ async function relief({call,step,shot,id,before}){
  let s=await key('duty');
  const start=check(s).station;
  assert.equal(start,passenger(prior,id).station);
- check(await shot('cab','eye'));
+ s=await shot('cab','eye');
+ check(s);
+ if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits});
  await key('doors');
  s=await step({},60);
  check(s);
@@ -88,15 +92,33 @@ async function relief({call,step,shot,id,before}){
 }
 
 const root=resolve(import.meta.dirname,'..');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--next-stop');
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop]');
+const pilot=process.argv.includes('--pilot');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--next-stop'&&a!=='--pilot');
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
 const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
-copyFileSync(seed,join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'));
+const dest=join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json');
+let platform,stops,limits;
+if(pilot){
+ const data=resolve(bank,'praha_now');
+ const line=JSON.parse(readFileSync(join(data,'lines.json'))).lines.find(l=>l.ref==='9');
+ const start=line.stops.findIndex(([,name])=>name==='Anděl');
+ stops=line.stops.slice(start,start+6);
+ limits=line.speed;
+ assert.deepEqual(stops.map(a=>a[1]),['Anděl','Arbesovo náměstí','Švandovo divadlo','Újezd','Národní divadlo','Národní třída']);
+ const [station,name,letter]=stops[0];
+ const [west,south,east,north]=JSON.parse(readFileSync(join(data,'index.json'))).bbox_wgs84;
+ const projection='+proj=tmerc +lat_0='+(south+north)/2+' +lon_0='+(west+east)/2+' +k=1 +ellps=WGS84 +units=m +x_0=0 +y_0=0';
+ // Middle section at the outbound Anděl A sign, 2.6 metres to the right.
+ const point=[-4451.65,1366.08];
+ const [lon,lat]=proj4(projection,'EPSG:4326',point);
+ writeFileSync(dest,JSON.stringify({...JSON.parse(readFileSync(seed)),lon,lat,street:null}));
+ platform={station,name,letter,point};
+}else copyFileSync(seed,dest);
 console.log(out);
 const lease=await checkIn('bench','Native line 9 service and 15T cab');
 let child,done,timer,log='';
@@ -116,7 +138,7 @@ try{
    log+=b;
    appendFileSync(join(out,'run.log'),b);
  });
- timer=setTimeout(stop,600000);
+ timer=setTimeout(stop,pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
@@ -146,7 +168,7 @@ try{
    const sha256=createHash('sha256').update(buf).digest('hex');
    appendFileSync(join(out,'routes.jsonl'),buf+'\n');
    return {bytes:buf.length,sha256};
- },allServices:true,manualDriving:true,relief});
+ },allServices:true,manualDriving:true,relief,platform});
  await call({op:'shutdown'});
  assert.equal(await done,0);
  assert(!/panicked|uncaptured GPU error/i.test(log));
