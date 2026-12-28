@@ -574,14 +574,16 @@ export async function paint({font,width,height,stops}){
     displayType(v,53+(j%2)*106,9.5+19*Math.floor(j/2),106,19,14,610));
 
   // Light inscription visible on the edge of the controller plate in
-  // U7. Typeset it here, in the unprinted area below the APEX glass.
+  // U7. Keep the oval and weight of the light print but draw a generic
+  // lever diagram instead of a manufacturer badge. Below the APEX glass.
   g.setTransform(s,0,0,s,1270*s,274*s);
   g.fillStyle='black';g.fillRect(0,0,188,39);
   g.save();
   g.transform(1,0,-.32,1,7,0);
   box(27,19,42,27,15,null,ink,2.2);
-  label('AU',27,19,21,34,ink,750);
-  label('Alfa Union',117,20,24,128,ink,600);
+  path('M14 24A15 15 0 0 1 40 24M27 27L21 12M18 12H24',ink,2.1);
+  box(27,26,5,5,2.5,ink);
+  label('Ruční řadič',117,20,23,126,ink,615);
   g.restore();
 
   // Supersample type and single-pixel line art independently of game AA.

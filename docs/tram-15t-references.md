@@ -34,8 +34,9 @@ curved removable lid under the controller. In the first picture scaled to
 1280 × 960 the two bright screw centres are near (231, 757) and (263, 758).
 The thin pale inscription looks like Alfa Union. See the manufacturer's
 [controller range](https://www.alfaunion.cz/produkty-ridici-a-brzdove-kontrolery-detail-9)
-for context. The game uses a small typeset mark. No model number or
-drawing of this exact part was available. Compare the [shaft in profile](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg)
+for context. In keeping with the [art direction](handbook.md#art-direction),
+the game uses a small lever diagram and a generic Czech caption. No model
+number or drawing of this exact part was available. Compare the [shaft in profile](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg)
 and [tapered handle](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg)
 before judging the shape from just one direction. For a parked controller,
 the approximate end points from left to right are (276, 644) and (371, 647)
