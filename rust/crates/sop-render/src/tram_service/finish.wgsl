@@ -13,7 +13,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let cabin=select(lamp*.32,.65*reading,lamp==3.);
     let film=i.facet;
     let edge=min(film,vec2f(1.)-film);
-    let n=normalize(i.local_n);
+    var n=normalize(i.local_n);
+    let face=cross(dpdx(i.local_n),dpdy(i.local_n));
+    if i.facet.y< -4. && dot(face,face)>1e-22 {
+        n=normalize(face)*select(-1.,1.,dot(face,n)>0.);
+    }
     let fresnel=pow(1.-clamp(dot(n,v),0.,1.),3.);
     let reflection=reflect(-v,n);
     let h=normalize(v+light.sun.xyz);

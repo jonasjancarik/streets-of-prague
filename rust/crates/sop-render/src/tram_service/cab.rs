@@ -16,8 +16,8 @@ pub const WIPER: usize = DESK + 2;
 // One mapped buffer, no replacement of the shared street-vehicle format.
 pub(super) const VERTICES: usize = 14_154;
 pub(super) const BYTES: u64 = (VERTICES * size_of::<Vertex>()) as u64;
-// The last 1,444 slots hold up to 43,320 packed indices.
-const UNIQUE: usize = VERTICES - 1_444;
+// The last 1,590 slots hold up to 47,700 packed indices.
+const UNIQUE: usize = VERTICES - 1_590;
 pub(super) const INDEX_OFFSET: u64 = (UNIQUE * size_of::<Vertex>()) as u64;
 const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
 const _: () = assert!(

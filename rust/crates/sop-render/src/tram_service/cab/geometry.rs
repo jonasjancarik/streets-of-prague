@@ -112,7 +112,44 @@ impl Mesh<'_> {
         self.card(p, Vec3::Z * w, Vec3::Y * h, c, tag, [0., 0., 1., 1.]);
     }
     fn block(&mut self, p: Vec3, size: Vec3, c: Paint, tag: u32) {
-        self.extrusion(p, size, c, tag, true);
+        // Unprinted sheets do not use face UVs. Share the eight corners
+        // and mark them for flat shading in cab_finish. The interpolated
+        // *unit cube* corner has good precision even for a 2 mm plate or a
+        // car several kilometres from the scene origin.
+        if matches!(
+            tag,
+            SEAL | VINYL | SATIN | TOP | FLOOR | TOEBOARD | ENAMEL | 52 | 60
+        ) {
+            let start = self.n as u16;
+            for k in 0u16..8 {
+                let coord = |bit| if k & bit == 0 { -1. } else { 1. };
+                let d = vec3(coord(1u16), coord(2u16), coord(4u16));
+                self.vertex(
+                    p + size * d * 0.5,
+                    d.normalize(),
+                    c,
+                    tag,
+                    [0.; 2],
+                    [0., -8., 0.],
+                );
+            }
+            for i in 0..3 {
+                let u = 1 << ((i + 1) % 3);
+                let v = 1 << ((i + 2) % 3);
+                let a = start + (1 << i);
+                self.emit(&[a, a + u, a + u + v, a + u + v, a + v, a]);
+                self.emit(&[
+                    start,
+                    start + v,
+                    start + v + u,
+                    start + v + u,
+                    start + u,
+                    start,
+                ]);
+            }
+        } else {
+            self.extrusion(p, size, c, tag, true);
+        }
     }
     fn extrusion(&mut self, p: Vec3, size: Vec3, c: Paint, tag: u32, ends: bool) {
         let xyz = [Vec3::X * size.x, Vec3::Y * size.y, Vec3::Z * size.z];
@@ -1149,7 +1186,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
         SEAL,
     );
     m.face(local(3, 145, 124, 0.0045), 0.180, 0.132, BLACK, 2);
-    let traveller=m.count as u32;
+    let traveller = m.count as u32;
     m.traveller();
     [
         (0, lever),
