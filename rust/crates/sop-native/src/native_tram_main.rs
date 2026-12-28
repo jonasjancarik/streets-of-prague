@@ -426,6 +426,8 @@ impl State {
                         self.rows[3].push_str(if v.speed==0. {hud.text("S PARK TO RESET","S ZAPARKOVAT")} else {hud.text("VIGILANCE BRAKE","BRZDA BDĚLOSTI")});
                     } else if d.t15.is_some_and(|c|c.panel.vigilance.warning()) {
                         self.rows[3].push_str(hud.text("VIGILANCE   MOVE HANDLE","BDĚLOST   POHNĚTE ŘADIČEM"));
+                    } else if d.t15.is_some_and(|c|c.panel.electrical.low_battery()) {
+                        self.rows[3].push_str(hud.text("LOW BATTERY","PODPĚTÍ BATERIE"));
                     } else if let Some(c)=d.t15 && c.panel.starting() {
                         let _=write!(self.rows[3],"{}   {:.0} s",hud.text("STARTING SYSTEMS","SPOUŠTĚNÍ ŘÍZENÍ"),c.panel.startup.boot_s.ceil());
                     } else if let Some(c)=d.t15 && c.panel.startup.pending_off {

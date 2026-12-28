@@ -262,7 +262,7 @@ pub(crate) fn tram(mut s:String,mode:Mode)->Result<String>{
     s.push_str(&format!(
         "fn road_tram(index:u32)->TramPose{{let base=index*6u;let k=base+4u;
         let c=textureLoad(road_tram_texture,vec2i(i32(k%256u),i32(k/256u)),0);
-        return TramPose({},bitcast<vec2f>(c.xy),c.z,bitcast<f32>(c.w),{});}}\n",
+        return TramPose({},bitcast<f32>(c.x),c.y,c.z,bitcast<f32>(c.w),{});}}\n",
         matrix("road_tram"), load("road_tram",5)
     ));
     Ok(s)

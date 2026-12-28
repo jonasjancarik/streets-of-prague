@@ -469,7 +469,8 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let flags=i.caption;
     let settings=i.settings.x;
     let signals=i.settings.y;
-    let extra=i.settings.z;
+    let extra=i.settings.z&0xffffffu;
+    let meters=i.settings.z>>24u;
     let selected=settings&63u;
     let speed=u32(round(i.forward.x));
     let dark=(settings&64u)!=0u;
@@ -549,9 +550,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             let kmh=cab_number(p,regime,2u,vec2f(229.,201.),14.,lod);
             return select(paper,mix(paper,cab_yellow,min(1.,1.5*(lit+kmh))),hp);
         }
-        let meters=cab_number(p,(extra>>12u)*10u,7u,vec2f(214.,184.),13.4,lod);
+        let total=cab_number(p,(extra>>12u)*10u,7u,vec2f(214.,184.),13.4,lod);
         let trip=cab_number(p,extra>>12u,5u,vec2f(214.,200.),13.4,lod);
-        col=mix(col,ink,min(1.,1.39*(meters+trip)));
+        col=mix(col,ink,min(1.,1.39*(total+trip)));
     }
     if p.x<90. && p.y>43. && p.y<222. {
         // Four drive channels. Regenerative braking grows below zero.
@@ -571,9 +572,17 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
     }
     if p.y>258. && p.y<291. && p.x<86. {
-        if (abs(p.x-33.)<6. && p.y>271. && (i.settings.w&1073741824u)==0u) || (abs(p.x-62.)<6. && p.y>262.) {
-            return cab_green*.8;
-        }
+        // The printed ranges are 0–1000 V (line) and 0–30 V (battery).
+        // Both pass through zero when the corresponding circuit opens.
+        let line=meters&15u;
+        let batt=meters>>4u;
+        let battery=p.x>47.;
+        let volts=select(select(0.,540.+10.*f32(line),line>0u),select(0.,16.+f32(batt),batt>0u),battery);
+        let y=289.-32.*volts/select(1000.,30.,battery);
+        let edge=abs(p.x-select(33.,62.,battery));
+        let coverage=(1.-smoothstep(4.7,5.6,edge))*smoothstep(y-.68,y+.68,p.y)*(1.-smoothstep(289.,290.,p.y));
+        let colour=select(cab_green*.8,cab_yellow,battery && batt<=5u);
+        if volts>0. {col=mix(col,colour,coverage);}
     }
     if p.x>340. && p.y<291. {
         // Three pairs of sanders, ahead of the first three bogies.
@@ -704,6 +713,8 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
         case 24u,32u:{return (i.settings.w&4194304u)!=0u && ((settings>>9u)&63u)!=0u;}
         case 25u:{return supply==2u;}
         case 26u:{return supply==1u;}
+        case 33u:{return (i.settings.w&1073741824u)!=0u;}
+        case 34u:{return (i.settings.z>>28u)<=5u;}
         case 27u,28u,29u:{return (i.settings.w&(4u<<(id-27u)))!=0u;}
         case 30u,31u:{return ((i.settings.w>>20u)&3u)==id-29u;}
         default:{return false;}
@@ -713,7 +724,7 @@ fn cab_lens(id:u32)->vec3f{
     switch id {
         case 3u:{return cab_blue;}
         case 0u,6u,7u,10u,12u,23u,26u,31u:{return cab_red;}
-        case 8u,9u,11u,13u,19u,24u,25u,27u,28u,29u,30u:{return vec3f(1.,.51,.018);}
+        case 8u,9u,11u,13u,19u,24u,25u,27u,28u,29u,30u,33u,34u:{return vec3f(1.,.51,.018);}
         default:{return cab_green;}
     }
 }

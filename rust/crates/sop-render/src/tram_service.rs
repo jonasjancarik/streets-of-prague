@@ -58,7 +58,7 @@ pub struct Instance {
     pub aft_opening: f32,
     pub instruments: [f32;8],
     /// Packs in the 4-byte alignment hole before the model. On the GPU the
-    /// upper 21 exact integer bits of the surface word are free on cab draws.
+    /// upper 29 bits of the integer surface word are free on cab draws.
     pub cab_indications: u32,
     pub destination: usize,
 }
@@ -66,7 +66,8 @@ pub struct Instance {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
     model: [[f32; 4]; 4],
-    control: [f32; 2],
+    control: f32,
+    surface: u32,
     // Integer throughout. The desk carries 24 switch bits and an
     // eight-bit CCTV mask. Vehicle labels use the same word.
     caption: u32,
@@ -139,7 +140,7 @@ impl Frame {
                     && i.destination < 2
                     && i.route < source.metadata.labels.len()
                     && i.instruments.iter().all(|v| v.is_finite())
-                    && i.cab_indications < (1<<21)
+                    && i.cab_indications < (1<<29)
                     && (0. ..=1.).contains(&i.aft_opening)
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
@@ -222,10 +223,8 @@ impl Frame {
                 .map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32);
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
-                control: [
-                    if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
-                    (i.surface as u32 | (i.cab_indications<<3)) as f32,
-                ],
+                control: if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
+                surface: i.surface as u32 | (i.cab_indications<<3),
                 caption: match i.surface {
                     Surface::Cab => {
                         let mask=if i.draw==cab::DESK {feeds}else{0};

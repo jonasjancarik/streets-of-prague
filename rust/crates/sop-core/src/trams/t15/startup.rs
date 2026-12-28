@@ -5,8 +5,8 @@ use super::{Panel, Supply};
 
 const CONNECT_S: f64 = 5.;
 const BOOT_S: f64 = 60.;
-// The manual distinguishes a long press from a normal release without a
-// duration. Use the same hold as the protected on button.
+// The faults section on printed page 12 gives the same approximate
+// duration for the emergency cooling override as the protected on button.
 const FORCE_S: f64 = CONNECT_S;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize)]

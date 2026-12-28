@@ -596,7 +596,7 @@ impl State {
         let velocity=(p.sweep.phase*std::f32::consts::TAU).sin().abs();
         Some(crate::audio::TramDesk {
             volume:p.volume,
-            vigilance:p.vigilance.warning(),
+            vigilance:p.vigilance.warning() || p.electrical.low_battery(),
             warning:drive.duty.as_ref().is_some_and(|r| r.warning>0. || r.caution!=0),
             sand:p.sand.active,
             indicator:(p.hazards||p.turn!=0) && (clock*1.35).fract()<0.52,

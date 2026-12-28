@@ -204,7 +204,7 @@ export async function paint({font,width,height,stops}){
   // Forward plate. Status indicators and the physical keys are independent.
   plate(-1,252,65);
   const signals=[
-    ['left','HP',1,0],['','',12,13],['','network',13,13],
+    ['left','HP',1,0],['','',12,13],['','network',13,33],
     ['','lamp',14,3],['position','dip',4,5],['right','lock',2,6]
   ];
   signals.forEach(([a,b,i,j],k)=>{
@@ -284,7 +284,7 @@ export async function paint({font,width,height,stops}){
   capsule(53,92,28,58);
   tactile('BatteryOn',53,79);tactile('BatteryOff',53,105);
   for(const [y,t] of [[79,'ZAP'],[105,'VYP']]){label(t,53,y-4,4.5);symbol('battery',53,y+2,.65);}
-  capsule(81,92,27,58);lamp('battery',81,79,17);lamp('battery',81,105,13);
+  capsule(81,92,27,58);lamp('battery',81,79,17);lamp('battery',81,105,34);
   label('BATERIE',67,56,6.6);label('BATERIE',53,128,5.4,28);label('PODPĚTÍ',81,128,5.4,28);
   selector(71,184,[['SystemOff','VYPNUTO'],['Standby','ZAPNUTO'],['Traction','TRAKCE']],'ŘÍZENÍ',112,69);
   lamp('',112,179,18,4);lamp('',48,157,25,4);lamp('',26,210,26,4);

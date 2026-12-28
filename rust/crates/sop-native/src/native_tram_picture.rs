@@ -35,7 +35,7 @@ fn equipment_word(p:&sop_core::trams::t15::Panel,stop:u32,destination:usize)->f3
         | (u32::from(e.vents)<<12)
         | (u32::from(e.recirculate)<<14)
         | ((e.target().clamp(0.,31.) as u32)<<15)
-        | (u32::from(e.in_salon(p.supply))<<20)
+        | (u32::from(if p.startup.pending_off {3}else{e.in_salon(p.supply)})<<20)
         | (u32::from(e.backup_lamps)<<22)
         | (u32::from(e.collector_up)<<23);
     debug_assert!(bits < 1<<24);
@@ -418,6 +418,9 @@ impl Pictures {
                                     | (u32::from(if p.page==sop_core::trams::t15::Page::Gauges {
                                         p.drives.isolated()!=0
                                     }else{p.equipment.salon_auto})<<20)
+                                    | (u32::from(if draw==sop_render::tram_service::cab::DESK {
+                                        p.electrical.meters()
+                                    }else{0})<<21)
                             })
                         }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {

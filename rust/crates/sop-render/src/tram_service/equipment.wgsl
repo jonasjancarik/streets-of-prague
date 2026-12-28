@@ -74,7 +74,9 @@ fn rack_surface(i:TramOutput,tag:u32,level:f32,room:vec3f,slot:u32)->vec3f{
     for(var k=0u;k<3u;k++){
         let d=distance(q,vec2f(88.+21.*f32(k),21.));
         if d<3. {
-            let lit=select(select(run==1u,run==2u,k==2u),run>0u,k==1u);
+            // The white ventilation lamp flashes through delayed shutdown.
+            let cool=run==3u && k==0u && fract(i.forward.z)<.5;
+            let lit=cool || (run<3u && select(select(run==1u,run==2u,k==2u),run>0u,k==1u));
             let tint=array<vec3f,3>(cab_white,cab_green,cab_yellow)[k];
             return tint*select(.08,1.13,lit||test)*(.63+.45*ink);
         }

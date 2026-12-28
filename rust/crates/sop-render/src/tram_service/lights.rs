@@ -185,7 +185,8 @@ mod tests {
                     let p = frame.rows[end];
                     assert_eq!(p.model, i.model.map(|c| c.map(|v| v as f32)));
                     assert_eq!(frame.surfaces[draw], i.surface);
-                    assert_eq!(p.control[1], i.surface as u32 as f32);
+                    assert_eq!(p.surface & 7, i.surface as u32);
+                    assert_eq!(p.surface >> 3, i.cab_indications);
                     let number = k.sections[i.part].fleet_series.map_or(0, |[first, last]| first + i.id % (last - first + 1));
                     assert_eq!(p.text[0], number as f32);
                     end += 1;

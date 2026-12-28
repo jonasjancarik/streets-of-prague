@@ -3,6 +3,7 @@ mod assistance;
 mod dispatch;
 mod display;
 mod drives;
+mod electrical;
 mod ema;
 mod equipment;
 mod lever;
@@ -12,6 +13,7 @@ pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
 pub use drives::Drives;
+pub use electrical::Electrical;
 pub use ema::{Ema, Intervention};
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
@@ -87,6 +89,7 @@ pub struct Panel {
     /// The player inherits an energised desk when taking the shift.
     pub supply: Supply,
     pub startup: Startup,
+    pub electrical: Electrical,
     pub rescue_cutout: bool,
     pub vigilance: Vigilance,
     pub sand: Sand,
@@ -249,6 +252,7 @@ impl Panel {
                 return;
             }
             self.startup = Startup::default();
+            self.electrical.disconnect();
         } else if next != Supply::Off {
             self.startup.pending_off = false;
         }
@@ -423,6 +427,7 @@ impl Controller {
             self.panel.supply == Supply::Traction && !self.rescue_latched,
         );
         self.panel.vigilance.step(dt, 0., movement);
+        self.panel.meter(dt, 0.);
         self.park();
     }
 
@@ -556,11 +561,8 @@ impl Controller {
             37_500. * f64::from(self.rail_stage())
         };
         let resistance = self.resistance(speed);
-        let force = traction.min(drive_limit)
-            - self.electric_n
-            - self.mechanical_n
-            - self.rail_n
-            - resistance;
+        let wheel = traction.min(drive_limit);
+        let force = wheel - self.electric_n - self.mechanical_n - self.rail_n - resistance;
         let a = force / mass - 9.81 * self.grade;
         // At zero only an explicit lateral release permits a downhill roll.
         let release = self.roll_release > 0.;
@@ -571,6 +573,12 @@ impl Controller {
             (speed + a * dt).clamp(0., f64::from(ceiling) / 3.6)
         };
         self.acceleration = if dt > 0. { (next - speed) / dt } else { 0. };
+        // At the absolute speed cap only pay for the tractive effort
+        // overcoming drag and gradient. Track and disc brakes never feed
+        // power back. A stalled controller still consumes auxiliary power.
+        let used = wheel - ((a - self.acceleration) * mass).clamp(0., wheel);
+        self.panel
+            .meter(dt, (used - self.electric_n) * (speed + next) * 0.5);
         next
     }
 }

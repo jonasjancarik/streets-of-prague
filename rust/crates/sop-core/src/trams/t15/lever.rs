@@ -126,7 +126,7 @@ impl Controller {
         1_500. + 5. * speed * speed
     }
     pub(super) fn available(&self, speed: f64) -> f64 {
-        58_000_f64.min(720_000. / speed.max(1.)) * self.panel.drives.available_share()
+        self.panel.drive_force(speed)
     }
 }
 
