@@ -158,11 +158,17 @@ try{
    assert(Date.now()<until,'readiness timeout');
    await sleep(50);
  }
- async function shot(label,view,yaw=0,pitch=0){
+ async function shot(label,view,yaw=0,pitch=0,frames=1){
    console.log(label);
    await call({op:'view',view});
    await call({op:'orbit',yaw,pitch});
    await step({},12);
+   // A fast batch advances simulation time, but may submit only one
+   // render. Observe each actual refresh for interleaved camera displays.
+   for(let frame=1;frame<frames;frame++){
+     validateReadinessFaults(await call({op:'capture',path:join(out,label+'-'+frame+'.png')}));
+     await step({},1);
+   }
    const path=join(out,label+'.png');
    const s=validateReadinessFaults(await call({op:'capture',path}));
    assert(readFileSync(path).length>1000);

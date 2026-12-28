@@ -64,7 +64,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  await advance({throttle:1},68);
  assert.equal(actor().speed,0);
  assert.equal(panel().cab_stroke,1);
- s=await shot('cab-door','eye',1.6,-.26);
+ s=await shot('cab-door','eye',-1.6,-.26);
  await capture('cab-interlock');
  await click('CabDoorClose');
  await advance({throttle:1},30);
@@ -150,9 +150,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // Exterior mirror adjustments and the two CCTV monitors are independent.
  assert.equal(panel().camera_auto,4);
  if(deskOnly) {
-   await call({op:'orbit',yaw:-.11,pitch:.8});
-   for(let j=0;j<6;j++)await advance({},3); // populate all four strips
-   s=await shot('eight-channels','eye',-.11,.8);
+   s=await shot('eight-channels','eye',-.11,.8,4);
    await capture('mirror-return');
  }
  await click('Plus');

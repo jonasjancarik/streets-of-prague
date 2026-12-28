@@ -16,8 +16,8 @@ fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     }
     if tag==52u {
         let travel=f32((state.w>>8u)&255u)/255.;
-        let angle=1.09*smoothstep(0.,1.,travel);
-        let hinge=vec2f(.13,-.825);
+        let angle=-1.09*smoothstep(0.,1.,travel);
+        let hinge=vec2f(.208,1.525);
         let q=p.xz-hinge;
         let door=hinge+vec2f(q.x*cos(angle)-q.y*sin(angle),q.y*cos(angle)+q.x*sin(angle));
         at=vec3f(door.x,p.y,door.y);

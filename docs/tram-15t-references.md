@@ -26,6 +26,16 @@ the tram ahead. It does not identify the cab being photographed.
 | [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
 | [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
 
+## Cab access and glazing
+
+[Martin Chour, Tram-bus.cz, updated 10 May 2016](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t)
+shows [9261 on the door side](https://www.tram-bus.cz/wp-content/uploads/2014/03/SAM_4753.jpg)
+and [9239 from the left](https://www.tram-bus.cz/wp-content/uploads/2014/03/SAM_4749.jpg).
+The single cab door is on the right, ahead of the first passenger doorway.
+Compare the lower step, exterior mirror height, window mullions and blade
+position. [The later left side](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-zvenku.jpg)
+shows 9401 in a special livery. Use it for geometry only.
+
 ## Control functions
 
 Dopravní podnik hl. m. Prahy, training department, *Tramvaj 15T*, July 2012,
@@ -35,6 +45,9 @@ and estimated physics are documented separately and are not operating instructio
 * [Pages 3–4](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=3) cover the left controller, its end buttons, the speed
   selector, vigilance timing and braking. The bell is on the right end of the handle and the
   right pedal. The slip indicator is on the panel.
+* [Page 5](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=5)
+  covers the left pedal and SKLUZ key, automatic sanding under braking,
+  the three pairs of sanders and yellow drive bars during slip control.
 * [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
   operation, automatic closing and obstruction handling.
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,

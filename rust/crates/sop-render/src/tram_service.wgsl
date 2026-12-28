@@ -40,6 +40,7 @@ struct TramOutput {
         if pose.text.y>0. {at=vec3f(0.);}
     }
     if o.surface==1u && pose.text.y>0. {
+        o.settings.z=u32(pose.text.z);
         let switches=u32(pose.text.y)-1u;
         if p.x>5. && p.y<1.1 && glow>2. {
             let beam=switches&3u;
@@ -168,6 +169,11 @@ fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
 if i.surface==7u {
     return vec4f(cab_finish(i,v),1.);
 }
+// The standard shell has a single continuous side pane. Clear only the
+// driver's right-hand doorway, between the first passenger door and mirror.
+if (i.surface==1u || i.surface==2u) && ((i.settings.z>>8u)&255u)!=0u &&
+    i.local.x>3.60 && i.local.x<4.143 && i.local.z>1.174 &&
+    i.local.y>.695 && i.local.y<2.61 {discard;}
 let footprint=length(fwidth(i.local));
 if i.surface==2u && i.settings.x!=0u && i.local.x>3.32 {
     let section_eye=dot(camera.eye.xyz-i.world,i.forward)+i.local.x;

@@ -374,7 +374,7 @@ impl Mesh<'_> {
                 SATIN,
                 10,
             );
-            let rear = if s < 0. { 0.142 } else { -0.49 };
+            let rear = if s > 0. { 0.215 } else { -0.49 };
             let centre = (rear + 0.805) * 0.5;
             self.block(
                 vec3(centre, -0.782, z),
@@ -422,47 +422,54 @@ impl Mesh<'_> {
                 [0., 0., 1., 1.],
             );
         }
-        // Separate cab door, hinged at the front. X/Z rotate together in
+        // Separate right-hand door, hinged at the front. X/Z rotate together in
         // cab_motion, independently of the six passenger thresholds.
-        for x in [-0.377, 0.11] {
-            self.block(
-                vec3(x, 0.155, -0.825),
-                vec3(0.029, 0.927, 0.048),
-                RUBBER,
-                52,
-            );
+        for x in [-0.321, 0.194] {
+            self.block(vec3(x, 0.155, 1.525), vec3(0.029, 0.927, 0.048), RUBBER, 52);
         }
         self.block(
-            vec3(-0.133, -0.824, -0.825),
-            vec3(0.515, 1.08, 0.052),
+            vec3(-0.064, -0.824, 1.525),
+            vec3(0.543, 1.08, 0.052),
             GREY,
             52,
         );
         self.block(
-            vec3(-0.133, -0.306, -0.825),
-            vec3(0.515, 0.066, 0.089),
+            vec3(-0.064, -0.306, 1.525),
+            vec3(0.543, 0.066, 0.089),
             BLACK,
             52,
         );
         self.block(
-            vec3(-0.133, 0.598, -0.825),
-            vec3(0.515, 0.041, 0.048),
+            vec3(-0.064, 0.598, 1.525),
+            vec3(0.543, 0.041, 0.048),
             BLACK,
             52,
         );
         self.block(
-            vec3(-0.31, -0.415, -0.783),
+            vec3(-0.236, -0.415, 1.484),
             vec3(0.072, 0.101, 0.036),
             BLACK,
             52,
         );
         self.tube(
-            vec3(-0.329, -0.414, -0.752),
-            vec3(-0.186, -0.414, -0.752),
+            vec3(-0.269, -0.414, 1.456),
+            vec3(-0.129, -0.414, 1.456),
             0.011,
             STEEL,
             52,
             10,
+        );
+        self.block(
+            vec3(-0.064, -1.318, 1.441),
+            vec3(0.543, 0.036, 0.21),
+            DARK,
+            VINYL,
+        );
+        self.block(
+            vec3(-0.064, -1.295, 1.401),
+            vec3(0.505, 0.006, 0.099),
+            STEEL,
+            SATIN,
         );
         // Rounded scuttle. The upper face disappears behind the desk when seated.
         self.block(
@@ -478,14 +485,14 @@ impl Mesh<'_> {
             SATIN,
         );
         self.block(
-            vec3(0.235, -0.856, 1.104),
-            vec3(0.49, 0.87, 0.68),
+            vec3(0.35, -0.856, 1.104),
+            vec3(0.26, 0.87, 0.68),
             IVORY,
             SATIN,
         );
         self.block(
-            vec3(0.257, -0.414, 1.122),
-            vec3(0.451, 0.034, 0.691),
+            vec3(0.351, -0.414, 1.122),
+            vec3(0.269, 0.034, 0.691),
             BLACK,
             VINYL,
         );
@@ -527,15 +534,15 @@ impl Mesh<'_> {
         // Nonslip pad and thermoplastic return below the side window.
         self.place(Vec3::ZERO, Quat::IDENTITY);
         self.block(
-            vec3(0.298, -0.391, 1.116),
-            vec3(0.305, 0.012, 0.474),
+            vec3(0.35, -0.391, 1.116),
+            vec3(0.224, 0.012, 0.474),
             DARK,
             5,
         );
         self.card(
-            vec3(0.298, -0.384, 1.116),
+            vec3(0.35, -0.384, 1.116),
             Vec3::Z * 0.452,
-            Vec3::X * 0.290,
+            Vec3::X * 0.209,
             BLACK,
             12,
             [0., 0., 1., 1.],

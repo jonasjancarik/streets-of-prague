@@ -230,9 +230,8 @@ impl Frame {
                 text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() }
                     else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
                         && let Some(desk)=driver.filter(|d|d.id==i.id) {
-                        let mut text=[desk.instruments[3],desk.instruments[6]+1.,0.,0.];
+                        let mut text=[desk.instruments[3],desk.instruments[6]+1.,desk.instruments[1],0.];
                         if i.surface==Surface::Glass {
-                            text[2]=desk.instruments[1];
                             text[3]=blade.filter(|r|r.id==i.id).map_or(0.,|r|r.instruments[5]);
                         }
                         text
