@@ -57,16 +57,22 @@ async function relief({call,step,shot,id,before}){
  const line=lines.find(l=>l.ref==='9');
  const [station,name]=line.stops.find(([at])=>at>check(s).station+15.55);
  assert.equal(name,'Národní divadlo');
- for(let i=0;i<500;i++){
+ let lastWait=null;
+ for(let i=0;i<800;i++){
    const a=passenger(s,id),gap=station-a.station-15.55;
+   const {grade,handle,acceleration}=s.trams.runtime.manual.t15;
+   appendFileSync(join(out,'drive.jsonl'),JSON.stringify({time:s.progress.clock,station:a.station,gap,speed:a.speed,grade,handle,acceleration,waiting:a.wait_for})+'\n');
+   if(a.wait_for!==lastWait||i%100===0)console.log({gap,speed:a.speed,grade,waiting:a.wait_for});
+   lastWait=a.wait_for;
    if(gap<=8&&a.speed===0)break;
    assert(gap>=-9,'missed the booked platform');
    const limit=line.speed.findLast(([at])=>at<=a.station+15.55)[1]/3.6;
-   const target=Math.min(9,limit-.5,Math.sqrt(Math.max(0,1.7*(gap-3))));
+   const target=Math.min(8,limit-.5,Math.sqrt(Math.max(0,1.5*(gap-3))));
    const throttle=a.speed>target+.15||gap<=3?-1:a.speed<target-.4?1:0;
-   s=await step({throttle},gap<50?12:30);
+   s=await step({throttle},a.wait_for&&a.speed===0?90:gap<50?12:30);
  }
  const stopped=passenger(s,id);
+ if(Math.abs(station-stopped.station-15.55)>9)await shot('approach-blocked','eye');
  assert.equal(stopped.speed,0);
  assert(Math.abs(station-stopped.station-15.55)<=9);
  await shot('next-stop','eye');

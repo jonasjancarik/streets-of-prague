@@ -46,11 +46,36 @@ fn actual_driver(){
     let expected = owner.service.line_for(staffed).at(station+420.);
     let actual = owner.service.path_at(staffed, station+420.);
     assert_eq!((expected.x, expected.y), (actual.x, actual.y));
+    // Isolate route following before the first spatial traffic frame. This
+    // exercises the actual six-stop stationing, including the river crossing.
+    let route = owner.service.lines()[staffed.line].clone();
+    let first = route.halts.iter().position(|h|h.name=="Anděl").unwrap();
+    let v = owner.service.actor_mut(id).unwrap();
+    v.halt = first;
+    v.station = route.halts[first].station-sop_core::trams::HALF;
+    for (i,name) in ["Anděl","Arbesovo náměstí","Švandovo divadlo","Újezd","Národní divadlo","Národní třída"].iter().enumerate() {
+        let v = owner.service.actor_mut(id).unwrap();
+        assert_eq!(route.halts[v.halt].name,*name);
+        assert!(route.stop_gap(v).abs()<=9. && v.speed==0.);
+        let run = v.manual.as_mut().unwrap().duty.as_mut().unwrap();
+        assert_eq!(run.missed,0);
+        if i==5 {break;}
+        run.exchanged=true;
+        let marker=route.halts[first+i+1].station;
+        for _ in 0..12000 {
+            let v=owner.service.actor(id).unwrap();
+            let gap = marker-v.station-sop_core::trams::HALF;
+            if gap<8. && v.speed==0. {break;}
+            let target=(1.5*(gap-3.)).max(0.).sqrt().min(8.);
+            let movement=if v.speed>target || gap<=3. {-1.} else {1.};
+            owner.service.drive_steps(1./60.,Some(id),sop_core::trams::manual::Controls{movement,..Default::default()},&owner.net).unwrap();
+        }
+    }
     owner.service.leave_manual(id).unwrap();
     assert_eq!(owner.service.actors().len(), count);
     let v = owner.service.actor_mut(id).unwrap();
     assert!(v.manual.is_none() && v.scheduled());
-    (v.speed, v.dwell, v.halt) = (speed, dwell, halt);
+    (v.station, v.speed, v.dwell, v.halt) = (station, speed, dwell, halt);
     let before=owner.service.actor(id).unwrap().parts;
     let (drive,start)=owner.prepare_takeover(&budget).unwrap();owner.commit_takeover(drive,start).unwrap();
     let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);
