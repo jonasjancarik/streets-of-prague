@@ -33,34 +33,47 @@ impl Mesh<'_> {
                 let offset = across * x + up * y + normal * 0.023;
                 (centre + offset - face * 0.002, back + offset * 0.85, normal)
             };
-            for i in 0..12 {
+            let edge = |m: &mut Mesh<'_>, i| {
                 let (a, b, n) = rim(i);
-                let (c, d, m) = rim(i + 1);
-                for (p, q) in [(a, n), (b, n), (d, m), (d, m), (c, m), (a, n)] {
-                    let axial = (centre - p).dot(face);
-                    self.vertex(
-                        p,
-                        (q - face * axial * 5.).normalize(),
+                let r = a - centre;
+                [
+                    m.vertex(a, n, RUBBER, HOUSING, [0.002, 0.], [0.; 3]),
+                    m.vertex(
+                        b,
+                        (n - face * 0.355).normalize(),
                         RUBBER,
                         HOUSING,
-                        [axial, 0.],
+                        [0.071, 0.],
                         [0.; 3],
-                    );
-                }
-                for p in [back, d, b] {
-                    self.vertex(p, -face, RUBBER, HOUSING, [0.071, 0.], [0.; 3]);
-                }
-                for p in [centre - face * 0.002, a, c] {
-                    let r = p - centre;
-                    self.vertex(
-                        p,
+                    ),
+                    m.vertex(b, -face, RUBBER, HOUSING, [0.071, 0.], [0.; 3]),
+                    m.vertex(
+                        a,
                         face,
                         BLACK,
                         SILVER,
                         [r.dot(across) / 0.158 + 0.5, 0.5 - r.dot(up) / 0.294],
                         [0.; 3],
-                    );
-                }
+                    ),
+                ]
+            };
+            let rear = self.vertex(back, -face, RUBBER, HOUSING, [0.071, 0.], [0.; 3]);
+            let mirror = self.vertex(
+                centre - face * 0.002,
+                face,
+                BLACK,
+                SILVER,
+                [0.5, 0.5],
+                [0.; 3],
+            );
+            let first = edge(self, 0);
+            let mut last = first;
+            for i in 1..=12 {
+                let next = if i == 12 { first } else { edge(self, i) };
+                let [a, b, r, t] = last;
+                let [c, d, u, v] = next;
+                self.emit(&[a, b, d, d, c, a, rear, u, r, mirror, t, v]);
+                last = next;
             }
 
             // Upper hinge, elbow and tapered neck. Sweep one continuous
@@ -79,20 +92,23 @@ impl Mesh<'_> {
                 let n = vec3(c, s * bend.cos(), sign * s * bend.sin());
                 (at + n * r, n)
             };
-            for k in 0..3 {
-                for j in 0..8 {
-                    let x = spoke(k, j);
-                    let y = spoke(k, j + 1);
-                    let u = spoke(k + 1, j);
-                    let v = spoke(k + 1, j + 1);
-                    let mut strip = [x, y, v, v, u, x];
-                    if sign < 0. {
-                        strip.reverse();
-                    }
-                    for (p, n) in strip {
-                        self.vertex(p, n, BLACK, HOUSING, [0., 0.], [0.; 3]);
+            let mut last = [0; 8];
+            for k in 0..rings.len() {
+                let next = std::array::from_fn(|j| {
+                    let (p, n) = spoke(k, j);
+                    self.vertex(p, n, BLACK, HOUSING, [0., 0.], [0.; 3])
+                });
+                if k > 0 {
+                    for j in 0..8 {
+                        let j1 = (j + 1) % 8;
+                        let mut strip = [last[j], last[j1], next[j1], next[j1], next[j], last[j]];
+                        if sign < 0. {
+                            strip.reverse();
+                        }
+                        self.emit(&strip);
                     }
                 }
+                last = next;
             }
         }
     }

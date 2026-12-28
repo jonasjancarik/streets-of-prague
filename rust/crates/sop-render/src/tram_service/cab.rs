@@ -8,8 +8,14 @@ pub(super) mod mask;
 pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const WIPER: usize = DESK + 2;
-// Keep the original 36k-vertex reservation. Spend the difference on print.
+// Keep the original reservation. After the ink atlas and monitor data,
+// these 60-byte slots cover both the fittings and their u16 indices.
+// One mapped buffer, no replacement of the shared street-vehicle format.
 pub(super) const VERTICES: usize = 14_154;
+pub(super) const BYTES: u64 = (VERTICES * size_of::<Vertex>()) as u64;
+const UNIQUE: usize = VERTICES - 1_040;
+pub(super) const INDEX_OFFSET: u64 = (UNIQUE * size_of::<Vertex>()) as u64;
+const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
 const _: () = assert!(
     VERTICES * size_of::<Vertex>() + mask::BYTES + super::mirrors::SCREEN_BYTES as usize
         <= 36_000 * 60
@@ -484,8 +490,26 @@ mod tests {
             assert!(count > 0 && count % 3 == 0);
             end += count;
         }
-        eprintln!("cab vertices {end}/{VERTICES}");
-        for v in &vertices[..end as usize] {
+        let (points, tail) = vertices.split_at(UNIQUE);
+        let indices: &[u16] = bytemuck::cast_slice(tail);
+        let active = &indices[..end as usize];
+        let count = usize::from(*active.iter().max().unwrap()) + 1;
+        eprintln!(
+            "cab vertices {count}/{UNIQUE}, indices {end}/{}",
+            indices.len()
+        );
+        assert!(count <= points.len());
+        for tri in active.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| &points[i as usize]);
+            assert_eq!(a.glow, b.glow);
+            assert_eq!(a.glow, c.glow);
+            assert!(
+                a.position != b.position && b.position != c.position && a.position != c.position,
+                "degenerate triangle @tag {}",
+                a.glow
+            );
+        }
+        for v in &points[..count] {
             assert!(
                 v.position
                     .iter()

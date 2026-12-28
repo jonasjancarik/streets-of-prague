@@ -334,8 +334,10 @@ impl ReadyTrams {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
-        p.set_vertex_buffer(0, self.vertices.slice(..));
+        let body=self.vertices.size()-cab::BYTES;
         for transparent in [false, true] {
+            p.set_vertex_buffer(0, self.vertices.slice(..body));
+            let mut indexed=false;
             p.set_pipeline(if transparent {
                 glass
             } else {
@@ -359,7 +361,19 @@ impl ReadyTrams {
                     );
                 }
                 let (first, count) = self.geometry[d];
-                p.draw(first..first + count, range.clone());
+                if d>=cab::DESK {
+                    // The last three draws use cab-relative indices. Rebase
+                    // the slice so the portable path needs no baseVertex.
+                    if !indexed {
+                        let split=body+cab::INDEX_OFFSET;
+                        p.set_vertex_buffer(0,self.vertices.slice(body..split));
+                        p.set_index_buffer(self.vertices.slice(split..),wgpu::IndexFormat::Uint16);
+                        indexed=true;
+                    }
+                    p.draw_indexed(first..first+count,0,range.clone());
+                } else {
+                    p.draw(first..first + count, range.clone());
+                }
                 stats.actor_draws += 1;
                 stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
             }
@@ -526,7 +540,7 @@ impl Renderer {
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tram bodies and driver instruments"),
             size: ((source.vertices.len()+cab::VERTICES)*size_of::<sop_world::models::tram_service::Vertex>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
             mapped_at_creation: true,
         });
         let cab_ranges;
@@ -714,8 +728,7 @@ impl Renderer {
             shell_depth,
             geometry: std::array::from_fn(|i| {
                 if i >= cab::DESK {
-                    let (first,count) = cab_ranges[i-cab::DESK];
-                    return (source.vertices.len() as u32 + first,count);
+                    return cab_ranges[i-cab::DESK];
                 }
                 let d = &source.metadata.draws[i];
                 (d.first, d.count)

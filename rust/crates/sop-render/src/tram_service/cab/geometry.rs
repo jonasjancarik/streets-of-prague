@@ -44,6 +44,8 @@ const KEY: u32 = 100;
 struct Mesh<'a> {
     out: &'a mut [Vertex],
     n: usize,
+    indices: &'a mut [u16],
+    count: usize,
     base: Vec3,
     rot: Quat,
 }
@@ -56,7 +58,7 @@ impl Mesh<'_> {
         tag: u32,
         uv: [f32; 2],
         param: [f32; 3],
-    ) {
+    ) -> u16 {
         self.out[self.n] = Vertex {
             position: (self.base + self.rot * pt).to_array(),
             normal: (self.rot * normal).to_array(),
@@ -66,6 +68,11 @@ impl Mesh<'_> {
             uv,
         };
         self.n += 1;
+        (self.n - 1) as u16
+    }
+    fn emit(&mut self, indices: &[u16]) {
+        self.indices[self.count..self.count + indices.len()].copy_from_slice(indices);
+        self.count += indices.len();
     }
     fn place(&mut self, base: Vec3, rot: Quat) {
         self.base = base;
@@ -73,7 +80,7 @@ impl Mesh<'_> {
     }
     fn card(&mut self, p: Vec3, u: Vec3, v: Vec3, c: Paint, tag: u32, rect: [f32; 4]) {
         let norm = u.cross(v).normalize();
-        for [x, y] in [[0., 0.], [0., 1.], [1., 1.], [1., 1.], [1., 0.], [0., 0.]] {
+        let [a, b, c0, d] = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]].map(|[x, y]| {
             let uv = [rect[0] + x * rect[2], rect[1] + y * rect[3]];
             self.vertex(
                 p + u * (x - 0.5) + v * (0.5 - y),
@@ -82,8 +89,9 @@ impl Mesh<'_> {
                 tag,
                 uv,
                 [x, y, 0.],
-            );
-        }
+            )
+        });
+        self.emit(&[a, b, c0, c0, d, a]);
     }
     fn face(&mut self, p: Vec3, w: f32, h: f32, c: Paint, tag: u32) {
         self.card(p, Vec3::Z * w, Vec3::Y * h, c, tag, [0., 0., 1., 1.]);
@@ -125,42 +133,29 @@ impl Mesh<'_> {
             let (a, r, c, id) = ring[0];
             let (b, s, _, _) = ring[1];
             let slope = vec3(r - s, b - a, 0.).normalize();
-            for i in 0..steps {
-                let radial = |j: usize| {
-                    let (sn, cs) = (j as f32 * TAU / segments as f32).sin_cos();
-                    vec3(0., sn, cs)
-                };
-                let l = radial(i);
-                let h = radial(i + 1);
-                let pair = [
-                    (a, r, l),
-                    (b, s, l),
-                    (b, s, h),
-                    (b, s, h),
-                    (a, r, h),
-                    (a, r, l),
-                ];
-                // A zero-radius cap is a fan. Leave out its second,
-                // zero-area triangle and spend those vertices on fittings.
-                let visible = if s == 0. {
-                    &pair[3..]
-                } else if r == 0. {
-                    &pair[..3]
-                } else {
-                    &pair[..]
-                };
-                for &(ax, radius, d) in visible {
+            // Share the two vertices of each spoke between neighbouring
+            // faces. Keep the rings independent at changes of finish or slope.
+            let spoke = |m: &mut Self, j: usize| {
+                let (sn, cs) = ((j % segments) as f32 * TAU / segments as f32).sin_cos();
+                let d = vec3(0., sn, cs);
+                let n = q * (vec3(slope.x, 0., 0.) + d * slope.y);
+                let uv = [cs * 0.5 + 0.5, 0.5 - sn * 0.5];
+                [(a, r), (b, s)].map(|(ax, radius)| {
                     let v = vec3(ax, 0., 0.) + d * radius;
-                    let n = vec3(slope.x, 0., 0.) + d * slope.y;
-                    self.vertex(
-                        origin + q * v,
-                        q * n,
-                        c,
-                        id,
-                        [d.z * 0.5 + 0.5, 0.5 - d.y * 0.5],
-                        [0.; 3],
-                    );
+                    m.vertex(origin + q * v, n, c, id, uv, [0.; 3])
+                })
+            };
+            let first = spoke(self, 0);
+            let mut last = first;
+            for j in 1..=steps {
+                let next = if j == segments { first } else { spoke(self, j) };
+                if s != 0. {
+                    self.emit(&[last[0], last[1], next[1]]);
                 }
+                if r != 0. {
+                    self.emit(&[next[1], next[0], last[0]]);
+                }
+                last = next;
             }
         }
     }
@@ -1058,8 +1053,11 @@ impl Mesh<'_> {
     }
 }
 pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
+    let (out, tail) = vertices.split_at_mut(UNIQUE);
     let mut m = Mesh {
-        out: vertices,
+        out,
+        indices: bytemuck::cast_slice_mut(tail),
+        count: 0,
         n: 0,
         base: Vec3::ZERO,
         rot: Quat::IDENTITY,
@@ -1069,9 +1067,9 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     m.wings();
     m.overhead();
     m.cabinet();
-    let lever = m.n as u32;
+    let lever = m.count as u32;
     m.controller();
-    let blade = m.n as u32;
+    let blade = m.count as u32;
     m.wiper();
     m.equipment();
     (m.base, m.rot) = plate(2);
@@ -1079,6 +1077,6 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     [
         (0, lever),
         (lever, blade - lever),
-        (blade, m.n as u32 - blade),
+        (blade, m.count as u32 - blade),
     ]
 }
