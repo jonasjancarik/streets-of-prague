@@ -71,6 +71,8 @@ normal position pulls the eye up and back for an overview of both wings,
 similar to the photographs taken over the seat. The switches and controller
 still work. A second pullback moves just behind the upholstered headrest,
 as in [the photograph over the chair](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg).
+The third stop looks down past the right side of the seat, as in
+[car 9326](tram-15t-references.md#view-from-the-door-of-car-9326).
 Lower the blind with the lower sunshade key under the mirror controls.
 Scroll up to return to the seat. Each direction stops at the normal
 driving position before starting the other movement. A new shift

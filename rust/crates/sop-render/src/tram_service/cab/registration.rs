@@ -1,5 +1,5 @@
-//! Reprojection of a cross-section of the real key centres. See the two
-//! 1920 × 1440 images and limitations in docs/tram-15t-references.md.
+//! Reprojection of a cross-section of the real key centres. See the three
+//! photographs and limitations in docs/tram-15t-references.md.
 //! Camera parameters are estimates held fixed for this regression. The
 //! geometry and picking planes are the same ones the player actually uses.
 use super::{Button, CENTRE, local, plate};
@@ -122,4 +122,78 @@ fn forward_view_clears_the_moulding_at_the_measured_heights() {
         eprintln!("cab sight line {d} m ahead, {boundary:.3} m above rail");
         assert!((boundary - expected).abs() < 0.015, "{d} m: {boundary}");
     }
+}
+
+// Hand picks in Jan Vašíček's 1024 × 682 view from the door of car 9326.
+// Use the actual third wheel stop and the pointer transform. A mismatch
+// between the photography and in-game view cannot pass via a second camera.
+#[test]
+fn door_view_of_9326_projects_the_real_controls() {
+    use super::{DMat4, Panel, lever, view};
+    use Button::*;
+    let picks = [
+        (BatteryOn, [64, 136]),
+        (BatteryOff, [67, 150]),
+        (Standby, [85, 171]),
+        (HeatFoot, [203, 155]),
+        (CabHalf, [199, 113]),
+        (HeatGlass, [159, 162]),
+        (HeatMirrors, [176, 158]),
+        (CabDoorClose, [314, 161]),
+        (Hazard, [337, 129]),
+        (Dipped, [347, 157]),
+        (Day, [392, 80]),
+        (Functions, [486, 100]),
+        (Ten, [374, 187]),
+        (CameraRight, [466, 205]),
+        (Reset, [490, 122]),
+        (Trip, [475, 180]),
+        (ShadeDown, [528, 214]),
+        (RailTwo, [617, 146]),
+        (Open, [601, 191]),
+        (Close, [626, 200]),
+        (First, [588, 227]),
+        (Release, [613, 237]),
+        (Automatic, [651, 217]),
+        (PointThrow, [695, 236]),
+        (Wash, [672, 270]),
+        (Emergency, [823, 380]),
+    ];
+    let mut camera = sop_core::Camera {
+        eye: [0.; 3],
+        target: [0.; 3],
+        up: [0.; 3],
+        fov: 55.,
+        near: 0.02,
+    };
+    view::apply(
+        &mut camera,
+        DMat4::from_translation(view::SEATED),
+        view::SIDE,
+        0.,
+        0.,
+    );
+    let (p, v) = camera.matrices(1024. / 682.);
+    let panel = Panel {
+        switches: Default::default(),
+        clip: p * v,
+        lever: p * v * lever(-1., 0.),
+        size: [1024., 682.],
+        footrest: 2,
+        dispatch: false,
+        calling: false,
+    };
+    let mut sum = 0.;
+    for (key, [a, b]) in picks {
+        let [x, y] = panel
+            .centre(key)
+            .unwrap_or_else(|| panic!("missing {key:?}"));
+        let error = (x - f64::from(a)).hypot(y - f64::from(b));
+        assert!(error < 20., "{key:?} at {x:.1}, {y:.1}: {error:.1} px");
+        assert_eq!(panel.hit(x, y), Some(key));
+        sum += error * error;
+    }
+    let rms = (sum / picks.len() as f64).sqrt();
+    eprintln!("{} key centres on 9326, {rms:.2} px RMS", picks.len());
+    assert!(rms < 11., "{rms:.2} px RMS");
 }

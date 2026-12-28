@@ -62,6 +62,24 @@ the photos in pixels. It does not measure dimensional accuracy in millimetres.
 If the desk datum or source photos change, check the projections again
 before changing the camera values.
 
+### View from the door of car 9326
+
+[Jan Vašíček, K-Report, presentation at Pankrác in August 2015](https://k-report.net/clanky/nova-verze-tramvaje-15t-pro-prahu/)
+shows the first car of the later series. Use the
+[1024 × 682 cab image](https://k-report.net/foto/i012703.jpg) for the
+upholstery, footrest tread, keys, microphone cord and the depth of the
+desk. The two pedals are staggered in the image because of the viewpoint.
+The right wing and rack are visible together. The coloured lighting
+and speed indication differ from the 2021 photographs.
+
+The third outward wheel stop estimates this oblique view. The registration
+test projects 26 keys through the game's camera and checks they can be
+picked. For example, the open button is near (601, 191), the left battery
+button at (64, 136) and the red stop at (823, 380). Compare at the source
+aspect ratio. The image edges move when fitting a different screen.
+Perspective away from the desk, especially depth in the footwell, is
+less certain. The camera offset and lens are estimates.
+
 ## Cab access and glazing
 
 [Martin Chour, Tram-bus.cz, updated 10 May 2016](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t)
@@ -99,6 +117,13 @@ checks both monitors and the LCD against all three measured positions.
 
 ### Saloon views on channels 6 to 8
 
+* In the game the 15T number range starts at **9326**. For this series,
+  compare [the fluted red and grey mouldings](https://k-report.net/foto/i012698.jpg),
+  [toward the driver](https://k-report.net/foto/i012699.jpg),
+  [toward the rear, with ticket validators](https://k-report.net/foto/i012700.jpg),
+  [rear bench](https://k-report.net/foto/i012701.jpg) and
+  [door side](https://k-report.net/foto/i012708.jpg) from the K-Report
+  set. See also [Tram-bus.cz on the change of material from 9326](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t).
 * [Ralf Roletschek, Prague tram interior, 31 May 2011](https://commons.wikimedia.org/wiki/File:11-05-31-praha-tram-by-RalfR-02.jpg)
   shows the wooden seat shells, black grips, bright metal stanchions and
   grey aisle in daylight. See also the [DPP article on seat selection,
@@ -106,8 +131,7 @@ checks both monitors and the LCD against all three measured positions.
 * Jan Švandrlík's [view down the aisle](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-interier2.jpg)
   and [end seats](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-interier.jpg)
   show the strip lighting, joint and changes in seat height. This particular
-  car has red seats and seasonal decorations. The game keeps the wooden
-  version in the existing model.
+  car has red seats and seasonal decorations.
 
 The model has 23, 21 and 26 seat bases in its three sections. Passenger
 positions use a subset of 21, 18 and 22, checked against the actual meshes.

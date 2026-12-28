@@ -1,6 +1,6 @@
 //! The wheel has a detent at the seated position. Inside it the eye is
 //! fixed and the optics magnify. Outside it the player can see the whole
-//! desk over the seat, as in the two photographs in tram-15t-references.md.
+//! desk over the seat, as in the photographs in tram-15t-references.md.
 use super::{DMat4, DVec3, dvec3};
 
 // The outer shell is tied to the stock 15T glazing. The detailed lower
@@ -18,6 +18,9 @@ const OVERVIEW: DVec3 = dvec3(-0.265, 0.397, 0.);
 // At the second stop the eye is just inside the partition. The first
 // stop stays high enough to press controls on both wings and the rack.
 const SHOULDER: DVec3 = dvec3(-0.350, 0.222, -0.024);
+// Oblique view from the door. See the 9326 comparison in registration.rs.
+const BESIDE: DVec3 = dvec3(-0.15189, 0.16577, 0.44219);
+pub(super) const SIDE: f64 = 0.33;
 const STOP: f64 = 0.64;
 const REAR: f64 = 0.46;
 
@@ -28,7 +31,16 @@ pub fn wheel(zoom: f64, delta_y: f64) -> f64 {
     let (lo, hi) = if zoom > 1. {
         (1., 3.)
     } else if zoom < 1. {
-        (if zoom <= STOP { REAR } else { STOP }, 1.)
+        (
+            if zoom <= REAR {
+                SIDE
+            } else if zoom <= STOP {
+                REAR
+            } else {
+                STOP
+            },
+            1.,
+        )
     } else {
         (STOP, 3.)
     };
@@ -43,24 +55,36 @@ pub fn apply(camera: &mut sop_core::Camera, frame: DMat4, zoom: f64, yaw: f64, p
     };
     let lift = ease((1. - zoom) / (1. - STOP));
     let back = ease((STOP - zoom) / (STOP - REAR));
-    let offset = OVERVIEW * lift + (SHOULDER - OVERVIEW) * back;
+    let beside = ease((REAR - zoom) / (REAR - SIDE));
+    let offset = OVERVIEW * lift + (SHOULDER - OVERVIEW) * back + (BESIDE - SHOULDER) * beside;
     let eye = frame.transform_point3(offset);
     if zoom > 1. {
         camera.fov = 2.
             * ((camera.fov.to_radians() * 0.5).tan() / zoom)
                 .atan()
                 .to_degrees();
+    } else {
+        camera.fov += (51. - camera.fov) * back + (56.619 - 51.) * beside;
     }
-    let pitch = (pitch - DIP - (0.548 - DIP) * lift + 0.058 * back).clamp(-1.54, 1.54);
-    let (s, c) = yaw.sin_cos();
+    let pitch =
+        (pitch - DIP - (0.548 - DIP) * lift + 0.058 * back - 0.27012 * beside).clamp(-1.54, 1.54);
+    let (s, c) = (yaw + 0.19571 * beside).sin_cos();
     let forward = dvec3(c * pitch.cos(), pitch.sin(), -s * pitch.cos());
     camera.eye = eye.to_array();
     camera.target = (eye + frame.transform_vector3(forward)).to_array();
-    camera.up = frame.y_axis.truncate().to_array();
+    camera.up = if beside == 0. {
+        frame.y_axis.truncate().to_array()
+    } else {
+        let right = dvec3(s, 0., c);
+        let (sin, cos) = (0.07969 * beside).sin_cos();
+        frame
+            .transform_vector3(right.cross(forward) * cos - right * sin)
+            .to_array()
+    };
 }
 
 /// Mirrors and the picker must agree on camera ownership. Preserve the
-/// original seated radius, and admit only the two short segments over and behind the seat.
+/// seated radius and the three short segments of the inspection path.
 pub(crate) fn inside(cab: DMat4, eye: DVec3) -> bool {
     if cab.w_axis.truncate().distance_squared(eye) < 0.35 * 0.35 {
         return true;
@@ -71,7 +95,10 @@ pub(crate) fn inside(cab: DMat4, eye: DVec3) -> bool {
         (p - v * t).length_squared() < 0.06 * 0.06
     };
     let arm = cab.transform_vector3(OVERVIEW);
-    on_segment(delta, arm) || on_segment(delta - arm, cab.transform_vector3(SHOULDER) - arm)
+    let rear = cab.transform_vector3(SHOULDER);
+    on_segment(delta, arm)
+        || on_segment(delta - arm, rear - arm)
+        || on_segment(delta - rear, cab.transform_vector3(BESIDE) - rear)
 }
 
 #[cfg(test)]
@@ -89,6 +116,9 @@ mod tests {
         assert_eq!(wheel(STOP, 800.), REAR);
         assert!(wheel(STOP, 90.) < STOP);
         assert_eq!(wheel(REAR, -500.), 1.);
+        assert_eq!(wheel(REAR, 500.), SIDE);
+        assert_eq!(wheel(SIDE, 500.), SIDE);
+        assert_eq!(wheel(SIDE, -500.), 1.);
         assert_eq!(wheel(1., -f64::MAX), 3.);
         assert_eq!(wheel(3., 800.), 1.);
     }
@@ -153,6 +183,31 @@ mod tests {
         let eye = DVec3::from(camera.eye);
         assert!(eye.distance(frame.transform_point3(SHOULDER)) < 1e-8);
         assert!(!inside(cab, eye - cab.x_axis.truncate() * 0.09));
+        for n in 0..=16 {
+            camera.fov = 55.;
+            apply(
+                &mut camera,
+                frame,
+                REAR - (REAR - SIDE) * f64::from(n) / 16.,
+                0.,
+                0.,
+            );
+            let eye = DVec3::from(camera.eye);
+            assert!(inside(cab, eye));
+            let up = DVec3::from(camera.up);
+            assert!(up.is_normalized());
+            if n == 0 {
+                // In unrolled views up is the vehicle vertical. The view
+                // matrix removes its component along the gaze.
+                assert_eq!(up, cab.y_axis.truncate());
+            } else {
+                assert!(up.dot(eye - DVec3::from(camera.target)).abs() < 1e-8);
+            }
+        }
+        let eye = DVec3::from(camera.eye);
+        assert!(eye.distance(frame.transform_point3(BESIDE)) < 1e-8);
+        assert!(!inside(cab, eye + cab.z_axis.truncate() * 0.12));
+        camera.fov = 55.;
         apply(&mut camera, frame, 1., 0., 0.);
         assert!(DVec3::from(camera.eye).distance(frame.w_axis.truncate()) < 1e-8);
         apply(&mut camera, frame, 3., 1.2, 0.17);

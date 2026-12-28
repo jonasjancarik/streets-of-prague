@@ -210,7 +210,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await advance({},24);
      s=await shot('over-shoulder','eye',0,0);
      assert.equal(panel().shade,.75);
-     assert.equal(s.camera.fov,fov);
+     assert.equal(s.camera.fov,51);
      assert(high[1]-s.camera.eye[1]>.12 && s.camera.eye[1]-eye[1]>.18);
      for(const name of ['Open','ApexMenu','BatteryOn','Grip','ShadeUp']){
        assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not behind seat '+name);
@@ -218,6 +218,17 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      for(let i=0;i<3;i++)await click('ShadeUp');
      await advance({},51);
      assert.equal(panel().shade,0);
+     await wheel(500);
+     s=await shot('beside-seat','eye',0,0);
+     assert(Math.abs(s.camera.fov-56.619)<.001);
+     assert(Math.hypot(...s.camera.eye.map((x,i)=>x-eye[i]))>.48);
+     for(const name of ['Open','CabDoorClose','ApexMenu','BatteryOn','Grip','Emergency']){
+       assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not beside seat '+name);
+     }
+     await click('Help');
+     assert(panel().help);
+     await click('Help');
+     assert(!panel().help);
      await wheel(-500);
      s=await shot('seated-again','eye',0,0);
      assert.equal(s.camera.fov,fov);
