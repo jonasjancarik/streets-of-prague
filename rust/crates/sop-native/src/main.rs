@@ -11366,6 +11366,7 @@ impl App {
                     Err(error) => { self.failure=Some(format!("tram mission card: {error}")); return; }
                 }
             } else { None };
+            let show_mission=mission.is_some();
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
@@ -11404,7 +11405,7 @@ impl App {
                 }
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
-                if driving && mission.is_some() && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
+                if driving && show_mission && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
                 }
             }
