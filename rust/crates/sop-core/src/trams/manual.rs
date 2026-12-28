@@ -426,7 +426,7 @@ impl Drive {
         if let Some(c) = &mut self.t15 { c.tick_panel(dt); }
         if self.locked {
             if let Some(c) = &mut self.t15 {
-                c.park();
+                c.park_tick(dt, ctl.movement);
             }
             *speed = 0.;
             self.extend(*station, net)?;

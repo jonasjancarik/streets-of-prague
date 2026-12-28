@@ -1,4 +1,7 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
+mod assistance;
+pub use assistance::{Sand, Vigilance};
+
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
     pub handle: f64,
@@ -48,6 +51,9 @@ pub struct Panel {
     pub rail_left: f32,
     /// The player inherits an energised desk when taking the shift.
     pub supply: Supply,
+    pub rescue_cutout: bool,
+    pub vigilance: Vigilance,
+    pub sand: Sand,
     pub cab_open: bool,
     pub cab_stroke: f32,
     pub heaters: [f32; 3],
@@ -179,7 +185,11 @@ impl Panel {
     }
 
     pub fn interlocked(&self) -> bool {
-        self.supply != Supply::Traction || self.cab_open || self.cab_stroke > 0. || self.point != 0
+        self.supply != Supply::Traction
+            || self.rescue_cutout
+            || self.cab_open
+            || self.cab_stroke > 0.
+            || self.point != 0
     }
     pub fn power(&mut self, next: Supply, speed: f64) {
         if speed != 0. {
@@ -190,6 +200,9 @@ impl Panel {
         }
         // Opening the battery circuit never re-enables power on reconnection.
         self.supply = next;
+        if matches!(next, Supply::Standby | Supply::Off) {
+            self.rescue_cutout = false;
+        }
         if next == Supply::Disconnected {
             self.heaters.fill(0.);
             self.camera_lcd = 0;
@@ -215,6 +228,7 @@ impl Panel {
         *t = if *t > 0. { 0. } else { 600. };
     }
     pub fn select_speed(&mut self, kmh: u8) {
+        self.vigilance.acknowledge();
         self.limit = if self.limit == kmh { 0 } else { kmh };
     }
 
@@ -222,6 +236,7 @@ impl Panel {
         if kmh <= 5. {
             return;
         }
+        self.vigilance.acknowledge();
         let current = if self.limit == 0 {
             (kmh / 5.).round() as i32
         } else {
@@ -309,6 +324,16 @@ impl Controller {
         }
     }
 
+    pub fn park_tick(&mut self, dt: f64, movement: f64) {
+        self.panel.sand.flow(
+            dt as f32,
+            false,
+            self.panel.supply == Supply::Traction && !self.rescue_latched,
+        );
+        self.panel.vigilance.step(dt, 0., movement);
+        self.park();
+    }
+
     pub fn park(&mut self) {
         *self = Self {
             panel: self.panel,
@@ -327,6 +352,7 @@ impl Controller {
     pub fn step(&mut self, speed: f64, dt: f64, movement: f64, emergency: bool) -> f64 {
         // Keyboard commands slew through the range; neutral returns to coast.
         let mut target = movement.clamp(-1., 1.);
+        let vigilance = self.panel.vigilance.step(dt, speed, target);
         if speed > 0. || target > 0. {
             self.panel.camera_lcd = 0;
         }
@@ -349,7 +375,7 @@ impl Controller {
             target = target.min(0.);
         }
         self.emergency = emergency;
-        self.handle = if emergency {
+        self.handle = if emergency || vigilance {
             -1.
         } else {
             self.handle + (target - self.handle).clamp(-rate * dt, rate * dt)
@@ -360,8 +386,16 @@ impl Controller {
         let demand = (-self.handle).max(0.) * 68_000.;
         // Wheel/rail force saturates on wet rail. Magnetic track brakes don't
         // transmit force through the driven wheels.
-        let limit = mass * 9.81 * (0.20 - 0.10 * self.wet.clamp(0., 1.));
-        self.adhesion_limited = traction.max(demand) > limit;
+        let wet = self.wet.clamp(0., 1.);
+        let raw = mass * 9.81 * (0.20 - 0.10 * wet);
+        let manual = self.panel.sand.manual > 0.;
+        let enabled = self.panel.supply == Supply::Traction && !self.rescue_latched;
+        let skid = speed > 0. && demand > raw;
+        let boost = self.panel.sand.flow(dt as f32, skid, enabled);
+        let limit = raw + mass * 9.81 * 0.032 * wet * boost;
+        // SKLUZ overrides powered slip control, never slide protection.
+        // The physical adhesion bound also applies with protection disabled.
+        self.adhesion_limited = enabled && (skid || (!manual && traction > limit));
         let brake = demand.min(limit);
         self.electric_n = brake * (speed / 1.6).min(1.);
         self.mechanical_n = brake - self.electric_n;
