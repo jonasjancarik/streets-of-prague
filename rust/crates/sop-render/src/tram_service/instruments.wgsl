@@ -25,7 +25,7 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
             at.y-=.008*pressure;
         }
     }
-    if tag>=100u && tag-99u==press {
+    if tag>=100u && tag<228u && tag-99u==press {
         let stroke=select(.0014,.0028,tag>=104u&&tag<=108u);
         var axis=n;
         if travel.z>0. {

@@ -59,7 +59,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let pixel=max(.01,length(fwidth(film)));
     let auxiliary=tag>=90u && tag<95u;
     let lens=tag>=20u && tag<=51u || auxiliary;
-    let key=tag>=100u;
+    let key=tag>=100u && tag<228u;
     if tag==3u || key || lens {
         // The unmarked corner above the switch controls doubles as the
         // HVAC print tile. Keep the exposed sheet uniform, including mips.
@@ -304,40 +304,58 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=.036*pow(shiny,72.)+.156*stripe+.055*skyline+.022*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
     }
+    if tag==228u {
+        // Moulded aisle arm. UVs follow the axis of the hinged pad.
+        let q=i.uv;
+        let tip=smoothstep(.372,.399,q.y);
+        let join=1.-smoothstep(.00046,.00173,abs(q.y-.399));
+        let pipe=1.-smoothstep(.0006,.0023,abs(abs(q.x)-.025));
+        let line=1.-smoothstep(.0007,.0019,abs(abs(q.x)-.021));
+        let lid=smoothstep(.005,.028,-p.x-.146+(.43-q.y)*.123);
+        let leather=tram_noise(vec2f(q.x*589.,q.y*321.))-.5;
+        let body=mix(vec3f(.034,.039,.043),vec3f(.058,.062,.066),lid);
+        let satin=body*(1.-.52*tip+.13*grain+.16*leather);
+        let gloss=.006+.027*fresnel+.039*pow(shiny,29.);
+        return (satin+gloss*sky)*room*(1.+.26*pipe-.43*line-.73*join);
+    }
     if tag==87u || tag==89u {
         // The printed centre insert folds over the front of the pan
         // and over the headrest. The rear remains dark, with a tighter
         // weave at the sewn edge than on the blue-grey bolsters.
         let pan=tag==89u;
         let u=p.z;
-        let cap=p.y+.44*u*u+.48*(p.x+.287);
-        let x=select(cap,p.x+.43*u*u-.58*max(0.,-.56-p.y),pan);
+        let cap=p.y+.44*u*u+.54*(p.x+.28);
+        let x=select(cap,p.x+1.24*u*u-.64*max(0.,-.56-p.y),pan);
         let crown=select(smoothstep(-.032,.04,p.y),0.,pan);
-        let width=.144-crown*.041;
+        let width=.14-crown*.053;
         let hem=abs(u)-width;
         let rolloff=1.-smoothstep(.00037,.0018,footprint);
         let pile=cos(u*3725.+x*96.)*cos(x*4430.)*rolloff;
         let warp=cos(u*1326.)*(1.-smoothstep(.0012,.0038,footprint));
+        let cords=cos(u*713.)*(1.-smoothstep(.0022,.0052,footprint));
         let grain2=tram_noise(vec2f(u*517.+x*25.,x*388.))-.5;
         let binding=1.-smoothstep(.0006,.0023,abs(hem-.009));
-        let stripe=1.-smoothstep(.0013,.0033,abs(hem-.016));
-        let nap=.92+.19*pile+.27*grain+.083*warp+.34*grain2;
+        let stripe=1.-smoothstep(.0013,.0033,abs(hem+.006));
+        let nap=.90+.19*pile+.23*grain+.076*warp+.27*grain2;
         let face=select(smoothstep(-.301,-.259,p.x-.4*u*u),1.,pan);
         let accent=1.-smoothstep(-.004,.003,hem+.016);
-        let twill=vec3f(.184,.164,.297)*(.91+.14*warp);
+        let twill=vec3f(.18,.149,.301)*(.84+.19*cords+.14*warp);
         var yarn=mix(vec3f(.092,.102,.136),twill,1.-smoothstep(-.001,.001,hem));
-        let bands=fract((x+.005)/.071);
+        let pitch=mix(.054,.074,crown);
+        let bands=fract((x+.001-.009*crown)/pitch);
         let print=(1.-smoothstep(.209,.251,abs(bands-.5)))*accent;
-        let colours=mix(vec3f(.492,.004,.015),vec3f(.783,.191,.008),
-            1.-smoothstep(.021,.028,abs(u+.009)));
-        let edge=1.-smoothstep(.093,.131,abs(u));
-        yarn=mix(yarn,colours*(.42+.58*edge),print);
+        let amber=1.-smoothstep(.012,.014,abs(u-.004));
+        let colours=mix(vec3f(.523,.001,.006),vec3f(.749,.157,.003),amber);
+        let tip=1.-smoothstep(.083,.090,abs(u));
+        yarn=mix(yarn,colours*(.29+.71*tip),print);
         let seam=1.-smoothstep(.0006,.0023,abs(hem));
         yarn*=1.-seam*.65-.23*binding+.41*stripe;
-        let insert=clamp(face+crown*.48,0.,1.);
+        let insert=clamp(face+crown*.18,0.,1.);
         yarn=mix(vec3f(.026,.029,.037),yarn,insert);
         let fuzz=sky*(.01+.038*fresnel+.016*max(n.y,0.));
-        let shade=select(.42+.23*smoothstep(-.15,.88,n.y),
+        let back=(.32+.17*smoothstep(-.15,.88,n.y))*
+            (1.-.84*crown*(1.-smoothstep(-.285,-.224,p.x)));
+        let shade=select(back,
             (.55+.45*smoothstep(-.17,.029,p.x))*(1.-.7*smoothstep(.204,.261,abs(u))),pan);
         return room*shade*(yarn*nap+fuzz);
     }
@@ -574,7 +592,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let steel=vec3f(.263,.252,.21)*(1.+hair*.22+grain*.14);
         let window=.16*(1.-smoothstep(.007,.178,abs(q.x+.162+.24*reflection.y)));
         let shadow=.43+.53*smoothstep(.0,.041,recess);
-        return room*(steel+window*sky+.14*fresnel)*(.82-.55*seam)*shadow;
+        let well=.19+.16*smoothstep(-.21,.19,q.x)*smoothstep(-.877,-.698,q.y);
+        return room*(steel+window*sky+.14*fresnel)*(.82-.55*seam)*shadow*well;
     }
     if tag==9u && n.y<=.55 {
         let roll=smoothstep(-1.006,-.989,p.y);
@@ -614,7 +633,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let shade=(.74+.37*ledge-.51*corners)*(1.-smoothstep(.719,1.22,height)*.72);
         let rub=tram_noise(p.zy*vec2f(53.,126.));
         let paint=vec3f(.038,.035,.033)*(.95+grain*.12+rub*.11);
-        return (paint+sky*(.007*fresnel+.015*ledge+.042*rib))*room*shade;
+        return (paint+sky*(.003*fresnel+.009*ledge+.019*rib))*room*shade*.46;
     }
     if tag==82u {
         // Cool pale lacquered steel under the shelves. Window and hatch
