@@ -40,6 +40,13 @@ The display and the simulated responses draw on the 2012 DPP handbook.
 Dimensions are estimates. In first person, look towards a wing and press
 and release the same control. The bell moves with the handle.
 
+* **Left wing.** At takeover the desk is energised and in drive. Change
+  the supply only at rest. After disconnecting the battery, reconnect it
+  and select traction to restore power. Off and standby inhibit traction.
+  The upper K key opens the cab door at rest, the lower one closes it.
+  Red passenger close also closes the cab. The door blocks power through
+  the last part of its travel. The footrest has five positions. Each of
+  the three heating circuits has its own ten-minute timer in the game.
 * **Door cluster** on the right, top row. Green opens all doors at a stop
   or cancels an active warning. Red warns and closes. On the lower row,
   green selects just the first passenger door and yellow releases doors
@@ -63,12 +70,17 @@ and release the same control. The bell moves with the handle.
   rear views for each side. At up to 5 km/h key 7 selects automatic framing
   for both sides on door release, and key 8 switches display pages. These
   are gameplay views from two live exterior cameras with reduced detail.
+* **Points.** The 0 and 1 keys on the right wing cut power briefly. In
+  free driving they select through running or a different branch at the
+  next switch. A duty follows the booked route. There is no simulation of
+  the current through an overhead switch contact.
 * **Speed.** Keys 1 through 6 below the LCD select 10, 15, 20, 30, 40 or
   50 km/h. Press the active key again to clear. Above 5 km/h keys 7 and 8
   step the selection up and down by 5 km/h within 5–55. The governor can
   brake above the selection and never requests power. Yellow marks the
   selection, blue the route limit and red the 60 km/h vehicle ceiling.
-* **Display.** The first top key inverts the LCD. Keys 7 and 8 above the
+* **Display.** The first top key inverts the LCD. The next two display
+  the volume level and toggle the information page. Keys 7 and 8 above the
   glass cycle backlight level and toggle automatic brightness. F and the
   arrows beside the LCD select additional status pages. The dot key shows
   trip distance and E clears it when stopped. These auxiliary pages are
@@ -82,7 +94,7 @@ and release the same control. The bell moves with the handle.
   and markers when night lighting is active.
 * **Visibility.** Use the two sunblind keys under the mirror pad to move
   the hem in four steps. The wiper selector has intermittent, off, slow
-  and fast settings. The wash key requests three strokes. The motor parks
+  and fast settings and a single sweep. Wash requests three strokes. The motor parks
   the blade after finishing the current cycle.
 
 The [artwork](../assets/tram-15t/paint.mjs) and millimetre positions feed
@@ -114,12 +126,13 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 58 controls using
+settings. It waits for the scheduled 15T, exercises all 75 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 58 controls and handover, or combine
+to position the isolated foot save at Újezd for a shorter test of all 75
+controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 
 ## Free driving

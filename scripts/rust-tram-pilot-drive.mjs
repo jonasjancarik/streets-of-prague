@@ -13,7 +13,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const capture=async (label,view='eye')=>{s=await shot(label,view);};
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- assert.equal(layout.length,58);
+ assert.equal(layout.length,75);
  const panel=()=>manual().t15.panel;
  const click=async name=>{
    const index=layout.indexOf(name);
@@ -22,7 +22,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(!points?.[index]){
      // Turn the actual driver's head. The side wings can be outside
      // the current aspect and the bell travels with the parked handle.
-     const left=['Bell','Rescue','CabHalf','CabReading','CabOff','CabFull'].includes(name);
+     const left=['Bell','Rescue','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
      s=await shot('look-'+name,'eye',left ? .62 : -.62,-.25);
      points=s.pointer_ui?.tram_panel;
    }
@@ -43,6 +43,68 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    s=await shot('desk-right','eye',-.58,-.21);
    s=await shot('desk-detail','eye',0,-.16);
  }
+
+ await click('Volume');
+ assert.equal(panel().volume,3);
+ await capture('alert-level');
+ await click('Help');
+ assert(panel().help);
+ await click('Help');
+ await click('CabDoorOpen');
+ await advance({throttle:1},68);
+ assert.equal(actor().speed,0);
+ assert.equal(panel().cab_stroke,1);
+ s=await shot('cab-door','eye',1.72,-.26);
+ await capture('cab-interlock');
+ await click('CabDoorClose');
+ await advance({throttle:1},30);
+ assert.equal(actor().speed,0);
+ assert(panel().cab_stroke>0);
+ await advance({},42);
+ assert.equal(panel().cab_stroke,0);
+ s=await shot('switches','eye',.58,-.16);
+ await click('SystemOff');
+ assert.equal(panel().supply,'Off');
+ await click('BatteryOff');
+ assert.equal(panel().supply,'Disconnected');
+ await capture('battery-cut');
+ s=await shot('battery','eye',.58,-.16);
+ await click('Traction');
+ assert.equal(panel().supply,'Disconnected');
+ await click('BatteryOn');
+ assert.equal(panel().supply,'Off');
+ await click('Standby');
+ assert.equal(panel().supply,'Standby');
+ await advance({throttle:1},36);
+ assert.equal(actor().speed,0);
+ await click('Traction');
+ assert.equal(panel().supply,'Traction');
+ await click('HeatGlass');
+ await click('HeatMirrors');
+ await click('HeatFoot');
+ assert(panel().heaters.every(n=>n>0));
+ await click('FootUp');
+ assert.equal(panel().footrest,3);
+ s=await shot('footwell','eye',0,-.8);
+ s=await shot('heaters','eye',.72,-.19);
+ await click('FootDown');
+ assert.equal(panel().footrest,2);
+ await capture('supply-restored');
+ await click('Dipped');
+ s=await shot('wiper-bank','eye',-.55,-.16);
+ await click('PointThrow');
+ assert.equal(panel().point,2);
+ await click('PointCoast');
+ assert.equal(panel().point,1);
+ await advance({throttle:1},15);
+ assert.equal(actor().speed,0);
+ await click('Single');
+ assert.equal(panel().sweep.washes,1);
+ await advance({},105);
+ assert.equal(panel().sweep.washes,0);
+ assert.equal(panel().sweep.phase,0);
+ assert.equal(panel().point,0);
+ s=await shot('parked','eye',0,0);
  await click('Dim');
  assert.equal(panel().lamp_level,-1);
  await click('Bright');

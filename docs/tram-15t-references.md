@@ -33,12 +33,14 @@ hosted by Pražské tramvaje. These are historical references. Game controls
 and estimated physics are documented separately and are not operating instructions.
 
 * [Pages 3–4](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=3) cover the left controller, its end buttons, the speed
-  selector and braking. The bell is on the right end of the handle and the
+  selector, vigilance timing and braking. The bell is on the right end of the handle and the
   right pedal. The slip indicator is on the panel.
-* [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover door release, the first passenger door, demand
+* [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
   operation, automatic closing and obstruction handling.
-* [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels and explains the illuminated keys.
-* [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the display, speed selectors and camera modes.
+* [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
+  automatic heater cutouts and the battery circuit.
+* [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the top strip, the speed selectors, the low-speed functions of
+  keys 7 and 8, and left and right monitor controls.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
 
 ## Earlier comparison
