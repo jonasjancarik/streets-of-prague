@@ -9720,7 +9720,8 @@ impl App {
         }
         let start = self.start.screen.is_open();
         let photo = self.photo.active();
-        let other_panel = start || photo || self.navigation_map.active() || self.pause_menu.is_open()
+        let other_panel = start || photo || self.tram_service.debrief.visible()
+            || self.navigation_map.active() || self.pause_menu.is_open()
             || self.settings_panel.is_open() || self.weather.borrow().open
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
@@ -9753,6 +9754,7 @@ impl App {
         let tab = frame.panel_shortcut().filter(|button| matches!(button, 4 | 5) && focused)
             .is_some_and(|button| self.step_settings_tab(button == 4, event_loop));
         let shortcut = frame.panel_shortcut().filter(|_| !tab).and_then(|button| match self.visible_panel(focused) {
+            native_pointer::Panel::Line9 if button == 3 => Some(KeyCode::KeyM),
             native_pointer::Panel::Start if button == 3 && !self.start.screen.picker_open() => Some(KeyCode::KeyL),
             native_pointer::Panel::Start => match button {
                 4 => Some(KeyCode::KeyN),
@@ -11219,7 +11221,7 @@ impl App {
             && let Some(o)=&self.tram_service.owner && let Some(trip)=o.service.trip() {
             let lang=self.pause_menu.status().language;
             let sheet=self.tram_service.debrief.sheet(trip,lang);
-            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],lang);
+            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],lang,self.pad.using_pad());
             pointer_layout=gpu.renderer.line9_hud(rows,gpu.config.width,gpu.config.height,sheet);
         } else if modal {
             paint_modal!(gpu,pointer_layout);

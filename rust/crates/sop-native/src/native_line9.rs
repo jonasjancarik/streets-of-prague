@@ -65,7 +65,7 @@ impl Debrief {
         }
         sheet
     }
-    pub fn rows(&mut self, trip: &Trip, line: &Line, lang: Lang) -> &[String] {
+    pub fn rows(&mut self, trip: &Trip, line: &Line, lang: Lang, pad: bool) -> &[String] {
         let cs = lang == Lang::Cs;
         let t = |en: &'static str, cz: &'static str| if cs { cz } else { en };
         let d = trip.departure;
@@ -193,11 +193,18 @@ impl Debrief {
                 t("RIGHT  LOG", "VPRAVO  ZÁZNAM")
             }
         );
-        rows[WALK].push_str(t("ENTER   Continue on foot", "ENTER   Pokračovat pěšky"));
-        rows[NEXT].push_str(t(
-            "M       Choose another duty",
-            "M       Vybrat další službu",
-        ));
+        let _ = write!(
+            rows[WALK],
+            "{:<8}{}",
+            if pad { "A" } else { "ENTER" },
+            t("Continue on foot", "Pokračovat pěšky")
+        );
+        let _ = write!(
+            rows[NEXT],
+            "{:<8}{}",
+            if pad { "Y" } else { "M" },
+            t("Choose another duty", "Vybrat další službu")
+        );
         rows
     }
 }

@@ -262,6 +262,28 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(panel().sweep.phase>.1);
    await capture('wet-relief');
  }
+ // The start menu sets the initial weather. On a working lasting nearly
+ // an hour showers can move on and the 10-minute heating timers can expire.
+ // Inspect the actual instruments at the platform before the door warning.
+ const glassAtStop=async i=>{
+   const rain=s.progress.weather.conditions.rain;
+   const hour=s.progress.clock%86400/3600;
+   if(wetNight)assert(hour>=22||hour<6,'night working left the night period');
+   if(i===1 && wetNight){
+     assert(rain>.9 && panel().sweep.swept && panel().sweep.mode===2);
+     mirrorCheck();
+   }
+   if(rain>.25){
+     if(!panel().heaters[0])await click('HeatGlass');
+     if(!panel().heaters[1])await click('HeatMirrors');
+     if(panel().exterior!=='Dipped')await click('Dipped');
+     if(!panel().sweep.mode)await click('Slow');
+   }else if(rain<.08 && panel().sweep.mode===2){
+     await click('WiperOff');
+   }
+   trace('glass',{i,time:s.progress.clock,rain,water:mirror().water,heat:panel().heaters[1],
+     wiper:panel().sweep.mode,lights:panel().exterior});
+ };
  async function exerciseDesk(){
    const seated=s.camera.eye;
    const wheel=async delta_y=>assert((await call({op:'pointer',kind:'wheel',delta_y})).pointer_consumed);
@@ -984,7 +1006,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=nose();
        profile?.observe(s,front);
-       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working);
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
@@ -1004,7 +1026,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
        const {throttle,ticks,handbrake=false}=driverStep({front,distance,speed:a.speed,handle,
          grade,mass:load.mass_kg,limits,road:Math.min(sight.limit,rail?.limit??Infinity),waiting,
-         ceiling:working?ema.ceiling:Infinity,emergency:sight.emergency||rail?.emergency});
+         bookedIn:diagram?(60*diagram[i].minute-s.progress.clock%86400+129600)%86400-43200:null,
+         wet:manual().t15.wet,ceiling:working?ema.ceiling:Infinity,emergency:sight.emergency||rail?.emergency});
        await advance({throttle,handbrake},ticks);
      }
    }
@@ -1038,6 +1061,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    if(routeOnly){
      await advance({},240);
+     if(working)await glassAtStop(i);
      // Keep the platform available until the departure warning. Use
      // live seconds including traffic delays, never jump the clock.
      const hold=working&&i===stops.length-1 ? 0 : toDeparture()-3.8;
@@ -1186,7 +1210,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      }
    }
  }
- if(routeOnly && wetNight){
+ if(working){
+   if(panel().sweep.mode)await click('WiperOff');
+   if(clicked.has('WiperOff'))await advance({},110);
+   const required=wetNight?['HeatGlass','HeatMirrors','Dipped','Slow','Open','Close','WiperOff']:['Open','Close'];
+   assert(required.every(key=>clicked.has(key)));
+ }else if(routeOnly && wetNight){
    assert(s.progress.weather.conditions.rain>.9);
    mirrorCheck();
    assert(panel().sweep.swept && panel().sweep.mode===2);

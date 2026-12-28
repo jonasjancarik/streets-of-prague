@@ -189,7 +189,11 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     assert.equal(r.takeovers,0);
     assert.equal(r.alightings,1);
     assert.equal(t.phase,early?'early':'complete');
-    if(!early){
+    if(early){
+      assert.equal(t.served,0);
+      assert.equal(t.missed,0);
+      assert.equal(t.halt,first);
+    }else{
       assert.equal(t.served,38);
       assert.equal(t.missed,0);
       assert.equal(t.halt,t.last);
@@ -223,12 +227,21 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     await ui.click('line9',row(13,.13));
     await waitFor('log',s=>s.trams.runtime.result_page===3,15000);
     unchanged();
+    if(early && first){
+      const pad=async buttons=>validateReadinessFaults(await call({op:'pad_step',connected:true,focused:true,buttons,count:1}));
+      await pad(0);
+      await pad(1<<15);
+      await pad(0);
+      await waitFor('pad-page',s=>s.trams.runtime.result_page===4,10000);
+      await shot('pad-log');
+      await pad(1<<(back?3:0));
+    }
     if(back){
-      await ui.click('line9',row(16));
+      if(!(early&&first))await ui.click('line9',row(16));
       await go(true);
       unchanged();
     }else{
-      await ui.click('line9',row(15));
+      if(!(early&&first))await ui.click('line9',row(15));
       s=await waitFor('street',s=>!s.game.paused&&!s.trams.runtime.active&&s.trams.runtime.result_page===null);
       assert.deepEqual(s.trams.runtime.trip,t);
       assert.equal(s.trams.runtime.alightings,1);
@@ -236,7 +249,8 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     }
     unchanged();
     console.log('Handover',id,t.phase,t.served,t.missed,t.incidents,t.overspeed_s,back?'new working':'on foot');
-    return s;
+    return {...t,daylight:!wetNight,exit:back?'roster':'street',takeovers:r.takeovers,
+      calls:t.calls.map((c,i)=>({...c,station:stops[i][0],name:stops[i][1],platform:stops[i][2]}))};
   };
   return {go,pause,results,unchanged};
 }

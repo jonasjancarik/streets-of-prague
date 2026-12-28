@@ -198,7 +198,7 @@ if(card){
 }else copyFileSync(seed,dest);
 console.log(out);
 const lease=await checkIn('bench',card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
-let child,done,timer,unchanged,log='';
+let child,done,timer,unchanged,report,log='';
 const stop=()=>child?.kill();
 try{
  await lease.take();
@@ -248,7 +248,8 @@ try{
  if(compact&&!card)console.warn('Low space, retaining key frames and the last checkpoint. Pass --stills=... to select frames.');
  async function shot(label,view,yaw=0,pitch=0,frames=1,settle=12){
    console.log(label);
-   const keep=retain ? retain.has(label) : !compact ||
+   const keep=card ? /^(blocked|no-release|interlock)-/.test(label) || (retain?.has(label)??
+     /^(cab|origin-exterior|origin-overhead|bridge|stop-(7|8|14|19|29|30|37)|finished)$/.test(label)) : retain ? retain.has(label) : !compact ||
      /^(cab|over-shoulder|beside-seat|right-grab|unused-release|warning|door-switches|instruments|handover|stop-\d+|andel-exterior|andel-overhead|bridge|first-saloon|eight-channels|driver-mirror|platform-mirror)$/.test(label);
    const target=(suffix='')=>join(out,(keep ? label+suffix : 'checkpoint')+'.png');
    if(view!==null){
@@ -291,7 +292,7 @@ try{
    }else{
      await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
    }
-   await session.results(id,again);
+   report=await session.results(id,again);
    session.unchanged();
  }else{
    // Record the actual platform offers while waiting for relief. These
@@ -329,6 +330,13 @@ try{
  assert.equal(await done,0);
  unchanged?.();
  assert(!/panicked|uncaptured GPU error/i.test(log));
+ if(report){
+   const lines=readFileSync(resolve(bank,'praha_now','lines.json'));
+   const sha256=createHash('sha256').update(lines).digest('hex');
+   writeFileSync(join(out,'duty.json'),JSON.stringify({
+     bank:basename(resolve(bank)),lines_sha256:sha256,prior_slot:!!prior,auto_unchanged:true,...report
+   },null,2)+'\n');
+ }
 }catch(error){
  // The port can close before winit unwinds. Let the native error reach
  // stderr, do not replay a failed gameplay command during shutdown.

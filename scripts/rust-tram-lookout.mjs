@@ -28,14 +28,14 @@ export function railLookout(pts){
   return (front,car,fleet,grade=0,wet=0,mass=48000)=>{
     const centre=car.parts[1],bodies=[];
     for(const v of fleet){
-      if(v.id===car.id || (v.parts[1].x-centre.x)**2+(v.parts[1].y-centre.y)**2>110**2)continue;
+      if(v.id===car.id || (v.parts[1].x-centre.x)**2+(v.parts[1].y-centre.y)**2>181**2)continue;
       for(const {x,y,angle} of v.parts)bodies.push({id:v.id,x,y,c:Math.cos(angle),s:Math.sin(angle)});
     }
     if(!bodies.length)return null;
     const service=Math.max(.48,Math.min(68000/mass,9.81*(.20-.10*wet))+9.81*grade-.12);
     const speed=car.speed;
     let i=0;
-    for(let d=1;d<=74;d++){
+    for(let d=1;d<=142;d++){
       const at=front+d;
       while(i<sections.length && sections[i].start+sections[i].d<at)i++;
       if(i===sections.length)break;
@@ -58,8 +58,8 @@ export function railLookout(pts){
 
 export function lookout(pts){
   const segments=centreline(pts);
-  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[])=>{
-    const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+60);
+  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false)=>{
+    const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+(lineDuty?150:60));
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
     const service=Math.min(68000/mass,9.81*(.20-.10*wet));
@@ -80,7 +80,16 @@ export function lookout(pts){
       }
       if(closest>22)continue;
       const {p,left,ahead}=lane;
-      if(ahead<0 || ahead>55)continue;
+      if(ahead<0)continue;
+      if(ahead>55){
+        // Keep the street running speed through traffic. Give up the
+        // extra cruising speed well before entering the short lookout.
+        if(lineDuty && ahead<145 && (Math.abs(left)<10 || (c.vy*p.fx-c.vx*p.fy)*left<0)){
+          limit=Math.min(limit,Math.sqrt(8**2+2*brake*Math.max(0,ahead-78)));
+        }
+        continue;
+      }
+      if(lineDuty && Math.abs(left)<10)limit=Math.min(limit,8);
       const forward=p.fx*c.vx+p.fy*c.vy;
       const across=p.fx*c.vy-p.fy*c.vx;
       const parallel=Math.cos(c.h)*p.fx+Math.sin(c.h)*p.fy;
@@ -209,16 +218,22 @@ export function lookout(pts){
 
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
-export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity}){
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity,bookedIn=null,wet=0}){
   if(emergency)return {throttle:-1,ticks:6,handbrake:true};
-  let cruise=8;
+  // A full working includes fast segregated track. Adapt to the next
+  // booked platform, allowing for the stop and exchange. Limit the
+  // approach by available service braking on the current downgrade.
+  const scheduled=bookedIn!==null;
+  const decel=scheduled?Math.max(.26,Math.min(.8,.77*Math.min(68000/mass,9.81*(.20-.10*wet))+9.81*Math.min(grade,0))):.8;
+  const pace=scheduled?Math.min(11.45,Math.sqrt(228*decel),Math.max(8,distance/Math.max(1,bookedIn-23))):8;
+  let cruise=pace;
   for(const [at,kmh] of limits){
-    if(at<=front)cruise=Math.min(8,kmh/3.6-.42);
-    else if(at-front<55)cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.55)**2+1.6*Math.max(0,at-front-8)));
+    if(at<=front)cruise=Math.min(pace,kmh/3.6-.42);
+    else if(at-front<(scheduled?156:55))cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.55)**2+2*decel*Math.max(0,at-front-8)));
     else break;
   }
   cruise=Math.min(cruise,Math.max(0,ceiling-.45));
-  const platform=Math.sqrt(1.48*Math.max(0,distance-1.25));
+  const platform=Math.sqrt(2*Math.min(.74,decel)*Math.max(0,distance-1.25));
   const target=Math.min(cruise,road,platform);
   const fine=cruise<7 || grade<-.012 || distance<50 || road<cruise;
   const ticks=speed===0 && (waiting || target<.2) ? 60 : distance<6 ? 6 : fine ? 12 : 30;

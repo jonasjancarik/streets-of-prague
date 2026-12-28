@@ -39,6 +39,11 @@ an earlier platform closes the run early. Use the left and right arrows
 to read the four pages of calls. Choose **Enter** to walk away or **M**
 to select another duty.
 
+On a gamepad, RT and LT control power and braking. A applies emergency
+braking, Y rings the bell, R3 operates the doors and X hands the tram
+back. In the results, use the D-pad to page, A to walk away and Y to
+open the next duty.
+
 This standalone session protects the normal autosave, including after
 continuing on foot. Return to the ordinary start menu to resume normal
 saving. An active terminal working cannot yet be saved and resumed.
@@ -401,7 +406,10 @@ another launch. The other checks follow the entire working. The test
 driver reads the same limits, tram sections and road actors on every
 approach. It uses normal drive inputs and pointer actions. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
-and incidents. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
+and incidents. On a completed test, `duty.json` contains the platform
+log, the hash of the line bank and the save comparison. The night check
+starts in rain at 22:30. Weather may change during the run. At stops the
+driver checks the glass, wipers and timed heaters. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
 extra screenshots. Menu and handover pictures are recorded separately.
 
 ### Reproducing the pilot

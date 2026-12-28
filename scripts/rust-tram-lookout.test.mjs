@@ -329,3 +329,16 @@ test('track report uses each sealed section and flags a jump independently of th
   assert.throws(()=>profile.observe(frame(10),171),/position change/);
   assert.throws(()=>profile.observe(frame(NaN),142),/elevation/);
 });
+
+test('use clear open track to keep time and coast for traffic beyond the street lookout',()=>{
+  const moving={front:100,distance:637,speed:9.2,handle:0,grade:0,limits:[[0,50]],road:Infinity,ceiling:50/3.6,bookedIn:60};
+  assert.equal(driverStep(moving).throttle,1);
+  assert.equal(driverStep({...moving,bookedIn:120}).throttle,-1);
+  assert.equal(driverStep({...moving,grade:-.06,wet:1}).throttle,-1);
+  assert.equal(driverStep({...moving,limits:[[0,50],[144,15]]}).throttle,-1);
+  const road=lookout([[0,0],[400,0]]);
+  const far=road(100,9.2,[{...car,x:173,y:2.8}],0,0,48000,[],true);
+  assert.equal(far.limit,8);
+  assert.equal(driverStep({...moving,road:far.limit}).throttle,-1);
+  assert.equal(road(100,9.2,[{...car,x:173,y:2.8}]).limit,Infinity);
+});

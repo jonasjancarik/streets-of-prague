@@ -484,6 +484,28 @@ mod localized_tests {
         }
     }
     #[test]
+    fn line9_protects_the_auto_slot_and_allows_return_or_load() {
+        let duty = Snapshot { save: Gate::Line9, load: Gate::Ready, operation: Operation::Idle };
+        for lang in [Lang::Cs, Lang::En] {
+            let mut menu = Menu::default();
+            menu.toggle(false, Operation::Idle);
+            menu.set_language(lang);
+            menu.pointer_focus(1);
+            assert_eq!(menu.input(Key::Activate, duty), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::Unavailable(Gate::Line9));
+            let message = text(lang, gate_message(Gate::Line9));
+            assert!(menu.rows(duty).iter().any(|row| row.contains(message)));
+            menu.pointer_focus(2);
+            assert_eq!(menu.input(Key::Activate, duty), Action::LoadManual);
+            menu.pointer_focus(8);
+            assert_eq!(menu.input(Key::Activate, duty), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::ConfirmReturn);
+            assert!(menu.rows(duty)[2].contains(if lang == Lang::Cs {"beze změny"}else{"will be kept"}));
+            assert_eq!(menu.input(Key::Activate, duty), Action::ReturnToMenu);
+        }
+    }
+
+    #[test]
     fn in_flight_save_notice_does_not_block_load_or_quit() {
         let flight = Snapshot { save: Gate::Aircraft, load: Gate::Ready, operation: Operation::Idle };
         let mut menu = Menu::default();
