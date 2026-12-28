@@ -182,6 +182,14 @@ The street model has 23, 21 and 26 seat bases in its three sections.
 The staffed car keeps 21, 18 and 22 with matching passenger positions
 and the later red and grey finish. The nine spare shells are only hidden
 if all 61 bases are found exactly once in the original meshes.
+
+The metal rails bend back toward the wall at knee height on the door
+side. Across the aisle, the yellow case sits on a post behind a pair of
+seats. Use [the side view](https://k-report.net/foto/i012698.jpg) for the
+ticket slot and [the aisle view](https://k-report.net/foto/i012700.jpg)
+for the returns, red door edges and black window reveals. These fittings
+use the six existing 1.3 m door openings. The bends, window trim, size and
+number of validators are estimates. Ticket validation is decorative.
 The sum follows the [DPP capacity table on page 2](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2).
 The distribution, stance, camera calibration and saloon lighting are
 estimates for this model. The photographs give no measured seating plan.

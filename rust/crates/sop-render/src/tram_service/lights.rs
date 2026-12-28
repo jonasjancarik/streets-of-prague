@@ -278,7 +278,10 @@ mod tests {
                     train.last_mut().unwrap().cab_indications=load<<21;
                     assert!(frame.prepare(&source,&train)?);
                     assert_eq!(frame.status.saloon_figures,load as usize);
-                    assert_eq!(frame.rows.len(),train.len()+load as usize);
+                    let bays=crate::tram_service::saloon::BAYS;
+                    assert_eq!(frame.rows.len(),train.len()+load as usize+bays);
+                    assert_eq!(frame.ranges[super::BAYS].len(),bays);
+                    assert_eq!(frame.ranges[super::SALOON].len(),load as usize);
                     assert_eq!(frame.rows.capacity(),crate::tram_service::MAX_INSTANCES);
                     assert_eq!(frame.status.actors,1);
                 }

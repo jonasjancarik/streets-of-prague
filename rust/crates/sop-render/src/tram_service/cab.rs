@@ -774,8 +774,13 @@ mod tests {
         // These must never reach the traveller branch in vs_tram.
         let (interior, people) = ranges[3];
         let (pane, glass) = ranges[4];
+        let (bay,rails)=ranges[5];
         assert_eq!(glass, 6);
         for (index, &id) in active.iter().enumerate() {
+            assert_eq!(
+                points[usize::from(id)].glow >= 257.,
+                (bay..bay + rails).contains(&(index as u32))
+            );
             assert_eq!(
                 points[usize::from(id)].glow == 256.,
                 (interior..interior + people).contains(&(index as u32))

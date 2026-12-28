@@ -19,7 +19,8 @@ pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const SALOON: usize = cab::WIPER + 1;
 const CAB_PANE: usize = SALOON + 1;
-const DRAWS: usize = CAB_PANE + 1;
+const BAYS: usize = CAB_PANE + 1;
+const DRAWS: usize = BAYS + 1;
 const CAB_RANGES: usize = DRAWS - cab::DESK;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
@@ -306,6 +307,12 @@ impl Frame {
             self.ranges[SALOON]=input.len() as u32..self.rows.len() as u32;
         }
         self.status.saloon_figures=self.rows.len()-input.len();
+        if let Some(load)=load {
+            let first=self.rows.len() as u32;
+            load.bays(&mut self.rows);
+            self.surfaces[BAYS]=Surface::Cab;
+            self.ranges[BAYS]=first..self.rows.len() as u32;
+        }
         if driver.is_some() {
             // The one transparent cab range uses the very same pose and
             // door fraction as the opaque leaf. No new instance or upload.

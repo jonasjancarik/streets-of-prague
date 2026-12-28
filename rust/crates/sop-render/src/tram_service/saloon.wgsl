@@ -49,6 +49,40 @@ fn saloon_passenger(i:TramOutput,v:vec3f)->vec3f {
     let rim=pow(clamp(1.-abs(dot(v,normalize(tram_turn(i.forward,n)))),0.,1.),3.);
     return (c+rim*.052*max(.15,n.y+.3))*lit;
 }
+fn saloon_bay(i:TramOutput,v:vec3f)->vec3f {
+    let n=normalize(i.local_n);
+    let lamps=i.settings.w!=0u;
+    let s=saloon_light(n,lamps);
+    let view=normalize(tram_turn(i.forward,n));
+    let rim=pow(clamp(1.-abs(dot(v,view)),0.,1.),3.);
+    let tag=u32(i.glow);
+    var c=i.c;
+    if tag==258u {
+        // Opposite bands of window and ceiling strip follow the tube
+        // normal, continuous through the elbow at the bottom of the post.
+        let reflected=reflect(-v,view);
+        let glint=smoothstep(.78,.97,abs(dot(reflected,i.forward)));
+        let strip=smoothstep(.82,.99,reflected.y)*select(.27,1.,lamps);
+        c=c*(.60+.82*rim)+.58*(glint+strip)+.081*max(0.,reflected.y);
+    }else if tag==260u {
+        let q=abs(i.uv-vec2f(.5,.38));
+        if q.x<.427 && q.y<.313 {
+            let rule=fract(i.uv.y*24.);
+            let ink=select(.017,.32,rule<.23 && q.x<.32 && q.y<.21);
+            c=vec3f(ink);
+            if lamps && distance((i.uv-vec2f(.5,.151))*vec2f(1.,2.),vec2f(0.))<.055 {
+                return cab_green;
+            }
+        }
+        if q.x<.288 && abs(i.uv.y-.843)<.029 {c=vec3f(.041,.019,.015);}
+    }else if tag==259u {
+        c+=.071*rim;
+    }else {
+        c*=.77+.23*max(n.y,0.);
+        c+=.026*rim;
+    }
+    return c*s;
+}
 fn saloon_fitting(i:TramOutput,v:vec3f)->vec4f {
     let p=i.local;
     let n=normalize(i.local_n);

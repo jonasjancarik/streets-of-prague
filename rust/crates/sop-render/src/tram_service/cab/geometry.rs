@@ -4,6 +4,7 @@ use super::*;
 
 mod caps;
 mod door;
+mod doorway;
 mod fittings;
 mod grab;
 mod header;
@@ -1117,11 +1118,14 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::super::CAB_RA
     m.traveller();
     let pane = m.count as u32;
     m.entrance_glass();
+    let bays=m.count as u32;
+    m.doorway();
     [
         (0, lever),
         (lever, blade - lever),
         (blade, traveller - blade),
         (traveller, pane - traveller),
-        (pane, m.count as u32 - pane),
+        (pane, bays - pane),
+        (bays, m.count as u32 - bays),
     ]
 }

@@ -158,7 +158,9 @@ Check the space just in front of the tram with camera 5.
   with the L and P keys. The render targets are shared with the mirrors.
   The split updates one pair per frame, so all eight views refresh over four
   frames. Channels 6–8 look along the three aisles. Each figure belongs to
-  one moving section. The number in `trams.render.saloon_figures` follows
+  one moving section. The handrails and yellow ticket validators across
+  from each doorway stay with that same section through curves. Validators
+  are scenery. The number in `trams.render.saloon_figures` follows
   `load.aboard`, including exchanges at the doors. Seating, coats and
   postures are representative. The game tracks a headcount on board and
   keeps pedestrian identities on the platform.

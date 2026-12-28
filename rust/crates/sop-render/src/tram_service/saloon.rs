@@ -13,6 +13,13 @@ struct Place {
     seated: bool,
 }
 
+// One instance for each double doorway. The jamb is fixed at 650 mm
+// from the centre. Set the validator behind the nearest paired row.
+const DOORS: [[f32; 2]; 3] = [[-2.95, 2.85], [-1.95, 1.55], [-2.95, 2.85]];
+const EXTENTS: [[f32; 2]; 3] = [[-4.67, 3.44], [-4.36, 4.36], [-4.39, 4.62]];
+const PUNCH: [[f32; 2]; 3] = [[-3.063, 2.111], [-2.355, 1.045], [-3.126, 1.838]];
+pub(super) const BAYS: usize = 6;
+
 // Row pitches and side offsets from the three actual body draws. The bank
 // has extra wooden shells, notably at the cab. Only use 61 of them. The
 // ignored test with the published bank checks each base against that draw.
@@ -54,11 +61,8 @@ const fn layout() -> [Place; PLACES] {
     while car < 3 {
         // Two files along the aisle. Stainless posts are at z=0.95
         // on the edges of the doorways, clear of the pockets below.
-        let (x0, step, rows, doors) = [
-            (-4.42, 0.378, 20, [-2.95, 2.85]),
-            (-4.02, 0.398, 21, [-1.95, 1.55]),
-            (-4.49, 0.398, 23, [-2.95, 2.85]),
-        ][car];
+        let (x0, step, rows) = [(-4.42, 0.378, 20), (-4.02, 0.398, 21), (-4.49, 0.398, 23)][car];
+        let doors = DOORS[car];
         let mut j = 0;
         while j < 2 * rows + 4 - (car == 2) as usize {
             let (x, z) = if j < 2 * rows {
@@ -124,6 +128,41 @@ impl Load {
             effort: ((desk.instruments[0] as u32 >> 11) & 1023) as f32 * 0.002 - 1.,
             lamps: powered >= 2 || powered == 1 && backup,
         })
+    }
+
+    pub fn bays(self, rows: &mut Vec<Packed>) {
+        // A nonstandard, nearly full bank can still draw the passengers.
+        // Do not grow the fixed pose allocation or draw a partial doorway set.
+        if super::MAX_INSTANCES - rows.len() < BAYS {
+            return;
+        }
+        for (part, body) in self.parts.iter().enumerate() {
+            let [tail, nose] = EXTENTS[part];
+            let middle = (DOORS[part][0] + DOORS[part][1]) * 0.5;
+            for (end, centre) in DOORS[part].into_iter().enumerate() {
+                let (lo, hi) = if end == 0 {
+                    (tail, middle)
+                } else {
+                    (middle, nose)
+                };
+                let anchor = *body * DMat4::from_translation(glam::DVec3::X * f64::from(centre));
+                rows.push(Packed {
+                    model: anchor.as_mat4().to_cols_array_2d(),
+                    surface: Surface::Cab as u32,
+                    control: u32::from(self.lamps),
+                    // Translate just the ends of the window reveals
+                    // (initially at -1 and +1 m) and the validator pole.
+                    text: [
+                        lo - centre + 1.,
+                        hi - centre - 1.,
+                        PUNCH[part][end] - centre,
+                        0.,
+                    ],
+                    caption: 0,
+                    aft: 0,
+                });
+            }
+        }
     }
 
     pub fn append(self, rows: &mut Vec<Packed>) {
@@ -267,7 +306,7 @@ mod tests {
             total[p.part] += 1;
             seats[p.part] += usize::from(p.seated);
             if !p.seated && p.at.z > 0.6 {
-                for door in [[-2.95, 2.85], [-1.95, 1.55], [-2.95, 2.85]][p.part] {
+                for door in DOORS[p.part] {
                     assert!(((p.at.x - door).abs() - 0.65).abs() > 0.29);
                 }
             }
@@ -282,6 +321,53 @@ mod tests {
         assert_eq!(seats, [21, 18, 22]);
         assert_eq!(total, [65, 64, 71]);
         assert_eq!((0..56).filter(|i| !place(*i).seated).count(), 7);
+    }
+
+    #[test]
+    fn doorway_bays_leave_the_aisle_and_seat_rows_clear() {
+        let load = Load {
+            parts: [DMat4::IDENTITY; 3],
+            count: PLACES,
+            seed: 1,
+            time: 0.,
+            effort: 0.,
+            lamps: true,
+        };
+        let mut rows = Vec::new();
+        load.bays(&mut rows);
+        assert_eq!(rows.len(), BAYS);
+        for (part, bays) in rows.chunks_exact(2).enumerate() {
+            let mut end = EXTENTS[part][0];
+            for (i, bay) in bays.iter().enumerate() {
+                let centre = bay.model[3][0];
+                assert_eq!(centre, DOORS[part][i]);
+                assert!((centre - 1. + bay.text[0] - end).abs() < 0.0001);
+                end = centre + 1. + bay.text[1];
+                let punch = centre + bay.text[2];
+                let mut behind_seat = false;
+                for p in LAYOUT.iter().filter(|p| p.part == part) {
+                    if p.seated && p.at.z < 0. {
+                        // The post and case sit behind a pair. Keep clear of the head.
+                        let d = p.at.x - punch;
+                        assert!(d.abs() > 0.28);
+                        behind_seat |= p.at.z > -0.7 && (0.285..=0.315).contains(&d);
+                    }
+                    if !p.seated && p.at.z > 0.6 {
+                        assert!(((p.at.x - centre).abs() - 0.679).abs() > 0.37);
+                    }
+                    if !p.seated && p.at.z < 0.6 {
+                        // The aisle widens at both ends of each handle.
+                        assert!(p.at.z + 0.255 < 0.65 && p.at.z - 0.255 > -0.357);
+                    }
+                }
+                assert!(behind_seat, "no paired seat in {part} {i}");
+            }
+            assert!((end - EXTENTS[part][1]).abs() < 0.0001);
+        }
+        let mut full = vec![rows[0]; super::super::MAX_INSTANCES - BAYS + 1];
+        let count = full.len();
+        load.bays(&mut full);
+        assert_eq!(full.len(), count);
     }
 
     pub(crate) fn check_bases(source: &super::super::PreparedTrams) {

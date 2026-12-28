@@ -92,6 +92,14 @@ struct TramOutput {
     if o.surface==2u && pose.text.y>0. {
         o.settings=vec4u(1u+u32(pose.text.x*60.),u32(pose.text.y)-1u,u32(pose.text.z),u32(pose.text.w));
     }
+    if o.surface==7u && glow>=257. {
+        // The two half-bays of a body stretch only their window fascia.
+        // The last component moves the validator as one piece.
+        o.surface=9u;
+        at.x+=dot(opening,pose.text.xyz);
+        o.local=at;
+        o.settings.w=pose.control;
+    }
     if o.surface==7u && glow==256. {
         o.surface=8u;
         let seated=(pose.control&16777216u)!=0u;
@@ -209,6 +217,9 @@ if i.surface==7u {
 }
 if i.surface==8u {
     return source_apply_fog(vec4f(saloon_passenger(i,v),1.),i.depth);
+}
+if i.surface==9u {
+    return source_apply_fog(vec4f(saloon_bay(i,v),1.),i.depth);
 }
 let footprint=length(fwidth(i.local));
 if i.surface==10u {
