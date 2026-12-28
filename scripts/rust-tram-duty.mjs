@@ -174,7 +174,30 @@ try{
    assert(readFileSync(path).length>1000);
    return s;
  }
- await observeTram({call,step,shot,mark:(label,s)=>console.log(label,s?.game?.walker?.x,s?.game?.walker?.y),recordWalkRoute:route=>{
+ // Record the actual platform offers while waiting for relief. These
+ // explain missed connections without changing the timetable or the car.
+ let next=0,previous;
+ const approach=async(input,count)=>{
+   const s=await step(input,count);
+   const r=s.trams.runtime;
+   if(platform && !r.active){
+     const rows=r.board?.rows??[];
+     const here=rows.filter(q=>q.here).map(q=>q.tram).join();
+     if(s.progress.clock>=next || here!==previous){
+       const close=r.actors.filter(a=>r.lines[a.line].ref==='9'&&Math.abs(a.station+15.55-platform.station)<500);
+       const line9=close.map(({id,kind,station,dwell,speed,pictured,wait_for})=>({
+         id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,wait_for}));
+       const nearby=rows.filter(q=>q.here).map(q=>[q.tram,r.lines[q.route]?.ref,q.mine]);
+       const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
+         boardable:s.trams.boardable,here:nearby,line9};
+       appendFileSync(join(out,'arrivals.jsonl'),JSON.stringify(record)+'\n');
+       previous=here;
+       next=s.progress.clock+15;
+     }
+   }
+   return s;
+ };
+ await observeTram({call,step:approach,shot,mark:(label,s)=>console.log(label,s?.game?.walker?.x,s?.game?.walker?.y),recordWalkRoute:route=>{
    const buf=Buffer.from(JSON.stringify(route));
    const sha256=createHash('sha256').update(buf).digest('hex');
    appendFileSync(join(out,'routes.jsonl'),buf+'\n');
