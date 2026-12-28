@@ -14,7 +14,7 @@ const GRAPHITE: Paint = [0.048, 0.059, 0.072];
 const GREY: Paint = [0.115, 0.135, 0.151];
 const IVORY: Paint = [0.56, 0.60, 0.58];
 const STEEL: Paint = [0.31, 0.35, 0.37];
-const RED: Paint = [0.64, 0.014, 0.011];
+const RED: Paint = [0.59, 0.009, 0.014];
 const PRINT: u32 = 3;
 const CHROME: u32 = 4;
 const SEAL: u32 = 5;
@@ -181,7 +181,7 @@ impl Mesh<'_> {
         self.card(
             vec3(
                 -depth,
-                (130. - y) * 0.001,
+                print_top(side) - y * 0.001,
                 (x - width(side) as f32 * 0.5) * 0.001,
             ),
             Vec3::Z * w * 0.001,
@@ -213,30 +213,22 @@ impl Mesh<'_> {
         for side in -3..=3 {
             (self.base, self.rot) = plate(side);
             let w = width(side) as f32 * 0.001;
-            // Each wing is a separate sheet seated in the same return.
-            self.extrusion(
-                vec3(0.037, 0., 0.),
-                vec3(0.072, 0.266, w + 0.001),
-                DARK,
-                0,
-                side.abs() == 3,
-            );
-            if side != -3 {
-                self.panel_ink(
-                    side,
-                    width(side) as f32 * 0.5,
-                    130.,
-                    width(side) as f32 - 1.6,
-                    259.,
-                    0.,
-                    PRINT,
-                );
-            }
+            self.blank(side);
+            // The rescue button and battery keys share one unbroken wing.
+            let (left, right) = match side {
+                -3 => (0.8, 0.),
+                -2 => (0., 0.8),
+                _ => (0.8, 0.8),
+            };
+            let ink = width(side) as f32 - left - right;
+            self.panel_ink(side, left + ink * 0.5, 130., ink, 259., 0., PRINT);
             // Seamed black bolster under the continuous top moulding.
             let rails = self.n;
+            let begin = if side == -3 { 0.015 } else { 0. };
+            let end = if side == 3 { 0.015 } else { 0. };
             self.tube(
-                vec3(-0.006, -0.146, -w * 0.5),
-                vec3(-0.006, -0.146, w * 0.5),
+                vec3(-0.006, -0.146, -w * 0.5 + begin),
+                vec3(-0.006, -0.146, w * 0.5 - end),
                 0.0165,
                 DARK,
                 if side == 2 { 71 } else { VINYL },
@@ -250,9 +242,23 @@ impl Mesh<'_> {
                 if side == -3 && d == 1 || side == -2 && d == -1 {
                     continue;
                 }
-                let z = d as f32 * (w * 0.5 - if side == 0 { 0.005 } else { 0.015 });
-                let level = if side == 0 { 0.084 } else { 0.111 };
-                for y in [-level, level] {
+                let margin = match side {
+                    0 => 0.008,
+                    -3 | 3 if d == side.signum() => 0.032,
+                    1 => 0.009,
+                    -1 | 2 if d == 1 => 0.0105,
+                    _ => 0.015,
+                };
+                let z = d as f32 * (w * 0.5 - margin);
+                let top = match side {
+                    0 => 0.103,
+                    1 => 0.136,
+                    -1 => 0.128,
+                    2 if d == -1 => 0.125,
+                    _ => 0.108,
+                };
+                let bottom = if side == 0 { -0.066 } else { -0.112 };
+                for y in [bottom, top] {
                     self.face(
                         vec3(-0.0012, y, z),
                         cap,
@@ -271,24 +277,13 @@ impl Mesh<'_> {
                     (317, 219, 237, 5),
                 ] {
                     self.block(
-                        local(side, x - 176, y, 0.002),
+                        local(side, x - 155, y, 0.002),
                         vec3(0.006, h as f32 * 0.001, w as f32 * 0.001),
                         DARK,
                         SEAL,
                     );
                 }
-                self.face(local(0, 141, 130, 0.0015), 0.228, 0.171, BLACK, 1);
-            }
-            if side.abs() == 3 {
-                let z = side.signum() as f32 * (w * 0.5 - 0.003);
-                self.tube(
-                    vec3(-0.004, -0.144, z),
-                    vec3(-0.004, 0.135, z),
-                    0.012,
-                    RED,
-                    LACQUER,
-                    12,
-                );
+                self.face(local(0, 162, 130, 0.0015), 0.228, 0.171, BLACK, 1);
             }
         }
         // Separate lens faces carry the mask from the real printed sheet.
@@ -390,7 +385,9 @@ impl Mesh<'_> {
         }
         // Two directions of the sprung stalk share one boot.
         (self.base, self.rot) = plate(2);
-        let pivot = local(2, 218, 208, 0.);
+        let (_, left, row, _, _) = Button::TurnLeft.key();
+        let (_, right, _, _, _) = Button::TurnRight.key();
+        let pivot = local(2, (left + right) / 2, row, 0.);
         let first = self.n;
         self.turned(
             pivot,
@@ -551,31 +548,31 @@ impl Mesh<'_> {
             VINYL,
         );
         self.block(
-            vec3(0.704, -0.546, 1.098),
+            vec3(0.704, -0.598, 1.098),
             vec3(0.483, 0.27, 0.631),
             GREY,
             SATIN,
         );
         self.block(
-            vec3(0.35, -0.856, 1.104),
+            vec3(0.35, -0.896, 1.104),
             vec3(0.26, 0.87, 0.68),
             IVORY,
             SATIN,
         );
         self.block(
-            vec3(0.351, -0.414, 1.122),
-            vec3(0.269, 0.034, 0.691),
+            vec3(0.343, -0.474, 1.122),
+            vec3(0.292, 0.034, 0.691),
             BLACK,
             VINYL,
         );
         self.block(
-            vec3(0.708, -0.401, 1.12),
+            vec3(0.708, -0.468, 1.12),
             vec3(0.467, 0.022, 0.645),
             GRAPHITE,
             SATIN,
         );
         self.block(
-            vec3(0.41, -0.742, 0.889),
+            vec3(0.41, -0.766, 0.889),
             vec3(0.52, 0.586, 0.218),
             BLACK,
             VINYL,
@@ -592,31 +589,34 @@ impl Mesh<'_> {
             GRAPHITE,
             SATIN,
         );
-        // Close off the console beneath the two returns where the wings rise.
-        // Match their fold in plan but keep the boot below the switch film.
-        for side in [-3, -2, -1, 1, 2, 3] {
+        // One folded apron below the glazing. Keep the end grain out
+        // of the driver's knee space and follow the mitres on the rail.
+        for side in -3i32..=3 {
             (self.base, self.rot) = plate(side);
-            self.block(
-                vec3(0.044, -0.175, 0.),
-                vec3(0.067, 0.129, width(side) as f32 * 0.001),
+            let start = self.n;
+            self.extrusion(
+                vec3(0.036, -0.160, 0.),
+                vec3(0.063, 0.072, width(side) as f32 * 0.001),
                 DARK,
                 VINYL,
+                side.abs() == 3,
             );
+            self.rail_joint(start, side);
         }
         // Nonslip pad and thermoplastic return below the side window.
         self.place(Vec3::ZERO, Quat::IDENTITY);
         self.block(
-            vec3(0.35, -0.391, 1.116),
+            vec3(0.35, -0.451, 1.116),
             vec3(0.224, 0.012, 0.474),
             DARK,
             5,
         );
         self.card(
-            vec3(0.35, -0.384, 1.116),
+            vec3(0.35, -0.444, 1.116),
             Vec3::Z * 0.452,
             Vec3::X * 0.209,
             BLACK,
-            12,
+            73,
             [0., 0., 1., 1.],
         );
         // The inner header, gasket and blind guide cables.
@@ -665,8 +665,8 @@ impl Mesh<'_> {
             SATIN,
         );
         self.block(
-            vec3(0.929, -0.459, 0.),
-            vec3(0.158, 0.045, 0.772),
+            vec3(0.953, -0.488, 0.),
+            vec3(0.109, 0.042, 0.772),
             BLACK,
             VINYL,
         );
@@ -676,23 +676,31 @@ impl Mesh<'_> {
             let (start, end) = if s > 0. { (0.574, 0.91) } else { (0.168, 0.91) };
             let mid = (start + end) * 0.5;
             let len = end - start;
-            self.block(at(mid, -0.841, 0.58), vec3(len, 0.782, 0.455), IVORY, SATIN);
+            let top = if s > 0. { -0.468 } else { -0.425 };
+            let floor = -1.232;
+            let ceiling = top - 0.047;
             self.block(
-                at(mid, -0.435, 0.585),
+                at(mid, (ceiling + floor) * 0.5, 0.58),
+                vec3(len, ceiling - floor, 0.455),
+                IVORY,
+                SATIN,
+            );
+            self.block(
+                at(mid, top - 0.032, 0.585),
                 vec3(len, 0.041, 0.485),
                 BLACK,
                 VINYL,
             );
             self.tube(
-                at(start, -0.425, 0.342),
-                at(0.894, -0.425, 0.342),
+                at(start, top - 0.022, 0.342),
+                at(0.894, top - 0.022, 0.342),
                 0.016,
                 GRAPHITE,
                 VINYL,
                 16,
             );
             self.block(
-                at(mid, -0.411, 0.578),
+                at(mid, top - 0.008, 0.578),
                 vec3(len - 0.007, 0.016, 0.456),
                 GRAPHITE,
                 TOP,
@@ -740,7 +748,7 @@ impl Mesh<'_> {
                         continue;
                     }
                     self.card(
-                        at(x, -0.402, z),
+                        at(x, top + 0.001, z),
                         Vec3::Z * 0.014,
                         Vec3::X * 0.014,
                         STEEL,
@@ -807,7 +815,7 @@ impl Mesh<'_> {
         );
         // The small red pen sits in a shallow recess under the switch sheet.
         self.place(
-            vec3(0.651, -0.3978, -0.535),
+            vec3(0.651, -0.4198, -0.535),
             Quat::from_rotation_y(facet(-2).1),
         );
         self.turned(
@@ -963,7 +971,26 @@ impl Mesh<'_> {
     }
 
     fn equipment(&mut self) {
-        (self.base, self.rot) = plate(5);
+        // Close the diagonal under the APEX with a triangular lid
+        // between the rack lip and the two longitudinal shelf edges.
+        let (origin, q) = plate(5);
+        let point = |depth, z| {
+            let at = origin + q * vec3(depth, 0.315, z);
+            vec3(at.x, -0.4681, at.z)
+        };
+        let a = point(-0.003, -0.258);
+        let b = point(-0.003, 0.258);
+        self.place(Vec3::ZERO, Quat::IDENTITY);
+        let [a, b, c, d, e] = [
+            a,
+            b,
+            vec3(b.x, b.y, 0.80),
+            vec3(0.644, b.y, 0.80),
+            vec3(0.644, a.y, a.z),
+        ]
+        .map(|p| self.vertex(p, Vec3::Y, BLACK, TOP, [p.z, p.x], [0.; 3]));
+        self.emit(&[a, b, c, c, d, a, d, e, a]);
+        self.place(origin, q);
         // Sheet, folded top rail and mounting surround. The two printed
         // areas live on the same plane used for physical pointer tests.
         self.block(vec3(0.077, 0., 0.), vec3(0.154, 0.60, 0.518), BLACK, VINYL);
@@ -1001,7 +1028,7 @@ impl Mesh<'_> {
             Vec3::Y * 0.284,
             BLACK,
             57,
-            [1280., 75., 160., 142.],
+            [1293., 82., 160., 142.],
         );
         for x in [18, 502] {
             for y in [22, 571] {
@@ -1112,7 +1139,13 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     m.wiper();
     m.equipment();
     (m.base, m.rot) = plate(3);
-    m.face(local(3, 130, 126, 0.0015), 0.208, 0.146, BLACK, 2);
+    m.block(
+        local(3, 145, 124, 0.001),
+        vec3(0.005, 0.151, 0.205),
+        DARK,
+        SEAL,
+    );
+    m.face(local(3, 145, 124, 0.0045), 0.180, 0.132, BLACK, 2);
     [
         (0, lever),
         (lever, blade - lever),

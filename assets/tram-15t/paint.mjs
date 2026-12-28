@@ -9,8 +9,8 @@ export async function paint({font,width,height,stops}){
   const buttons={},lamps=[];
   // Seven facets. The unprinted margin of the pilot-light sheet
   // extends off the atlas. The shader supplies bare paint there.
-  const tiles={'-3':[1256,0,280,320],'-2':[796,0,460,320],'-1':[-50,0,264,320],
-               0:[214,0,368,320],1:[582,0,214,320],2:[0,320,440,320],3:[1256,0,280,320]};
+  const tiles={'-3':[-151,0,150,320],'-2':[796,0,460,320],'-1':[-36,0,230,320],
+               0:[194,0,386,320],1:[580,0,216,320],2:[0,320,440,320],3:[1256,0,280,320]};
   let side,offset;
   const black='#060606',grey='#393939',ink='#e8e8e8',foil='#505050',key='#111111';
   function plate(n,w,origin=0){
@@ -173,7 +173,7 @@ export async function paint({font,width,height,stops}){
     button(id,x,y,w,h);
   }
   // Forward plate. Status indicators and the physical keys are independent.
-  plate(-1,264,84);
+  plate(-1,252,65);
   const signals=[
     ['left','HP',1,0],['','',12,13],['','network',13,13],
     ['','lamp',14,3],['position','dip',4,5],['right','lock',2,6]
@@ -188,22 +188,22 @@ export async function paint({font,width,height,stops}){
   for(const [y,id] of [[121,12],[198,13]]){
     capsule(-12,y,24,51);lamp('',-12,y-11,id,18);tactile(null,-12,y+11,'',16);
   }
-  for(const x of [51,76,108,133,158])capsule(x,133,24,52);
-  tactile('Bright',51,122,'+',17);tactile('Dim',51,144,'−',17);
-  label('TEST',76,117,5,20);symbol('ledtest',76,126,.7);
-  tactile('Test',76,144,'',17);
-  label('JAS|SIGNÁLEK',51,166,4.8,23);label('TEST|SIGNÁLEK',76,166,4.8,23);
+  for(const x of [42,66,108,133,158])capsule(x,133,24,52);
+  tactile('Bright',42,122,'+',17);tactile('Dim',42,144,'−',17);
+  label('TEST',66,117,5,20);symbol('ledtest',66,126,.7);
+  tactile('Test',66,144,'',17);
+  label('JAS|SIGNÁLEK',42,166,4.8,23);label('TEST|SIGNÁLEK',66,166,4.8,23);
   lamp('',108,122,14,18);tactile(null,108,144,'',17);
   lamp('warning',133,122,7,18);tactile('Hazard',133,144,'',17);
   lamp('rear',158,122,8,18);tactile('Fog',158,144,'',17);
   label('VAROVNÁ|SVĚTLA',133,166,5,24);label('ZADNÍ|MLHOVKA',158,166,5,24);
-  capsule(73,204,24,50);
-  tactile('CabDoorOpen',73,193,'keyOpen',16);tactile('CabDoorClose',73,215,'keyClose',16);
-  label('DVEŘE|KABINY',73,237,5.1,30);
-  selector(134,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
-  symbol('tram',134,217,.76);
+  capsule(66,204,24,50);
+  tactile('CabDoorOpen',66,193,'keyOpen',16);tactile('CabDoorClose',66,215,'keyClose',16);
+  label('DVEŘE|KABINY',66,237,5.1,30);
+  selector(135,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
+  symbol('tram',135,217,.76);
 
-  plate(0,296,-176);
+  plate(0,324,-155);
   // LCD and membrane. The F display has nine keys above and ten below.
   box(324,130,285,236,4,'#474747',black,1.8);
   box(317,130,232,174,3,black,'#252525',3);
@@ -214,14 +214,14 @@ export async function paint({font,width,height,stops}){
   ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
   label('ČIDLO',191,65,4.3,14);lamp('',191,199,9,4);
 
-  plate(1,146,-480);
+  plate(1,126,-490);
   label('MECHANICKÁ BRZDA',553,18,6.1,98);
   label('NOUZOVÉ ODBRZDĚNÍ',553,89,6,100);
-  capsule(553,40,103,24);capsule(553,68,103,21);
+  capsule(553,40,103,27);capsule(553,68,103,23);
   for(let i=0;i<4;i++){
     const x=517+24*i;
     label('ABCD'[i],x,24,5.9);label('ABCD'[i],x,82,5.9);
-    lamp('brake',x,40,10,21);lamp('relief',x,68,11,19);
+    lamp('brake',x,40,10,24);lamp('relief',x,68,11,21);
   }
   // Mirror directional pad, with separate selection LEDs.
   for(const [i,id] of ['West','Up','East','Down'].entries()){
@@ -241,7 +241,7 @@ export async function paint({font,width,height,stops}){
   label('ZRCÁTKA',553,180,5.8);
   capsule(529,215);lamp('',529,203,14,19);tactile(null,529,227);
   capsule(576,215);tactile('ShadeUp',576,203,'shadeup');tactile('ShadeDown',576,227,'shadedown');
-  label('SLUNEČNÍ CLONA',576,250,5.6,64);
+  label('SLUNEČNÍ CLONA',570,250,5.5,61);
 
   plate(-2,380);
   // Left electrical, heating and cab light groups.
@@ -264,7 +264,7 @@ export async function paint({font,width,height,stops}){
   symbol('up',320,170,.34);symbol('down',320,194,.34);
   label('PODNOŽKA',315,216,5,23.5);
 
-  plate(2,360);
+  plate(2,352,-7);
   // Right wing. The first amber indication is a slip light, not the bell.
   for(const [x,icon,id] of [[40,'slip',19],[155,'',13]]){
     capsule(x,63);lamp(icon,x,51,id);tactile(x===40?'Sander':null,x,75);
@@ -275,9 +275,9 @@ export async function paint({font,width,height,stops}){
   capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
   capsule(40,208);lamp('speaker',40,196,20);tactile('Announce',40,220);
   label('HLÁŠENÍ|ZASTÁVEK',40,242,5.4,48);
-  socket(129,175,111,125,9);
-  box(129,175,111,125,9,foil,ink);
-  for(const [name,x,y,t] of [['Open',98,139,'OTEVÍRÁNÍ'],['Close',160,139,'ZAVÍRÁNÍ'],['First',98,205,'PRVNÍ'],['Release',160,205,'UVOLNĚNÍ']]){
+  socket(129,166,108,121,7);
+  box(129,166,108,121,7,foil,ink);
+  for(const [name,x,y,t] of [['Open',98,129,'OTEVÍRÁNÍ'],['Close',160,129,'ZAVÍRÁNÍ'],['First',98,193,'PRVNÍ'],['Release',160,193,'UVOLNĚNÍ']]){
     socket(x,y,36,36,18);
     box(x,y,35,35,18,black,'#888',.76);
     box(x,y,27,27,13.5,'#eeeeee');
@@ -295,29 +295,29 @@ export async function paint({font,width,height,stops}){
     button(name,x,y,29);
     label(t,x,y+23,5.9,54);
   }
-  label('DVEŘE',129,178,7.5);
-  capsule(218,139);lamp('A',218,127,21);tactile('Automatic',218,151);label('DVEŘE|AUTOMAT',218,176,5.9);
-  label('VYPNUTÍ|REKUPERACE',277,91,5.6);
+  label('DVEŘE',129,168,7.5);
+  capsule(218,130);lamp('A',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166,5.9);
+  label('VYPNUTÍ|REKUPERACE',277,86,5.6);
   for(const [x,j] of [[277,0],[304,1]]){
-    capsule(x,130);lamp('switch'+j,x,118,j+30);tactile(j?'PointThrow':'PointCoast',x,142);
-    label('VÝHYBKA|'+(j?'I':'0'),x,168,5,26);
+    capsule(x,124);lamp('switch'+j,x,112,j+30);tactile(j?'PointThrow':'PointCoast',x,136);
+    label('VÝHYBKA|'+(j?'I':'0'),x,161,5,26);
   }
-  selector(292,211,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',104,67);
-  box(292,224,19,19,10,key,ink,1);symbol('wiper',292,224,.83);button('Wash',292,224,19);
-  socket(218,208,36,36,18);
-  box(218,208,36,36,18,'#111111','#666666',.7);
-  button('TurnLeft',204,208,23,34);button('TurnRight',232,208,23,34);
-  label('SMĚROVKY',218,239,6.2);
+  selector(292,205,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',98,64);
+  box(292,217,19,19,10,key,ink,1);symbol('wiper',292,217,.83);button('Wash',292,217,19);
+  socket(218,197,36,36,18);
+  box(218,197,36,36,18,'#111111','#666666',.7);
+  button('TurnLeft',204,197,23,34);button('TurnRight',232,197,23,34);
+  label('SMĚROVKY',218,225,6.2);
 
   plate(3,346);
-  box(130,126,222,157,7,key,'#888',1.25);
-  box(130,126,214,151,5,black,'#272727');
-  tactile(null,266,77);
-  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(261+j*3,98+i*3,1.15,1.15,.5,black);
+  box(145,124,212,159,7,key,'#777',1.1);
+  box(145,124,206,153,6,black,'#272727');
+  tactile(null,269,77);
+  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(264+j*3,98+i*3,1.15,1.15,.5,black);
   box(266,141,20,14,2,key,'#888');box(266,141,14,9,1,ink);box(266,137,7,2,1,'#555');
-  label('NOUZOVÁ BRZDA',299,221,6.1,58);
-  button('Emergency',299,186,44);
-  buttons.Rescue=[-3,49,185,44,44];
+  label('NOUZOVÁ BRZDA',302,205,5.9,57);
+  button('Emergency',302,172,44);
+  buttons.Rescue=[-3,46,171,44,44];
   buttons.Bell=[6,0,0,31,31];
   buttons.Grip=[6,0,0,103,44];
   buttons.Flash=[6,0,0,24,31];
@@ -326,7 +326,7 @@ export async function paint({font,width,height,stops}){
 
   // APEX. These texels sit under the opaque centre glass, separated
   // from its exposed frame by a gutter for filtered and mipmapped edges.
-  label('APEX',45,209,7.8,29,'#aaa',500);
+  label('APEX',61,210,7.8,29,'#aaa',500);
   g.setTransform(s,0,0,s,260*s,64*s);
   g.fillStyle='black';g.fillRect(0,0,256,192);
   const fields=['Příští zastávka','Cílová zastávka'];
@@ -349,13 +349,13 @@ export async function paint({font,width,height,stops}){
       path('M-4 -3H4M-4 0H4M-4 3H4',ink,1.2);
     }else symbol('speaker',0,0,.91);
     g.restore();
-    button(touch[k],Math.round(26+x*208/256),183,64,23);
+    button(touch[k],Math.round(55+x*180/256),176,56,22);
   }
-  button('ApexStop',96,67,138,26);
-  button('ApexDestination',96,96,138,26);
+  button('ApexStop',115,71,120,23);
+  button('ApexDestination',115,96,120,23);
   // Alternative targets on the same glass when the dispatch menu is open.
   ['ApexTraffic','ApexVehicle','ApexOperations'].forEach((name,j)=>
-    button(name,130,67+28*j,194,25));
+    button(name,145,71+25*j,169,22));
 
   // Equipment rack below the terminal. Use the unprinted upper-right
   // corner of the wiper panel and the hidden patch behind the APEX glass.
@@ -386,7 +386,7 @@ export async function paint({font,width,height,stops}){
     box(x,y,7.8,7.8,4,black,ink,.5);
     label([['A','≈','❄','≋'],['A','I','II','III'],['A','↑','↕','↓'],['','','→','↺']][j][k],x,y,6,6.6);
   }
-  g.setTransform(s,0,0,s,1280*s,75*s);
+  g.setTransform(s,0,0,s,1293*s,82*s);
   g.fillStyle='black';g.fillRect(0,0,160,142);
   function stack(x,y,legend,hotKey){
     box(x,y,24,33,5,'#767676',ink,.85);
@@ -503,8 +503,8 @@ export async function paint({font,width,height,stops}){
     displayType(v,52+(j%4)*104,8.5+17*Math.floor(j/4),104,17,14,610));
 
   // Context soft keys and table legend on the drive isolation page.
-  // This strip is below the climate tile on the blank wiper margin.
-  g.setTransform(s,0,0,s,228*s,409*s);
+  // Above the rail brake keys, so the legend over the points stays clear.
+  g.setTransform(s,0,0,s,11*s,323*s);
   g.fillStyle='black';g.fillRect(0,0,204,32);
   ['VYPNOUT','ZAPNOUT','HP1','km/h','0–2','3–5','6–7','NÁPRAVA'].forEach((v,j)=>
     displayType(v,25.5+51*(j%4),8+16*Math.floor(j/4),51,16,11.8,595));

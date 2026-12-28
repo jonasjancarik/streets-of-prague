@@ -1,14 +1,60 @@
-//! One rolled, painted return above all seven facets. Sweep the rounded
-//! section around each fold so the skyline and highlights stay continuous.
+//! One painted return over the seven fascia sheets. Each fold and both
+//! wing tips use the same section so the reflection follows the pressed lip.
 use super::*;
 
+fn crown(z: f32) -> f32 {
+    let t = ((z.abs() - 0.13) / 0.59).clamp(0., 1.);
+    0.030 * (1. - t * t * (3. - 2. * t))
+}
+
 impl Mesh<'_> {
+    /// The backing sheet runs up into the lip, even above the centre LCD.
+    /// Mitre the backing as well as the rail so there are no open folds.
+    pub(super) fn blank(&mut self, side: i32) {
+        let start = self.n;
+        let width = width(side) as f32 * 0.001;
+        self.extrusion(
+            vec3(0.031, 0.001, 0.),
+            vec3(0.061, 0.266, width),
+            DARK,
+            SATIN,
+            side.abs() == 3,
+        );
+        self.rail_joint(start, side);
+        let up = self.rot * Vec3::Y;
+        for v in &mut self.out[start..self.n] {
+            let at = Vec3::from_array(v.position);
+            if (at - self.base).dot(up) > 0. {
+                v.position = (at + up * crown(at.z)).to_array();
+            }
+        }
+    }
+
     pub(super) fn moulding(&mut self) {
         self.place(Vec3::ZERO, Quat::IDENTITY);
         let up = plate(0).1 * Vec3::Y;
-        let edge = |side, sign: f32| {
+        let edge = |side| {
             let (origin, q) = plate(side);
-            origin + q * vec3(0., 0.136, width(side) as f32 * sign * 0.0005)
+            origin + q * vec3(0., 0.136, width(side) as f32 * 0.0005)
+        };
+        // One quarter-circle at the top, then the straight return and
+        // a second radius which disappears into the bottom bolster.
+        const STEPS: usize = 7;
+        const END: usize = STEPS * 2 + 1;
+        let end = |side: i32, j: usize| {
+            let (o, q) = plate(side);
+            let d = q * Vec3::Z * side.signum() as f32;
+            let w = width(side) as f32 * 0.0005 + 0.005;
+            let bottom = j > STEPS;
+            let radius = if bottom { 0.024 } else { 0.022 };
+            let (sin, cos) = ((j % (STEPS + 1)) as f32 * FRAC_PI_2 / STEPS as f32).sin_cos();
+            let (y, cap) = if bottom {
+                (-0.124, d * cos - up * sin)
+            } else {
+                (0.136 - radius, d * sin + up * cos)
+            };
+            let at = o + up * y + d * (w - radius) + cap * radius;
+            (at, q * Vec3::X, cap)
         };
         // Offset from the fold (mm) and outward normal in the depth/up plane.
         let profile: [(f32, f32, f32, f32); 13] = [
@@ -26,39 +72,56 @@ impl Mesh<'_> {
             (-7., -8., 0., -1.),
             (64., -6., 0., -1.),
         ];
-        let ring = |mesh: &mut Mesh<'_>, at: Vec3, tangent: Vec3| {
-            let out = up.cross(tangent).normalize();
+        let ring = |mesh: &mut Mesh<'_>, (at, out, cap): (Vec3, Vec3, Vec3)| {
             profile.map(|(x, y, nx, ny)| {
-                let position = at + 0.001 * (x * out + y * up);
-                let normal = (nx * out + ny * up).normalize();
+                let position = at + 0.001 * (x * out + y * cap);
+                let normal = (nx * out + ny * cap).normalize();
                 mesh.vertex(position, normal, RED, LACQUER, [x, y], [0.; 3])
             })
         };
-        let mut last = ring(self, edge(-3, -1.), plate(-3).1 * Vec3::Z);
-        let mut section = |at: Vec3, tangent: Vec3| {
-            let next = ring(self, at, tangent);
+        let first = ring(self, end(-3, END));
+        let mut last = first;
+        let mut section = |knot| {
+            let next = ring(self, knot);
             for j in 1..profile.len() {
                 let [a, b, c, d] = [last[j - 1], last[j], next[j], next[j - 1]];
                 self.emit(&[a, b, c, c, d, a]);
             }
             last = next;
         };
+        for j in (0..END).rev() {
+            section(end(-3, j));
+        }
         for side in -3..3 {
-            let joint = edge(side, 1.);
+            let joint = edge(side);
             let a = plate(side).1 * Vec3::Z;
             let b = plate(side + 1).1 * Vec3::Z;
-            let reach = if side == -2 || side == 2 {
-                0.078
-            } else {
-                0.063
-            };
-            let steps = if side == -2 || side == 2 { 10 } else { 6 };
+            let wide = side == -2 || side == 2;
+            let reach = if wide { 0.078 } else { 0.061 };
+            let steps = if wide { 10 } else { 6 };
             for j in 0..=steps {
                 let t = j as f32 / steps as f32;
+                let tangent = a.lerp(b, t).normalize();
                 let at = joint + reach * (b * t * t - a * (1. - t) * (1. - t));
-                section(at, a.lerp(b, t));
+                // Tip the top surface up with the crown so that even a
+                // low sun gives one highlight across both sets of keys.
+                let grade = (crown(at.z + 0.001) - crown(at.z - 0.001)) * 500.;
+                let cap = (up - tangent * (tangent.z * grade)).normalize();
+                section((at + up * crown(at.z), up.cross(tangent), cap));
             }
         }
-        section(edge(3, 1.), plate(3).1 * Vec3::Z);
+        for j in 0..=END {
+            section(end(3, j));
+        }
+        for j in 2..profile.len() - 1 {
+            self.emit(&[
+                first[0],
+                first[j],
+                first[j - 1],
+                last[0],
+                last[j - 1],
+                last[j],
+            ]);
+        }
     }
 }

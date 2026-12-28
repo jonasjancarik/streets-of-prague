@@ -220,7 +220,7 @@ fn desk_text(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
 }
 fn drive_legend(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
     let size=vec2f(51.,16.);
-    let at=vec2f(228.,409.)+size*vec2f(f32(id%4u),f32(id/4u));
+    let at=vec2f(11.,323.)+size*vec2f(f32(id%4u),f32(id/4u));
     let uv=(p-c)/scale+.5*size;
     if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
     return cab_tile(at,uv,size,max(0.,lod-log2(scale)));

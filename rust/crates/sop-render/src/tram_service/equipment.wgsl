@@ -61,7 +61,7 @@ fn rack_surface(i:TramOutput,tag:u32,level:f32,room:vec3f,slot:u32)->vec3f{
         }
         return face;
     }
-    let q=i.uv-vec2f(1280.,75.);
+    let q=i.uv-vec2f(1293.,82.);
     let run=(e>>20u)&3u;
     let keys=array<vec2f,5>(vec2f(36.,37.),vec2f(109.,37.),vec2f(36.,82.),vec2f(80.,82.),vec2f(124.,126.));
     for(var k=0u;k<5u;k++){

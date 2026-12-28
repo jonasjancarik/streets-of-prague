@@ -13,7 +13,8 @@ pub const WIPER: usize = DESK + 2;
 // One mapped buffer, no replacement of the shared street-vehicle format.
 pub(super) const VERTICES: usize = 14_154;
 pub(super) const BYTES: u64 = (VERTICES * size_of::<Vertex>()) as u64;
-const UNIQUE: usize = VERTICES - 1_040;
+// The last 1,354 slots hold up to 40,620 packed indices.
+const UNIQUE: usize = VERTICES - 1_354;
 pub(super) const INDEX_OFFSET: u64 = (UNIQUE * size_of::<Vertex>()) as u64;
 const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
 const _: () = assert!(
@@ -215,7 +216,7 @@ impl Button {
             | Self::ApexDestination
             | Self::ApexTraffic
             | Self::ApexVehicle
-            | Self::ApexOperations => 0.0015,
+            | Self::ApexOperations => 0.0045,
             Self::Bell | Self::Grip | Self::Flash => 0.,
             _ => 0.0018,
         }
@@ -230,7 +231,7 @@ pub fn stop_index(name: &str) -> u32 {
 }
 
 const CENTRE: Vec3 = vec3(0.879, -0.293, 0.);
-const PIVOT: Vec3 = vec3(0.475, -0.432, -0.396);
+const PIVOT: Vec3 = vec3(0.527, -0.454, -0.396);
 const BELL: Vec3 = vec3(0., 0.195, 0.036);
 const PEDAL_TOP: f32 = 0.023;
 fn pedal(right: bool) -> (Vec3, Quat) {
@@ -242,16 +243,16 @@ fn pedal(right: bool) -> (Vec3, Quat) {
 // A slightly raked common hinge keeps the printed sheets and the
 // continuous moulding together. The display is offset in the console.
 // See the paired photo measurements in docs/tram-15t-references.md.
-const TILT: f32 = -0.048;
+const TILT: f32 = -0.030;
 fn facet(side: i32) -> (i32, f32) {
     match side {
-        -3 => (145, 0.947),
-        -2 => (380, 0.841),
-        -1 => (264, 0.196),
-        0 => (296, 0.),
-        1 => (146, -0.154),
-        2 => (360, -0.428),
-        3 => (346, -0.877),
+        -3 => (150, 0.831),
+        -2 => (380, 0.831),
+        -1 => (252, 0.121),
+        0 => (324, 0.),
+        1 => (126, -0.06),
+        2 => (352, -0.419),
+        3 => (346, -0.913),
         5 => (520, -0.74),
         _ => unreachable!("no desk facet for {side}"),
     }
@@ -263,7 +264,7 @@ fn plate(side: i32) -> (Vec3, Quat) {
     if side == 5 {
         // Diagonal face beneath the APEX with a slight upward rake.
         return (
-            vec3(0.369, -0.746, 0.555),
+            vec3(0.369, -0.781, 0.555),
             Quat::from_rotation_y(facet(5).1) * Quat::from_rotation_z(-0.14),
         );
     }
@@ -278,10 +279,21 @@ fn plate(side: i32) -> (Vec3, Quat) {
     }
     (at, q)
 }
+// The central membrane and telltales sit higher under the crown of the
+// red rim. This datum is shared by the foil, lamp faces and ray casting.
+fn print_top(side: i32) -> f32 {
+    match side {
+        -1 => 0.146,
+        0 => 0.148,
+        1 => 0.144,
+        5 => 0.302,
+        _ => 0.130,
+    }
+}
 fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
     vec3(
         -depth,
-        (if side == 5 { 0.302 } else { 0.130 }) - y as f32 * 0.001,
+        print_top(side) - y as f32 * 0.001,
         (x as f32 - 0.5 * width(side) as f32) * 0.001,
     )
 }
@@ -313,7 +325,7 @@ pub(super) fn screen(slot: usize) -> (Vec3, Quat, [f32; 2]) {
         (pos, q, [0.228, 0.16])
     } else {
         let (p, q) = plate(0);
-        (p + q * local(0, 141, 130, 0.0015), q, [0.224, 0.167])
+        (p + q * local(0, 162, 130, 0.0015), q, [0.224, 0.167])
     }
 }
 
@@ -444,11 +456,16 @@ mod tests {
     #[test]
     fn seven_facets_share_hinges_and_the_switches_fit_the_print() {
         for side in -3..3 {
-            let (a, p) = plate(side);
-            let (b, q) = plate(side + 1);
-            for y in [0, 130, 260] {
-                let left = a + p * local(side, width(side), y, 0.);
-                let right = b + q * local(side + 1, 0, y, 0.);
+            // Compare equal heights on the steel edges. The laminated
+            // sheets start at different heights below the raised lip.
+            for height in [-130, 0, 130] {
+                let edge = |s, x| {
+                    let (p, q) = plate(s);
+                    let y = (print_top(s) * 1000.).round() as i32 - height;
+                    p + q * local(s, x, y, 0.)
+                };
+                let left = edge(side, width(side));
+                let right = edge(side + 1, 0);
                 assert!(left.distance(right) < 1e-6);
             }
         }
