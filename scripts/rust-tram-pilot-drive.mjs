@@ -11,6 +11,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const gap=station=>station-actor().station-15.55;
  const advance=async (input,count)=>{s=await step(input,count);};
  const capture=async (label,view='eye')=>{s=await shot(label,view);};
+ const clicked=new Set();
  const click=async index=>{
    const panel=(await call({op:'status'})).pointer_ui?.tram_panel;
    assert(panel?.[index],'key not visible '+index+' '+JSON.stringify(panel));
@@ -21,6 +22,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      if(kind!=='move')assert(s.pointer_consumed,'missed button '+index);
    }
    assert.equal(manual().t15.pressed,index+1);
+   clicked.add(index);
    trace('click',{index,x,y,time:s.progress.clock});
  };
  check(s);
@@ -116,9 +118,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click(4);
      assert.equal(run().warning,0);
      assert(manual().locked);
-     await capture('andel-exterior','third');
-     await capture('andel-overhead','overhead');
-     await capture('andel-open');
+     const prefix=name==='Újezd'?'ujezd':'andel';
+     await capture(prefix+'-exterior','third');
+     await capture(prefix+'-overhead','overhead');
+     await capture(prefix+'-open');
    }
    await click(6);
    await advance({throttle:1},60);
@@ -154,6 +157,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(run().served,1);
      if(deskOnly)break;
    }
+ }
+ assert.equal(clicked.size,28);
+ if(deskOnly){
+   await shot('desk-left','eye',.43,-.18);
+   await shot('desk-right','eye',-.43,-.18);
+   await shot('desk-detail','eye',0,-.16);
  }
  await capture('finished');
  s=await call({op:'tram',key:'interact'});

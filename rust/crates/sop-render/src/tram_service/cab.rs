@@ -7,7 +7,7 @@ use sop_world::models::tram_service::Vertex;
 pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const GRIP: usize = DESK + 2;
-pub const PIVOT: [f64; 3] = [0.52, -0.450, -0.454];
+pub const PIVOT: [f64; 3] = [0.569, -0.450, -0.389];
 pub(super) const VERTICES: usize = 36_000;
 
 // Millimetre coordinates on the front plate and its two folded wings.
@@ -73,12 +73,12 @@ pub const BUTTONS: [Button; 28] = [
     Button::Plus,
     Button::Minus,
 ];
-const CENTRE: Vec3 = vec3(0.815, -0.269, 0.);
+const CENTRE: Vec3 = vec3(0.876, -0.304, 0.);
 fn plate(side: i32) -> (Vec3, Quat) {
     let s = side as f32;
     (
         CENTRE + Vec3::Z * (s * 0.326),
-        Quat::from_rotation_y(-s * 0.39) * Quat::from_rotation_z(-0.31),
+        Quat::from_rotation_z(-0.31) * Quat::from_rotation_y(-s * 0.39),
     )
 }
 impl Button {
@@ -376,9 +376,9 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         base: Vec3::ZERO,
         rotation: Quat::IDENTITY,
     };
-    let shell = [0.49, 0.51, 0.52];
+    let shell = [0.27, 0.29, 0.30];
     let fascia = [0.026, 0.028, 0.031];
-    let foil = [0.34, 0.35, 0.34];
+    let foil = [0.189, 0.195, 0.18];
     // Folded instrument binnacle, continuous scarlet edge, black lower grip.
     for side in [-1, 0, 1] {
         m.plate(side);
@@ -393,11 +393,11 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
             0.,
         );
         m.piece(
-            vec3(0.04, 0.135, z),
+            vec3(0.033, 0.135, z),
             vec3(0.105, 0.015, w + 0.006),
             0.005,
             RED,
-            0.,
+            6.,
         );
         m.piece(vec3(0., -0.143, z), vec3(0.049, 0.026, w), 0.011, DARK, 0.);
         m.piece(
@@ -405,7 +405,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
             vec3(0.107, 0.169, w),
             0.008,
             shell,
-            0.,
+            if side == 0 { 4. } else { 5. },
         );
         for x in [z - w * 0.5 + 0.012, z + w * 0.5 - 0.012] {
             for y in [-0.115, 0.115] {
@@ -499,15 +499,28 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
             m.cap(x, y, 0.009, 0.004, DARK, 0.);
         }
     }
+    m.plate(-1);
+    // Electrical and heating controls on the left wing.
+    for (i, z) in [-0.052, -0.107, -0.162, -0.217, -0.272].into_iter().enumerate() {
+        for y in [-0.061, 0.055] {
+            m.slab(z, y, 0.043, 0.078, 0.002, foil);
+            m.cap(z, y + 0.017, 0.013, 0.004,
+                if i == 2 && y > 0. { RED } else if i == 3 { GREEN } else { YELLOW }, 0.);
+            m.cap(z, y - 0.017, 0.013, 0.005, DARK, 0.);
+        }
+    }
+    m.legend(-0.162, 0.105, "TISEN");
+    m.legend(-0.243, 0.105, "BATERIE");
+    m.legend(-0.08, -0.113, "TOPENI");
     m.plate(1);
     m.slab(0.114, -0.022, 0.129, 0.138, 0.002, WHITE);
     m.slab(0.114, -0.022, 0.125, 0.134, 0.003, foil);
     for (x, y, label) in [
-        (0.081, -0.016, "OTEVIRANI"),
-        (0.148, -0.016, "ZAVIRANI"),
-        (0.081, -0.086, "PRVNI"),
-        (0.148, -0.086, "UVOLNENI"),
-        (0.204, -0.019, "AUTOMAT"),
+        (0.081, -0.014, "OTEVIRANI"),
+        (0.148, -0.014, "ZAVIRANI"),
+        (0.081, -0.099, "PRVNI"),
+        (0.148, -0.099, "UVOLNENI"),
+        (0.204, -0.023, "AUTOMAT"),
         (0.286, -0.094, "STOP"),
         (0.024, 0.049, "ZVONEK"),
     ] {
@@ -529,7 +542,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     for side in [-1, 1] {
         m.plate(side);
         m.base += m.rotation * vec3(0., 0., 0.33 * side as f32);
-        m.rotation = Quat::from_rotation_y(-0.88 * side as f32) * Quat::from_rotation_z(-0.31);
+        m.rotation = Quat::from_rotation_z(-0.31) * Quat::from_rotation_y(-0.88 * side as f32);
         let z = 0.132 * side as f32;
         m.piece(
             vec3(0.048, 0., z),

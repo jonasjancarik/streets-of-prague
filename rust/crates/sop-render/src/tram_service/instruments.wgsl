@@ -7,8 +7,8 @@ fn cab_digit(p:vec2f, n:u32) -> bool {
     let y=abs(p.y-.5);
     let mid=select(64u,select(8u,1u,p.y<.5),y>.25);
     let side=select(select(16u,32u,p.y<.5),select(4u,2u,p.y<.5),p.x>.5);
-    return (x<.36 && (y<.05 || y>.4) && (bits&mid)!=0u) ||
-        (x>.407 && y>.055 && y<.432 && (bits&side)!=0u);
+    return (x<.36 && (y<.074 || y>.38) && (bits&mid)!=0u) ||
+        (x>.364 && y>.055 && y<.432 && (bits&side)!=0u);
 }
 fn cab_pair(p:vec2f,n:u32)->bool{
     return cab_digit(p,n/10u) || cab_digit(p-vec2f(1.24,0.),n);
@@ -142,14 +142,15 @@ fn cab_switch(p:vec2f,c:vec3f,flags:u32,settings:u32,tag:u32,blink:bool)->vec3f{
         let mark=vec3f(.005);
         let ring=abs(r-.41)<.041;
         if cap {
-            if r>.55 {return vec3f(.035);}
+            if r>.52 {return vec3f(.036);}
+            let lens=1.09-.76*r+.40*smoothstep(.22,.41,-v.y);
             if id==7u {return select(red,white,ring || (d.x<.19&&d.y<.051));}
             let arrow=select(.13+d.y,.34-d.y,id==4u||id==5u);
             let shape=abs(d.x-arrow)<.058 && d.y<.22 && (id!=5u || v.x>0.);
             let icon=select(shape,abs(d.x-d.y)<.064&&d.x<.27,id==6u);
             let colour=select(select(green,red,id==6u),amber,id==8u);
             let on=test||(open&&id==4u)||(blink&&id==6u)||(id==8u&&((settings>>9u)&63u)!=0u);
-            return select(colour*select(.38,1.3,on),mark,ring||icon||d.x<.024);
+            return select(colour*lens*select(.42,1.3,on),mark,ring||icon||d.x<.024);
         }
         let pressed=((flags>>17u)&31u)==id+1u;
         let on=pressed||test||(id==9u && (settings&32768u)!=0u)||(id==12u && (settings&256u)!=0u)
@@ -167,7 +168,22 @@ fn cab_switch(p:vec2f,c:vec3f,flags:u32,settings:u32,tag:u32,blink:bool)->vec3f{
             symbol=cab_digit((p-vec2f(.30,.19))/vec2f(.4,.62),id-19u);
         } else if id>=68u {symbol=cab_digit((p-vec2f(.3,.19))/vec2f(.4,.62),id-59u);}
         else if id==10u {symbol=r<.26&&v.x<0.;}
-        else {symbol=abs(r-.21)<.067||d.x<.05&&d.y<.31;}
+        else if id==2u {
+            symbol=(abs(r-.20)<.052&&v.y<.05)||(d.x<.28&&abs(v.y-.10)<.055)||length(v-vec2f(0.,.23))<.07;
+        } else if id==11u||id==13u {
+            symbol=r<.114 || (r>.17 && r<.32 && (min(d.x,d.y)<.045 || abs(d.x-d.y)<.055));
+        } else if id==12u||id==9u {
+            symbol=(abs(d.x-(v.y+.26)*.46)<.052&&d.y<.27)||(d.x<.17&&abs(v.y-.08)<.04);
+        } else if id==41u {
+            symbol=(d.x<.15 && d.y<.12+v.x*.7)||(abs(r-.31)<.05&&v.x>.13);
+        } else if id==42u||id==43u {
+            symbol=d.x<.068&&(abs(v.y-.08)<.17||abs(v.y+.21)<.05);
+        } else if id==44u||id==45u {
+            symbol=abs(d.x-.16)<.045&&d.y<.19||d.y<.06&&d.x<.12;
+        } else if id==48u||id==53u {
+            symbol=(abs(v.x+.16)<.05&&d.y<.27)||(d.x<.20&&(d.y<.04||abs(v.y+.23)<.04||(id==53u&&abs(v.y-.23)<.04)));
+        } else {symbol=r<.10;}
+        if id==2u {return select(amber,mark,symbol||ring);}
         let key=select(vec3f(.022,.028,.034),green*.56,on);
         return select(key,white*.83,symbol||border>.415);
     }
@@ -181,10 +197,21 @@ fn cab_finish(uv:vec2f,p:vec3f,n:vec3f,v:vec3f,base:vec3f,flags:u32,tag:u32)->ve
     if tag==1u || tag==2u {
 
         let frame=smoothstep(0.,.028,min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y)));
-        let sheen=.017+.037*(1.-uv.y)+.11*edge;
+        let sheen=.006+.027*(1.-uv.y)+.11*edge+.022*smoothstep(.67,.70,uv.x-.23*uv.y);
         return base*(.66+.34*frame)+sky*lit*sheen;
     }
     if tag>=110u||tag==3u{return base*(.51+.46*lit)+sky*.03*edge;}
+    // Shadow under the return lip falls over the brushed kick plate.
+    if tag==4u||tag==5u {
+        let grain=tram_noise(vec2f(p.z*54.,p.y*950.));
+        let bevel=abs(fract(p.y*123.)-.5);
+        let rib=select(.16,.06+.064*bevel,tag==4u);
+        return (rib+grain*.027)*sky*(.42+.58*lit)*smoothstep(.42,.56,-p.y);
+    }
+    if tag==6u {
+        let highlight=pow(max(0.,dot(n,normalize(vec3f(-1.,.51,.1)))),28.);
+        return base*vec3f(.95,.50,.40)*(.42+.47*lit)+sky*(.19*highlight+.05*edge);
+    }
     let enamel=base.r>.52||base.g>.36;
     let rubber=max(base.r,max(base.g,base.b))<.021;
     let grain=tram_noise(vec2f(p.z+p.x*.61,p.y+p.x*.84)*520.)-.5;
@@ -196,5 +223,7 @@ fn cab_finish(uv:vec2f,p:vec3f,n:vec3f,v:vec3f,base:vec3f,flags:u32,tag:u32)->ve
     let gloss=select(select(.08,.27,enamel),.021,rubber);
     let colour=base*(bounce+shade*.22+rough*grain+lit*.31*max(dot(n,light.sun.xyz),0.))*day;
     let reflection=sky*gloss*(spec*lit+.35*edge+.09*shade);
-    return colour+reflection+select(vec3f(0.),base*.24,tag>=60u);
+    let ao=1.-.37*smoothstep(-.245,-.177,p.y)-.23*smoothstep(.364,.442,-p.y);
+    let sweep=.017*exp(-abs(p.z+.51+p.y*.38)*7.);
+    return (colour+reflection)*ao+sky*sweep*lit+select(vec3f(0.),base*.24,tag>=60u);
 }

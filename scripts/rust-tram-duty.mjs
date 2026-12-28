@@ -159,10 +159,10 @@ try{
    assert(Date.now()<until,'readiness timeout');
    await sleep(50);
  }
- async function shot(label,view){
+ async function shot(label,view,yaw=0,pitch=0){
    console.log(label);
    await call({op:'view',view});
-   await call({op:'orbit',yaw:0,pitch:0});
+   await call({op:'orbit',yaw,pitch});
    await step({},12);
    const path=join(out,label+'.png');
    const s=validateReadinessFaults(await call({op:'capture',path}));

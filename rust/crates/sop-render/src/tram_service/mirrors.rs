@@ -153,7 +153,7 @@ impl Mirrors {
         pass.set_pipeline(&self.pipeline[index]);
         for (i, s) in views.sides.iter().enumerate() {
             let x = if i == 0 { w * 0.012 } else { w * 0.988 - width };
-            pass.set_viewport(x, h * 0.42, width, height, 0., 1.);
+            pass.set_viewport(x, h * 0.285, width, height, 0., 1.);
             pass.set_bind_group(0, &s.bind, &[]);
             pass.draw(0..3, 0..1);
         }
