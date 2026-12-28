@@ -121,16 +121,29 @@ export async function paint({font,width,height,stops}){
     if(name)symbol(name,x,y,n/24,black);
     lamps.push({label:name||'spare',data:[side,x,y,n,id]});
   }
+  // Print the tiny contact shadow into the shared single-channel mask.
+  // Bright ink and the lamp symbols keep their own coverage.
+  function socket(x,y,w,h,r){
+    g.save();
+    g.shadowColor='rgba(0,0,0,.64)';
+    g.shadowBlur=s*2.7;
+    g.shadowOffsetY=s*1.6;
+    box(x,y,w,h,r,'#222222');
+    g.restore();
+  }
   function capsule(x,y,w=26,h=56){
+    socket(x,y,w,h,Math.min(w,h)*.42);
     box(x,y,w,h,Math.min(w,h)*.42,foil,'#dddddd',1.15);
   }
   function tactile(id,x,y,mark='',d=19){
-    box(x,y,d+2,d+2,d/2+1,'#aaaaaa');
+    socket(x,y,d+.6,d+.6,d/2+.3);
+    box(x,y,d+2.25,d+2.25,d/2+1.12,'#dadada');
     box(x,y,d,d,d/2,key);
     if(mark)symbol(mark,x,y,d/22);
     button(id,x,y,d,d);
   }
   function selector(x,y,keys,caption,w=83,h=62){
+    socket(x,y,w,h,7);
     box(x,y,w,h,7,foil,ink);
     const count=keys.length,da=2.58/count,outer=h*.78,inner=h*.4;
     g.save();g.translate(x,y+h*.32);
@@ -149,7 +162,8 @@ export async function paint({font,width,height,stops}){
     if(caption)label(caption,x,y+h*.5+6,5.8,w+5);
   }
   function soft(id,x,y,mark,w=20,h=19){
-    box(x,y,w,h,1.6,key,ink,1.45);
+    socket(x,y,w,h,1.6);
+    box(x,y,w,h,1.6,key,ink,1.35);
     symbol(mark,x,y,.81);
     button(id,x,y,w,h);
   }
@@ -253,10 +267,12 @@ export async function paint({font,width,height,stops}){
   label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
   capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
   capsule(40,217);lamp('speaker',40,205,20);tactile('Announce',40,229);
-  label('HLÁŠENÍ ZASTÁVEK',40,251,5.3,61);
+  label('HLÁŠENÍ|ZASTÁVEK',40,251,5.4,48);
+  socket(129,175,111,125,9);
   box(129,175,111,125,9,foil,ink);
   for(const [name,x,y,t] of [['Open',98,139,'OTEVÍRÁNÍ'],['Close',160,139,'ZAVÍRÁNÍ'],['First',98,205,'PRVNÍ'],['Release',160,205,'UVOLNĚNÍ']]){
-    box(x,y,35,35,18,black,ink,1.8);
+    socket(x,y,36,36,18);
+    box(x,y,35,35,18,black,ink,1.2);
     box(x,y,28,28,14,'#eeeeee');
     g.save();g.translate(x,y);
     if(name==='Close'){
@@ -281,6 +297,8 @@ export async function paint({font,width,height,stops}){
   }
   selector(292,211,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',104,67);
   box(292,224,19,19,10,key,ink,1);symbol('wiper',292,224,.83);button('Wash',292,224,19);
+  socket(218,208,36,36,18);
+  box(218,208,36,36,18,'#111111','#666666',.7);
   button('TurnLeft',204,208,23,34);button('TurnRight',232,208,23,34);
   label('SMĚROVKY',218,239,6.2);
 

@@ -1,0 +1,281 @@
+// Sheet, switchgear and close fittings for the 15T. See cab/geometry.rs.
+fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
+    let tag=u32(round(i.glow));
+    let flags=i.caption;
+    let settings=i.settings.x;
+    let slot=(flags>>17u)&127u;
+    let day=clamp(light.radiance.y*.46,0.,1.);
+    let sky=vec3f(.787,.881,1.);
+    let warm=vec3f(1.,.85,.65);
+    let lamp=f32((settings>>21u)&3u);
+    let p=i.local;
+    let reading=smoothstep(-.47,-.15,p.z);
+    let cabin=select(lamp*.32,.65*reading,lamp==3.);
+    let film=i.facet;
+    let edge=min(film,vec2f(1.)-film);
+    let n=normalize(i.local_n);
+    let fresnel=pow(1.-clamp(dot(n,v),0.,1.),3.);
+    let reflection=reflect(-v,n);
+    let h=normalize(v+light.sun.xyz);
+    let shiny=max(0.,dot(n,h));
+    let texel=select(i.uv,i.uv*vec2f(424.,320.),tag==1u||tag==2u);
+    let lod=clamp(log2(max(.01,max(length(dpdx(texel)),length(dpdy(texel)))))-.23,0.,5.);
+    let footprint=max(length(dpdx(p)),length(dpdy(p)));
+    let grain=(tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*726.)-.5)
+        *(1.-smoothstep(.0008,.0032,footprint));
+    let lamp_power=.59+.137*f32((settings>>17u)&7u);
+    if tag==1u || tag==2u {
+        if (i.settings.w&3u)<=1u || tag==2u && (i.settings.w&536870912u)!=0u {return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;}
+        var col=vec3f(0.);
+        if tag==1u {col=cab_lcd(texel,i,lod);}
+        else {col=cab_terminal(texel,i,lod);}
+        let frame=smoothstep(0.,.027,min(edge.x,edge.y));
+        let sheen=.005+.017*(1.-film.y)+.08*fresnel+.013*smoothstep(.57,.74,film.x-.31*film.y);
+        let backlight=select(.47+.17*f32((flags>>13u)&7u),.54+.66*day,(settings&256u)!=0u);
+        return col*(.64+.36*frame)*backlight+sky*day*sheen+warm*.013*cabin;
+    }
+    let sun=day*max(0.,dot(n,light.sun.xyz));
+    let room=vec3f(.047,.052,.061)+sky*day*(.45+.23*max(n.y,0.))+warm*(cabin*.57+sun*.28);
+    let d=film*2.-1.;
+    let r=length(d);
+    let pixel=max(.01,length(fwidth(film)));
+    let lens=tag>=21u && tag<=51u;
+    let key=tag>=100u;
+    if tag==3u || key || lens {
+        // The unmarked corner above the switch controls doubles as the
+        // HVAC print tile. Keep the exposed sheet uniform, including mips.
+        let hidden=tag==3u && (cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
+            cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
+            cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)));
+        let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
+        let paper=vec3f(.006,.007,.010)+vec3f(.753,.766,.772)*pow(mask,2.44);
+        // The laminated key surrounds are warmer than the grey steel below.
+        let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.365,.57,mask));
+        let vinyl=vec3f(.084,.076,.056)*satin;
+        let tint=smoothstep(.19,.62,mask);
+        let text=warm*tint*.081*lamp_power*(1.-day)*select(0.,1.,(i.settings.w&3u)>1u);
+        let ink_lit=smoothstep(.35,.91,mask);
+        let side=smoothstep(.059,.39,-p.z)*.26+smoothstep(.639,.886,p.z)*.47;
+        let bounce=.40+.18*smoothstep(-.4,-.17,p.y)+side;
+        let surround=room*mix(bounce,1.,ink_lit);
+        // The red TÍSEŇ insert surrounds the unilluminated button on
+        // the battery panel. Keep its narrow white keyline and type.
+        let distress=cab_inside(i.uv,vec2f(983.63,113.23),vec2f(18.,37.));
+        let film_colour=select(vinyl,vec3f(.356,-.027,-.016)*satin,distress);
+        var surface=((paper+film_colour)*(1.+grain*.071))*surround+text;
+        if tag==3u {
+            // Light falloff from the rolled top lip and the two panel returns.
+            let seam=(.44+.56*smoothstep(.0,.062,edge.x));
+            let falloff=.32+.68*smoothstep(0.,.142,edge.y);
+            let chamfer=1.-smoothstep(.0,.006,min(edge.x,edge.y));
+            let rake=.46+.54*smoothstep(-.4,.51,p.z+.46*p.x);
+            let soft=.003+.007*rake*(1.-film.y)+.024*fresnel+.013*pow(shiny,24.);
+            let lip=vec3f(.074,.019,.009)*pow(max(0.,1.-12.*film.y),2.);
+            let spill=sky*(.015*side+.003*grain+.018*chamfer)+lip;
+            return (surface+day*(spill+sky*soft))*seam*falloff;
+        }
+        let k=tag-100u;
+        let pushed=key && slot==k+1u;
+        let selected_key=key && cab_active(k,i);
+        let door=k==4u || k==5u || k==6u || k==8u;
+        if lens || door || k==2u {
+            let square=tag==30u||tag==31u;
+            let shape=select(r,max(abs(d.x),abs(d.y)),square);
+            if shape>1.{discard;}
+            let symbol=smoothstep(.074,.826,mask);
+            let band=.039*smoothstep(.69,.98,-d.y)+.014*pow(shape,6.);
+            if k==2u {
+                let bevel=smoothstep(.73,.94,r);
+                return room*i.c*(.53+.41*bevel)+sky*day*(band+.063*bevel*max(0.,-d.y));
+            }
+            let id=select(select(14u,12u,k==6u),tag-20u,lens);
+            let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
+            let on=select(pushed,cab_lamp(id,i),lens);
+            let face=.057+.943*symbol;
+            let rim=1.-.41*smoothstep(.77,1.,shape);
+            let dome=.963-.17*d.y+.074*max(0.,1.-shape*shape);
+            let shell=room*(colour*select(.326,.72,door)+vec3f(.021))*rim*dome*face;
+            // Small surface-mounted LEDs are brightest at the centre.
+            // Behind the rectangular brake lenses the emitter is round.
+            let miniature=id==9u || (id>=15u && id<=18u && id!=17u) || id>=22u && id<=26u;
+            let hotspot=1.-smoothstep(.08,.99,r);
+            let amber=id==24u || id==25u;
+            let scatter=select(.058,.21,miniature||amber||id==10u);
+            let source=mix(colour,vec3f(1.),scatter*hotspot);
+            let strength=select(1.47,2.17,miniature);
+            let bloom=source*lamp_power*select(0.,strength,on)*(.33+.89*hotspot);
+            let edge_light=sky*(band+.002+grain*.003)*(.16+.84*day);
+            return shell+face*bloom+edge_light;
+        }
+        let pad=k>=14u && k<=19u;
+        let selector=(k>=32u && k<=34u)||(k>=38u && k<=41u)||
+            (k>=43u && k<=46u)||k==58u||(k>=61u && k<=63u);
+        let soft=k==3u||k>=10u && k<=12u||k>=20u && k<=29u||k>=53u && k<=57u||k==71u||k==72u;
+        // A rectangular pick target may cover a triangular or arc-shaped
+        // membrane. Only the dark elastomer is raised above the printed foil.
+        if (selector||pad) && mask>.152 {discard;}
+        if !selector && !pad && !soft && r>.99 {discard;}
+        let bevel=1.-smoothstep(.42,.98,r);
+        let centre=sky*day*(.011+.028*smoothstep(-.63,.69,-d.y))*bevel;
+        let polish=.042*max(0.,-d.y)*smoothstep(.61,.79,r)*(1.-smoothstep(.79,.98,r));
+        surface+=centre+day*sky*polish;
+        if selected_key && !pad && (i.settings.w&3u)!=0u{
+            let led=length(d-vec2f(-.51,-.49));
+            surface+=cab_green*lamp_power*(1.-smoothstep(.078,.267,led));
+        }
+        if pushed {surface=mix(surface,.78*surface+vec3f(.023,.042,.044),bevel);}
+        return surface;
+    }
+    if tag==13u {
+        if r>1.{discard;}
+        // Countersunk cross-head, annular bevel and a darker washer. Filter
+        // both edges of the recess before it becomes smaller than one pixel.
+        let key=vec2f(.9063,.4226);
+        let turned=abs(vec2f(dot(d,key),dot(d,vec2f(-key.y,key.x))));
+        let blade=min(turned.x,turned.y)+r*.086;
+        let slot=(1.-smoothstep(.064,.12+pixel*.41,blade))*(1.-smoothstep(.363,.512+pixel*.26,r));
+        let dx=dot(d,vec2f(.62,.785));
+        let crescent=smoothstep(.18,.62,abs(dx))*(1.-smoothstep(.65,.94,r));
+        let bevel=smoothstep(.55,.71,r)*(1.-smoothstep(.72,.86,r));
+        let groove=smoothstep(.39,.50,r)*(1.-smoothstep(.5,.58,r));
+        let shade=.152-.19*dx+.66*bevel-.076*groove+.42*crescent;
+        let steel=vec3f(1.,.882,.772)*clamp(shade,.05,1.)*room;
+        let edge=vec3f(.014,.012,.011)*room;
+        let cut=max(slot,smoothstep(.77,.92,r));
+        return mix(steel,edge,cut);
+    }
+    if tag==18u || tag==88u {
+        if r>1.{discard;}
+        let cap=vec3f(.75,.018,.012)*(.8+.41*smoothstep(.76,.94,r));
+        let lettering=cab_tex(vec2f(1488.,320.)+i.uv*48.,lod+.15);
+        return mix(cap,vec3f(.791),lettering)*room+sky*day*(.046-.037*d.y);
+    }
+    if tag==11u {
+        let thread=tram_noise(vec2f(p.z*390.,p.y*6600.));
+        return (i.c+vec3f(thread*.023))*room+sky*day*(.022+.06*film.y);
+    }
+    if tag==4u || tag==62u || tag==66u || tag==68u {
+        // A broad window, dark strip under the monitors and red reflected
+        // return. Reflection bands follow the tilted stainless stem and
+        // the chrome sleeve independently as the controller pivots.
+        let up=reflection.y;
+        let window=smoothstep(.017,.139,up)*(1.-smoothstep(.535,.72,up));
+        let stripe=smoothstep(-.01,.018,up)*(1.-smoothstep(.025,.081,up));
+        let corona=pow(shiny,94.);
+        let at=i.uv*2.-1.;
+        var bands=.036+.64*window+.20*smoothstep(.43,.88,up)+.74*corona+.385*stripe;
+        let lower=vec3f(.234,.023,.009)*smoothstep(.0,.13,-up)*(1.-smoothstep(.13,.21,-up));
+        let brushed=tram_noise(vec2f(at.x*84.,p.z*1560.));
+        if tag==66u {
+            // The stem, unlike its end collars, has a lengthwise grain.
+            let wear=tram_noise(vec2f(at.x*148.,p.y*75.))-.5;
+            let glint=1.-smoothstep(.015,.187,abs(at.x-.512-.08*dot(n,v)));
+            let bright=1.-smoothstep(.024,.422,abs(at.x-.79));
+            let polished=.079+.625*glint+.143*bright+.32*bands+.061*wear;
+            let pin=vec3f(.257,.084,.013)*(1.-smoothstep(.0,.05,abs(at.x-.265)));
+            let contact=.46+.54*smoothstep(.092,.106,p.y)*(1.-smoothstep(.124,.138,p.y));
+            return contact*((sky*polished+pin+lower*.45)*(.067+.908*day)+warm*.188*cabin);
+        }
+        if tag==68u {
+            let frame=1.-smoothstep(.024,.081,abs(p.z+.009+.033*at.y));
+            bands=(bands+.204*window+.063)*(.97-.245*frame);
+        }
+        return (sky*bands+lower)*(.047+.94*day)*(.958+brushed*.068)+warm*(.045+.25*window)*cabin+i.c*.047;
+    }
+    if tag==61u || tag==63u || tag==64u || tag==67u {
+        // Black phenolic grip, elastic gaiter and the door key's rubber
+        // collar have distinct roughness. The enamel catches light in a
+        // narrow band along each tapered end of the handle.
+        let slick=tag==67u||tag==61u;
+        let highlight=pow(shiny,select(14.,65.,slick));
+        let band=1.-smoothstep(.0,select(.25,.082,slick),abs(.63-reflection.y));
+        let skylight=smoothstep(-.045,.27,reflection.y);
+        let rim=pow(1.-clamp(dot(n,v),0.,1.),5.);
+        let sheen=select(.017,.071,slick)*band+.008*skylight+.12*rim;
+        let shell=select(.48,.31,slick)*i.c*(1.+grain*.104);
+        let gloss=select(.054,.21,slick)*highlight;
+        return shell*room+(sheen+gloss)*(sky*day+warm*.35*cabin);
+    }
+    if tag==65u {
+        // A narrow metal bezel around a rubber ring.
+        let up=reflection.y;
+        let finish=vec3f(.553,.568,.571)*(.76+.26*up+grain*.035);
+        return (finish+sky*(.123*fresnel+.26*pow(shiny,28.)))*room;
+    }
+    if tag==12u || tag==19u {
+        let rib=abs(fract(select(film.y*9.,film.x*23.,tag==19u))-.5);
+        let comb=select(.13+.234*smoothstep(.15,.24,rib),.05+.71*smoothstep(.14,.28,rib),tag==19u);
+        return (i.c+vec3f(.083))*room*comb;
+    }
+    if tag==14u {
+        // Contact shadows at the roller, the end of the pen and the sheet.
+        let z=abs(p.z);
+        let recess=length(max(abs(p.xz-vec2f(.597,-.418))-vec2f(.108,.052),vec2f(0.)));
+        let cap=length(vec2f(p.x-.706-(p.z+.542)*.39,max(0.,abs(p.z+.542)-.065)));
+        let side=mix(.37,1.,smoothstep(.334,.417,z));
+        let lip=1.-.92*smoothstep(.586,.807,p.x+max(0.,z-.398)*.37);
+        let ao=(.35+.65*smoothstep(0.,.045,recess))*(.19+.81*smoothstep(.003,.019,cap));
+        let brushed=tram_noise(p.xz*vec2f(196.,9.));
+        let glow=.087*exp(-abs(p.z+.643+.21*p.x)*11.)*day;
+        let hand=length((p.xz-vec2f(.385,-.522))*vec2f(.86,1.35));
+        let polish=.042*(1.-smoothstep(.04,.196,hand));
+        let lines=.31*(1.-smoothstep(.316,.43,brushed))*(1.-smoothstep(.12,.27,hand));
+        let wipe=tram_noise((p.xz+vec2f(.032*p.z,.018*p.x))*vec2f(53.,122.));
+        let glint=polish*abs(.35+.45*grain+lines+wipe*.27);
+        let dark=1.-.26*smoothstep(.427,.617,p.x)*(1.-smoothstep(.36,.622,z));
+        let sheen=sky*(.69*glow+day*glint)+warm*cabin*.013;
+        return (i.c*(1.+grain*.074+brushed*.051)*room+sheen)*side*lip*ao*dark;
+    }
+    if tag==55u {
+        if r>1. {discard;}
+        let lip=smoothstep(.72,.74,r)*(1.-smoothstep(.97,.995,r));
+        let brass=vec3f(.28,.183,.124)*(.35+day)+sky*day*.39*max(0.,-d.y);
+        let globe=vec3f(.29,.26,.23)*room*(.28+.51*r*r)+warm*cabin*1.41;
+        return mix(globe,brass,lip);
+    }
+    if tag==56u {return vec3f(.003,.005,.009)+sky*(.011+.054*fresnel)*day;}
+    if tag==54u || tag==57u {return rack_surface(i,tag,lod,room,slot);}
+    if tag==58u {
+        let rim=1.-smoothstep(.056,.118,min(edge.x,edge.y));
+        let glint=smoothstep(.57,.77,film.x-.33*film.y);
+        return room*(vec3f(.146,.006,.003)+sky*(.36*rim+glint*.056+fresnel*.14));
+    }
+    if tag==59u {
+        if r>1.{discard;}
+        let grille=length(fract(film*vec2f(16.,13.))-.5);
+        return room*vec3f(.008+.037*smoothstep(.21,.32,grille)+.16*smoothstep(.84,.91,r));
+    }
+    if tag==60u {
+        let ribs=abs(fract(p.y*196.+p.x*33.)-.5);
+        return room*(vec3f(.009)+vec3f(.063)*smoothstep(.15,.43,ribs));
+    }
+    if tag==9u && n.y>.55 {
+        let stitch=abs(fract(vec2f(p.x+p.z,p.z-p.x)*24.)-.5);
+        let tread=(1.-smoothstep(.11,.18,stitch.x))*(1.-smoothstep(.26,.41,stitch.y));
+        return (i.c+vec3f(.107*tread+grain*.03))*room*.73;
+    }
+    if tag==8u {
+        let contact=1.-.78*smoothstep(.57,.942,p.x);
+        let edge_light=.008+.03*pow(shiny,36.)+.053*fresnel;
+        let fall=mix(.12,.59,smoothstep(.436,.58,-p.y))*(1.-.83*smoothstep(.63,1.18,-p.y));
+        let brushed=tram_noise(vec2f((p.x+p.z)*18.,p.y*830.))-.5;
+        let ao=select(.68,contact*fall,p.y<-.4);
+        return (i.c*room*(1.+brushed*.044)+sky*day*edge_light)*ao;
+    }
+    if tag==15u || tag==16u {
+        return i.c*room*.48+vec3f(.013)*max(n.y,0.)*day;
+    }
+    let vinyl=tag==7u||tag==5u;
+    let polished=tag==6u;
+    let rough=select(select(.2,.31,vinyl),.12,polished);
+    let strength=select(select(.045,.047,vinyl),.296,polished);
+    let spec=pow(shiny,1./(rough*rough));
+    let gloss=strength*(spec+.55*fresnel+.24*smoothstep(.14,.81,reflection.y));
+    let ao=select(1.,.56+.44*smoothstep(-.31,.27,n.y),vinyl);
+    let nick=tram_noise(vec2f((p.z+.277*p.y)*362.,p.x*102.));
+    let clearcoat=select(0.,.064*smoothstep(.02,.84,reflection.y)+.037*pow(shiny,7.),polished);
+    let bump=select(grain*rough*.54,.047*grain+.077*nick,vinyl);
+    let base=select(i.c,i.c*vec3f(.78,.68,.69),polished);
+    let surface=base*(1.+bump)+sky*clearcoat*day;
+    return (surface*room+sky*gloss*day+warm*gloss*cabin)*ao;
+}

@@ -29,6 +29,14 @@ const GRILLE: u32 = 19;
 const PEDAL: u32 = 12;
 const TOP: u32 = 14;
 const LIGHT: u32 = 20;
+const STALK: u32 = 61;
+const PIN: u32 = 62;
+const BOOT: u32 = 63;
+const COLLAR: u32 = 64;
+const FLANGE: u32 = 65;
+const STEM: u32 = 66;
+const GRIP: u32 = 67;
+const SLEEVE: u32 = 68;
 const KEY: u32 = 100;
 
 struct Mesh<'a> {
@@ -182,6 +190,24 @@ impl Mesh<'_> {
             rect,
         );
     }
+    // Mitre both cylindrical rails at the true bend of the steel sheet.
+    // The paint is continuous across the joint, even at grazing angles.
+    fn rail_joint(&mut self, first: usize, side: i32) {
+        let half = width(side) as f32 * 0.0005;
+        let undo = self.rot.conjugate();
+        for v in &mut self.out[first..self.n] {
+            let mut px = undo * (Vec3::from_array(v.position) - self.base);
+            let dir = if px.z < 0. { -1 } else { 1 };
+            if (side + dir).abs() > 2 {
+                continue;
+            }
+            let neighbour = plate(side + dir).1;
+            let turn = self.rot.angle_between(neighbour);
+            px.z = dir as f32 * (half + px.x * (0.5 * turn).tan());
+            v.position = (self.base + self.rot * px).to_array();
+        }
+    }
+
     fn plates(&mut self) {
         for side in -2..=2 {
             (self.base, self.rot) = plate(side);
@@ -200,6 +226,7 @@ impl Mesh<'_> {
                 );
             }
             // Continuous rolled red edge over black gasket and padded lower rail.
+            let rails = self.n;
             self.block(
                 vec3(0.021, 0.137, 0.),
                 vec3(0.064, 0.011, w + 0.003),
@@ -222,9 +249,10 @@ impl Mesh<'_> {
                 VINYL,
                 16,
             );
+            self.rail_joint(rails, side);
             for z in [-w * 0.5 + 0.009, w * 0.5 - 0.009] {
                 for y in [-0.119, 0.119] {
-                    self.face(vec3(-0.0012, y, z), 0.012, 0.012, STEEL, SCREW);
+                    self.face(vec3(-0.0012, y, z), 0.0114, 0.0114, STEEL, SCREW);
                 }
             }
             if side == 0 {
@@ -268,7 +296,7 @@ impl Mesh<'_> {
                 if (22..=24).contains(&id) {
                     0.0122
                 } else {
-                    0.0032
+                    0.0014
                 },
                 LIGHT + id,
             );
@@ -329,11 +357,11 @@ impl Mesh<'_> {
                         p,
                         Vec3::X,
                         &[
-                            (-0.0105, 0.013, STEEL, CHROME),
-                            (-0.009, 0.015, BLACK, SEAL),
-                            (-0.004, 0.015, STEEL, CHROME),
-                            (-0.003, 0.018, BLACK, 0),
-                            (0., 0.018, DARK, 0),
+                            (-0.0105, 0.013, STEEL, FLANGE),
+                            (-0.011, 0.01365, DARK, COLLAR),
+                            (-0.009, 0.0168, STEEL, FLANGE),
+                            (-0.008, 0.0178, BLACK, SEAL),
+                            (0., 0.0178, DARK, 0),
                         ],
                         14,
                     );
@@ -352,24 +380,35 @@ impl Mesh<'_> {
         }
         // Two directions of the sprung stalk share one boot.
         (self.base, self.rot) = plate(1);
+        let pivot = local(1, 218, 208, 0.);
+        let first = self.n;
         self.turned(
-            local(1, 218, 208, 0.),
+            pivot,
             Vec3::X,
             &[
-                (-0.044, 0.0001, BLACK, VINYL),
-                (-0.042, 0.008, BLACK, VINYL),
-                (-0.029, 0.008, STEEL, CHROME),
-                (-0.028, 0.004, STEEL, CHROME),
-                (-0.021, 0.004, DARK, SEAL),
-                (-0.019, 0.011, BLACK, SEAL),
-                (-0.016, 0.009, BLACK, SEAL),
-                (-0.013, 0.014, BLACK, SEAL),
-                (-0.010, 0.012, BLACK, SEAL),
-                (-0.006, 0.017, BLACK, SEAL),
-                (0., 0.018, BLACK, SEAL),
+                (-0.051, 0., BLACK, STALK),
+                (-0.049, 0.0075, BLACK, STALK),
+                (-0.033, 0.009, STEEL, PIN),
+                (-0.032, 0.004, STEEL, PIN),
+                (-0.023, 0.004, DARK, BOOT),
+                (-0.021, 0.011, BLACK, BOOT),
+                (-0.017, 0.009, BLACK, BOOT),
+                (-0.014, 0.014, BLACK, BOOT),
+                (-0.010, 0.012, BLACK, BOOT),
+                (-0.006, 0.017, BLACK, BOOT),
+                (0., 0.018, BLACK, BOOT),
             ],
-            10,
+            12,
         );
+        // Preserve the actual panel axis and pivot through both folds.
+        // The shader flexes the bellows less than the rigid portion.
+        let origin = self.base + self.rot * pivot;
+        let normal = self.rot * Vec3::X;
+        for v in &mut self.out[first..self.n] {
+            let arm = Vec3::from_array(v.position) - origin;
+            let flex = (-arm.dot(normal) / 0.023).clamp(0., 1.);
+            v.opening = (arm * flex).to_array();
+        }
     }
 
     fn shell(&mut self) {
@@ -744,7 +783,7 @@ impl Mesh<'_> {
             Vec3::ZERO,
             Vec3::Z,
             &[
-                (-0.075, 0.0002, BLACK, VINYL),
+                (-0.075, 0., BLACK, VINYL),
                 (-0.057, 0.0048, RED, LACQUER),
                 (0.038, 0.0052, STEEL, CHROME),
                 (0.04, 0.005, RED, LACQUER),
@@ -766,7 +805,7 @@ impl Mesh<'_> {
             Vec3::ZERO,
             Vec3::Z,
             &[
-                (-0.035, 0.0001, BLACK, SATIN),
+                (-0.035, 0., BLACK, SATIN),
                 (-0.035, 0.078, GRAPHITE, VINYL),
                 (-0.032, 0.082, BLACK, VINYL),
                 (-0.016, 0.082, DARK, SEAL),
@@ -775,14 +814,14 @@ impl Mesh<'_> {
                 (0.016, 0.082, BLACK, VINYL),
                 (0.032, 0.082, GRAPHITE, VINYL),
                 (0.035, 0.079, BLACK, SATIN),
-                (0.035, 0.0001, BLACK, 0),
+                (0.035, 0., BLACK, 0),
             ],
             28,
             14,
         );
         self.card(
-            vec3(0., 0.052, 0.0351),
-            -Vec3::X * 0.014,
+            vec3(0., 0.052, 0.0355),
+            Vec3::X * 0.014,
             Vec3::Y * 0.014,
             STEEL,
             SCREW,
@@ -836,7 +875,7 @@ impl Mesh<'_> {
                 (0.075, 0.022, BLACK, VINYL),
                 (0.086, 0.022, BLACK, VINYL),
                 (0.089, 0.017, STEEL, CHROME),
-                (0.092, 0.013, STEEL, CHROME),
+                (0.092, 0.013, STEEL, STEM),
                 (0.139, 0.014, BLACK, SEAL),
                 (0.147, 0.016, BLACK, 0),
             ],
@@ -847,22 +886,22 @@ impl Mesh<'_> {
             vec3(0., BELL.y, 0.),
             Vec3::Z,
             &[
-                (-0.101, 0., DARK, VINYL),
-                (-0.101, 0.012, BLACK, VINYL),
+                (-0.101, 0., DARK, GRIP),
+                (-0.101, 0.012, BLACK, GRIP),
                 (-0.096, 0.014, GRAPHITE, SATIN),
-                (-0.095, 0.017, DARK, VINYL),
-                (-0.090, 0.020, BLACK, VINYL),
-                (-0.032, 0.025, STEEL, CHROME),
-                (-0.028, 0.029, STEEL, CHROME),
-                (0.024, 0.029, STEEL, CHROME),
-                (0.028, 0.027, BLACK, VINYL),
-                (0.029, 0.026, BLACK, VINYL),
-                (0.061, 0.025, BLACK, VINYL),
-                (0.067, 0.023, BLACK, VINYL),
-                (0.068, 0.02, GRAPHITE, VINYL),
+                (-0.095, 0.017, DARK, GRIP),
+                (-0.090, 0.020, BLACK, GRIP),
+                (-0.032, 0.025, STEEL, SLEEVE),
+                (-0.028, 0.029, STEEL, SLEEVE),
+                (0.024, 0.029, STEEL, SLEEVE),
+                (0.028, 0.027, BLACK, GRIP),
+                (0.029, 0.026, BLACK, GRIP),
+                (0.061, 0.025, BLACK, GRIP),
+                (0.067, 0.023, BLACK, GRIP),
+                (0.068, 0.02, GRAPHITE, GRIP),
                 (0.072, 0.019, DARK, SEAL),
-                (0.072, 0.014, BLACK, VINYL),
-                (0.075, 0.014, BLACK, VINYL),
+                (0.072, 0.014, BLACK, GRIP),
+                (0.075, 0.014, BLACK, GRIP),
                 (0.077, 0.012, BLACK, 0),
             ],
             18,

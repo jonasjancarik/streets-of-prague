@@ -185,7 +185,7 @@ impl Button {
             | Self::ApexStop
             | Self::ApexDestination => 0.0015,
             Self::Bell | Self::Grip | Self::Flash => 0.,
-            _ => 0.0026,
+            _ => 0.0018,
         }
     }
 }

@@ -405,7 +405,8 @@ pub fn shader() -> Result<String> {
         crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
         concat!(include_str!("tram_service/instruments.wgsl"),"\n",
-            include_str!("tram_service/equipment.wgsl"),"\n",include_str!("tram_service.wgsl"))
+            include_str!("tram_service/equipment.wgsl"),"\n",
+            include_str!("tram_service/finish.wgsl"),"\n",include_str!("tram_service.wgsl"))
     ))
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}

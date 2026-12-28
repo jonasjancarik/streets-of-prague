@@ -92,8 +92,17 @@ struct TramOutput {
         o.settings.w|=((indications>>8u)&255u)<<24u;
         o.settings.y|=(indications>>16u)<<24u;
         o.facet=opening.xy;
-        o.local_n=(pose.model*vec4f(n,0.)).xyz;
+        var normal=n;
         at=cab_motion(p,n,u32(glow),o.caption,o.settings,pose.control.x);
+        if u32(glow)>=61u && u32(glow)<=63u && (o.settings.y&48u)!=0u {
+            // 20° about the upright of the raked panel. 'opening' is the
+            // radius from the pivot, weighted by the gaiter's flexibility.
+            let axis=vec3f(.305059,.952334,0.);
+            let s=select(-.34202,.34202,(o.settings.y&32u)!=0u);
+            at+=cross(axis,opening)*s+(dot(opening,axis)*axis-opening)*.0603074;
+            normal+=cross(axis,n)*s+(dot(n,axis)*axis-n)*.0603074;
+        }
+        o.local_n=(pose.model*vec4f(normal,0.)).xyz;
     }
     let world=pose.model*vec4f(at,1.);
     o.clip=eye_clip(camera.view_projection,eye_offset(pose.model,at,camera.eye.xyz),camera.eye.xyz);
