@@ -2,6 +2,7 @@
 //! Build once per tram bank. No per-frame tessellation or uploaded video.
 use super::*;
 
+mod fittings;
 mod header;
 mod moulding;
 mod wings;
@@ -43,6 +44,11 @@ const GRIP: u32 = 67;
 const SLEEVE: u32 = 68;
 const CAP_SKIRT: u32 = 79;
 const GRIP_END: u32 = 80;
+const TOEBOARD: u32 = 81;
+const ENAMEL: u32 = 82;
+const CYLINDER: u32 = 83;
+const PIVOT_CAP: u32 = 84;
+const PEN: u32 = 85;
 const KEY: u32 = 100;
 
 struct Mesh<'a> {
@@ -654,10 +660,6 @@ impl Mesh<'_> {
                 6,
             );
         }
-        // Two recessed screws in the kick panel, just below the rail.
-        for z in [-0.29, 0.29] {
-            self.face(vec3(0.914, -0.543, z), 0.017, 0.017, BLACK, SCREW);
-        }
     }
 
     fn cabinet(&mut self) {
@@ -674,7 +676,7 @@ impl Mesh<'_> {
             vec3(0.994, -0.83, 0.),
             vec3(0.156, 0.8, 0.884),
             GRAPHITE,
-            SATIN,
+            TOEBOARD,
         );
         self.block(
             vec3(0.953, -0.488, 0.),
@@ -682,6 +684,7 @@ impl Mesh<'_> {
             BLACK,
             VINYL,
         );
+        self.fittings();
         for s in [-1., 1.] {
             let at = |x, y, z| vec3(x, y, z * s);
             // The right cabinet terminates against the diagonal rack.
@@ -695,7 +698,7 @@ impl Mesh<'_> {
                 at(mid, (ceiling + floor) * 0.5, 0.58),
                 vec3(len, ceiling - floor, 0.455),
                 IVORY,
-                SATIN,
+                ENAMEL,
             );
             self.block(
                 at(mid, top - 0.032, 0.585),
@@ -751,7 +754,7 @@ impl Mesh<'_> {
                     at(0.408, -0.641, 0.345),
                     vec3(0.21, 0.273, 0.005),
                     IVORY,
-                    SATIN,
+                    ENAMEL,
                 );
             }
             for z in [0.382, 0.728] {
@@ -825,30 +828,7 @@ impl Mesh<'_> {
             RAIL,
             12,
         );
-        // The small red pen sits in a shallow recess under the switch sheet.
-        self.place(
-            vec3(0.651, -0.4198, -0.535),
-            Quat::from_rotation_y(facet(-2).1),
-        );
-        self.turned(
-            Vec3::ZERO,
-            Vec3::Z,
-            &[
-                (-0.075, 0., BLACK, VINYL),
-                (-0.057, 0.0048, RED, LACQUER),
-                (0.038, 0.0052, STEEL, CHROME),
-                (0.04, 0.005, RED, LACQUER),
-                (0.068, 0.0053, BLACK, SATIN),
-                (0.069, 0., BLACK, 0),
-            ],
-            9,
-        );
-        self.block(
-            vec3(-0.004, 0.004, 0.041),
-            vec3(0.003, 0.002, 0.047),
-            RED,
-            LACQUER,
-        );
+        self.pen();
         // Quadrant and fixed escutcheon of the master controller.
         self.place(PIVOT, Quat::IDENTITY);
         self.block(vec3(0., 0.029, 0.), vec3(0.178, 0.006, 0.081), DARK, SEAL);
@@ -870,12 +850,13 @@ impl Mesh<'_> {
             44,
             22,
         );
+        // Recessed brass head and soft bevel in the quadrant.
         self.card(
-            vec3(0., 0.049, 0.0355),
-            Vec3::X * 0.014,
-            Vec3::Y * 0.014,
+            vec3(0., 0.046, 0.0356),
+            Vec3::X * 0.021,
+            Vec3::Y * 0.021,
             STEEL,
-            SCREW,
+            PIVOT_CAP,
             [0., 0., 1., 1.],
         );
     }
