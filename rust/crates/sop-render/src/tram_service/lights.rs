@@ -247,20 +247,27 @@ mod tests {
             if kind==0 {
                 use crate::tram_service::cab;
                 let mut desk=Instance{draw:cab::DESK,surface:Surface::Cab,..rows[0]};
-                desk.instruments[6]=0x800000u32 as f32;
+                desk.instruments[0]=cab::motion(10.,0.75,5./7.);
+                desk.instruments[6]=0x8db000u32 as f32;
                 desk.instruments[7]=0xabcdefu32 as f32;
                 let mut lever=Instance{draw:cab::LEVER,..desk};
                 lever.instruments[7]=0xfeffu32 as f32;
-                let blade=Instance{draw:cab::WIPER,..desk};
+                let mut blade=Instance{draw:cab::WIPER,..desk};
+                blade.instruments[6]=511.; // collector up, clear windscreen
                 frame.prepare(&source,&[lever,desk,blade])?;
                 let hud=frame.rows[frame.ranges[cab::DESK].start as usize];
                 assert_eq!(frame.ranges[super::CAB_PANE],frame.ranges[cab::DESK]);
                 assert_eq!(frame.surfaces[super::CAB_PANE],Surface::Glass);
-                assert_eq!(hud.control,0xff800000);
+                assert_eq!(hud.control,0xff8db000);
                 assert_eq!(hud.aft,0xfeabcdef);
                 let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];
                 assert_eq!(f32::from_bits(arm.control),blade.opening);
                 assert_eq!(arm.aft,0xabcdef);
+                assert_eq!(arm.caption>>24,0xdb);
+                let [first,last]=k.sections[0].fleet_series.unwrap();
+                assert!(arm.text[0]<0.);
+                assert_eq!((-arm.text[0]) as u64 & 16383,first+desk.id%(last-first+1));
+                assert_eq!((-arm.text[0]) as u32 >> 21,5);
                 crate::tram_service::saloon::check_bases(&source);
                 // No phantom boardings from a partial car. Store exactly one
                 // extra range on the full articulated picture, with no realloc.

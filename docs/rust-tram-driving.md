@@ -293,7 +293,10 @@ Check the space just in front of the tram with camera 5.
   illumination on the left. The street lighting system renders the pools
   and markers when night lighting is active.
 * **Visibility.** Use the two sunblind keys under the mirror pad to move
-  the hem in four steps. The wiper selector has intermittent, off, slow
+  the hem in four steps. Sunlight reaches the desk through the windscreen
+  and side windows. The moving hem, header, window posts and red lip
+  shade the controls, with street shadows sampled outside the car.
+  The wiper selector has intermittent, off, slow
   and fast settings and a single sweep. Wash requests three strokes. The motor parks
   the blade after finishing the current cycle. The pane uses the crank angle
   and time since the last pass to clear droplets and let them accumulate

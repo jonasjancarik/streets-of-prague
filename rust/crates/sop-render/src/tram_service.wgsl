@@ -112,15 +112,18 @@ struct TramOutput {
     }
     if o.surface==7u {
         o.caption=u32(pose.text.z)|(pose.caption&0xff000000u);
-        let motion=u32(pose.text.x);
+        let motion=u32(abs(pose.text.x));
         let pressure=f32(motion>>21u)/7.;
         o.forward=vec3f(f32(motion&2047u)*.05,f32((motion>>11u)&1023u)*.002-1.,pose.text.w);
         if u32(glow)==2u {
             // Fixed APEX display carries fleet, radio state and clock.
             let combined=u32(pose.text.w);
-            o.forward=vec3f(pose.text.x,f32(combined>>17u),f32(combined&131071u));
+            o.forward=vec3f(f32(motion&16383u),f32(combined>>17u),f32(combined&131071u));
         }
         o.settings=vec4u(pose.caption&0xffffffu,pose.control&0xffffffu,pose.aft&0xffffffu,u32(pose.text.y));
+        // WIPER carries the crank as a float, not a row of switches.
+        // Match the blinds on the rack and desk even during a full wipe.
+        if pose.text.x<0. {o.settings.y=(pose.caption>>24u)<<12u;}
         let indications=pose.surface>>3u;
         o.settings.x|=(indications&255u)<<24u;
         o.settings.w|=((indications>>8u)&255u)<<24u;
@@ -171,6 +174,12 @@ struct TramOutput {
             normal+=cross(axis,n)*s+(dot(n,axis)*axis-n)*.0603074;
         }
         o.local_n=(pose.model*vec4f(normal,0.)).xyz;
+        if o.surface==7u && glow!=1. && glow!=2. {
+            // Share the two unused speed/effort components of static
+            // surfaces with daylight. The clock stays live on every lamp.
+            let side=normalize(pose.model[2].xz);
+            o.forward=vec3f(side.y,-side.x,o.forward.z);
+        }
     }
     let world=pose.model*vec4f(at,1.);
     o.clip=eye_clip(camera.view_projection,eye_offset(pose.model,at,camera.eye.xyz),camera.eye.xyz);

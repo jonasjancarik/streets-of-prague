@@ -1,10 +1,63 @@
 // Sheet, switchgear and close fittings for the 15T. See cab/geometry.rs.
+// Trace the sun back to the side windows or the raked windscreen. These
+// are cab-space dimensions from geometry.rs. The street shadow map takes
+// over outside the body. The stock shadow caster has no interior detail.
+fn cab_daylight(i:TramOutput,n:vec3f,tag:u32)->vec3f {
+    let light_dir=light.sun.xyz;
+    let cosine=dot(light_dir,n);
+    if light.radiance.y<.066 || cosine<.002 || light_dir.y<.001 {return vec3f(0.);}
+    // The displays carry instrument data instead of a heading. Their flat
+    // normal fixes the same frame, including the 0.913 rad terminal facet.
+    var axis=i.forward.xy;
+    if tag==1u || tag==2u {
+        let q=normalize(n.xz);
+        axis=select(-q,-.61136*q+.79135*vec2f(-q.y,q.x),tag==2u);
+    }
+    let dir=vec3f(dot(light_dir.xz,axis),light_dir.y,dot(light_dir.xz,vec2f(-axis.y,axis.x)));
+    let on_grip=(tag>=66u && tag<=68u)||tag==80u||tag==102u;
+    let p=select(i.local,vec3f(.544,-.311,-.356),on_grip);
+    // A broad, soft reveal on the jamb. The narrow dark band on the
+    // right is the fixed edge of the driver's door.
+    let side=select(-.807,1.486,dir.z>0.);
+    let side_t=abs(side-p.z)/max(.001,abs(dir.z));
+    let side_p=p.xy+side_t*dir.xy;
+    let side_gap=min(min(.724-side_p.y,side_p.y+.153),
+        min(side_p.x+.412,.787-side_p.x-.181*side_p.y));
+    let jamb=select(1.,smoothstep(.019,.046,abs(side_p.x-.215)),dir.z>0.);
+    let lateral=smoothstep(-.018,.021,side_gap)*jamb;
+
+    // Roof header and the two A-pillars. The small gap outside the fabric
+    // remains open when its rail follows the guide to the last stop.
+    let rake=dir.x+.246*dir.y;
+    let front_t=(1.03-p.x-.246*p.y)/max(rake,.001);
+    let at=p+front_t*dir;
+    let gap=min(min(.624-at.y,at.y+.174),1.-abs(at.z-.34));
+    let blind_t=(.8445-p.x-.311*p.y)/max(dir.x+.311*dir.y,.001);
+    let blind=p+dir*blind_t;
+    let hem=.687-f32((i.settings.y>>12u)&255u)*(.504/255.);
+    let weave=smoothstep(-.014,.016,min(blind.y-hem,.934-abs(blind.z-.34)));
+    let shade=select(1.,1.-.94*weave,blind_t>=0.);
+    let front=smoothstep(-.02,.022,gap)*shade*step(.01,rake);
+
+    // Low sunlight grazing over the red dash must clear the top return
+    // before it can hit the pan or the footboard.
+    let top_ray=p.xz+dir.xz*max(0.,-.149-p.y)/dir.y;
+    let lip=top_ray.x+.96*max(0.,abs(top_ray.y)-.36);
+    let over=select(1.,1.-smoothstep(.69,.81,lip),p.y<-.205);
+    let opening=max(lateral,front)*over;
+    if opening<.002 {return vec3f(0.);}
+    let travel=select(front_t,side_t,lateral>front);
+    let outside=i.world+light_dir*(min(travel,2.4)+.24);
+    let street=source_cloud(outside)*source_sun_visibility(outside,light_dir);
+    return light.radiance.xyz*(opening*street*cosine);
+}
+
 fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let tag=u32(round(i.glow));
     let flags=i.caption;
     let settings=i.settings.x;
     let slot=(flags>>17u)&127u;
-    let day=clamp(light.radiance.y*.46,0.,1.);
+    let day=clamp(.19*light.radiance.y+.57*light.sky.y-.035,0.,1.);
     let sky=vec3f(.787,.881,1.);
     let warm=vec3f(1.,.85,.65);
     let lamp=f32((settings>>21u)&3u);
@@ -28,11 +81,12 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let grain=(tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*726.)-.5)
         *(1.-smoothstep(.0008,.0032,footprint));
     let lamp_power=.59+.137*f32((settings>>17u)&7u);
+    let direct=cab_daylight(i,n,tag);
     if tag==1u || tag==2u {
         let supply=i.settings.w&3u;
         let boot=(i.settings.w&536870912u)!=0u;
         if supply==0u || tag==2u && (supply==1u || boot) {
-            return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;
+            return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day+direct*.048;
         }
         var col=vec3f(0.);
         if tag==1u && supply==1u && boot {
@@ -50,10 +104,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let window=select(.005*glazing,(.043+.132*fresnel)*(.92-.71*film.y)
             +(.127+.058*fresnel)*glazing*(1.-.47*pillar),tag==2u);
         let backlight=select(.47+.17*f32((flags>>13u)&7u),.54+.66*day,(settings&256u)!=0u);
-        return col*(.64+.36*frame)*backlight+sky*day*(sheen+window)+warm*.013*cabin;
+        return col*(.64+.36*frame)*backlight+sky*day*(sheen+window)+warm*.013*cabin+direct*(.031+.011*fresnel);
     }
-    let sun=day*max(0.,dot(n,light.sun.xyz));
-    let room=vec3f(.047,.052,.061)+sky*day*(.45+.23*max(n.y,0.))+warm*(cabin*.57+sun*.28);
+    let outside=mix(sky,clamp(light.sky.xyz,vec3f(.41),vec3f(1.47)),.37);
+    let room=vec3f(.047,.052,.061)+outside*day*(.424+.21*max(n.y,0.))+
+        warm*cabin*.57+direct*.53;
     let d=film*2.-1.;
     let r=length(d);
     let pixel=max(.01,length(fwidth(film)));
@@ -98,7 +153,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let lip=vec3f(.074,.019,.009)*pow(max(0.,1.-12.*film.y),2.);
             let sky_glow=smoothstep(-.59,.66,reflection.y+film.x*.28-film.y*.20);
             let reflection_band=sky_glow*side*(.064-.043*film.y);
-            let spill=sky*(.017*side+.002*grain+.009*chamfer+reflection_band)+lip;
+            let spill=sky*(.017*side+.002*grain+.009*chamfer+reflection_band)+lip+
+                direct*(.017+.046*pow(shiny,15.));
             // Soft red spill from the four bulbs over the adjacent
             // silkscreen. Stay on the narrow brake plate (tile 1).
             var glow=vec3f(0.);
@@ -710,5 +766,6 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let curve=select(1.,.51+.49*smoothstep(-.76,.39,n.y),tag==6u);
     let base=select(i.c,i.c*vec3f(.695,.55,.72)*curve,polished);
     let surface=base*(1.+bump)+sky*clearcoat*day;
-    return (surface*room+sky*gloss*day+warm*gloss*cabin)*ao;
+    return (surface*room+sky*gloss*day+warm*gloss*cabin+
+        direct*gloss*select(.26,.91,polished))*ao;
 }

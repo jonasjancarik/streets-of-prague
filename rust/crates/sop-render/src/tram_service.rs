@@ -247,7 +247,14 @@ impl Frame {
                 surface: i.surface as u32 | ((i.cab_indications|interior)<<3),
                 caption: match i.surface {
                     Surface::Cab => {
-                        let mask=if i.draw==cab::DESK {feeds}else{0};
+                        // The terminal has no live camera mask. Use that byte
+                        // for the hem position: control holds a full f32 crank.
+                        let mask=match i.draw {
+                            cab::DESK=>feeds,
+                            cab::WIPER=>driver.filter(|d|d.id==i.id)
+                                .map_or(0,|d|(d.instruments[6] as u32>>12)&255),
+                            _=>0,
+                        };
                         i.instruments[4] as u32 | (mask<<24)
                     }
                     Surface::Roof => source.metadata.labels[i.route].roof as u32,
@@ -261,9 +268,12 @@ impl Frame {
                 aft,
                 text: if i.surface==Surface::Cab {
                         let mut text:[f32;4]=i.instruments[..4].try_into().unwrap();
-                        // The fixed terminal and blade have no use for the
-                        // controller pose. Report the same number as the body.
-                        if i.draw==cab::WIPER {text[0]=fleet_number();}
+                        // Negative motion selects the fixed terminal in vs_tram.
+                        // Retain the three pressure bits above the fleet number.
+                        if i.draw==cab::WIPER {
+                            let pressure=text[0] as u32 & (7<<21);
+                            text[0]=-((pressure | fleet_number() as u32) as f32);
+                        }
                         text
                     }
                     else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
@@ -864,7 +874,10 @@ mod tests {
     }
     #[test]
     fn coherent_tram_shader_is_valid_without_a_device() {
-        for s in [super::shader().unwrap(), include_str!("tram_service/mirrors.wgsl").to_owned()] {
+        let tram = super::shader().unwrap();
+        let fallback = super::shader_for(crate::road_pose::Mode::UintTexture).unwrap();
+        eprintln!("tram shader {} bytes, {} bytes with portable poses", tram.len(), fallback.len());
+        for s in [tram, include_str!("tram_service/mirrors.wgsl").to_owned()] {
         let m = wgpu::naga::front::wgsl::parse_str(&s)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
         wgpu::naga::valid::Validator::new(
