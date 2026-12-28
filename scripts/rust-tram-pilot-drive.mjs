@@ -17,6 +17,17 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    .filter(c=>parts.some(p=>(p.x-c.x)**2+(p.y-c.y)**2 < 14**2))
    .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:car,kind})=>
      ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind:car??kind}));
+ // Rail reservations, braking and real bodies have separate evidence.
+ // Keep near-line IDs so that an approach can be reconstructed from
+ // chainage even if it clears before the next screenshot.
+ const nearbyTrams=({parts})=>{
+   const {actors,lines}=s.trams.runtime;
+   const {x,y}=parts[1];
+   return actors.filter(v=>v.id!==id && (v.parts[1].x-x)**2+(v.parts[1].y-y)**2<85**2)
+     .map(({id,line,station,speed,dwell,wait_for,ghost})=>({
+       id,line,ref:lines[line].ref,station,speed,dwell,wait_for,ghost,
+     }));
+ };
  const observeIncident=()=>{
    const notice=s.police.runtime?.last_notice;
    if(notice && notice.sequence>lastNotice){
@@ -141,6 +152,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  check(s);
  if(!routeOnly)await exerciseDesk();
+ else if(wetNight){
+   await click('HeatGlass');
+   await click('HeatMirrors');
+   await click('Dipped');
+   await click('Slow');
+   await advance({},42);
+   assert(panel().heaters.slice(0,2).every(t=>t>0));
+   assert.equal(panel().exterior,'Dipped');
+   assert.equal(panel().sweep.mode,2);
+   assert(panel().sweep.phase>.1);
+   await capture('wet-relief');
+ }
  async function exerciseDesk(){
    if(deskOnly){
      // Pull back from the detent. Both wings should be clickable without
@@ -613,7 +636,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade);
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts,s.traffic),parts:a.parts,
-         waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
+         nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
        // Count distance to the platform, independent of queues and braking.
@@ -742,7 +765,13 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      }
    }
  }
- if(routeOnly)assert.deepEqual([...clicked],['Open','Close']);
+ if(routeOnly && wetNight){
+   assert(s.progress.weather.conditions.rain>.9);
+   assert(panel().sweep.swept && panel().sweep.mode===2);
+   await click('WiperOff');
+   await advance({},110);
+   assert.deepEqual([...clicked],['HeatGlass','HeatMirrors','Dipped','Slow','Open','Close','WiperOff']);
+ }else if(routeOnly)assert.deepEqual([...clicked],['Open','Close']);
  else assert.deepEqual([...layout].filter(k=>!clicked.has(k)),[]);
  assert.equal(panel().sweep.phase,0);
  assert.equal(panel().sweep.washes,0);

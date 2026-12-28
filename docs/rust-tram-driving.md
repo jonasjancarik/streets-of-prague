@@ -304,7 +304,8 @@ settings. It waits for the scheduled 15T, exercises all 103 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors, departure times, vehicles beside
-all three sections and time spent over the speed limit. Both runs fail if
+all three sections, track positions and waits of nearby trams and time
+spent over the speed limit. Both runs fail if
 a new road incident is reported or the overspeed counter increases.
 The approach log in `arrivals.jsonl` records line 9 vehicles, boarding
 opportunities, and the number of pedestrian steps yielding to a tram.
@@ -319,7 +320,10 @@ controls and handover, or combine
 captures and `--clean` to omit the HUD from the PNGs only. For a separate
 lighting and wiper check, `--desk --wet-night` sets rain and 20:35 in the
 isolated foot save before launching the game. It still has to find a live
-15T on the schedule. The regular route test keeps the original weather and time.
+15T on the schedule. `--route --wet-night` uses that same weather for all
+six stops. The pilot turns on windscreen and mirror heat, dipped headlights
+and continuous wiping, then parks the blade before handover. The regular
+`--route` test keeps the original weather and time.
 
 ## Free driving
 
