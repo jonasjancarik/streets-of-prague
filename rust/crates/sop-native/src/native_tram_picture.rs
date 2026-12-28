@@ -32,17 +32,13 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let Some(ctl)=d.t15.as_ref() else {return [0.;8]};
     let run=d.duty.as_ref();
     let panel=&ctl.panel;
-    let warning=run.is_some_and(|r|r.warning>0. || r.closing>0.);
-    let released=if let Some(r)=run && r.closing>0.{
-        r.strokes.iter().enumerate().fold(0u32,|mask,(j,t)|mask|(u32::from(*t>0.)<<j))
-    }else if d.doors {
-        run.filter(|r|r.released!=0).map_or(63,|r|u32::from(r.released))
-    }else{0};
-    let flags = u32::from(d.doors) | (u32::from(warning)<<1)
+    let warning=run.is_some_and(|r|r.warning>0. || r.closing>0. || r.caution!=0);
+    let released=run.map_or(if d.doors {63}else{0},|r|u32::from(r.open_mask()));
+    let flags = u32::from(released!=0) | (u32::from(warning)<<1)
         | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
         | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
         | (u32::from(run.is_some())<<5) | (u32::from(d.locked || panel.interlocked())<<6)
-        | (u32::from(run.map_or(0, |r| r.obstructed))<<7)
+        | (u32::from(run.map_or(0,|r|r.obstructed | if clock.fract()<0.5 {r.caution} else {0}))<<7)
         | (((ctl.brightness+3) as u32)<<13)
         | (u32::from(ctl.emergency_latched)<<16)
         | (u32::from(ctl.pressed)<<17);
@@ -317,12 +313,12 @@ impl Pictures {
                 // Each 15T section has a forward and aft portal. During
                 // closure the simulation clock owns the six leaf positions.
                 let [forward_door, aft_door] = v.manual.as_ref().and_then(|d| d.duty.as_ref())
-                    .filter(|r| r.closing > 0. && part < 3)
-                    .map(|r| [r.strokes[2*part]/0.8, r.strokes[2*part+1]/0.8])
-                    .unwrap_or_else(|| {
-                        let mask=v.manual.as_ref().and_then(|d|d.duty.as_ref()).map_or(0,|r|r.released);
-                        std::array::from_fn(|i|if mask==0 || mask&(1<<(2*part+i))!=0 {row.opening} else {0.})
-                    });
+                    .filter(|_|part<3)
+                    .map(|r|std::array::from_fn(|i|{
+                        let travel=r.strokes[2*part+i]/0.8;
+                        if r.closing>0. {travel} else {travel.min(row.opening)}
+                    }))
+                    .unwrap_or([row.opening;2]);
                 let mut push = |draw, surface, matrix: glam::DMat4| -> Result<()> {
                     ensure!(
                         self.rows.len() < MAX_INSTANCES,

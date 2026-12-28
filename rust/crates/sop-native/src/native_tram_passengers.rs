@@ -210,7 +210,8 @@ impl Passengers {
             || service
                 .actor(id)
                 .is_none_or(|v| v.speed > 0.3 || v.manual.is_none() ||
-                    (v.on_duty() && (v.speed > 0. || v.manual.as_ref().is_some_and(|d| d.locked))))
+                    (v.on_duty() && (v.speed > 0. || v.manual.as_ref().is_some_and(|d|d.locked &&
+                        !d.duty.as_ref().is_some_and(|run|run.exchanged && run.closing>0.)))))
             || self.at_vehicle(service, id).is_none()
         {
             return Ok(false);
@@ -227,6 +228,7 @@ impl Passengers {
             self.step_dt = None;
             d.doors = true;
             d.locked = true;
+            d.duty.as_mut().unwrap().begin_exchange();
             return Ok(true);
         }
         if crowd.tram_available()<7 || crowd.pending().is_some() {self.open_requested=Some(id);return Ok(false);}
@@ -247,6 +249,7 @@ impl Passengers {
         let gates=thresholds(service,v);
         let d=service.actor_mut(id).unwrap().manual.as_mut().unwrap();
         d.doors=true;
+        d.locked=true;
         if let Some(run)=&mut d.duty && run.demand {
             // No passenger seats are tracked. Spread alighters over the car,
             // then release the nearest entrance for each actual platform request.
@@ -264,6 +267,7 @@ impl Passengers {
                 }
             }
         }
+        if let Some(run)=&mut d.duty {run.begin_exchange();}
         Ok(true)
     }
     pub fn close(&mut self, service: &mut Service, crowd: &mut NativeCrowd) -> Result<()> {
@@ -303,7 +307,7 @@ impl Passengers {
             else if crowd.tram_available()>=7{self.open(service,id,crowd,random)?;}
         }
         let obstruction = active.and_then(|id| service.actor(id))
-            .filter(|v| v.manual.as_ref().and_then(|d| d.duty.as_ref()).is_some_and(|r| r.closing > 0.))
+            .filter(|v| v.manual.as_ref().and_then(|d| d.duty.as_ref()).is_some_and(|r| r.closing > 0. || (r.automatic && r.demand)))
             .map_or(0, |v| occupied(&thresholds(service, v), crowd));
         if let Some(id) = active.filter(|id| service.driven(*id))
             && let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
@@ -320,16 +324,22 @@ impl Passengers {
             .actor(id)
             .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
         let duty = v.on_duty();
-        let mut doors = thresholds(service, v);
-        let mask=v.manual.as_ref().and_then(|d|d.duty.as_ref()).map_or(0,|r|r.released);
+        let gates = thresholds(service, v);
+        let run=v.manual.as_ref().and_then(|d|d.duty.as_ref());
+        let demand=run.is_some_and(|r|r.demand);
+        let mask=run.map_or(7,|r|r.open_mask());
+        // Retain original portal numbers when only a subset is released.
+        let mut portal=[0;6];
         let mut count=0;
         for i in 0..if duty {6} else {3} {
-            if mask==0 || mask&(1<<i)!=0 {
-                doors[count]=doors[i];
+            if mask&(1<<i)!=0 {
+                portal[count]=i;
                 count+=1;
             }
         }
-        let doors=&doors[..count];
+        ensure!(count>0 || self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.), "passenger without a released entrance");
+        let portal=&portal[..count];
+        let mut reserved=0u8;
         if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
         else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
         if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
@@ -337,7 +347,11 @@ impl Passengers {
                 p
             } else {
                 self.spawn_t = 0.6 + random() * 0.6;
-                let p = doors[(random() * doors.len() as f64).floor() as usize];
+                // Use the portal assigned on release. Keep the same random
+                // draw count for a wave, including a held/retried spawn.
+                let pick = (random()*portal.len() as f64).floor() as usize;
+                let index = if demand { (self.off*5+2)%6 } else { portal[pick] };
+                let p=gates[index];
                 self.pending = Some(p);
                 p
             };
@@ -355,12 +369,16 @@ impl Passengers {
                 .is_some()
             {
                 self.pending = None;
+                if demand { reserved|=1<<((self.off*5+2)%6); }
                 self.leaving -= 1;
                 self.off += 1;
             }else{return Ok(false);}
         }
+        if demand {
+            for j in self.off..self.off+self.leaving {reserved|=1<<((j*5+2)%6);}
+        }
         let mut i = 0;
-        while i < self.boarding.len() {
+        while count>0 && i < self.boarding.len() {
             let person = self.boarding[i];
             let Some((passenger, _)) = crowd.contact_person(person) else {
                 self.boarding.remove(i);
@@ -371,15 +389,18 @@ impl Passengers {
                 self.boarding.remove(i);
                 continue;
             }
-            let mut best = doors[0];
+            let mut nearest=portal[0];
             let mut distance = f64::INFINITY;
-            for &d in doors {
+            for &gate in portal {
+                let d=gates[gate];
                 let e = (d.x - point[0]).hypot(d.y - point[1]);
                 if e < distance {
                     distance = e;
-                    best = d;
+                    nearest=gate;
                 }
             }
+            let best=gates[nearest];
+            if self.timer<25. || distance<1.1 {reserved |= 1<<nearest;}
             if distance < 1.1 {
                 ensure!(crowd.retire(person), "actual manual tram boarded identity");
                 self.on += 1;
@@ -399,19 +420,25 @@ impl Passengers {
         if duty {
             let d = service.actor_mut(id).unwrap().manual.as_mut().unwrap();
             let run = d.duty.as_mut().unwrap();
-            // The warning may run while passengers finish crossing. Keep the
-            // interlock until the last admitted person and the closing stroke.
-            if run.automatic && run.demand && run.warning==0. && self.timer>=3.
-                && self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.) {
-                run.warning=3.;
-            }
-            if run.warning > 0. {
+            // Finish this movement credit only once, after a possible
+            // held alighter has been published to the crowd. Unused portals
+            // remain closed when demand is active with no requests.
+            let done=self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.);
+            if run.automatic && run.demand && run.warning==0. {
+                run.advance_automatic(dt,reserved,obstruction);
+                if run.open_mask()==0 && self.timer>=3. && done {
+                    if !run.exchanged {run.served+=1;}
+                    run.exchanged=true;
+                    run.close_doors();
+                    self.close(service,crowd)?;
+                }
+            } else if run.warning > 0. {
                 run.warning = (run.warning - dt).max(0.);
                 if run.warning == 0. {
                     // People within 1.1 m crossed above. After the ordinary
                     // 25 s dwell cap, release distant or obstructed walkers
                     // on the platform. Never discard an alighter in progress.
-                    if self.leaving == 0 && (self.boarding.is_empty() || self.timer >= 25.) {
+                    if done {
                         if !run.exchanged { run.served += 1; }
                         run.exchanged = true;
                         run.close_doors();

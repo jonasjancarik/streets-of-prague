@@ -15,6 +15,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
  assert.equal(layout.length,75);
  const panel=()=>manual().t15.panel;
+ const awaitClosure=async max=>{
+   for(let j=0;manual().locked&&j<max;j++){
+     if(run().held!==0){
+       trace('retry',{held:run().held,time:s.progress.clock});
+       await click('Close');
+       assert(run().warning>0);
+     }
+     await advance({},30);
+   }
+ };
  const click=async name=>{
    const index=layout.indexOf(name);
    assert(index>=0,'unknown control '+name);
@@ -54,7 +64,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  await advance({throttle:1},68);
  assert.equal(actor().speed,0);
  assert.equal(panel().cab_stroke,1);
- s=await shot('cab-door','eye',1.72,-.26);
+ s=await shot('cab-door','eye',1.6,-.26);
  await capture('cab-interlock');
  await click('CabDoorClose');
  await advance({throttle:1},30);
@@ -279,7 +289,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(Math.abs(gap(station))<=9,'stop position '+name);
    console.log('Arrived',id,name,gap(station));
    await capture('stop-'+i);
-   await click('Open');
+   if(i===1)await click('Automatic');
+   await click(i===1?'Release':'Open');
    for(let j=0;j<80&&!manual().locked;j++)await advance({},15);
    if(!manual().locked)await capture('no-release-'+i);
    assert(manual().locked);
@@ -298,12 +309,20 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await capture(prefix+'-overhead','overhead');
      await capture(prefix+'-open');
    }
-   await click('Close');
-   await advance({throttle:1},60);
-   assert.equal(actor().speed,0);
-   assert(run().warning>0);
-   if(i===0)await capture('warning');
-   for(let j=0;manual().locked&&j<180;j++)await advance({},30);
+   if(i===1){
+     assert(run().automatic && run().demand);
+     assert(run().strokes.some(t=>t>0));
+     trace('requests',{mask:run().released,time:s.progress.clock});
+     await capture('automatic-demand');
+   }else{
+     await click('Close');
+     await advance({throttle:1},60);
+     assert.equal(actor().speed,0);
+     assert(run().warning>0);
+     if(i===0)await capture('warning');
+   }
+   await awaitClosure(180);
+   if(i===1)await click('Automatic');
    if(manual().locked)await capture('interlock-'+i);
    assert(!manual().locked,'door lock '+JSON.stringify(run()));
    assert.equal(run().served,i+1);
@@ -316,7 +335,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await advance({},60);
      assert(manual().locked);
      await click('Close');
-     for(let j=0;manual().locked&&j<90;j++)await advance({},30);
+     await awaitClosure(90);
      assert(!manual().locked);
      assert.equal(run().served,1);
      assert.equal(s.trams.runtime.passengers.on,on);
@@ -325,7 +344,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(run().automatic);
      await click('Release');
      assert(run().demand);
-     for(let j=0;manual().locked&&j<90;j++)await advance({},30);
+     await advance({},45);
+     assert.equal(run().released,0);
+     assert(run().strokes.every(t=>t===0));
+     await awaitClosure(90);
      assert(!manual().locked);
      await click('Automatic');
      assert(!run().automatic);

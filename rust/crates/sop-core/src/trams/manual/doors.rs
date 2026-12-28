@@ -1,0 +1,272 @@
+/// Progress of a rostered driver. Station and halt remain in line coordinates.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Duty {
+    pub served: u32,
+    pub missed: u32,
+    pub exchanged: bool,
+    pub overspeed_s: f64,
+    pub warning: f64,
+    pub closing: f64,
+    pub obstructed: u8,
+    /// One bit per requested portal. Outside demand mode zero selects all.
+    pub released: u8,
+    pub demand: bool,
+    pub automatic: bool,
+    /// 0 is closed, 0.8 is fully open. Each leaf pair has its own timing.
+    pub strokes: [f64; 6],
+    pub quiet: [f32; 6],
+    pub attempts: [u8; 6],
+    pub caution: u8,
+    pub held: u8,
+    reversing: u8,
+}
+
+const TRAVEL: f64 = 0.8;
+const WARNING: f64 = 3.;
+const QUIET: f32 = 3.;
+const ALL: u8 = 63;
+
+impl Duty {
+    pub fn selected(&self) -> u8 {
+        if self.released == 0 && !self.demand {
+            ALL
+        } else {
+            self.released
+        }
+    }
+
+    pub fn open_mask(&self) -> u8 {
+        self.strokes
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (i, t)| mask | (u8::from(*t > 0.) << i))
+    }
+
+    /// The open button also abandons an outstanding departure warning.
+    pub fn begin_exchange(&mut self) {
+        self.warning = 0.;
+        self.closing = 0.;
+        self.quiet.fill(0.);
+        self.caution = 0;
+        self.attempts.fill(0);
+        self.held = 0;
+        self.obstructed = 0;
+        self.reversing = 0;
+        self.strokes = std::array::from_fn(|i| {
+            if self.selected() & (1 << i) != 0 {
+                TRAVEL
+            } else {
+                0.
+            }
+        });
+    }
+
+    pub fn request_close(&mut self) {
+        if self.warning == 0. {
+            self.warning = WARNING;
+            self.held = 0;
+            self.attempts.fill(0);
+            self.caution = self.open_mask();
+        }
+    }
+
+    pub fn close_doors(&mut self) {
+        self.released = 0;
+        self.demand = false;
+        self.warning = 0.;
+        self.caution = 0;
+        self.closing = self.strokes.into_iter().fold(0., f64::max);
+    }
+
+    /// A beam broken through many ticks counts once, not as repeated
+    /// attempts. Reverse to full clearance even for a momentary obstruction.
+    fn stroke(&mut self, i: usize, dt: f64, blocked: bool) {
+        let bit = 1 << i;
+        let t = self.strokes[i];
+        if t == 0. {
+            return;
+        }
+        if blocked && self.reversing & bit == 0 && self.held & bit == 0 {
+            self.reversing |= bit;
+            self.attempts[i] += 1;
+            if self.attempts[i] >= 3 {
+                self.held |= bit;
+            }
+        }
+        if !blocked && t == TRAVEL {
+            self.reversing &= !bit;
+        }
+        if (self.reversing | self.held) & bit != 0 {
+            self.strokes[i] = (t + dt).min(TRAVEL);
+            self.obstructed |= bit;
+        } else {
+            self.strokes[i] = (t - dt).max(0.);
+        }
+    }
+
+    /// The driver's close command takes over the remaining open portals,
+    /// never reopening a portal that already proved closed in automatic mode.
+    pub fn advance_doors(&mut self, dt: f64, occupied: u8) {
+        if self.warning > 0. {
+            self.warning = (self.warning - dt).max(0.);
+            return;
+        }
+        self.obstructed = 0;
+        for i in 0..6 {
+            self.stroke(i, dt, occupied & (1 << i) != 0);
+        }
+        self.closing = self.strokes.into_iter().fold(0., f64::max);
+    }
+
+    /// 'reserved' includes people not yet at the threshold. Only an actual
+    /// broken beam interrupts a closing stroke. An unused door stays shut.
+    pub fn advance_automatic(&mut self, dt: f64, reserved: u8, occupied: u8) {
+        if !self.automatic || !self.demand || self.warning > 0. {
+            return;
+        }
+        self.obstructed = 0;
+        self.caution = 0;
+        for i in 0..6 {
+            let bit = 1 << i;
+            if self.strokes[i] == 0. {
+                continue;
+            }
+            if self.strokes[i] < TRAVEL || (self.reversing | self.held) & bit != 0 {
+                let blocked = occupied & bit != 0;
+                if !blocked && self.strokes[i] == TRAVEL && self.held & bit == 0 {
+                    self.reversing &= !bit;
+                    self.quiet[i] = 0.;
+                } else {
+                    self.stroke(i, dt, blocked);
+                    if self.strokes[i] > 0. && self.obstructed & bit == 0 {
+                        self.caution |= bit;
+                    }
+                    continue;
+                }
+            }
+            if (reserved | occupied) & bit != 0 {
+                self.quiet[i] = 0.;
+                continue;
+            }
+            self.quiet[i] += dt as f32;
+            if self.quiet[i] >= QUIET {
+                self.caution |= bit;
+            }
+            if self.quiet[i] >= QUIET + WARNING as f32 {
+                self.stroke(i, dt, false);
+            }
+        }
+    }
+}
+
+#[test]
+fn first_only_does_not_open_or_check_other_thresholds() {
+    let mut run = Duty {
+        released: 1,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    run.close_doors();
+    run.advance_doors(0.2, 62);
+    assert_eq!(run.obstructed, 0);
+    assert_eq!(run.strokes[1..], [0.; 5]);
+    assert!(run.strokes[0] > 0.);
+}
+#[test]
+fn rear_threshold_holds_traction_until_clear() {
+    let mut run = Duty::default();
+    run.begin_exchange();
+    run.close_doors();
+    run.advance_doors(0.4, 0);
+    run.advance_doors(0.4, 32);
+    assert_eq!(run.strokes, [0., 0., 0., 0., 0., 0.8]);
+    assert_eq!(run.obstructed, 32);
+    run.advance_doors(0.6, 33);
+    assert_eq!(run.obstructed, 32);
+    assert!(run.closing > 0.);
+    run.advance_doors(0.8, 0);
+    assert_eq!(run.closing, 0.);
+    assert_eq!(run.obstructed, 0);
+}
+
+#[test]
+fn release_with_no_demand_never_opens_unrequested_doors() {
+    let mut run = Duty {
+        demand: true,
+        automatic: true,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    run.advance_automatic(0.1, 0, ALL);
+    assert_eq!(run.open_mask(), 0);
+    run.close_doors();
+    assert_eq!(run.closing, 0.);
+}
+
+#[test]
+fn obstruction_holds_after_three_distinct_attempts_until_warned_again() {
+    let mut run = Duty {
+        released: 8,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    run.close_doors();
+    for attempt in 1..=3 {
+        run.advance_doors(0.3, 0);
+        for _ in 0..50 {
+            run.advance_doors(0.02, 8);
+        }
+        assert_eq!(run.attempts[3], attempt);
+        assert_eq!(run.strokes[3], TRAVEL);
+    }
+    run.advance_doors(2., 0);
+    assert_eq!(run.held, 8);
+    assert_eq!(run.closing, TRAVEL);
+    run.request_close();
+    run.advance_doors(2., 0);
+    assert_eq!(run.strokes[3], TRAVEL);
+    run.advance_doors(1., 0);
+    run.advance_doors(TRAVEL, 0);
+    assert_eq!((run.held, run.open_mask(), run.obstructed), (0, 0, 0));
+    assert_eq!(run.closing, 0.);
+}
+
+#[test]
+fn demand_warning_and_stroke_are_local_and_manual_close_does_not_reopen() {
+    let mut run = Duty {
+        demand: true,
+        automatic: true,
+        released: 0b100101,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    // Two people approach door 1. Door 3 finishes first. Door 6 sees
+    // somebody during the warning, well before the leaves start moving.
+    for _ in 0..44 {
+        run.advance_automatic(0.1, 1, 0);
+    }
+    assert_eq!(run.caution, 0b100100);
+    run.advance_automatic(0.1, 1, 32);
+    assert_eq!(run.caution, 4);
+    for _ in 0..26 {
+        run.advance_automatic(0.1, 1, 0);
+    }
+    assert_eq!(run.open_mask(), 0b100001);
+    for _ in 0..36 {
+        run.advance_automatic(0.1, 1, 0);
+    }
+    assert!(run.strokes[5] > 0. && run.strokes[5] < TRAVEL);
+    run.advance_automatic(0.1, 1, 32);
+    assert_eq!(run.obstructed, 32);
+    assert_eq!(run.attempts[5], 1);
+    for _ in 0..4 {
+        run.advance_automatic(0.1, 1, 0);
+    }
+    assert_eq!(run.strokes[5], TRAVEL);
+    run.request_close();
+    assert_eq!(run.caution, 33);
+    run.close_doors();
+    assert_eq!(run.open_mask(), 33);
+    run.advance_doors(TRAVEL, 0);
+    assert_eq!(run.closing, 0.);
+}

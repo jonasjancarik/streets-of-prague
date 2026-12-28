@@ -338,9 +338,19 @@ impl App {
             Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
                 return self.tram_door_command(button);
             }
+            Close if d.duty.as_ref().is_some_and(|r|r.held!=0) => {
+                d.duty.as_mut().unwrap().request_close();
+            }
+            Open if d.duty.as_ref().is_some_and(|r|r.closing>0.) => {
+                return self.tram_door_command(button);
+            }
             Close if d.doors || owner.passengers.open_pending() => {self.tram_driver_key(KeyCode::KeyX)?;}
             Open if d.doors => {
-                if let Some(run)=&mut d.duty {run.released=0;run.demand=false;run.warning=0.;}
+                if let Some(run)=&mut d.duty {
+                    run.released=0;
+                    run.demand=false;
+                    run.begin_exchange();
+                }
             }
             Open | First | Release | Close => {}
         }
@@ -352,10 +362,11 @@ impl App {
         let owner = self.tram_service.owner.as_mut().unwrap();
         let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
         let id = owner.ride.vehicle.unwrap();
-        let run = owner.service.actor_mut(id).and_then(|v|v.manual.as_mut()).and_then(|d|d.duty.as_mut());
+        let Some(d)=owner.service.actor_mut(id).and_then(|v|v.manual.as_mut()) else {return Ok(());};
+        let run=d.duty.as_mut();
         if owner.passengers.vehicle.is_some() || owner.passengers.open_pending() {
             if let Some(run) = run && owner.passengers.vehicle.is_some() {
-                if run.warning == 0. { run.warning = 3.; }
+                run.request_close();
             } else {
                 owner.passengers.close(&mut owner.service, crowd)?;
             }
@@ -363,6 +374,9 @@ impl App {
             // Every request, including X after a cancelled capacity wait,
             // supplies its own release mode.
             if let Some(run)=run {
+                if run.closing>0. {
+                    if button!=Button::Open || !run.exchanged {return Ok(());}
+                }
                 run.released=u8::from(button==Button::First);
                 run.demand=button==Button::Release;
             }
@@ -380,7 +394,16 @@ impl App {
             KeyCode::KeyE => {
                 self.tram_interact()?;
             }
-            KeyCode::KeyX => self.tram_door_command(sop_render::tram_service::cab::Button::Open)?,
+            KeyCode::KeyX => {
+                let owner=self.tram_service.owner.as_mut().unwrap();
+                let run=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id))
+                    .and_then(|v|v.manual.as_mut()).and_then(|d|d.duty.as_mut());
+                if let Some(r)=run && r.held!=0 {
+                    r.request_close();
+                }else {
+                    self.tram_door_command(sop_render::tram_service::cab::Button::Open)?;
+                }
+            }
             KeyCode::KeyQ => {
                 let owner = self.tram_service.owner.as_mut().unwrap();
                 let v = owner

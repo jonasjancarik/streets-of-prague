@@ -421,9 +421,11 @@ impl State {
                             Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
                             _=>hud.text("CAB DOOR","DVEŘE KABINY"),
                         });
+                    } else if run.held!=0 {
+                        let _=write!(self.rows[3],"{} {}    {}",hud.text("DOOR","DVEŘE"),run.held.trailing_zeros()+1,hud.text("X RETRY","X OPAKOVAT"));
                     } else if run.obstructed != 0 {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
-                    } else { self.rows[3].push_str(if run.warning > 0. {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
+                    } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
                         else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
                     let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);

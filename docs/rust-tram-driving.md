@@ -12,7 +12,9 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
   in progress. During closure each portal checks for people independently.
   An obstruction reverses the affected door. Its indicator turns amber and the
   card gives the door number, counting from the front. Traction stays locked
-  until all six doors are closed.
+  until all six doors are closed. After three distinct obstructions the
+  affected door stays open. Check the threshold and press **X** or the
+  red close button to give another warning and retry.
 * Hold **W** for power, release to coast and hold **S** to brake. **Space**
   applies emergency braking and **Q** rings the bell.
 * Stop with the front within nine metres of the target. The card shows
@@ -52,8 +54,10 @@ and release the same control. The bell moves with the handle.
   green selects just the first passenger door and yellow releases doors
   on demand. In scheduled service, waiting people use their nearest entrance.
   The game distributes alighters across the sections because it does not
-  track individual seats. The adjacent automatic switch starts the warning
-  once the exchange is complete in demand mode. This is a shared timer.
+  track individual seats. With automatic mode enabled each released door
+  waits for its own passengers, gives a warning and closes independently.
+  The simulation uses three quiet seconds and three warning seconds.
+  On a second release at the same stop unused doors remain shut.
   Free driving keeps the original grouped door behaviour.
 * **Master controller** on the left. The inboard end of its grip rings the
   bell. The handle sits back when parked and returns to a vertical coast

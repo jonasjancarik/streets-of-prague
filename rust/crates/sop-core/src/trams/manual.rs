@@ -261,70 +261,9 @@ pub struct Controls {
     pub brake: bool,
     pub aim: Option<(f64, f64)>,
 }
-/// Progress of a rostered driver. Station and halt remain in line coordinates.
-#[derive(Debug, Default, serde::Serialize)]
-pub struct Duty {
-    pub served: u32,
-    pub missed: u32,
-    pub exchanged: bool,
-    pub overspeed_s: f64,
-    pub warning: f64,
-    pub closing: f64,
-    pub obstructed: u8,
-    /// Zero selects all doors. Otherwise one bit per released portal.
-    pub released: u8,
-    pub demand: bool,
-    pub automatic: bool,
-    pub strokes: [f64; 6],
-}
-impl Duty {
-    pub fn close_doors(&mut self) {
-        self.strokes = std::array::from_fn(|i|if self.released==0 || self.released&(1<<i)!=0 {0.8} else {0.});
-        self.released=0;
-        self.demand=false;
-        self.closing = 0.8;
-    }
-    /// Closing time left per portal. Reversing one door does not release
-    /// another door which already proved closed.
-    pub fn advance_doors(&mut self, dt: f64, occupied: u8) {
-        self.obstructed = 0;
-        self.closing = 0.;
-        for (i, t) in self.strokes.iter_mut().enumerate() {
-            if *t > 0. && occupied & (1 << i) != 0 {
-                self.obstructed |= 1 << i;
-                *t = (*t + dt).min(0.8);
-            } else {
-                *t = (*t - dt).max(0.);
-            }
-            self.closing = self.closing.max(*t);
-        }
-    }
-}
+mod doors;
+pub use doors::Duty;
 
-#[test]
-fn first_only_does_not_open_or_check_other_thresholds() {
-    let mut run=Duty{released:1,..Default::default()};
-    run.close_doors();
-    run.advance_doors(0.2,62);
-    assert_eq!(run.obstructed,0);
-    assert_eq!(run.strokes[1..],[0.;5]);
-    assert!(run.strokes[0]>0.);
-}
-#[test]
-fn rear_threshold_holds_traction_until_clear() {
-    let mut run = Duty::default();
-    run.close_doors();
-    run.advance_doors(0.4, 0);
-    run.advance_doors(0.4, 32);
-    assert_eq!(run.strokes, [0., 0., 0., 0., 0., 0.8]);
-    assert_eq!(run.obstructed, 32);
-    run.advance_doors(0.6, 33);
-    assert_eq!(run.obstructed, 32);
-    assert!(run.closing > 0.);
-    run.advance_doors(0.8, 0);
-    assert_eq!(run.closing, 0.);
-    assert_eq!(run.obstructed, 0);
-}
 pub struct Drive {
     pub duty: Option<Duty>,
     pub t15: Option<super::t15::Controller>,
