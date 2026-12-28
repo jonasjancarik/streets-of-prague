@@ -186,11 +186,11 @@ try{
    assert(Date.now()<until,'readiness timeout');
    await sleep(50);
  }
- async function shot(label,view,yaw=0,pitch=0,frames=1){
+ async function shot(label,view,yaw=0,pitch=0,frames=1,settle=12){
    console.log(label);
    await call({op:'view',view});
    await call({op:'orbit',yaw,pitch});
-   await step({},12);
+   await step({},settle);
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.
    for(let frame=1;frame<frames;frame++){

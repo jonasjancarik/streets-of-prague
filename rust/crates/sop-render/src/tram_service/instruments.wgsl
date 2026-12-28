@@ -1,7 +1,7 @@
 // 15T desk materials. Layout and typography live in assets/tram-15t.
 // Only this close surface uses the ink atlas. The existing per-instance pose
 // carries live instrument values, including the two brake latches.
-fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
+fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     var at=p;
     if tag==11u || tag==17u {
         let travel=f32((state.y>>12u)&255u)*(.532/255.);
@@ -26,13 +26,18 @@ fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     if (tag==12u || tag==53u || tag==72u || tag==9u) && p.y<-.9 {
         at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
         if (tag==12u || tag==72u) && ((p.z<0. && press==77u)||(p.z>0. && press==78u)) {
-            at.y-=.008;
+            at.y-=.008*pressure;
         }
     }
-    if tag>=100u && tag-99u==press {at-=n*select(.0014,.0028,tag>=104u&&tag<=108u);}
-    if (tag==18u && (flags&65536u)!=0u) || (tag==88u && (state.x&1048576u)!=0u){
-        at-=n*.004;
+    if tag>=100u && tag-99u==press {
+        let stroke=select(.0014,.0028,tag>=104u&&tag<=108u);
+        at-=n*(pressure*select(stroke,.003,tag==102u));
     }
+    let brake=(flags&65536u)!=0u;
+    let rescue=(state.x&1048576u)!=0u;
+    if (tag==18u && brake) || (tag==88u && rescue){at-=n*.008;}
+    if tag==79u && select(brake,rescue,p.z<0.) {at+=travel;}
+    if tag==80u && u32(travel.z)==press {at.z+=pressure*travel.y;}
     return at;
 }
 

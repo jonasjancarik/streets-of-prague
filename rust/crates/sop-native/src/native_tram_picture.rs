@@ -103,9 +103,8 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         stop|(limit<<6)|(u32::from(panel.drives.isolated())<<12)
             |(u32::from(panel.drives.selected())<<20)
     }else{stop|(limit<<6)|(trip<<12)};
-    // Quantise only the visual pose (0.01 km/h and 0.1% of handle travel)
-    // to leave a separate 24-bit word for the auxiliary equipment.
-    let motion=((v.speed*360.).round() as u32) | ((((ctl.handle+1.)*1000.).round() as u32)<<13);
+    // The cab shader and the picking planes read this same quantised stroke.
+    let motion=sop_render::tram_service::cab::motion(v.speed,ctl.handle,ctl.key_pressure()) as u32;
     let aux=panel.supply as u32
         | (u32::from(panel.heaters[0]>0.)<<2)
         | (u32::from(panel.heaters[1]>0.)<<3)

@@ -23,14 +23,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const gap=station=>station-actor().station-15.55;
  const advance=async (input,count)=>{s=await step(input,count);observeIncident();};
  const capture=async (label,view='eye')=>{s=await shot(label,view);observeIncident();};
- const lens=async (label,yaw,pitch,magnification)=>{
+ const lens=async (label,yaw,pitch,magnification,settle=12)=>{
    const fov=s.camera.fov;
    const scroll=async delta_y=>{
      const state=await call({op:'pointer',kind:'wheel',delta_y});
      assert(state.pointer_consumed,'desk wheel not consumed');
    };
    await scroll(-400*Math.log(magnification));
-   s=await shot(label,'eye',yaw,pitch);
+   s=await shot(label,'eye',yaw,pitch,1,settle);
    const ratio=Math.tan(fov*Math.PI/360)/Math.tan(s.camera.fov*Math.PI/360);
    assert(Math.abs(ratio-magnification)<.001,'cab magnification '+ratio);
    if(label==='climate'){
@@ -160,6 +160,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
 
    await click('Flash');
    assert(panel().flash>0 && !panel().high_beam);
+   if(deskOnly)await lens('flash-plunger',.72,-.36,2.59,5);
    await advance({},38);
    assert.equal(panel().flash,0);
    await click('Beam');
@@ -500,13 +501,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click(name);
      assert.equal(panel().cabin,(i+1)%4);
      if(name==='CabFull')s=await shot('light','eye',.47,-.28);
+     if(deskOnly && name==='CabFull')s=await shot('header-lights','eye',-.11,.8,4);
    }
    const old=actor().ring??0;
    await click('Bell');
    assert.equal(actor().ring,old+1);
+   if(deskOnly)await lens('bell-plunger',.72,-.36,2.59,5);
    await click('Rescue');
    assert(manual().t15.rescue_latched);
    assert.equal(actor().ring,old+2);
+   if(deskOnly)await lens('rescue-latched',1.,-.246,2.6);
    await click('Rescue');
    assert(!manual().t15.rescue_latched);
    assert(panel().rescue_cutout);
@@ -562,6 +566,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(actor().speed,0);
    assert(manual().t15.emergency_latched);
    await capture('emergency');
+   if(deskOnly)await lens('emergency-latched',-.79,-.14,3);
    await click('Reset');
    assert(manual().t15.emergency_latched);
    await click('Emergency');

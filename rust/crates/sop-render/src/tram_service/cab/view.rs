@@ -97,6 +97,7 @@ mod tests {
         assert!(!inside(cab, eye + cab.y_axis.truncate() * 0.15));
         let (p, v) = camera.matrices(1.6);
         let panel = Panel {
+            switches: Default::default(),
             clip: p * v * cab,
             lever: p * v * cab * lever(-1., 0.),
             size: [1920., 1200.],

@@ -355,9 +355,17 @@ impl Default for Controller {
 }
 
 impl Controller {
+    const KEY_FEEDBACK: f64 = 0.24;
     pub fn feedback(&mut self, button: u8) {
         self.pressed = button;
-        self.feedback_left = 0.24;
+        self.feedback_left = Self::KEY_FEEDBACK;
+    }
+    /// Visual stroke of a momentary switch. Make contact immediately,
+    /// reach the stop in 50 ms and give the spring longer to return.
+    pub fn key_pressure(&self) -> f64 {
+        let age = Self::KEY_FEEDBACK - self.feedback_left;
+        let t = (age / 0.05).min(self.feedback_left / 0.10).clamp(0., 1.);
+        t * t * (3. - 2. * t)
     }
 
     pub fn tick_panel(&mut self, dt: f64) {
@@ -569,6 +577,23 @@ mod tests {
         c.grade = -0.08;
         assert!(c.step(60. / 3.6, 0.2, 1., false) * 3.6 <= 60.0001);
     }
+    #[test]
+    fn sprung_switch_pulse_returns_without_resetting_a_latch() {
+        let mut c = Controller::default();
+        c.emergency_latched = true;
+        c.feedback(3);
+        assert_eq!(c.key_pressure(), 0.);
+        c.tick_panel(0.025);
+        assert!((c.key_pressure() - 0.5).abs() < 1e-8);
+        c.tick_panel(0.06);
+        assert_eq!(c.key_pressure(), 1.);
+        c.tick_panel(0.105);
+        assert!((c.key_pressure() - 0.5).abs() < 1e-8);
+        c.tick_panel(0.06);
+        assert_eq!((c.pressed, c.key_pressure()), (0, 0.));
+        assert!(c.emergency_latched);
+    }
+
     #[test]
     fn cctv_is_independent_of_mirror_trim_and_follows_operating_phase() {
         let mut c = Controller::default();

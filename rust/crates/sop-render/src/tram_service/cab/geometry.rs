@@ -41,6 +41,8 @@ const FLANGE: u32 = 65;
 const STEM: u32 = 66;
 const GRIP: u32 = 67;
 const SLEEVE: u32 = 68;
+const CAP_SKIRT: u32 = 79;
+const GRIP_END: u32 = 80;
 const KEY: u32 = 100;
 
 struct Mesh<'a> {
@@ -336,13 +338,14 @@ impl Mesh<'_> {
                 Emergency | Rescue => {
                     // Black socket, sleeved shaft, radiused cap. The face is
                     // printed in UV space so it stays on the moving mushroom.
+                    let skirt = self.n;
                     self.turned(
                         p,
                         Vec3::X,
                         &[
-                            (-0.034, 0.021, RED, LACQUER),
-                            (-0.032, 0.023, RED, LACQUER),
-                            (-0.019, 0.023, RED, LACQUER),
+                            (-0.034, 0.021, RED, CAP_SKIRT),
+                            (-0.032, 0.023, RED, CAP_SKIRT),
+                            (-0.019, 0.023, RED, CAP_SKIRT),
                             (-0.017, 0.015, STEEL, CHROME),
                             (-0.006, 0.015, DARK, SEAL),
                             (-0.005, 0.023, BLACK, SEAL),
@@ -350,6 +353,14 @@ impl Mesh<'_> {
                         ],
                         28,
                     );
+                    // The shaft disappears into the socket. The red lip
+                    // and cap travel as a unit along the wing normal.
+                    let motion = (self.rot * Vec3::X * LATCH_TRAVEL).to_array();
+                    for v in &mut self.out[skirt..self.n] {
+                        if v.glow == CAP_SKIRT as f32 {
+                            v.opening = motion;
+                        }
+                    }
                     self.face(
                         p - Vec3::X * 0.0341,
                         0.042,
@@ -363,8 +374,8 @@ impl Mesh<'_> {
                         p,
                         Vec3::X,
                         &[
-                            (-0.0105, 0.013, STEEL, FLANGE),
-                            (-0.011, 0.01365, DARK, COLLAR),
+                            (-0.0105, 0.0126, STEEL, FLANGE),
+                            (-0.011, 0.01435, DARK, COLLAR),
                             (-0.009, 0.0168, STEEL, FLANGE),
                             (-0.008, 0.0178, BLACK, SEAL),
                             (0., 0.0178, DARK, 0),
@@ -889,13 +900,14 @@ impl Mesh<'_> {
         );
         // From the outboard flash plunger through the flared metal sleeve
         // and tapered black grip to the bell on the driver's end.
+        let grip = self.n;
         self.turned(
             vec3(0., BELL.y, 0.),
             Vec3::Z,
             &[
-                (-0.128, 0., DARK, GRIP),
-                (-0.128, 0.011, BLACK, GRIP),
-                (-0.127, 0.013, GRAPHITE, GRIP),
+                (-0.128, 0., DARK, GRIP_END),
+                (-0.128, 0.011, BLACK, GRIP_END),
+                (-0.127, 0.013, GRAPHITE, GRIP_END),
                 (-0.121, 0.013, BLACK, SEAL),
                 (-0.120, 0.016, BLACK, GRIP),
                 (-0.117, 0.018, BLACK, GRIP),
@@ -913,12 +925,31 @@ impl Mesh<'_> {
                 (0.025, 0.017, BLACK, GRIP),
                 (0.028, 0.017, BLACK, GRIP),
                 (0.030, 0.015, DARK, SEAL),
-                (0.030, 0.012, BLACK, GRIP),
-                (0.034, 0.012, BLACK, GRIP),
+                (0.030, 0.012, BLACK, GRIP_END),
+                (0.034, 0.012, BLACK, GRIP_END),
                 (BELL.z, 0.011, BLACK, 0),
             ],
             32,
         );
+        // Keep the plunger-to-collar seam closed. Slot zero is idle.
+        for v in &mut self.out[grip..self.n] {
+            if v.glow != GRIP_END as f32 {
+                continue;
+            }
+            let z = v.position[2];
+            let (button, travel) = if z < 0. {
+                (
+                    Button::Flash,
+                    FLASH_TRAVEL * ((-0.121 - z) / 0.006).clamp(0., 1.),
+                )
+            } else {
+                (
+                    Button::Bell,
+                    -BELL_TRAVEL * ((z - 0.030) / 0.004).clamp(0., 1.),
+                )
+            };
+            v.opening = [0., travel, (button as u32 + 1) as f32];
+        }
         self.place(BELL, Quat::from_rotation_y(FRAC_PI_2));
         self.face(Vec3::ZERO, 0.022, 0.022, BLACK, KEY + Button::Bell as u32);
     }

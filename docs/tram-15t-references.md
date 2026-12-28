@@ -83,7 +83,9 @@ and estimated physics are documented separately and are not operating instructio
   right pedal. The left end flashes the lights. The four functions of the
   lateral movement and the power-only intermediate position are on page 3.
   The drag distance, flash time, holding force and grip angles are estimates.
-  The slip indicator is on the panel.
+  The slip indicator is on the panel. The simulated travel of the two
+  grip plungers (3 and 4 mm), latch depth (8 mm) and spring timing are
+  estimates based on those close views.
 * [Page 5](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=5)
   covers the left pedal and SKLUZ key, automatic sanding under braking,
   the three pairs of sanders and yellow drive bars during slip control.

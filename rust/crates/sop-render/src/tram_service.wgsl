@@ -84,7 +84,8 @@ struct TramOutput {
     if o.surface==7u {
         o.caption=u32(pose.text.z);
         let motion=u32(pose.text.x);
-        o.forward=vec3f(f32(motion&8191u)*.01,f32(motion>>13u)*.001-1.,pose.text.w);
+        let pressure=f32(motion>>21u)/7.;
+        o.forward=vec3f(f32(motion&2047u)*.05,f32((motion>>11u)&1023u)*.002-1.,pose.text.w);
         if u32(glow)==2u {
             // Fixed APEX display carries fleet, radio state and clock.
             let combined=u32(pose.text.w);
@@ -97,7 +98,7 @@ struct TramOutput {
         o.settings.y|=(indications>>16u)<<24u;
         o.facet=opening.xy;
         var normal=n;
-        at=cab_motion(p,n,u32(glow),o.caption,o.settings,pose.control.x);
+        at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,pose.control.x);
         if u32(glow)>=61u && u32(glow)<=63u && (o.settings.y&48u)!=0u {
             // 20° about the upright of the raked panel. 'opening' is the
             // radius from the pivot, weighted by the gaiter's flexibility.

@@ -340,7 +340,64 @@ pub fn lever(demand: f64, side: f32) -> DMat4 {
         * DMat4::from_rotation_z(-demand * if demand < 0. { 0.705 } else { 0.55 })
 }
 
+/// Visual pose only. Leave the simulation values untouched. Three bits
+/// for the sprung switches, ten for the grip and eleven for 0.05 km/h.
+/// This stays exactly representable in the existing f32 instance word.
+pub fn motion(speed: f64, handle: f64, pressure: f64) -> f32 {
+    let v = (speed * 72.).round().clamp(0., 2047.) as u32;
+    let h = ((handle + 1.) * 500.).round().clamp(0., 1000.) as u32;
+    let travel = (pressure.clamp(0., 1.) * 7.).round() as u32;
+    (v | (h << 11) | (travel << 21)) as f32
+}
+
+const LATCH_TRAVEL: f32 = 0.008;
+const FLASH_TRAVEL: f32 = 0.004;
+const BELL_TRAVEL: f32 = 0.003;
+
+/// Live switch planes, including the two mechanically latched stops.
+/// Stroke lengths match cab_motion and the lever end profiles.
+#[derive(Default, Copy, Clone)]
+struct Switches {
+    pressed: u32,
+    pressure: f32,
+    emergency: bool,
+    rescue: bool,
+}
+impl Switches {
+    fn read(instruments: &[f32; 8]) -> Self {
+        let flags = instruments[2] as u32;
+        Self {
+            pressed: (flags >> 17) & 127,
+            pressure: ((instruments[0] as u32 >> 21) & 7) as f32 / 7.,
+            emergency: flags & (1 << 16) != 0,
+            rescue: instruments[4] as u32 & (1 << 20) != 0,
+        }
+    }
+    fn travel(self, key: Button) -> f32 {
+        use Button::*;
+        if key == Emergency && self.emergency || key == Rescue && self.rescue {
+            return LATCH_TRAVEL;
+        }
+        if self.pressed != key as u32 + 1 {
+            return 0.;
+        }
+        self.pressure
+            * match key {
+                Bell => BELL_TRAVEL,
+                Flash => FLASH_TRAVEL,
+                SandPedal | BellPedal => 0.008,
+                Open | First | Close | Release => 0.0028,
+                Emergency | Rescue | Grip | TurnLeft | TurnRight | ApexDispatch | ApexMenu
+                | ApexAnnounce | ApexStop | ApexDestination | ApexTraffic | ApexVehicle
+                | ApexOperations => 0.,
+                _ if key.key().0 == 5 => 0.,
+                _ => 0.0014,
+            }
+    }
+}
+
 pub struct Panel {
+    switches: Switches,
     clip: DMat4,
     lever: DMat4,
     footrest: u32,
@@ -359,6 +416,7 @@ impl crate::Renderer {
         let glass = trams.frame.input.iter().find(|r| r.draw == WIPER)?;
         let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
         Some(Panel {
+            switches: Switches::read(&stick.instruments),
             clip: p * v * cab,
             dispatch: (stick.cab_indications >> 11) & 3 == 2,
             calling: glass.instruments[3] as u32 >> 17 != 0,
@@ -379,24 +437,25 @@ impl Panel {
     }
 
     fn plane(&self, key: Button) -> DMat4 {
+        let travel = self.switches.travel(key);
         // The outboard end faces the far wall. Its pressable lip and
         // the grip are picked on the driver-facing tangent of the barrel.
         if matches!(key, Button::Grip | Button::Flash) {
             let at = if key == Button::Grip {
                 vec3(-0.024, BELL.y, -0.039)
             } else {
-                vec3(-0.016, BELL.y, -0.114)
+                vec3(-0.016, BELL.y, -0.114 + travel)
             };
             return self.lever * DMat4::from_translation(at.as_dvec3());
         }
         if key == Button::Bell {
             return self.lever
-                * DMat4::from_translation(BELL.as_dvec3())
+                * DMat4::from_translation((BELL - Vec3::Z * travel).as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
         }
         if matches!(key, Button::SandPedal | Button::BellPedal) {
             let (mut pos, q) = pedal(key == Button::BellPedal);
-            pos.y += (self.footrest as f32 - 2.) * 0.026;
+            pos.y += (self.footrest as f32 - 2.) * 0.026 - travel;
             pos += q * Vec3::Y * PEDAL_TOP;
             return self.clip
                 * DMat4::from_rotation_translation(q.as_dquat(), pos.as_dvec3())
@@ -404,7 +463,7 @@ impl Panel {
         }
         let (side, x, y, _, _) = key.key();
         let (base, q) = plate(side);
-        let centre = base + q * local(side, x, y, key.depth());
+        let centre = base + q * local(side, x, y, key.depth() - travel);
         self.clip * DMat4::from_rotation_translation(q.as_dquat(), centre.as_dvec3())
     }
     pub fn centre(&self, key: Button) -> Option<[f64; 2]> {
@@ -499,6 +558,7 @@ mod tests {
                 for handle in [-1., 0., 1.] {
                     for (dispatch, calling) in [(false, false), (true, false), (true, true)] {
                         let panel = Panel {
+                            switches: Switches::default(),
                             clip: p * v,
                             dispatch,
                             calling,
@@ -520,6 +580,7 @@ mod tests {
             assert!(seen.iter().all(|v| *v), "unreachable control {seen:?}");
             let back = p * DMat4::look_to_rh(glam::DVec3::ZERO, -glam::DVec3::X, glam::DVec3::Y);
             let panel = Panel {
+                switches: Switches::default(),
                 clip: back,
                 dispatch: false,
                 calling: false,
@@ -531,6 +592,69 @@ mod tests {
             assert_eq!(panel.hit(450. * aspect, 650.), None);
         }
     }
+    #[test]
+    fn visual_traction_and_speed_are_independent_of_momentary_switch_travel() {
+        for speed in [0., 1.3888889, 7.218, 16.6666667] {
+            for handle in [-1., -0.123, 0., 0.74, 1.] {
+                for step in 0..=7 {
+                    let word = motion(speed, handle, f64::from(step) / 7.) as u32;
+                    assert_eq!(word >> 21, step);
+                    assert!((f64::from(word & 2047) * 0.05 - 3.6 * speed).abs() < 0.0251);
+                    assert!((f64::from((word >> 11) & 1023) * 0.002 - 1. - handle).abs() < 0.0011);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plunger_picking_moves_on_its_own_axis_and_respects_both_latches() {
+        use Button::*;
+        let mut panel = Panel {
+            clip: DMat4::IDENTITY,
+            lever: lever(-1., 0.),
+            switches: Switches::default(),
+            dispatch: false,
+            calling: false,
+            footrest: 2,
+            size: [900.; 2],
+        };
+        let buttons = [
+            (Emergency, LATCH_TRAVEL),
+            (Rescue, LATCH_TRAVEL),
+            (Flash, FLASH_TRAVEL),
+            (Bell, BELL_TRAVEL),
+            (BellPedal, 0.008),
+            (SandPedal, 0.008),
+            (First, 0.0028),
+            (Test, 0.0014),
+        ];
+        for (down, travel) in buttons {
+            let mut values = [0.; 8];
+            values[0] = motion(0., -1., 1.);
+            values[2] = (((down as u32 + 1) << 17) | (u32::from(down == Emergency) << 16)) as f32;
+            values[4] = (u32::from(down == Rescue) << 20) as f32;
+            for (key, _) in buttons {
+                panel.switches = Switches::default();
+                let a = panel.plane(key).w_axis.truncate();
+                panel.switches = Switches::read(&values);
+                let b = panel.plane(key).w_axis.truncate();
+                let stroke = if key == down { travel } else { 0. };
+                assert!(
+                    (a.distance(b) - f64::from(stroke)).abs() < 1e-6,
+                    "{down:?} on {key:?}"
+                );
+            }
+        }
+        panel.switches = Switches {
+            pressed: 0,
+            pressure: 0.,
+            emergency: true,
+            rescue: true,
+        };
+        assert_eq!(panel.switches.travel(Emergency), LATCH_TRAVEL);
+        assert_eq!(panel.switches.travel(Rescue), LATCH_TRAVEL);
+    }
+
     #[test]
     fn cab_ranges_are_contiguous_and_finite() {
         let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];

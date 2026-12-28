@@ -200,11 +200,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         }
         return (sky*bands+lower)*(.047+.94*day)*(.958+brushed*.068)+warm*(.045+.25*window)*cabin+i.c*.047;
     }
-    if tag==61u || tag==63u || tag==64u || tag==67u {
+    if tag==61u || tag==63u || tag==64u || tag==67u || tag==80u {
         // Black phenolic grip, elastic gaiter and the door key's rubber
         // collar have distinct roughness. The enamel catches light in a
         // narrow band along each tapered end of the handle.
-        let slick=tag==67u||tag==61u;
+        let slick=tag==67u||tag==61u||tag==80u;
         let highlight=pow(shiny,select(14.,65.,slick));
         let band=1.-smoothstep(.0,select(.25,.082,slick),abs(.63-reflection.y));
         let skylight=smoothstep(-.045,.27,reflection.y);
@@ -387,7 +387,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         return i.c*room*.48+vec3f(.013)*max(n.y,0.)*day;
     }
     let vinyl=tag==7u||tag==5u;
-    let polished=tag==6u;
+    let polished=tag==6u||tag==79u;
     let rough=select(select(.2,.31,vinyl),.12,polished);
     let strength=select(select(.045,.047,vinyl),.296,polished);
     let spec=pow(shiny,1./(rough*rough));
