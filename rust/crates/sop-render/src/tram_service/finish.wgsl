@@ -288,12 +288,61 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let sheen=sky*(.69*glow+day*glint)+warm*cabin*.013;
         return (i.c*(1.+grain*.074+brushed*.051)*room+sheen)*side*lip*ao*dark;
     }
+    // Four frosted lenses behind recessed annular reflectors. At half light
+    // use only the centre pair. The aisle is on the right of the driver's seat.
     if tag==55u {
         if r>1. {discard;}
-        let lip=smoothstep(.72,.74,r)*(1.-smoothstep(.97,.995,r));
-        let brass=vec3f(.28,.183,.124)*(.35+day)+sky*day*.39*max(0.,-d.y);
-        let globe=vec3f(.29,.26,.23)*room*(.28+.51*r*r)+warm*cabin*1.41;
-        return mix(globe,brass,lip);
+        let centre=abs(p.z-.075)<.145;
+        let lit=lamp==2. || (lamp==1. && centre) || (lamp==3. && p.z>.241);
+        let rim=1.-.7*smoothstep(.83,1.,r);
+        let sky_line=smoothstep(.009,.17,d.y+(p.z-.075)*d.x);
+        let glass=vec3f(.183,.148,.135)*room+day*(.035*sky_line+.012*grain);
+        return (glass+warm*select(0.,2.25-.68*r*r,lit))*rim;
+    }
+    if tag==77u {
+        // Dark roof above, side windows by the two outer lamps and a
+        // narrow red reflection of the desk on the inward-facing arcs.
+        let z=p.z-.075;
+        let arc=i.uv*2.-1.;
+        let az=arc.x*sign(z);
+        let seam=arc.y-az*(.19+abs(z)*.86)+.34*reflection.y;
+        let window=smoothstep(.21,.56,abs(az)) * smoothstep(.124,.213,abs(z));
+        let ceiling=vec3f(.021,.017,.019);
+        let red=vec3f(.74,.092,.102)+vec3f(.35,.22,.21)*smoothstep(.41,.97,az);
+        let chrome=mix(ceiling,red,smoothstep(-.19,-.13,seam));
+        let outside=vec3f(.63,.62,.56)+sky*(.16+.10*reflection.y);
+        let band=1.-smoothstep(.038,.104,abs(seam+.24));
+        let edge=pow(1.-min(1.,abs(dot(v,n))),3.);
+        let glint=band*.29+edge*.34+.56*pow(shiny,72.);
+        let colour=mix(chrome,outside,window)+sky*glint;
+        return colour*(.05+.81*day+.39*cabin);
+    }
+    if tag==74u || tag==75u || tag==76u || tag==78u {
+        let q=abs(i.uv);
+        let ridge=pow(1.-min(1.,abs(dot(n,v))),2.);
+        let polish=.017*ridge+.011*pow(shiny,20.);
+        if tag==76u {
+            let frame=min(.129-q.x,.1045-q.y);
+            let edge=smoothstep(0.,.004,frame);
+            let inside=max(q.x-.114,q.y-.080);
+            let inset=.41+.59*smoothstep(0.,.006,inside);
+            return vec3f(.012,.012,.014)*room*edge*inset+sky*day*polish*.36;
+        }
+        let recess=max(abs(q.x-.145)-.129,abs(i.uv.y+.026)-.1045);
+        let lower=tag==74u;
+        let upper=tag==75u;
+        let aperture=length(vec2f(min(abs(q.x-.226),abs(q.x-.093)),i.uv.y-.004));
+        let seal=select(1.,.43+.57*smoothstep(.031,.039,aperture),upper);
+        let socket=select(1.,.31+.69*smoothstep(-.002,.012,recess),lower);
+        let in_shade=1.-.45*smoothstep(.05,.156,i.uv.y);
+        let fin=abs(q.x-.145)-.129;
+        let divider=select(1.,.55+.45*smoothstep(.0,.014,abs(fin)),lower && i.uv.y>.04);
+        let hood=seal*socket*divider*in_shade;
+        // The valance sits under the cab roof. Keep the paint in deep
+        // shade even with a bright sky pouring in through the windscreen.
+        let red=vec3f(.39,.010,.011)*(.89-1.10*i.uv.y+.053*grain);
+        let tint=sky*day*(.003+polish)+warm*cabin*.009;
+        return (red*room*.66+tint)*hood;
     }
     if tag==56u {return vec3f(.003,.005,.009)+sky*(.011+.054*fresnel)*day;}
     if tag==54u || tag==57u {return rack_surface(i,tag,lod,room,slot);}

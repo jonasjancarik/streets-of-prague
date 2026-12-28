@@ -109,8 +109,8 @@ starts seated.
   Looking down or zooming into the controls clears these insets.
 * **CCTV.** Look up to see the two monitors above the windscreen. The
   initial view is AUTO4, with eight feeds split across two screens. The
-  three door-side views and three saloon views follow the individual cars.
-  The other two show the left flank and the track behind the tram. The
+  door-side views (1–3) and saloon views (6–8) follow the individual cars.
+  Camera 4 shows the left flank and 5 the track behind the tram. The
   render targets are shared with the mirrors. The split updates one pair
   per frame, so all eight views refresh over four frames. The cameras show
   the current reduced-detail scene including platform traffic. They do

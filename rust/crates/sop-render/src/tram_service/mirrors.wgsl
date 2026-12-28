@@ -67,7 +67,7 @@ fn monitor(s:Screen)->vec3f{
         return monitor_controls(s.uv,level);
     }
     let quad=(s.settings&65536u)!=0u;
-    let tile=vec2u(s.uv*2.);
+    let tile=min(vec2u(1),vec2u(s.uv*2.));
     let row=select(0u,tile.y*2u+tile.x,quad);
     let channel=(s.settings>>(row*4u))&15u;
     let uv=select(s.uv,fract(s.uv*2.),quad);
@@ -76,15 +76,21 @@ fn monitor(s:Screen)->vec3f{
     if edge.x<.003 || edge.y<.004 || (quad && row>=standby){return vec3f(.03,.04,.05);}
     let view=vec2f(select(uv.x,1.-uv.x,channel<=4u),uv.y);
     let rgb=sample_picture(view,select(1.,4.,quad),row);
-    let shade=smoothstep(.002,.047,min(edge.x,edge.y))*.21+.79;
-    let scan=.974+.026*sin(3.1415926*s.clip.y);
-    let sheen=.027+.031*(1.-s.uv.y)+.043*smoothstep(.54,.62,s.uv.x-.43*s.uv.y);
+    // Wide-angle CCTV with its own exposure. Lift shadows in the
+    // vestibules without clipping sunlit platform edges or the street.
+    let sensor=2.24*rgb/(1.+1.45*rgb);
+    let shade=.955-.29*dot(uv-.5,uv-.5);
+    let scan=.984+.016*sin(3.1415926*s.clip.y);
+    let sheen=.017+.027*(1.-s.uv.y)+.034*smoothstep(.54,.62,s.uv.x-.43*s.uv.y);
     let gain=select(array<f32,5>(0.,.20,.51,1.,1.43)[min(level,4u)],1.,central);
-    let out=(rgb*vec3f(.84,.9,.946)+vec3f(.025,.037,.049))*shade*scan*gain+sheen;
-    let scale=select(1.,1.62,quad);
-    let text=vec2f((uv.x-.925)/scale*146.,(uv.y-.89)/scale*105.);
+    let out=(sensor*vec3f(1.,1.013,1.02)+vec3f(.017,.026,.034))*shade*scan*gain+sheen;
+    // In AUTO4 the four small channel numbers surround the centre cross.
+    let corner=select(vec2f(.918,.856),vec2f(.054,.064),tile==vec2u(1u));
+    let anchor=select(vec2f(.922,.89),corner,quad);
+    let text=(uv-anchor)*vec2f(152.,107.)*select(1.,.61,quad);
     let shadow=digit(text-.41,channel);
     let key=digit(text,channel);
+    if quad {return mix(out*(1.-.6*shadow),vec3f(1.,.978,.864)*gain,key);}
     let programme=(s.settings>>20u)&7u;
     let lamp=vec2f((s.uv.x-.034)*140.,(s.uv.y-.041)*96.);
     let mode=digit(lamp-vec2f(5.,0.),programme);

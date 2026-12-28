@@ -314,9 +314,9 @@ pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
     middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
 }
 
-const HEADER: Vec3 = vec3(0.454, 0.539, 0.075);
+const HEADER: Vec3 = vec3(0.454, 0.493, 0.075);
 fn header_angle() -> Quat {
-    Quat::from_rotation_z(0.39)
+    Quat::from_rotation_z(0.47)
 }
 
 /// Shared by the real bezels and the projected, perspective-correct picture.

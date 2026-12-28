@@ -6,7 +6,9 @@ use crate::tram_service::cab::wing;
 use crate::tram_service::{ReadyTrams, Surface, cab};
 use glam::{DMat4, DVec3, dvec3};
 
-const CHANNELS: [[u32; 4]; 2] = [[4, 1, 8, 7], [2, 3, 5, 6]];
+// Read left to right, row by row, from the two AUTO4 screens in the in-service
+// photograph (see docs/tram-15t-references.md, overhead monitors).
+const CHANNELS: [[u32; 4]; 2] = [[4, 1, 5, 6], [2, 3, 7, 8]];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Display {
     #[default]
@@ -213,36 +215,36 @@ impl Plan {
             // cameras follow their own articulated section around corners.
             1..=3 => {
                 let part = channel as usize - 1;
-                let x = [4.84, 4.23, 4.78][part];
+                let x = [4.21, 4.23, 4.78][part];
                 (
                     self.parts[part],
-                    dvec3(x, 2.77, 1.48),
-                    dvec3(-1., -0.53, 0.22),
+                    dvec3(x, 2.77, 1.39),
+                    dvec3(-1., -0.53, 0.49),
                     1.18,
                 )
             }
             4 => (
                 self.parts[0],
-                dvec3(4.84, 2.77, -1.48),
-                dvec3(-1., -0.42, -0.23),
+                dvec3(4.21, 2.77, -1.39),
+                dvec3(-1., -0.48, -0.65),
                 1.12,
             ),
-            5..=7 => {
-                let part = channel as usize - 5;
-                let x = [3.17, 4.08, 4.65][part];
+            5 => (
+                self.parts[2],
+                dvec3(-5.43, 2.52, 0.),
+                dvec3(-1., -0.60, 0.),
+                1.32,
+            ),
+            6..=8 => {
+                let part = channel as usize - 6;
+                let x = [3.14, 4.17, 4.71][part];
                 (
                     self.parts[part],
-                    dvec3(x, 2.49, -0.39),
-                    dvec3(-1., -0.48, 0.18),
-                    1.26,
+                    dvec3(x, 2.49, -0.72),
+                    dvec3(-1., -0.54, 0.24),
+                    1.29,
                 )
             }
-            8 => (
-                self.parts[2],
-                dvec3(-5.52, 2.4, 0.),
-                dvec3(-1., -0.38, 0.),
-                1.16,
-            ),
             _ => {
                 let side = if i == 0 { -1. } else { 1. };
                 let [pan, tilt] = self.trim[i];
@@ -331,6 +333,7 @@ mod tests {
 
     #[test]
     fn four_way_contains_every_channel_and_uses_each_car() {
+        assert_eq!(CHANNELS, [[4, 1, 5, 6], [2, 3, 7, 8]]);
         let mut all = CHANNELS.concat();
         all.sort_unstable();
         assert_eq!(all, vec![1, 2, 3, 4, 5, 6, 7, 8]);
@@ -356,8 +359,9 @@ mod tests {
                 assert_eq!(frame.extent, [W, H / 4]);
                 let x = frame.eye[0];
                 assert!(match ch {
-                    3 | 7 | 8 => x < -15.,
-                    2 | 6 => (-10. ..-4.).contains(&x),
+                    5 => x < -25.,
+                    3 | 8 => (-17. ..-15.).contains(&x),
+                    2 | 7 => (-10. ..-4.).contains(&x),
                     _ => x > 0.,
                 });
             }

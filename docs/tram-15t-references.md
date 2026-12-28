@@ -24,7 +24,7 @@ the tram ahead. It does not identify the cab being photographed.
 | [Controller](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg) and [lever in context](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg) | Roller housing, polished shaft, black grip with metal collar, pushbutton on the inboard end |
 | [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
 | [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
-| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
+| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Two four-way screens, numbered from the centre cross. Left 4/1 over 5/6, right 2/3 over 7/8. Rear view on 5 and three saloons on 6–8 |
 
 ### Matching the photographed desk
 
@@ -94,8 +94,9 @@ and estimated physics are documented separately and are not operating instructio
 * [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the top strip, the speed selectors, the low-speed functions of
   keys 7 and 8, and left and right monitor controls. The plan view provides
   the camera positions. AUTO3 has four operating phases and the fourth
-  press gives two four-way pictures. The game estimates camera numbering
-  and the default channel pairs from these sources. The same page
+  press gives two four-way pictures. The channel numbers and AUTO4 layout
+  follow the photograph above. The saloon order, lens positions, directions
+  and default channel pairs in AUTO1–3 are estimates. The same page
   reserves CCTV brightness and switch-off for the F menu. The four
   levels and the use of keys 7 and 8 in the camera submenu are adaptations.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
