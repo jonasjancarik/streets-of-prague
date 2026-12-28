@@ -28,6 +28,25 @@ fn actual_driver(){
     let prepared=PreparedService::prepare_all(index,&document,&bytes,&budget,&||false).unwrap();
     let models=Arc::new(PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap());
     let mut clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;let mut random=sop_core::random::SessionRandom::default();
+    for direction in [sop_core::trams::line9::Direction::ToSpojovaci,sop_core::trams::line9::Direction::ToRepy] {
+        let dep=sop_core::trams::line9::Departure{direction,minute:485};
+        let at=Clock{t:dep.clock_start(),linked_time:false};
+        let origin=dep.origin(&prepared.lines,&at).unwrap();
+        let mut fleet=State::new(7,1,prepared.clone(),models.clone(),&budget,&at,&mut ||0.39).unwrap();
+        fleet.service.dispatch_line9(dep,&mut fleet.ride,&fleet.net,&budget).unwrap();
+        let v=fleet.ride.actual(&fleet.service).unwrap();
+        assert_eq!(v.halt,direction.first());
+        assert_eq!(fleet.service.actors().len(),fleet.constructor_population);
+        assert!(fleet.driver_frame(&Flat).unwrap().is_some());
+        assert!(fleet.mission(7).unwrap().is_none(),"a duty must not be a five-stop free-driving mission");
+        assert_eq!(fleet.takeovers,0);
+        let point=fleet.service.line_for(v).at(fleet.service.front(v));
+        assert!((point.x-origin[0]).hypot(point.y-origin[1])<0.01);
+        let id=v.id;
+        fleet.leave().unwrap();
+        assert_eq!(fleet.service.trip().unwrap().phase,sop_core::trams::line9::Phase::Early);
+        assert!(fleet.service.actor(id).unwrap().scheduled());
+    }
     let mut owner=State::new(7,1,prepared,models,&budget,&clock,&mut||{draws+=1;random.draw()}).unwrap();
     assert_eq!((owner.net.xy.len(),owner.net.edges()),(11163,12181));
     assert!(owner.models.metadata.kinds.iter().all(|kind|kind.sections[0].driver.is_some()),"all five actual street bodies need their genuine driver anchor");

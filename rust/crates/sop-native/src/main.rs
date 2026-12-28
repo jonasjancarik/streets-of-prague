@@ -383,6 +383,7 @@ mod native_tram_environment;
 #[allow(dead_code)]
 mod native_tram_assets;
 mod native_tram_main;
+mod native_line9;
 mod native_transit_input;
 mod native_waiting_view;
 mod native_fares;
@@ -2258,7 +2259,9 @@ impl App {
                 c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
             });
         Snapshot {
-            save: if gate == Gate::Ready && self.player_air.active() {
+            save: if gate == Gate::Ready && self.line9_session() {
+                Gate::Line9
+            } else if gate == Gate::Ready && self.player_air.active() {
                 Gate::Aircraft
             } else if gate == Gate::Ready && self.game.driving && !supported_car {
                 Gate::Unsupported
@@ -6424,12 +6427,13 @@ impl App {
     // Source only enables automatic captures after the ordinary start
     // screen. A --go session may still make explicit manual saves.
     fn autosave_enabled(&self) -> bool {
-        self.saves.enabled() && !self.options.go
+        self.saves.enabled() && !self.options.go && !self.line9_session()
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         self.request_save_for_menu(slot, None)
     }
     fn request_save_for_menu(&mut self, slot: Option<String>, menu: Option<native_live_new_game::Stamp>) -> Result<()> {
+        anyhow::ensure!(!self.line9_session(), "standalone tram session preserves the original profile");
         anyhow::ensure!(!self.player_air.active(),"Get out of the helicopter before saving");
         anyhow::ensure!(!self.player_air.pending(),"aircraft Source phase is preparing");
         anyhow::ensure!(!self.profile_frame_pending(),"city Source phase is preparing");
@@ -6525,6 +6529,12 @@ impl App {
     // current Source credit waits for support, then run normal validation
     // and capture exactly once at the first complete frame in this scene.
     fn manual_save_key(&mut self) {
+        if self.line9_session() {
+            self.saves.message=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
+                "SLUŽBA SE NEUKLÁDÁ"
+            }else{"DUTY SAVING IS OFF"}.into();
+            return;
+        }
         if !self.options.scripted && self.saves.enabled() && !self.saves.busy()
             && (self.retained_r2_frame() || self.metro_trip.arrival.is_some()) && !self.fixed_frame_held()
             && self.options.rapier_r1
@@ -9245,6 +9255,10 @@ impl App {
         } else {
             (key, repeat)
         };
+        if self.tram_service.debrief.visible() {
+            if state == ElementState::Pressed && !repeat {self.line9_key(key);}
+            return;
+        }
         // Source start screen: the keyboard and controller panel keys reach it
         // first; nothing else (play, F1/F10/F11, pause) acts underneath.
         if self.start.screen.is_open() {
@@ -11201,6 +11215,10 @@ impl App {
                 gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height)
             };
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
+        } else if self.tram_service.debrief.visible()
+            && let Some(o)=&self.tram_service.owner && let Some(trip)=o.service.trip() {
+            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],self.pause_menu.status().language);
+            pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if modal {
             paint_modal!(gpu,pointer_layout);
         } else if self.metro_trip.active() {
@@ -11359,7 +11377,7 @@ impl App {
                         && !self.tram_service.duty_available(),
                 })
             };
-            if let Some((rows,badges))=self.tram_service.rows(door,platform_duty,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover){
+            if let Some((rows,badges))=self.tram_service.rows(door,platform_duty,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover,self.progress.clock.t){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
@@ -14714,6 +14732,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some(m)=&mut measure {m.installed();}
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
+                self.line9_frame();
                 if let Err(e) = self.apply_launch_situation() {
                     self.fail(event_loop, format!("launch situation: {e:#}"));
                     return;

@@ -1,0 +1,247 @@
+//! The post-run sheet is a read-only view of the closed working. All
+//! movement, door proof and accounting stay on the actual service actor.
+use crate::*;
+use sop_app::persistence::preferences::Lang;
+use sop_core::trams::{
+    Line,
+    line9::{COUNT, Phase, Trip},
+};
+use std::fmt::Write;
+
+const PER_PAGE: usize = 10;
+const PAGES: usize = COUNT.div_ceil(PER_PAGE);
+const NAV: usize = 13;
+const WALK: usize = 15;
+const NEXT: usize = 16;
+
+#[derive(Default)]
+pub(super) struct Debrief {
+    opened: bool,
+    visible: bool,
+    page: usize,
+    notice: u64,
+    rows: [String; 17],
+}
+impl Debrief {
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+    pub fn page(&self) -> Option<usize> {
+        self.visible.then_some(self.page)
+    }
+    pub fn hit(&self, row: usize, col: usize) -> Option<KeyCode> {
+        if !self.visible || col >= self.rows.get(row)?.chars().count() {
+            return None;
+        }
+        match row {
+            NAV if col < 14 => Some(KeyCode::ArrowLeft),
+            NAV if col >= 22 => Some(KeyCode::ArrowRight),
+            WALK => Some(KeyCode::Enter),
+            NEXT => Some(KeyCode::KeyM),
+            _ => None,
+        }
+    }
+    fn turn(&mut self, back: bool) {
+        self.page = (self.page + if back { PAGES } else { 1 }) % (PAGES + 1);
+    }
+    pub fn rows(&mut self, trip: &Trip, line: &Line, lang: Lang) -> &[String] {
+        let cs = lang == Lang::Cs;
+        let t = |en: &'static str, cz: &'static str| if cs { cz } else { en };
+        let d = trip.departure;
+        let dir = d.direction;
+        let rows = &mut self.rows;
+        for row in rows.iter_mut() {
+            row.clear();
+        }
+        let _ = write!(
+            rows[0],
+            "{}    9    ŠKODA 15T    {:02}:{:02}",
+            t("DUTY", "SLUŽBA"),
+            d.minute / 60,
+            d.minute % 60
+        );
+        let _ = write!(
+            rows[1],
+            "{} {}  -  {} {}",
+            dir.origin(),
+            dir.platforms().0,
+            dir.destination(),
+            dir.platforms().1
+        );
+        if self.page == 0 {
+            let headline = match trip.phase {
+                Phase::Complete => t("DUTY COMPLETE", "SLUŽBA DOKONČENA"),
+                Phase::WithErrors => t("COMPLETED WITH INCIDENTS", "DOKONČENO S CHYBAMI"),
+                _ => t("EARLY HANDOVER", "PŘEDČASNÉ PŘEDÁNÍ"),
+            };
+            rows[3].push_str(headline);
+            let _ = write!(
+                rows[4],
+                "{}  {}",
+                t("Handover", "Předání"),
+                line.halts[trip.halt].name
+            );
+            let _ = write!(
+                rows[6],
+                "{:<21} {:>2} / {COUNT}",
+                t("Stops served", "Odbaveno"),
+                trip.served
+            );
+            let _ = write!(
+                rows[7],
+                "{:<21} {:>2}",
+                t("Stops missed", "Vynecháno"),
+                trip.missed
+            );
+            let (on_time, measured) = trip.punctuality();
+            let _ = write!(
+                rows[8],
+                "{:<21} {:>2} / {measured}",
+                t("On time", "Včas"),
+                on_time
+            );
+            if let Some(dt) = trip.last_delta_s {
+                let key = if trip.phase == Phase::Early {
+                    t("Last departure", "Poslední odjezd")
+                } else {
+                    t("Arrival", "Příjezd")
+                };
+                let _ = write!(rows[9], "{key:<21} {dt:+} s");
+            }
+            let _ = write!(
+                rows[10],
+                "{:<21} {:.1} s",
+                t("Over the limit", "Nad limitem"),
+                trip.overspeed_s
+            );
+            let _ = write!(
+                rows[11],
+                "{:<21} {}",
+                t("Incidents", "Incidenty"),
+                trip.incidents
+            );
+        } else {
+            rows[2].push_str(t(
+                "   PLAN   STOP                         DELTA",
+                "   PLÁN   ZASTÁVKA                  ODCHYLKA",
+            ));
+            for (row, c) in rows[3..NAV]
+                .iter_mut()
+                .zip(trip.calls.iter().skip((self.page - 1) * PER_PAGE))
+            {
+                let halt = usize::from(c.halt);
+                let h = &line.halts[halt];
+                let pos = halt - trip.first + 1;
+                let _ = write!(row, "{pos:02} {:02}:{:02}  ", c.minute / 60, c.minute % 60);
+                row.extend(h.name.chars().take(24));
+                if let Some(p) = &h.platform {
+                    let _ = write!(row, " {p}");
+                }
+                while row.chars().count() < 37 {
+                    row.push(' ');
+                }
+                if c.missed {
+                    row.push_str(t("MISSED", "VYNECH."))
+                } else if !c.served {
+                    row.push('-')
+                } else if let Some(dt) = if halt == trip.last {
+                    c.arrival_s
+                } else {
+                    c.departure_s
+                } {
+                    let _ = write!(row, "{dt:+} s");
+                } else {
+                    row.push_str(t("SERVED", "ODBAV."))
+                }
+            }
+        }
+        let _ = write!(
+            rows[NAV],
+            "{:<14} {} / {}   {}",
+            t("LEFT  BACK", "VLEVO  ZPĚT"),
+            self.page + 1,
+            PAGES + 1,
+            t("RIGHT  LOG", "VPRAVO  ZÁZNAM")
+        );
+        rows[WALK].push_str(t("ENTER   Continue on foot", "ENTER   Pokračovat pěšky"));
+        rows[NEXT].push_str(t(
+            "M       Choose another duty",
+            "M       Vybrat další službu",
+        ));
+        rows
+    }
+}
+
+impl App {
+    pub(super) fn line9_frame(&mut self) {
+        if self.start.screen.is_open() || self.menu_loading || self.exit_requested {
+            return;
+        }
+        let Some(owner) = self.tram_service.owner.as_mut() else {
+            return;
+        };
+        let Some(trip) = owner.service.trip() else {
+            return;
+        };
+        let sheet = &mut self.tram_service.debrief;
+        if !trip.phase.finished() {
+            if let Some(notice) = self.police.owner.as_ref().and_then(|p| p.last_notice())
+                && notice.sequence > sheet.notice
+            {
+                sheet.notice = notice.sequence;
+                if notice.crime.is_some() {
+                    owner.service.line9_incident(trip.tram);
+                }
+            }
+            return;
+        }
+        if sheet.opened
+            || owner.active()
+            || self.game.paused
+            || self.progress.health.dead()
+            || self.profile_frame_pending()
+            || self.pause_menu.is_open()
+            || self.pending_restore.is_some()
+        {
+            return;
+        }
+        self.tram_service.debrief.opened = true;
+        self.tram_service.debrief.visible = true;
+        self.game.paused = true;
+        self.clear_play_input();
+        self.pointer.invalidate();
+        self.sync_audio_state();
+    }
+    pub(super) fn line9_key(&mut self, key: KeyCode) {
+        if self.menu_loading || self.exit_requested {
+            return;
+        }
+        match key {
+            KeyCode::Enter | KeyCode::Space | KeyCode::Escape => {
+                self.tram_service.debrief.visible = false;
+                self.game.paused = false;
+                self.clear_play_input();
+                self.pointer.invalidate();
+                self.sync_audio_state();
+            }
+            KeyCode::KeyM => {
+                let dep = self
+                    .tram_service
+                    .owner
+                    .as_ref()
+                    .and_then(|o| o.service.trip())
+                    .map(|t| t.departure);
+                match self.begin_return_to_menu() {
+                    Ok(()) => self.start.next_departure = dep,
+                    Err(error) => tracing::warn!(%error,"duty selection unavailable"),
+                }
+            }
+            KeyCode::ArrowLeft | KeyCode::ArrowUp => self.tram_service.debrief.turn(true),
+            KeyCode::ArrowRight | KeyCode::ArrowDown => self.tram_service.debrief.turn(false),
+            _ => {}
+        }
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+}

@@ -23,6 +23,7 @@ pub(super) enum Panel {
     Busy,
     Start,
     StartMap,
+    Line9,
     Pause,
     Audio,
     Camera,
@@ -681,6 +682,7 @@ impl App {
         if self.menu_loading || self.startup_pending() {
             return Panel::Busy;
         }
+        if self.tram_service.debrief.visible(){return Panel::Line9;}
         if self.navigation_map.search_active() {
             return Panel::MapSearch;
         }
@@ -962,6 +964,11 @@ impl App {
         }
         if layout.settings_close_hit(x,y) && self.active_settings_tab().is_some() {
             return Some(Target {panel,item:None,key:KeyCode::Tab,witness:layout.revision});
+        }
+        if panel==Panel::Line9 {
+            let (row,col)=layout.cell_at(x,y)?;
+            let key=self.tram_service.debrief.hit(row,col)?;
+            return Some(Target{panel,item:None,key,witness:layout.revision});
         }
         if layout.menu_back_hit(x,y) {
             return Some(Target {panel,item:None,key:KeyCode::Escape,witness:layout.revision});

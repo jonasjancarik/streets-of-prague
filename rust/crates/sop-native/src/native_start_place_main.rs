@@ -245,6 +245,7 @@ impl App {
     /// The target the held start should move to, when it may move now.
     fn start_place_move_wanted(&self) -> Option<[f64; 2]> {
         if !self.start.holds()
+            || self.start.pending.is_some_and(|c|c.departure.is_some())
             || self.start.screen.resuming()
             || self.start.reading.is_some()
             || self.pending_restore.is_some()
@@ -269,7 +270,7 @@ impl App {
     /// simply re-aimed. Its stock is target-keyed and rebuilt by
     /// startup_stock_ready at the new spot, which loads actual indexed ground
     /// (or holds) before maybe_commit_cold_startup may publish.
-    fn start_retarget(&mut self, at: [f64; 2]) -> Result<()> {
+    pub(super) fn start_retarget(&mut self, at: [f64; 2]) -> Result<()> {
         anyhow::ensure!(
             self.start.holds() && self.cold_startup.is_some() && self.pending_restore.is_none(),
             "only the held, unpublished start can move"

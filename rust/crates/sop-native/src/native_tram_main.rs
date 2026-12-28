@@ -117,6 +117,7 @@ pub struct State {
     pub(crate) takeover:Option<crate::native_tram_driver_main::Takeover>,
     pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
+    pub(super) debrief: crate::native_line9::Debrief,
     sampled: Option<BoardFrame>,
     frame: Option<TransitFrame>,
     pub world_step: bool,
@@ -149,6 +150,7 @@ impl Default for State {
         Self {
             exit:None,takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
+            debrief:Default::default(),
             sampled: None,
             frame: None,
             world_step: false,
@@ -191,6 +193,10 @@ impl State {
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())
     }
+    pub(super) fn departure_point(&self,departure:sop_core::trams::line9::Departure, clock:&sop_core::clock::Clock) -> Result<[f64;2],sop_core::trams::line9::Unavailable> {
+        let p=self.prepared.as_ref().ok_or(sop_core::trams::line9::Unavailable::NoService)?;
+        departure.origin(&p.service.lines,clock)
+    }
     pub fn requested_ready(&self) -> bool {
         self.owner.is_some() && self.error.is_none()
     }
@@ -201,6 +207,7 @@ impl State {
         }
     }
     pub fn publish_candidate(&mut self, candidate: Option<Candidate>) {
+        self.debrief=Default::default();
         let (owner, staging) = match candidate {
             Some(c) => {
                 let (owner, staging) = c.into_parts();
@@ -213,6 +220,7 @@ impl State {
         drop(staging);
     }
     pub fn replace_scene(&mut self, epoch: u32) {
+        self.debrief=Default::default();
         self.wait_scale = 1.;
         self.waiting_for_tram = false;
         if let Some(p) = &self.pending {
@@ -335,6 +343,7 @@ impl State {
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
         at_desk:bool,
         hover:Option<sop_render::tram_service::cab::Button>,
+        clock:f64,
     ) -> Option<(&[String],sop_render::DepartureBadges)> {
         let mut badges=sop_render::DepartureBadges::default();
         use std::fmt::Write;
@@ -458,6 +467,35 @@ impl State {
                         let _=write!(self.rows[4],"HP1   {} km/h   {} {}",c.panel.drives.max_kmh(),hud.text("SERVED","ODBAVENO"),run.served);
                     }else{
                         let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    }
+                    if let Some(t)=o.service.trip().filter(|t|t.active_for(v.id)){
+                        use sop_core::trams::line9::Phase;
+                        let h=&line.halts[v.halt];
+                        self.rows[1].clear();
+                        self.rows[2].clear();
+                        let _=write!(self.rows[1],"{:02}/38   {}   |   {:.0} km/h",t.position(),t.departure.direction.destination(),line.consist_limit(o.service.front(v))*3.6);
+                        let m=t.calls[t.position()-1].minute;
+                        let _=write!(self.rows[2],"{:02}:{:02}   {}",m/60,m%60,h.name);
+                        if let Some(p)=&h.platform {let _=write!(self.rows[2]," {p}");}
+                        let _=write!(self.rows[2],"   {gap:.0} m");
+                        if t.phase==Phase::Ready {
+                            self.rows[3].clear();
+                            self.rows[3].push_str(hud.text("TERMINUS    E HAND OVER","KONEČNÁ    E PŘEDAT VŮZ"));
+                        }
+                        if !d.t15.is_some_and(|c|c.panel.drives.hp_enabled()){
+                            self.rows[4].clear();
+                            let ahead=t.delta(clock);
+                            if t.halt==t.last && let Some(delta)=t.calls[t.position()-1].arrival_s {
+                                let _=write!(self.rows[4],"{} {delta:+} s",hud.text("ARRIVAL","PŘÍJEZD"));
+                            }else if v.speed==0. && gap.abs()<=9. && ahead<0 {
+                                let _=write!(self.rows[4],"{} {} s",hud.text("DEPART IN","ODJEZD ZA"),-ahead);
+                            }else if let Some(dt)=t.last_delta_s {
+                                let _=write!(self.rows[4],"{} {dt:+} s",hud.text("LAST DEP.","POSL. ODJ."));
+                            }else{
+                                let _=write!(self.rows[4],"{} {ahead:+} s",hud.text("DEPARTURE","ODJEZD"));
+                            }
+                            let _=write!(self.rows[4],"   {} {}    {} {}",hud.text("SERVED","ODBAVENO"),t.served,hud.text("MISSED","VYNECHÁNO"),t.missed);
+                        }
                     }
                     if let Some(key)=hover {
                         self.rows[4].clear();
@@ -589,6 +627,7 @@ impl State {
         status["runtime"] = self.owner.as_ref().map(|owner| {
             let mut runtime = owner.status();
             runtime["wait_scale"] = self.wait_scale.into();
+            runtime["result_page"] = self.debrief.page().into();
             runtime
         }).into();
         status
@@ -1325,7 +1364,7 @@ impl App {
             staging,
             stream.navigation.drive.budget(),
             || {
-                native_tram_service::State::new(
+                let mut owner=native_tram_service::State::new(
                     epoch,
                     epoch.max(1),
                     p.service.clone(),
@@ -1333,9 +1372,18 @@ impl App {
                     stream.navigation.drive.budget(),
                     clock,
                     &mut || random.draw(),
-                )
+                )?;
+                if self.start.released && self.cold_startup.is_some()
+                    && let Some(dep)=self.start.pending.and_then(|c|c.departure) {
+                    owner.service.dispatch_line9(dep,&mut owner.ride,&owner.net,stream.navigation.drive.budget())?;
+                }
+                Ok(owner)
             },
         )?))
+    }
+    pub(super) fn line9_session(&self)->bool {
+        self.start.pending.is_some_and(|c|c.departure.is_some())
+            || self.tram_service.owner.as_ref().is_some_and(|o|o.service.trip().is_some())
     }
     pub(super) fn tram_status(&self) -> serde_json::Value {
         let mut status = self

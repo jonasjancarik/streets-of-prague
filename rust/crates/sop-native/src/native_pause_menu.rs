@@ -29,6 +29,7 @@ pub enum Gate {
     ResumeFirst,
     Unsettled,
     Aircraft,
+    Line9,
     Unsupported,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -68,7 +69,7 @@ pub struct Snapshot {
 }
 impl Snapshot {
     fn return_gate(self) -> Gate {
-        if self.save == Gate::Aircraft { self.load } else { self.save }
+        if matches!(self.save, Gate::Aircraft|Gate::Line9) { self.load } else { self.save }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +429,7 @@ impl Menu {
                 Notice::StorageFull => "STORAGE FULL - FREE SPACE AND RETRY",
                 Notice::UnsupportedSave => "THIS SAVE IS NOT SUPPORTED YET",
                 Notice::Unavailable(g) => gate_message(g),
+                Notice::ConfirmNew | Notice::ConfirmReturn if snapshot.save == Gate::Line9 => t("Press Enter again to leave this duty. Your saved game will be kept.", "Dalším stiskem Enter ukončíš službu. Uložená hra zůstane beze změny."),
                 Notice::ConfirmNew => t("Press Enter again to start over. Anything you haven't saved is lost.", "Stiskněte znovu Enter a hra začne od začátku. Neuložený postup se ztratí."),
                 Notice::ConfirmReturn if snapshot.save == Gate::Aircraft => t("You can't save in the air. Press Enter again to leave without saving.", "Ve vzduchu nejde ukládat. Dalším stiskem Enter odejdete bez uložení."),
                 Notice::ConfirmReturn => t("Press Enter again to go to the main menu.", "Stiskněte znovu Enter a vrátíte se do hlavní nabídky."),
@@ -450,6 +452,7 @@ fn gate_message(gate: Gate) -> &'static str {
         Gate::Preparing => "GAME IS STILL GETTING READY",
         Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
         Gate::ResumeFirst => "RESUME PLAY BRIEFLY AND TRY AGAIN",
+        Gate::Line9 => "DUTY SAVING IS OFF",
         Gate::Aircraft => "GET OUT OF THE HELICOPTER BEFORE SAVING",
         Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
         Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
