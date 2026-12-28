@@ -1,5 +1,11 @@
 // Read-only driver aid for the scripted road test. Project nearby traffic
 // onto the actual centreline, including curves. It only changes W/S timing.
+// Cycles and motorcycles have their own presentation array. Include
+// moving and stopped riders. Parked racks are not part of this stream.
+export function liveDrivers(traffic){
+  return [...traffic.poses,...(traffic.cycle_poses??[])];
+}
+
 export function lookout(pts){
   let length=0;
   const segments=[];
@@ -34,10 +40,12 @@ export function lookout(pts){
       const forward=p.fx*c.vx+p.fy*c.vy;
       const across=p.fx*c.vy-p.fy*c.vx;
       const parallel=Math.cos(c.h)*p.fx+Math.sin(c.h)*p.fy;
-      const heavy=['bus','minibus','artic','truck','garbage'].includes(c.class);
+      const kind=c.class??c.kind;
+      const heavy=['bus','minibus','artic','truck','garbage'].includes(kind);
+      const rider=kind==='bike'||kind==='moto';
       // Conservative half-extents for the visible class, projected across
       // the rail. Use the same estimate for stationary and moving cars.
-      const nose=heavy?5.8:2.35,half=heavy?1.27:.95;
+      const nose=heavy?5.8:rider?1.15:2.35,half=heavy?1.27:rider?0.5:.95;
       const sin=Math.sqrt(Math.max(0,1-parallel*parallel));
       const radius=1.25+half*Math.abs(parallel)+nose*sin;
       const gap=ahead-nose*Math.abs(parallel)-half*sin;
@@ -71,7 +79,7 @@ export function lookout(pts){
         limit=Math.min(limit,vmax);
       }
       if(conflicting || caution || Math.abs(left)<radius+1.16){
-        cars.push({id:c.id.slot,gen:c.id.generation,kind:c.class,
+        cars.push({id:c.id.slot,gen:c.id.generation,kind,
           ahead,left,parallel,forward,across,yaw,conflicting,sweep,caution});
       }
     }

@@ -273,7 +273,9 @@ departure warning. The test checks the six scheduled minutes, each
 pull-away and any time spent over the limit. The trace also records police heat, takeovers
 and road incidents. A new police report during the run fails the check
 even if the search has ended by the last stop. The scripted driver projects
-visible traffic and short turning movements onto the upcoming track. It
+visible traffic and short turning movements onto the upcoming track.
+It reads both the car and two-wheel pose lists. On an incident it also
+records bodies transferred out of traffic near the three sections. It
 allows for the gradient and controller travel on descents and waits for
 the tail of a turning car to clear the rails. Check the lookahead
 with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers

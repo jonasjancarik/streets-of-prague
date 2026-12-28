@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lookout,driverStep} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,liveDrivers} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
 const straight=lookout([[0,0],[12,0],[38,0],[60,0]]);
@@ -13,6 +13,19 @@ test('driver slows for a standing oncoming car and releases after it steers clea
   assert.equal(straight(0,8,[{...car,y:2.8}]).limit,Infinity);
   assert.equal(straight(0,8,[{...car,x:3.7,vx:0}]).limit,0);
   assert.equal(straight(25,4,[car]).limit,Infinity);
+});
+
+test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
+  for(const kind of ['bike','moto']){
+    const rider={id:{slot:38,generation:5},kind,x:30,y:.49,h:-Math.PI/2,vx:0,vy:-4.7};
+    const road=liveDrivers({poses:[],cycle_poses:[rider]});
+    const sight=straight(0,8,road);
+    assert.equal(sight.cars[0].kind,kind);
+    assert(sight.limit<8 && sight.cars[0].conflicting);
+    assert.equal(straight(0,4,[{...rider,h:0,vy:0,x:3.2,y:.5}]).limit,0);
+    assert.equal(straight(0,8,[{...rider,h:0,vy:0,y:2.25}]).limit,Infinity);
+  }
+  assert.deepEqual(liveDrivers({poses:[car]}),[car]);
 });
 
 test('a braking estate starts to turn across the track at Arbesovo náměstí',()=>{

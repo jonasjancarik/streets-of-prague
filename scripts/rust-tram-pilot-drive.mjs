@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {lookout,driverStep} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,liveDrivers} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -13,15 +13,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // The forward lookout deliberately ignores traffic behind the cab. Retain
  // independent evidence of vehicles alongside all three sections, including
  // a follower coming into contact with the tail on a bend.
- const alongside=parts=>s.traffic.poses
+ const alongside=(parts,fleet)=>liveDrivers(fleet)
    .filter(c=>parts.some(p=>(p.x-c.x)**2+(p.y-c.y)**2 < 14**2))
-   .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:kind})=>
-     ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind}));
+   .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:car,kind})=>
+     ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind:car??kind}));
  const observeIncident=()=>{
    const notice=s.police.runtime?.last_notice;
    if(notice && notice.sequence>lastNotice){
      const parts=s.trams.runtime.actors.find(v=>v.id===id)?.parts??[];
-     trace('notice',{...notice,time:s.progress.clock,parts,beside:alongside(parts)});
+     trace('notice',{...notice,time:s.progress.clock,parts,beside:alongside(parts,s.traffic),
+       detached:alongside(parts,s.motion)});
      incidents.push(notice.crime);
      lastNotice=notice.sequence;
    }
@@ -600,9 +601,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const {grade,handle,acceleration,effort,ema}=manual().t15;
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
-       const sight=scan(front,a.speed,s.traffic.poses,grade);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade);
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,time:s.progress.clock,
-         cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts),parts:a.parts,
+         cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts,s.traffic),parts:a.parts,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
