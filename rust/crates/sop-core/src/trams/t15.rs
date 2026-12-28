@@ -1,5 +1,7 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
 mod assistance;
+mod display;
+pub use display::{DisplayKey, Page};
 mod equipment;
 pub use assistance::{Sand, Vigilance};
 pub use equipment::{Equipment, Mode};
@@ -47,7 +49,7 @@ pub struct Panel {
     pub programmed: [[u8; 2]; 4],
     /// Central display camera. Zero restores instruments.
     pub camera_lcd: u8,
-    pub page: u8,
+    pub page: Page,
     pub announcement: f32,
     /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
     pub terminal: u8,
@@ -169,7 +171,7 @@ impl Panel {
         }
     }
     pub fn next_pair(&mut self, side: usize, kmh: f64, open: bool) {
-        self.camera_lcd = 0;
+        self.gauges();
         if self.camera_auto == 3 {
             let channel = &mut self.programmed[Self::traffic_phase(kmh, open)][side];
             *channel = *channel % 8 + 1;
@@ -181,10 +183,11 @@ impl Panel {
     }
     pub fn next_auto(&mut self) {
         self.camera_auto = self.camera_auto % 4 + 1;
-        self.camera_lcd = 0;
+        self.gauges();
     }
     pub fn next_display(&mut self, speed: f64) {
-        if speed == 0. {
+        if speed == 0. && matches!(self.supply, Supply::Traction | Supply::Standby) {
+            self.page = Page::Gauges;
             self.camera_lcd = (self.camera_lcd + 1) % 9;
         }
     }
@@ -207,6 +210,7 @@ impl Panel {
         // Opening the battery circuit never re-enables power on reconnection.
         self.supply = next;
         if matches!(next, Supply::Disconnected | Supply::Off) {
+            self.gauges();
             self.equipment.reboot = 0.;
             self.announcement = 0.;
             self.terminal = 0;
@@ -373,7 +377,7 @@ impl Controller {
         let mut target = movement.clamp(-1., 1.);
         let vigilance = self.panel.vigilance.step(dt, speed, target);
         if speed > 0. || target > 0. {
-            self.panel.camera_lcd = 0;
+            self.panel.gauges();
         }
         if self.panel.interlocked() {
             target = target.min(0.);

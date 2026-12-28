@@ -112,10 +112,15 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   selection, blue the route limit and red the 60 km/h vehicle ceiling.
 * **Display.** The first top key inverts the LCD. The next two display
   and adjust the alert level and toggle the information page. Keys 7 and 8 above the
-  glass cycle backlight level and toggle automatic brightness. F and the
-  arrows beside the LCD select additional status pages. The dot key shows
-  trip distance and E clears it when stopped. These auxiliary pages are
-  simplified.
+  glass cycle backlight level and toggle automatic brightness. At rest,
+  press F, select a row with the bezel arrows and press E on the bezel.
+  The four rows open the sander inventory, a live camera, drive status
+  and saloon heating / ventilation. The camera arrows wrap between feeds
+  1 and 8 without disturbing the overhead monitors. F returns to the
+  highlighted row and E returns to the gauges. The dot key shows trip
+  distance and E clears it when stopped. Moving returns to the gauges.
+  The drive sheet shows the common traction supply for all four bogies.
+  Individual axle failures and fault isolation are outside this model.
 * **APEX.** Tap the next stop or Menu for the following stops in this
   direction. Tap the destination for a larger sign. Dispečer brings up
   the current vehicle and line information for a report. It does not

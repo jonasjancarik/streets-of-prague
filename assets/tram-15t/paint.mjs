@@ -369,38 +369,48 @@ export async function paint({font,width,height,stops}){
   stack(124,120,'RESET OIS','OisReset');
   label('OIS',124,112,5,10,black);
 
-  // LCD underprint. Bold numerals and rules retain their weight at cab distance.
+  // LCD underprint. Keep the fine rules legible at the seated distance.
   g.setTransform(s,0,0,s,440*s,320*s);
   g.fillStyle='black';g.fillRect(0,0,424,320);
   const x=214,y=130,rad=90;
-  label('TAH [%]',49,18,11);
+  label('TAH [%]',49,18,10,75,ink,510);
   label('A    B    C    D',49,33,10.5);
   for(let i=-10;i<=10;i++){
     const t=134+i*8.6;
     path('M16 '+t+'h'+(i%5===0?10:4)+'M80 '+t+'h'+(i%5===0?-10:-4),ink,.9);
   }
-  path('M16 134H80',ink,1.4);
+  path('M16 134H80',ink,1.15);
+  for(const [t,n] of [[48,100],[134,0],[220,100]])for(const xx of [9,87])label(String(n),xx,t,6.6,13,ink,540);
   label('BRZDA [%]',49,233,10.3,76);label('SÍŤ   [V]   BAT',49,251,9.3,74);
+  for(let j=0;j<=5;j++){
+    const t=289-j*6.4;
+    label(String(j*200),13,t,5.9,19,ink,530);
+    label(String(j*6),80,t,5.9,14,ink,530);
+    path('M23 '+t+'h4M72 '+t+'h-4',ink,.8);
+  }
+  path('M22 292H72M22 256H72',ink,.9);
   g.save();g.translate(x,y);
   g.beginPath();g.arc(0,0,rad,-Math.PI/2-2.32,-Math.PI/2+2.32);
-  g.lineWidth=2;g.strokeStyle=ink;g.stroke();
+  g.lineWidth=1.35;g.strokeStyle=ink;g.stroke();
   for(let n=0;n<=16;n++){
     const a=(n-8)*.29,outer=n%2===0?69:80;
-    g.save();g.rotate(a);path('M0 -90V-'+outer,ink,n%2===0?2.7:1.55);g.restore();
-    if(n%2===0)label(String(n*5),Math.sin(a)*58,-Math.cos(a)*58,13,24,ink,690);
+    g.save();g.rotate(a);path('M0 -90V-'+outer,ink,n%2===0?2.2:1.17);g.restore();
+    if(n%2===0)label(String(n*5),Math.sin(a)*58,-Math.cos(a)*58,13,24,ink,575);
   }
   g.restore();
-  box(214,184,56,14,1,null,ink);box(214,200,40,13,1,null,ink);
-  box(208,259,227,61,1,null,ink,1.7);
+  box(214,184,60,14,1,null,ink);box(214,200,43,13,1,null,ink);
+  for(let j=1;j<7;j++)path('M'+(184+60*j/7)+' 177v14',ink,.6);
+  for(let j=1;j<5;j++)path('M'+(192.5+43*j/5)+' 194v12',ink,.6);
+  box(208,259,227,61,1,null,ink,1.2);
   // Roof plan of the three-section vehicle.
-  box(375,155,50,253,17,null,ink,1.6);
+  box(375,155,50,253,17,null,ink,1.45);
   for(const l of [54,112,188,253])box(375,l,48,13,1,null,ink,1.5);
   for(const l of [116,192])box(375,l,52,5,1,null,ink,1);
   [66,93,135,162,210,239].forEach((t,i)=>{
     box(394,t,10,22,1,null,ink,1.4);label(String(i+1),409,t,9.8);
   });
   for(let i=0;i<10;i++){
-    box(23+42*i,305,38,19,1,null,ink,1.6);
+    box(23+42*i,305,38,19,1,null,ink,1.3);
     if(i<6)label(String([10,15,20,30,40,50][i]),23+42*i,305,13);
     if(i>7)label(i===8?'L':'P',23+42*i,305,13);
   }
@@ -423,11 +433,24 @@ export async function paint({font,width,height,stops}){
     'BLOKOVÁNÍ JÍZDY','ZAVÍRÁNÍ DVEŘÍ','NOUZOVÁ BRZDA','ZÁCHRANNÁ BRZDA',
     'PŘEKÁŽKA VE DVEŘÍCH','ZASTÁVKA','PŘÍŠTÍ ZASTÁVKA','BEZ CESTUJÍCÍCH',
     'JÍZDA','BDĚLOST','ZAPARKUJTE','ZAPNUTO → TRAKCE','PÍSEK  %','OHLÁŠENO','RYCHLOST','DVEŘE',
-    'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA',
+    'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA','PODVOZEK','PŘIPRAVENO',
   ];
   [...stops,'', ...messages].forEach((t,i)=>{
-    label(t,84+(i%4)*168,56+17*Math.floor(i/4),14.1,164,ink,680);
+    label(t,84+(i%4)*168,56+17*Math.floor(i/4),13.9,164,ink,605);
   });
+
+  // Type for F pages. Split over two unprinted header margins. These
+  // rectangles are masked back out of the paint layer by cab_finish.
+  g.setTransform(s,0,0,s,811*s,5*s);
+  g.fillStyle='black';g.fillRect(0,0,424,51);
+  const items=['STAV PÍSKOVAČŮ','KAMEROVÝ SYSTÉM',
+    'VYPÍNÁNÍ POHONŮ PODVOZKŮ/NÁPRAV','TOPENÍ A VENTILACE SALÓNU',
+    'VĚTRÁNÍ','TOPENÍ'];
+  items.forEach((v,j)=>label(v,106+(j%2)*212,8+17*Math.floor(j/2),13.1,206,ink,545));
+  g.setTransform(s,0,0,s,1274*s,5*s);
+  g.fillStyle='black';g.fillRect(0,0,244,42);
+  ['SALÓN','KABINA','°C','A','B','C','D','%'].forEach((v,j)=>
+    label(v,30.5+(j%4)*61,10+Math.floor(j/4)*21,15,59,ink,590));
 
   // Supersample type and single-pixel line art independently of game AA.
   const out=document.createElement('canvas');out.width=width;out.height=height;

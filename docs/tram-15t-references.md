@@ -74,7 +74,9 @@ and estimated physics are documented separately and are not operating instructio
   service status. The stop list and local report are game-specific pages.
 * [Page 13](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
   shows the F menu, arrow and enter key selection, sand levels, cameras,
-  drive groups and saloon heating / ventilation.
+  drive groups and saloon heating / ventilation. The game follows the
+  four headings and selection order. The readouts and the channel
+  navigation inside the camera page are adaptations for the game.
 
 ## Earlier comparison
 

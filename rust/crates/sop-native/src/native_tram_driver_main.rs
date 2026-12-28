@@ -234,7 +234,7 @@ impl App {
         let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
         let Some(d)=v.manual.as_mut() else {return Ok(())};
         let Some(c)=d.t15.as_mut() else {return Ok(())};
-        use sop_core::trams::t15::{Exterior,Supply};
+        use sop_core::trams::t15::{DisplayKey,Exterior,Supply};
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
@@ -259,9 +259,7 @@ impl App {
             });
         }
         if button==Close {p.cab_open=false;}
-        if matches!(button,Reset|Enter|Help|PageDown|PageUp|Functions|Trip|Volume){
-            p.camera_lcd=0;
-        }
+        if matches!(button,Reset|Help|Volume) {p.gauges();}
         match button {
             BatteryOn => {
                 if p.supply==Supply::Disconnected {p.power(Supply::Off,v.speed);}
@@ -323,18 +321,15 @@ impl App {
             Plus | Minus if kmh>5. => p.trim_speed(kmh,if button==Plus {1}else{-1}),
             Plus => p.next_auto(),
             Minus => p.next_display(v.speed),
-            Functions => p.page=if p.page==0 {1}else{0},
+            Functions => p.display(DisplayKey::Functions,v.speed),
             CameraLeft | CameraRight => {
                 p.next_pair(usize::from(button==CameraRight),kmh,d.doors||d.locked);
             }
-            PageUp => p.page=(p.page+3)%4,
-            PageDown => p.page=(p.page+1)%4,
-            Trip => p.page=if p.page==3 {0}else{3},
-            Enter => {
-                if p.page==3 && v.speed==0. {p.trip_m=0.;}
-                p.page=0;
-            }
-            Reset => {p.page=0;p.limit=0;p.help=false;p.volume_left=0.;}
+            PageUp => p.display(DisplayKey::Up,v.speed),
+            PageDown => p.display(DisplayKey::Down,v.speed),
+            Trip => p.display(DisplayKey::Trip,v.speed),
+            Enter => p.display(DisplayKey::Enter,v.speed),
+            Reset => {p.limit=0;p.help=false;p.volume_left=0.;}
             Hazard => p.hazards=!p.hazards,
             Fog => {
                 if p.exterior!=Exterior::Off {p.fog=!p.fog;}

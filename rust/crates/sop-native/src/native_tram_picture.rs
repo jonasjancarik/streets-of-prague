@@ -82,7 +82,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (u32::from(panel.hazards)<<6)
         | (u32::from(panel.sweep.mode)<<7)
         | (u32::from(panel.sweep.washes>0)<<9)
-        | (u32::from(panel.page)<<10)
+        | ((u32::from(u8::from(panel.page))&3)<<10)
         | (((panel.shade*255.).round() as u32)<<12)
         | (u32::from(panel.rail_stage)<<20)
         | ((destination as u32)<<22)
@@ -90,7 +90,12 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let stop=run.map_or(37,|_|sop_render::tram_service::cab::stop_index(&line.halts[v.halt].name));
     let limit=(line.speed_limit(front)*3.6).round().clamp(0.,63.) as u32;
     let trip=((panel.trip_m/10.) as u32)%4096;
-    let extra=stop|(limit<<6)|(trip<<12);
+    // The stationary saloon sheet uses the two project-specific counters
+    // for measured saloon and cab temperatures. Keep the APEX stop bits.
+    let extra=if panel.page==sop_core::trams::t15::Page::Salon {
+        let temp=|v:f32| ((v*10.).round().clamp(0.,511.)) as u32;
+        stop|(temp(panel.equipment.salon_c)<<6)|(temp(panel.equipment.cabin_c)<<15)
+    }else{stop|(limit<<6)|(trip<<12)};
     // Quantise only the visual pose (0.01 km/h and 0.1% of handle travel)
     // to leave a separate 24-bit word for the auxiliary equipment.
     let motion=((v.speed*360.).round() as u32) | ((((ctl.handle+1.)*1000.).round() as u32)<<13);
@@ -365,6 +370,9 @@ impl Pictures {
                                     | (u32::from(p.terminal)<<11)
                                     | (u32::from(p.equipment.reboot>0.)<<13)
                                     | (u32::from(!p.equipment.powered())<<14)
+                                    | ((u32::from(u8::from(p.page))>>2)<<16)
+                                    | (u32::from(p.equipment.in_salon(p.supply))<<18)
+                                    | (u32::from(p.equipment.salon_auto)<<20)
                             })
                         }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {

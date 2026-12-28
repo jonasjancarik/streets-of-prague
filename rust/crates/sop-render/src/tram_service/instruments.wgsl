@@ -162,6 +162,94 @@ fn cab_marker(q:vec2f,kmh:f32,w:f32)->bool{
     let along=dot(q,vec2f(sin(a),-cos(a)));
     return along>72. && along<91. && abs(dot(q,vec2f(cos(a),sin(a))))<w;
 }
+// The menu uses F, the two bezel arrows and E. Page numbers match
+// sop_core::trams::t15::Page. All values come from the driven vehicle.
+fn desk_text(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
+    let small=id>=6u;
+    let unit_id=max(id,6u)-6u;
+    let size=select(vec2f(212.,17.),vec2f(61.,21.),small);
+    let at=select(vec2f(811.,5.)+size*vec2f(f32(id%2u),f32(id/2u)),
+                  vec2f(1274.,5.)+size*vec2f(f32(unit_id%4u),f32(unit_id/4u)),small);
+    let uv=(p-c)/scale+size*.5;
+    if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
+    return cab_tex(at+uv,max(0.,lod-log2(scale)));
+}
+fn desk_page(p:vec2f,page:u32,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f)->vec3f{
+    let aux=i.settings.w;
+    let settings=i.settings.x;
+    let signals=i.settings.y;
+    let amber=select(vec3f(.64,.103,.015),vec3f(1.,.345,.065),(settings&64u)!=0u);
+    var field=paper;
+    var pen=ink;
+    var t=0.;
+    if page<=4u {
+        let d=abs(p-vec2f(212.,160.));
+        if all(d<vec2f(185.,117.)) && any(d>vec2f(183.,115.)){return mix(paper,ink,.44);}
+        let row=u32(clamp((p.y-76.)/42.,0.,3.));
+        t=desk_text(p,row,vec2f(212.,97.+42.*f32(row)),1.57,lod);
+        if row+1u==page {pen=amber;}
+    } else if p.y<55. {
+        t=desk_text(p,page-5u,vec2f(212.,26.),1.56,lod);
+        if abs(p.y-46.)<1. && abs(p.x-212.)<166. {return mix(ink,paper,.47);}
+    } else if page==5u {
+        // Three pairs of nozzles draw from a common estimated inventory.
+        let sand=(settings>>24u)&127u;
+        let flowing=(settings&2147483648u)!=0u;
+        let pair=floor(clamp((p.x-29.)/122.,0.,2.));
+        let x=90.+122.*pair;
+        let d=abs(p-vec2f(x,153.));
+        if all(d<vec2f(43.,80.)) {
+            if any(d>vec2f(40.,77.)) {return ink;}
+            if abs(d.x-19.)<14. && p.y>228.-1.50*f32(sand) {
+                field=select(select(vec3f(.103,.395,.171),cab_green,flowing),amber,sand<10u);
+            }
+            if abs(d.x-35.)<4. && abs(fract((p.y-78.)/30.)-.5)>.457 {return ink;}
+        }
+        t=desk_text(p,9u+u32(pair),vec2f(x,60.),1.15,lod);
+        t+=cab_number(p,sand,select(2u,3u,sand==100u),vec2f(x-9.,269.),32.,lod);
+        t+=desk_text(p,13u,vec2f(x+31.,269.),1.26,lod);
+    } else if page==7u {
+        let powered=(aux&1073741824u)==0u && (aux&3u)==3u;
+        let bogie=clamp(floor((p.y-60.)/58.),0.,3.);
+        let y=89.+58.*bogie;
+        if abs(p.y-y)<21. && abs(p.x-181.)<137. {
+            field=select(vec3f(.30,.072,.045),vec3f(.027,.217,.078),powered);
+            pen=cab_white;
+        }
+        t=cab_word(p,62u,vec2f(107.,y),161.,lod)+desk_text(p,9u+u32(bogie),vec2f(164.,y),1.1,lod);
+        t+=cab_word(p,select(38u,63u,powered),vec2f(243.,y),129.,lod);
+        // Longitudinal outline, two axle marks for each drive group.
+        let b=abs(p-vec2f(366.,173.));
+        if all(b<vec2f(26.,116.)) && any(b>vec2f(24.,114.)){return ink;}
+        if abs(p.x-366.)<20. && abs(abs(p.y-y)-7.)<5.{return select(amber,cab_green,powered);}
+    } else if page==8u {
+        let lower=p.y>=167.;
+        let temp=(i.settings.z>>select(6u,15u,lower))&511u;
+        let y=select(107.,215.,lower);
+        t=desk_text(p,select(6u,7u,lower),vec2f(107.,y-17.),1.68,lod);
+        t+=cab_number(p,temp/10u,select(1u,2u,temp>=100u),vec2f(243.,y-15.),43.,lod);
+        t+=cab_number(p,temp%10u,1u,vec2f(288.,y-12.),32.,lod);
+        t+=desk_text(p,8u,vec2f(331.,y-21.),1.64,lod);
+        if cab_inside(p,vec2f(272.,y-3.),vec2f(2.2,2.4)){return ink;}
+        if !lower && p.y>110. {
+            let mode=(signals>>26u)&3u;
+            let col=p.x<212.;
+            let x=select(289.,130.,col);
+            let on=select(mode==2u,mode!=0u,col);
+            if cab_inside(p,vec2f(x,138.),vec2f(73.,16.)) {
+                field=select(mix(paper,ink,.15),vec3f(.016,.257,.069),on);
+                pen=select(ink,cab_white,on);
+            }
+            t+=desk_text(p,select(5u,4u,col),vec2f(x,138.),1.05,lod);
+        }
+        if cab_inside(p,vec2f(212.,268.),vec2f(49.,22.)) {
+            let is_auto=(signals&268435456u)!=0u;
+            pen=select(mix(ink,paper,.55),ink,is_auto);
+            t=cab_tex(vec2f(1278.,344.)+(p-vec2f(212.,268.))*vec2f(.605,.85),lod);
+        }
+    }
+    return mix(field,pen,min(1.,t*1.25));
+}
 fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let flags=i.caption;
     let settings=i.settings.x;
@@ -170,11 +258,15 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let selected=settings&63u;
     let speed=u32(round(i.forward.x));
     let dark=(settings&64u)!=0u;
-    let page=(signals>>10u)&3u;
-    let paper=select(vec3f(.691,.729,.705),vec3f(.009,.013,.019),dark);
-    let ink=select(vec3f(.009,.017,.024),cab_white,dark);
+    let page=((signals>>10u)&3u)|((signals>>22u)&12u);
+    let paper=select(vec3f(.478,.509,.517),vec3f(.008,.010,.015),dark);
+    let ink=select(vec3f(.009,.017,.024),vec3f(.853,.799,.726),dark);
+    let alarms=(flags&4u)!=0u || (settings&1048576u)!=0u || (i.settings.w&117440512u)!=0u;
+    if page>=1u && page<=8u && !alarms {
+        return desk_page(p,page,i,lod,paper,ink);
+    }
     let white=cab_tex(vec2f(440.,320.)+p,lod);
-    var col=mix(paper,ink,min(1.,white*1.23));
+    var col=mix(paper,ink,min(1.,white*1.10));
     if p.y<30.{
         let t=cab_clock(p,u32(i.forward.z),vec2f(214.,18.),23.,lod);
         return mix(col,ink,min(1.,t*1.46));
@@ -205,7 +297,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if r<37. {
         let held=(flags&16u)!=0u;
         let ring=select(cab_green,cab_red,held);
-        let centre=select(vec3f(.069,.401,.049),cab_red,(flags&4u)!=0u);
+        let centre=select(vec3f(.099,.38,.012),cab_red,(flags&4u)!=0u);
         let value=cab_number(p,speed,select(1u,2u,speed>9u),vec2f(214.,130.),47.,lod);
         col=mix(centre,ring,smoothstep(29.,31.,r));
         col=mix(col,cab_white,min(1.,1.31*value));
@@ -220,9 +312,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         if dot(q,axis)>36. && dot(q,axis)<88. && abs(dot(q,vec2f(-axis.y,axis.x)))<1.6 {
             return cab_green;
         }
-        let meters=cab_number(p,(extra>>12u)*10u,6u,vec2f(214.,184.),12.,lod);
-        let preset=cab_number(p,selected,2u,vec2f(214.,200.),12.,lod);
-        col=mix(col,ink,min(1.,1.45*(meters+preset)));
+        let meters=cab_number(p,(extra>>12u)*10u,7u,vec2f(214.,184.),13.4,lod);
+        let trip=cab_number(p,extra>>12u,5u,vec2f(214.,200.),13.4,lod);
+        col=mix(col,ink,min(1.,1.39*(meters+trip)));
     }
     if p.x<90. && p.y>43. && p.y<222. {
         // Four drive channels. Regenerative braking grows below zero.
@@ -267,20 +359,14 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let stop=extra&63u;
         var line1=cab_status(flags,settings);
         var line2=stop;
-        if page==1u {line1=50u;line2=37u;}
-        if page==2u {line1=53u;line2=select(60u,59u,(flags&1u)!=0u);}
-        if page==3u {line1=57u;line2=37u;}
+        if page==9u {line1=57u;line2=37u;}
         if (i.settings.w&524288u)!=0u {
             line1=58u;
             line2=select(select(56u,53u,(flags&65u)!=0u),55u,(i.settings.w&3u)<3u);
         }
         let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
         var t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
-        if page==1u && (i.settings.w&524288u)==0u {
-            let percent=(settings>>24u)&127u;
-            t2=cab_number(p,percent,select(2u,3u,percent==100u),vec2f(208.,271.),23.,lod);
-        }
-        if page==3u && (i.settings.w&524288u)==0u {
+        if page==9u && (i.settings.w&524288u)==0u {
             t2=cab_number(p,extra>>12u,4u,vec2f(208.,271.),21.,lod);
             if cab_inside(p,vec2f(208.,279.),vec2f(1.6,1.8)) {t2=1.;}
         }
@@ -417,7 +503,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     if tag==3u || key || lens {
         // The unmarked corner above the switch controls doubles as the
         // HVAC print tile. Keep the exposed sheet uniform, including mips.
-        let hidden=tag==3u && cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5));
+        let hidden=tag==3u && (cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
+            cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
+            cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)));
         let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
         let paper=vec3f(.007,.009,.012)+vec3f(.665,.696,.736)*pow(mask,2.4);
         // The laminated key surrounds are warmer than the grey steel below.
