@@ -231,9 +231,14 @@ impl Passengers {
             d.duty.as_mut().unwrap().begin_exchange();
             return Ok(true);
         }
-        if crowd.tram_available()<7 || crowd.pending().is_some() {self.open_requested=Some(id);return Ok(false);}
-        self.open_requested=None;
         let v = service.actor(id).unwrap();
+        let load = v.manual.as_ref().and_then(|d| d.t15.as_ref()).map(|c| c.load);
+        let wave = load.map_or(7, |l| l.aboard().min(7));
+        if crowd.tram_available()<wave || crowd.pending().is_some() {
+            self.open_requested=Some(id);
+            return Ok(false);
+        }
+        self.open_requested=None;
         let mid = v.parts[1];
         self.vehicle = Some(id);self.step_dt=None;
         self.on = 0;
@@ -241,17 +246,19 @@ impl Passengers {
         self.timer = 0.;
         self.spawn_t = 0.;
         self.pending = None;
-        self.leaving = 1 + (random() * 7.).floor() as usize;
-        ensure!(crowd.reserve_tram_wave(self.leaving),"actual tram alighter wave capacity");
+        self.leaving = (1 + (random() * 7.).floor() as usize).min(wave);
+        ensure!(self.leaving == 0 || crowd.reserve_tram_wave(self.leaving),"actual tram alighter wave capacity");
         waiting_people(&mut self.boarding, mid, crowd.tram_candidates());
         let count = 1 + (random() * MAX_ON as f64).floor() as usize;
-        self.boarding.truncate(count);
+        // A booked alighter can free one space later during the stop.
+        let places = load.map_or(MAX_ON, |l| l.free() + self.leaving);
+        self.boarding.truncate(count.min(places));
         let gates=thresholds(service,v);
         let d=service.actor_mut(id).unwrap().manual.as_mut().unwrap();
         d.doors=true;
         d.locked=true;
         if let Some(run)=&mut d.duty && run.demand {
-            // No passenger seats are tracked. Spread alighters over the car,
+            // No seat assignments are tracked. Spread alighters over the car,
             // then release the nearest entrance for each actual platform request.
             run.released=0;
             for i in 0..self.leaving {
@@ -304,7 +311,7 @@ impl Passengers {
     ) -> Result<bool> {
         if let Some(id)=self.open_requested{
             if active!=Some(id)||!service.driven(id)||service.actor(id).is_none_or(|v|v.speed>0.3)||self.at_vehicle(service,id).is_none(){self.open_requested=None;}
-            else if crowd.tram_available()>=7{self.open(service,id,crowd,random)?;}
+            else {self.open(service,id,crowd,random)?;}
         }
         let obstruction = active.and_then(|id| service.actor(id))
             .filter(|v| v.manual.as_ref().and_then(|d| d.duty.as_ref()).is_some_and(|r| r.closing > 0. || (r.automatic && r.demand)))
@@ -328,6 +335,8 @@ impl Passengers {
         let run=v.manual.as_ref().and_then(|d|d.duty.as_ref());
         let demand=run.is_some_and(|r|r.demand);
         let mask=run.map_or(7,|r|r.open_mask());
+        let mut load = service.actor_mut(id).and_then(|v| v.manual.as_mut()?.t15.as_mut())
+            .map(|c| &mut c.load);
         // Retain original portal numbers when only a subset is released.
         let mut portal=[0;6];
         let mut count=0;
@@ -371,6 +380,11 @@ impl Passengers {
                 self.pending = None;
                 if demand { reserved|=1<<((self.off*5+2)%6); }
                 self.leaving -= 1;
+                // A held spawn may be retried on this same fixed tick. Only
+                // count the transfer when the identity is visible to the city.
+                if let Some(l) = load.as_deref_mut() {
+                    ensure!(l.alight(), "alighter from an empty 15T");
+                }
                 self.off += 1;
             }else{return Ok(false);}
         }
@@ -402,7 +416,15 @@ impl Passengers {
             let best=gates[nearest];
             if self.timer<25. || distance<1.1 {reserved |= 1<<nearest;}
             if distance < 1.1 {
+                if load.as_ref().is_some_and(|l| l.free()==0) {
+                    // Wait at the threshold until the alighter actually exits.
+                    i += 1;
+                    continue;
+                }
                 ensure!(crowd.retire(person), "actual manual tram boarded identity");
+                if let Some(l) = load.as_deref_mut() {
+                    ensure!(l.board(), "boarding a full 15T");
+                }
                 self.on += 1;
                 self.boarding.remove(i);
                 continue;

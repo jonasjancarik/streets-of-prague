@@ -6,6 +6,7 @@ mod drives;
 mod ema;
 mod equipment;
 mod lever;
+mod load;
 pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
@@ -13,9 +14,11 @@ pub use drives::Drives;
 pub use ema::{Ema, Intervention};
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
+pub use load::Load;
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
+    pub load: Load,
     pub handle: f64,
     /// A known position on the booked route. Free driving may branch off it.
     pub ema: Option<Ema>,
@@ -328,6 +331,7 @@ impl Panel {
 impl Default for Controller {
     fn default() -> Self {
         Self {
+            load: Load::default(),
             handle: 0.,
             ema: None,
             effort: 0.,
@@ -405,6 +409,7 @@ impl Controller {
 
     pub fn park(&mut self) {
         *self = Self {
+            load: self.load,
             panel: self.panel,
             ema: self.ema,
             brightness: self.brightness,
@@ -494,8 +499,7 @@ impl Controller {
         } else {
             self.handle + (target - self.handle).clamp(-rate * dt, rate * dt)
         };
-        // Representative loaded mass, constant force followed by a power limit.
-        let mass = Self::MASS;
+        let mass = self.mass();
         // Wheel/rail force saturates on wet rail. Magnetic track brakes don't
         // transmit force through the driven wheels.
         let wet = self.wet.clamp(0., 1.);

@@ -28,7 +28,12 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
   still hand over. Opening again does not count a second service.
 
 The [controller](../rust/crates/sop-core/src/trams/t15.rs) uses estimated
-forces and a fixed loaded mass. It blends electric and mechanical braking,
+force curves. At relief it assumes 56 passengers (48 t in total). Each
+completed boarding or alighting changes the mass by 75 kg, between 43.8
+and 58.8 t. Reopening at the same stop keeps the previous exchange. See
+`load.aboard` and `load.mass_kg` in the controller snapshot. Tractive effort,
+hill holding, adhesion and map supervision share that mass.
+The controller blends electric and mechanical braking,
 limits wheel force with weather wetness and adds a separate rail brake
 under emergency demand. The native physics snapshots provide the rise
 between the rear and front sections. Without both heights the track is

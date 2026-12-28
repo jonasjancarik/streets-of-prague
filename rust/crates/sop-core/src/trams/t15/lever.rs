@@ -103,13 +103,13 @@ impl Controller {
     pub(super) fn governed_thrust(&mut self, speed: f64, dt: f64) -> f64 {
         let kmh = *self.cruise.get_or_insert((speed * 3.6).max(5.));
         let error = kmh / 3.6 - speed;
-        let support = (self.resistance(speed) + Self::MASS * 9.81 * self.grade)
+        let support = (self.resistance(speed) + self.mass() * 9.81 * self.grade)
             / self.available(speed).max(1.);
         let target = (support + error * 0.94).clamp(0., 1.);
         // Entering with the handle fully forward must not carry the old
         // acceleration beyond the captured speed as the controller settles.
         let room = (support
-            + error.max(0.) * Self::MASS / (self.available(speed).max(1.) * dt.max(0.001)))
+            + error.max(0.) * self.mass() / (self.available(speed).max(1.) * dt.max(0.001)))
         .max(0.);
         self.handle = self.handle.min(room);
         target
@@ -119,10 +119,9 @@ impl Controller {
     /// On a rising grade the brake relaxes and cannot call for power.
     pub(super) fn feather(&mut self, speed: f64) -> f64 {
         let at = *self.small_brake.get_or_insert(speed * 3.6);
-        let downhill = -(self.resistance(speed) + Self::MASS * 9.81 * self.grade) / 68_000.;
+        let downhill = -(self.resistance(speed) + self.mass() * 9.81 * self.grade) / 68_000.;
         -(downhill + (speed - at / 3.6) * 0.82).clamp(0., 1.)
     }
-    pub(super) const MASS: f64 = 48_000.;
     pub(super) fn resistance(&self, speed: f64) -> f64 {
         1_500. + 5. * speed * speed
     }

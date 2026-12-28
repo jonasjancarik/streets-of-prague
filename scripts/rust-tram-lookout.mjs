@@ -89,7 +89,7 @@ export function lookout(pts){
 
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
-export function driverStep({front,distance,speed,handle,grade,limits,road,waiting}){
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000}){
   let cruise=8;
   for(const [at,kmh] of limits){
     if(at<=front)cruise=Math.min(8,kmh/3.6-.42);
@@ -102,10 +102,13 @@ export function driverStep({front,distance,speed,handle,grade,limits,road,waitin
   const ticks=speed===0 && (waiting || target<.2) ? 60 : distance<6 ? 6 : fine ? 12 : 30;
   // Anticipate gravity during the input AND the time it takes a powered
   // handle to return to neutral. Avoid jumping straight to W on a descent.
-  const dt=ticks/60,gravity=-9.81*grade-.03;
+  const dt=ticks/60,gravity=-9.81*grade-(1500+5*speed*speed)/mass;
+  const thrust=58000/mass;
+  // A linear return at 3.5/s leaves a triangular impulse after release.
+  const tail=thrust/(2*3.5);
   const h0=Math.max(0,handle),h1=Math.min(1,h0+1.4*dt);
-  const coast=speed+gravity*(dt+.22)+.18*h0**2;
-  const powered=speed+gravity*(dt+.22)+1.21*dt*(h0+h1)/2+.18*h1**2;
+  const coast=speed+gravity*(dt+.22)+tail*h0**2;
+  const powered=speed+gravity*(dt+.22)+thrust*dt*(h0+h1)/2+tail*h1**2;
   const throttle=coast>target+.07 || target<.2 ? -1
     : speed<target-.20 && powered<target+.1 ? 1 : 0;
   return {throttle,ticks};

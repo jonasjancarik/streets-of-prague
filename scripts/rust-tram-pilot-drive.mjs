@@ -40,6 +40,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const manual=()=>s.trams.runtime.manual;
  const run=()=>manual().duty;
+ let aboard=56;
+ const checkLoad=()=>{
+   const load=manual().t15.load;
+   assert(aboard>=0 && aboard<=200,'15T occupancy outside design load');
+   assert.deepEqual(load,{aboard,mass_kg:43800+aboard*75},'rider accounting at the doors');
+   return load;
+ };
+ checkLoad();
  const gap=station=>station-actor().station-15.55;
  const booked=run().timing?.departure_minute;
  const toDeparture=()=>{
@@ -630,11 +638,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const a=actor(),distance=gap(station);
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
-       const {grade,handle,acceleration,effort,ema}=manual().t15;
+       const {grade,handle,acceleration,effort,ema,load}=manual().t15;
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade);
-       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,time:s.progress.clock,
+       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts,s.traffic),parts:a.parts,
          nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
@@ -649,7 +657,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        still=a.speed===0?still+1:0;
        if(still===25)await capture('waiting-'+i);
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
-       const {throttle,ticks}=driverStep({front,distance,speed:a.speed,handle,grade,limits,road:sight.limit,waiting});
+       const {throttle,ticks}=driverStep({front,distance,speed:a.speed,handle,grade,mass:load.mass_kg,limits,road:sight.limit,waiting});
        await advance({throttle},ticks);
      }
    }
@@ -721,7 +729,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(toDeparture()<=0,'premature closure at '+name);
      if(i>0)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
    }
-   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),
+   aboard+=s.trams.runtime.passengers.on-s.trams.runtime.passengers.off;
+   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;
@@ -753,6 +762,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click('Automatic');
      assert(!run().automatic);
      assert.equal(run().served,1);
+     checkLoad();
      if(deskOnly){
        const halt=actor().halt;
        const stationBefore=actor().station;

@@ -91,6 +91,23 @@ all eight active heads and a separate yellow 15 km/h selection. The icon
 letters come from the latter photograph. Camera switching in the game
 uses the same channel numbers on the LCD and the two overhead screens.
 
+## Vehicle mass and supply
+
+* The [DPP training booklet, printed page 2](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2)
+  gives a basic mass of 43.8 t and 61 seats. Of the two standing loads
+  quoted there, the game uses the lower figure of 139.
+* The [Libeňský most traction calculation, section 1.4](https://smlouvy.gov.cz/smlouva/soubor/35269663/3_P%C5%99%C3%ADloha_%C4%8D._1_b%29_Libe%C5%88sk%C3%BD_most_%C4%8D%C3%A1st_TT_a_trakce_OPT.pdf?backlink=x3b92#page=130)
+  models a full Prague 15T at 58.8 t. It assumes a nominal 600 V DC
+  supply, 720 kW vehicle power, a 1,200 A starting current limit and
+  60 kW for auxiliaries. Those are design inputs for a different section
+  of the network. They are useful vehicle bounds, not measurements on line 9.
+
+The implied load is 75 kg per person across those 200 places. The game
+starts a duty with an estimated 56 passengers because the incoming service
+has no manifest. Every actual transfer then updates the count. The higher
+standing density, individual weights and their distribution between axles
+are outside this model.
+
 ## Control functions
 
 Dopravní podnik hl. m. Prahy, training department, *Tramvaj 15T*, July 2012,

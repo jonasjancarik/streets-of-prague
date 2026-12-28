@@ -109,7 +109,7 @@ impl Controller {
         // reduced drive and on a descent. Recompute at the physics tick.
         let grip = 9.81 * (0.20 - 0.10 * wet.clamp(0., 1.));
         let d = self.panel.drives;
-        let ed = (SERVICE_BRAKE / Self::MASS * d.available_share()).min(grip * d.powered_share());
+        let ed = (SERVICE_BRAKE / self.mass() * d.available_share()).min(grip * d.powered_share());
         (ed * 0.72 + self.grade.min(0.) * 9.81).clamp(0.24, 0.80)
     }
 
@@ -117,7 +117,8 @@ impl Controller {
     /// mechanical request. The driver's hand stays where the player put it.
     pub(super) fn governed_effort(&mut self, speed: f64, adhesion: f64) -> (f64, f64) {
         let hand = self.handle;
-        let drag = self.resistance(speed) / Self::MASS + 9.81 * self.grade;
+        let mass = self.mass();
+        let drag = self.resistance(speed) / mass + 9.81 * self.grade;
         let available = self.available(speed);
         let online = self.map_online() && self.rail_stage() == 0;
         let Some(map) = self.ema.as_mut() else {
@@ -141,7 +142,7 @@ impl Controller {
         } else {
             0.
         };
-        let effort_n = ((ceiling - speed) * 1.65 - decel + drag) * Self::MASS;
+        let effort_n = ((ceiling - speed) * 1.65 - decel + drag) * mass;
         let demand = effort_n
             / if effort_n < 0. {
                 SERVICE_BRAKE
@@ -164,10 +165,10 @@ impl Controller {
             .panel
             .drives
             .brake(SERVICE_BRAKE, adhesion, speed, false);
-        let predicted = speed * speed - 2. * (electric / Self::MASS + drag) * distance;
+        let predicted = speed * speed - 2. * (electric / mass + drag) * distance;
         if speed > target && predicted > (target + THRESHOLD).powi(2) {
             let required =
-                ((speed * speed - target * target) / (2. * distance.max(1.)) - drag) * Self::MASS;
+                ((speed * speed - target * target) / (2. * distance.max(1.)) - drag) * mass;
             let support = (required - electric).clamp(0., SUPPORT_BRAKE);
             if support > 0. {
                 map.intervention = Intervention::Holding;
@@ -276,7 +277,7 @@ mod tests {
             assert!(next < speed && next > SLOW);
             assert_eq!(c.ema.unwrap().intervention, expected);
             assert_eq!(c.mechanical_n > 0., expected == Intervention::Holding);
-            assert!(c.electric_n + c.mechanical_n <= Controller::MASS * 9.81 * 0.2 + 1e-6);
+            assert!(c.electric_n + c.mechanical_n <= c.mass() * 9.81 * 0.2 + 1e-6);
             assert!(!c.emergency && c.rail_n == 0.);
         }
     }
