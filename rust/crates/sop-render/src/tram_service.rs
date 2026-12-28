@@ -300,7 +300,7 @@ impl ReadyTrams {
         if self.frame.ranges[cab::DESK].is_empty() { return None; }
         let row = self.frame.input.iter().find(|r| r.draw == cab::DESK)?;
         let cab = glam::DMat4::from_cols_array_2d(&row.model);
-        (cab.w_axis.truncate().distance(eye.into()) < 0.35).then_some(cab)
+        cab::view::inside(cab,eye.into()).then_some(cab)
     }
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;

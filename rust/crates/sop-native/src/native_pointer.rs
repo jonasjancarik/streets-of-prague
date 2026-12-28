@@ -1483,7 +1483,7 @@ impl App {
                 anyhow::ensure!(delta_y.is_finite(), "pointer wheel must be finite");
                 if delta_y!=0. && self.driver_panel().is_some() {
                     let owner=self.tram_service.owner.as_mut().unwrap();
-                    owner.cab_zoom=(owner.cab_zoom*(-0.0025*delta_y).exp()).clamp(1.,3.);
+                    owner.cab_zoom=sop_render::tram_service::cab::view::wheel(owner.cab_zoom,delta_y);
                     self.pointer.pressed=None;
                     self.pointer.capture=Capture::None;
                     overlay_hit=true;

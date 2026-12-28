@@ -10542,23 +10542,14 @@ impl App {
                 Ok(Some(frame))=>{
                     let v=owner.ride.actual(&owner.service).expect("actual cab owner");
                     let desk=v.manual.as_ref().is_some_and(|d| d.t15.is_some());
-                    let pitch=(self.game.orbit_pitch-if desk {0.102}else{0.}).clamp(-1.54,1.54);
                     let mut camera=self.camera.unwrap();
-                    let eye=frame.w_axis.truncate();
-                    camera.eye=eye.to_array();
                     if desk {
-                        // The eye stays on the driver's seat while the field
-                        // of view narrows. Picking uses the resulting projection.
-                        if owner.cab_zoom>1. {
-                            camera.fov=2.*((camera.fov.to_radians()*0.5).tan()/owner.cab_zoom).atan().to_degrees();
-                        }
-                        // Read the same pitched front-section frame as the desk.
-                        // A track sample at the articulation can differ on a curve.
-                        let (s,c)=self.game.orbit_yaw.sin_cos();
-                        let forward=glam::dvec3(c*pitch.cos(),pitch.sin(),-s*pitch.cos());
-                        camera.target=(eye+frame.transform_vector3(forward)).to_array();
-                        camera.up=frame.y_axis.truncate().to_array();
+                        sop_render::tram_service::cab::view::apply(&mut camera,frame,
+                            owner.cab_zoom,self.game.orbit_yaw,self.game.orbit_pitch);
                     } else {
+                        let eye=frame.w_axis.truncate();
+                        camera.eye=eye.to_array();
+                        let pitch=self.game.orbit_pitch.clamp(-1.54,1.54);
                         let h=v.parts[2].angle+self.game.orbit_yaw;
                         camera.target=(eye+glam::dvec3(h.cos()*pitch.cos(),pitch.sin(),-h.sin()*pitch.cos())).to_array();
                         camera.up=[0.,1.,0.];

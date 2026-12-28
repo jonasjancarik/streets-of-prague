@@ -39,7 +39,7 @@ fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Dis
         return Some(Display::Mirrors);
     }
     let side = usize::from(lateral > 0.);
-    let axis = (wing(side, 0.5, 0.5) + dvec3(0.136, 0., 0.)).normalize();
+    let axis = (wing(side, 0.5, 0.5) - cab::view::SEATED).normalize();
     let alignment = axis.dot(dvec3(forward, up, lateral));
     let threshold = (fov.to_radians() * 0.8 + 0.07).min(0.865).cos();
     (alignment > threshold && lateral.abs() > 0.34).then_some(Display::Wing(side))

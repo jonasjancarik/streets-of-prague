@@ -44,7 +44,12 @@ The display and the simulated responses draw on the 2012 DPP handbook.
 Dimensions are estimates. In first person, look towards a wing and press
 and release the same control. The bell moves with the handle. In the cab,
 scroll up for up to 3× magnification around the direction of your gaze
-and back down for the full windscreen. A new shift starts at normal zoom.
+and back down for the full windscreen. Scrolling further down from the
+normal position pulls the eye up and back for an overview of both wings,
+similar to the photographs taken over the seat. The switches and controller
+still work. Scroll up to return to the seat. Each direction stops at the
+normal driving position before starting the other movement. A new shift
+starts seated.
 
 * **Left wing.** At takeover the desk is energised and in drive. Change
   the supply only at rest. After disconnecting the battery, reconnect it

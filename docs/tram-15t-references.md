@@ -51,6 +51,17 @@ driving screen than the brake lamps have to its right. The left console
 turns back sooner than the door panel. Distances, rake and bend radii are
 model estimates. Neither image provides a dimensioned drawing.
 
+The [registration test](../rust/crates/sop-render/src/tram_service/cab/registration.rs)
+projects the actual 3D centres of 24 switches into those two images. Both
+cameras use a pinhole approximation with the principal point at the image
+centre. Their poses and focal lengths were fitted against hand-picked
+landmarks including glass corners, sheet folds and keys. Estimates are held
+fixed in the test. The two outer red caps are only counted in the wider
+view. The error over the 46 visible key centres checks the model against
+the photos in pixels. It does not measure dimensional accuracy in millimetres.
+If the desk datum or source photos change, check the projections again
+before changing the camera values.
+
 ## Cab access and glazing
 
 [Martin Chour, Tram-bus.cz, updated 10 May 2016](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t)

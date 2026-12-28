@@ -127,6 +127,25 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  if(!routeOnly)await exerciseDesk();
  async function exerciseDesk(){
    if(deskOnly){
+     // Pull back from the detent. Both wings should be clickable without
+     // panning, with the original field of view and real parallax.
+     const {eye,fov}=s.camera;
+     const wheel=async delta_y=>assert((await call({op:'pointer',kind:'wheel',delta_y})).pointer_consumed);
+     await wheel(500);
+     s=await shot('over-seat','eye',0,0);
+     assert.equal(s.camera.fov,fov);
+     assert(s.camera.eye[1]>eye[1]+.3);
+     for(const name of ['Emergency','Rescue','ApexMenu','BatteryOn','Grip','Open','CabDoorOpen']){
+       assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not in overview '+name);
+     }
+     await click('Help');
+     assert(panel().help);
+     await click('Help');
+     assert(!panel().help);
+     await wheel(-500);
+     s=await shot('seated-again','eye',0,0);
+     assert.equal(s.camera.fov,fov);
+     assert(Math.abs(s.camera.eye[1]-eye[1])<.025);
      s=await shot('desk-left','eye',.58,-.21);
      s=await shot('desk-right','eye',-.58,-.21);
      s=await shot('desk-detail','eye',0,-.16);

@@ -5,6 +5,9 @@ use sop_world::models::tram_service::Vertex;
 
 mod geometry;
 pub(super) mod mask;
+#[cfg(test)]
+mod registration;
+pub mod view;
 pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const WIPER: usize = DESK + 2;
@@ -304,7 +307,7 @@ fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
 pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
     let s = if side == 0 { -1. } else { 1. };
     let middle = dvec3(0.5737, 0.353, 0.34 + s * 1.39);
-    let toward = (dvec3(-0.136, 0., 0.) - middle).normalize();
+    let toward = (view::SEATED - middle).normalize();
     let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
     let right = DVec3::Y.cross(normal).normalize();
     let up = normal.cross(right);
