@@ -1,7 +1,7 @@
 // Input-only line 9 lifecycle for rust-tram-duty.mjs. Its caller owns the
 // game-lock lease, process, isolated profile and fixed-step receipts.
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {pointer} from './rust-ui-pointer-check.mjs';
@@ -76,15 +76,24 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
   };
   async function waitFor(label,ready,ms=120000){
     const until=Date.now()+ms;
-    let last='';
+    let last='',snapshotAt=Date.now()+9000;
     for(;;){
       const s=await status();
       if(ready(s))return s;
       const t=s.start_screen;
       const note=JSON.stringify([t?.open,t?.phase,t?.selected,t?.wait,t?.notice,t?.saved,s.ready,s.game?.paused,s.trams?.ready,s.trams?.runtime?.result_page,s.pointer_ui?.panel,s.streaming?.required_missing]);
       if(note!==last){last=note;console.log(label,last);}
+      if(Date.now()>snapshotAt){
+        const {start_screen,pointer_ui,graphics,frames,camera,eye_camera,player_vehicle,game,ground_ready,streaming,restoring,bins,physics}=s;
+        writeFileSync(join(out,'waiting-'+label+'-status.json'),JSON.stringify({
+          start_screen,pointer_ui,graphics,frames,camera,eye_camera,player_vehicle,game,ground_ready,streaming,restoring,
+          bins:bins?.view_error,scene:!!physics?.scene,picture:s.presentation_frame_ready,
+          faults:Object.fromEntries(Object.entries(s).filter(([k,v])=>v?.error||v?.gpu_error||k.endsWith('_error')&&v).map(([k,v])=>[k,v.error||v.gpu_error||v]))
+        }));
+        snapshotAt=Date.now()+15000;
+      }
       if(Date.now()>until){
-        await shot('waiting-'+label);
+        if(s.presentation_frame_ready)await shot('waiting-'+label);
         throw Error(label+' timeout '+last);
       }
       await sleep(120);
@@ -94,7 +103,7 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
   const ui=pointer(call);
   const go=async(repeat=false)=>{
     let s=await waitFor('menu',s=>s.start_screen?.open && s.start_screen.phase==='choosing'
-      && s.start_screen.saved!=='reading' && s.pointer_ui?.panel==='start' && s.pointer_ui?.layout);
+      && s.start_screen.saved!=='reading' && s.pointer_ui?.panel==='start' && s.presentation_frame_ready);
     assert(s.start_screen.holds && s.game.paused);
     if(saved)assert.equal(s.start_screen.saved,'found');
     const select=async item=>{
@@ -109,7 +118,7 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     };
     // The title fades in before its controls. A capture during that first
     // second would show an empty menu despite an accepted control layout.
-    await waitFor('poster',s=>s.start_screen?.poster?.quads>0&&s.pointer_ui.layout?.start_card);
+    s=await waitFor('poster',s=>s.start_screen?.poster?.quads>0&&s.pointer_ui.layout?.start_card);
     await sleep(1100);
     if(!repeat){
       await select('tram');

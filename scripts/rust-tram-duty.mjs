@@ -218,7 +218,8 @@ try{
  }));
  child.once('error',e=>console.error(e));
  for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{
-   if(log.length>(decisions?24:4)*1024*1024)return stop();
+   // A full direction emits over six times the frame telemetry of the bridge run.
+   if(log.length>(decisions?24:card&&!early?16:4)*1024*1024)return stop();
    log+=b;
    appendFileSync(join(out,'run.log'),b);
  });
