@@ -119,7 +119,13 @@ impl Equipment {
         }
     }
     pub(super) fn tick(&mut self, dt: f32, supply: Supply, door: f32, heater: bool, wet: f32) {
+        // A 2.5 s reset ends at 150 fixed updates. Repeated f32
+        // subtraction can otherwise leave the touch panel locked for an
+        // extra frame at the boundary, depending on tick subdivision.
         self.reboot = (self.reboot - dt).max(0.);
+        if self.reboot < 0.00001 {
+            self.reboot = 0.;
+        }
         if supply != Supply::Disconnected {
             let goal = if self.collector_up { 1. } else { 0. };
             let t = dt / 2.2;
@@ -221,6 +227,20 @@ mod tests {
         }
         assert!(a.mist < 0.01);
     }
+    #[test]
+    fn passenger_display_accepts_touch_at_the_end_of_its_reset() {
+        let mut e = Equipment {
+            reboot: 2.5,
+            ..Equipment::default()
+        };
+        for _ in 0..149 {
+            e.tick(1. / 60., Supply::Traction, 0., false, 0.);
+        }
+        assert!(e.reboot > 0.);
+        e.tick(1. / 60., Supply::Traction, 0., false, 0.);
+        assert_eq!(e.reboot, 0.);
+    }
+
     #[test]
     fn opening_the_circuit_cuts_power_until_the_shoe_reaches_the_wire() {
         let mut a = Equipment::default();
