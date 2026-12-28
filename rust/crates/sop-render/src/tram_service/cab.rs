@@ -8,7 +8,7 @@ pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const GRIP: usize = DESK + 2;
 pub const PIVOT: [f64; 3] = [0.52, -0.450, -0.454];
-pub(super) const VERTICES: usize = 62000;
+pub(super) const VERTICES: usize = 36_000;
 
 // Millimetre coordinates on the front plate and its two folded wings.
 // Both the pick plane and moulding are derived from this one layout.
@@ -269,11 +269,12 @@ impl Mesh<'_> {
     // Lathed caps with a turned lip. Y/Z coordinates on the fascia.
     fn cap(&mut self, z: f32, y: f32, r: f32, x: f32, c: Colour, tag: f32) {
         let centre = vec3(-x, y, z);
+        let segments = if r < 0.007 { 8 } else if r < 0.015 { 12 } else { 20 };
         let rim = |i: usize| {
-            let a = i as f32 * std::f32::consts::TAU / 20.;
+            let a = i as f32 * std::f32::consts::TAU / segments as f32;
             vec3(0., a.sin(), a.cos()) * r
         };
-        for i in 0..20 {
+        for i in 0..segments {
             let (a, b) = (rim(i), rim(i + 1));
             let (l, h) = (centre + a * 0.88, centre + b * 0.88);
             let d = Vec3::X * (r * 0.17);
@@ -299,7 +300,15 @@ impl Mesh<'_> {
         (self.base, self.rotation) = plate(side);
     }
     fn slab(&mut self, z: f32, y: f32, w: f32, h: f32, x: f32, c: Colour) {
-        self.piece(vec3(-x + 0.002, y, z), vec3(0.004, h, w), 0.004, c, 0.);
+        // Vent slots, screw slots and adhesive foils have no visible sides.
+        if w < 0.10 {
+            let p = vec3(-x,y,z);
+            let u = Vec3::Z * w * 0.5;
+            let v = Vec3::Y * h * 0.5;
+            self.face([p-u+v,p-u-v,p+u-v,p+u+v],c,0.);
+        } else {
+            self.piece(vec3(-x + 0.002, y, z), vec3(0.004, h, w), 0.004, c, 0.);
+        }
     }
     fn legend(&mut self, z: f32, y: f32, label: &str) {
         // Five-row silkscreen capitals. Merge runs within a row.

@@ -272,11 +272,7 @@ impl App {
                 None
             }
             Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
-                if let Some(run)=&mut d.duty {
-                    run.released=u8::from(button==First);
-                    run.demand=button==Release;
-                }
-                Some(KeyCode::KeyX)
+                return self.tram_door_command(button);
             }
             Close if d.doors || owner.passengers.open_pending() => Some(KeyCode::KeyX),
             Open if d.doors => {
@@ -286,6 +282,30 @@ impl App {
             _=>None,
         };
         if let Some(key)=key {self.tram_driver_key(key)?;}
+        Ok(())
+    }
+    fn tram_door_command(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {
+        use sop_render::tram_service::cab::Button;
+        self.statistics.did(crate::native_statistics::Event::Doors);
+        let owner = self.tram_service.owner.as_mut().unwrap();
+        let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
+        let id = owner.ride.vehicle.unwrap();
+        let run = owner.service.actor_mut(id).and_then(|v|v.manual.as_mut()).and_then(|d|d.duty.as_mut());
+        if owner.passengers.vehicle.is_some() || owner.passengers.open_pending() {
+            if let Some(run) = run && owner.passengers.vehicle.is_some() {
+                if run.warning == 0. { run.warning = 3.; }
+            } else {
+                owner.passengers.close(&mut owner.service, crowd)?;
+            }
+        } else {
+            // Every request, including X after a cancelled capacity wait,
+            // supplies its own release mode.
+            if let Some(run)=run {
+                run.released=u8::from(button==Button::First);
+                run.demand=button==Button::Release;
+            }
+            owner.passengers.open(&mut owner.service,id,crowd,&mut || self.random.draw())?;
+        }
         Ok(())
     }
     pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
@@ -298,28 +318,7 @@ impl App {
             KeyCode::KeyE => {
                 self.tram_interact()?;
             }
-            KeyCode::KeyX => {
-                self.statistics.did(crate::native_statistics::Event::Doors);
-                let owner = self.tram_service.owner.as_mut().unwrap();
-                let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
-                if owner.passengers.vehicle.is_some()||owner.passengers.open_pending() {
-                    if let Some(run) = owner.ride.vehicle.and_then(|id| owner.service.actor_mut(id))
-                        .and_then(|v| v.manual.as_mut()).and_then(|d| d.duty.as_mut())
-                        && owner.passengers.vehicle.is_some()
-                    {
-                        if run.warning == 0. { run.warning = 3.; }
-                    } else {
-                        owner.passengers.close(&mut owner.service, crowd)?;
-                    }
-                } else {
-                    owner.passengers.open(
-                        &mut owner.service,
-                        owner.ride.vehicle.unwrap(),
-                        crowd,
-                        &mut || self.random.draw(),
-                    )?;
-                }
-            }
+            KeyCode::KeyX => self.tram_door_command(sop_render::tram_service::cab::Button::Open)?,
             KeyCode::KeyQ => {
                 let owner = self.tram_service.owner.as_mut().unwrap();
                 let v = owner
