@@ -253,7 +253,10 @@ mod tests {
                 let mut lever=Instance{draw:cab::LEVER,..desk};
                 lever.instruments[7]=0xfeffu32 as f32;
                 let mut blade=Instance{draw:cab::WIPER,..desk};
-                blade.instruments[6]=511.; // collector up, clear windscreen
+                // Upper seat stop and mid-swing arm. The same row carries
+                // a full-precision crank, the collector and the terminal.
+                blade.instruments[6]=(511u32 | (80<<17)) as f32;
+                blade.aft_opening=128./255.;
                 frame.prepare(&source,&[lever,desk,blade])?;
                 let hud=frame.rows[frame.ranges[cab::DESK].start as usize];
                 assert_eq!(frame.ranges[super::CAB_PANE],frame.ranges[cab::DESK]);
@@ -262,11 +265,12 @@ mod tests {
                 assert_eq!(hud.aft,0xfeabcdef);
                 let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];
                 assert_eq!(f32::from_bits(arm.control),blade.opening);
-                assert_eq!(arm.aft,0xabcdef);
+                assert_eq!(arm.aft,0x80abcdef);
                 assert_eq!(arm.caption>>24,0xdb);
                 let [first,last]=k.sections[0].fleet_series.unwrap();
                 assert!(arm.text[0]<0.);
                 assert_eq!((-arm.text[0]) as u64 & 16383,first+desk.id%(last-first+1));
+                assert_eq!(((-arm.text[0]) as u32 >> 14)&127,80);
                 assert_eq!((-arm.text[0]) as u32 >> 21,5);
                 crate::tram_service::saloon::check_bases(&source);
                 // No phantom boardings from a partial car. Store exactly one

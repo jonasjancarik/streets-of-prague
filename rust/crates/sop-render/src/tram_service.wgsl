@@ -145,6 +145,23 @@ struct TramOutput {
         }
         var normal=n;
         at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,bitcast<f32>(pose.control));
+        if opening.z== -9. {
+            // Fixed rack draw. The seat moves as a unit above its gaiter.
+            // Keep the weave attached but shade the new local position.
+            if u32(glow)==228u {
+                let a=-1.54*f32(pose.aft>>24u)/255.;
+                let rot=mat2x2f(cos(a),sin(a),-sin(a),cos(a));
+                let pin=vec2f(-.154,-.324);
+                at=vec3f(pin+rot*(p.xy-pin),p.z);
+                normal=vec3f(rot*n.xy,n.z);
+            }
+            if opening.x>0. && opening.x==f32((o.caption>>17u)&127u) {at.z-=.003*pressure;}
+            let lift=(f32((motion>>14u)&127u)-40.)*.001;
+            at.y+=lift;
+            o.local=at;
+            if glow==228. {o.facet.x=p.x;}
+            if glow==87. || glow==89. {o.facet.x=lift;}
+        }
         if u32(glow)==52u || u32(glow)==97u {
             // Door leaf and its glass share the exact same pivot. The rails
             // and the independent door switch are fixed to the car.

@@ -376,16 +376,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     if tag==228u {
         // Moulded aisle arm. UVs follow the axis of the hinged pad.
         let q=i.uv;
-        let tip=smoothstep(.372,.399,q.y);
-        let join=1.-smoothstep(.00046,.00173,abs(q.y-.399));
-        let pipe=1.-smoothstep(.0006,.0023,abs(abs(q.x)-.025));
-        let line=1.-smoothstep(.0007,.0019,abs(abs(q.x)-.021));
-        let lid=smoothstep(.005,.028,-p.x-.146+(.43-q.y)*.123);
-        let leather=tram_noise(vec2f(q.x*589.,q.y*321.))-.5;
-        let body=mix(vec3f(.034,.039,.043),vec3f(.058,.062,.066),lid);
-        let satin=body*(1.-.52*tip+.13*grain+.16*leather);
-        let gloss=.006+.027*fresnel+.039*pow(shiny,29.);
-        return (satin+gloss*sky)*room*(1.+.26*pipe-.43*line-.73*join);
+        let tip=smoothstep(.381,.393,q.y);
+        let join=1.-smoothstep(.00046,.00173,abs(q.y-.391));
+        let tube=abs(q.x)+tip*.007;
+        let pipe=1.-smoothstep(.0006,.0023,abs(tube-.0207));
+        let line=1.-smoothstep(.0007,.0019,abs(tube-.0185));
+        let up=-i.facet.x-.154-.02*q.y;
+        let lid=smoothstep(.005,.028,up);
+        let welt=1.-smoothstep(.00064,.00148,abs(up+.011));
+        let leather=tram_noise(vec2f(q.x*589.+up*326.,q.y*321.))-.5;
+        let body=mix(vec3f(.053,.056,.055),vec3f(.079,.081,.082),lid);
+        let satin=body*(1.-.76*tip+.21*grain+.24*leather);
+        let gloss=.004+.029*fresnel+.044*pow(shiny,29.);
+        return (satin+gloss*sky)*room*(1.+.26*pipe-.43*line-.73*join-.57*welt);
     }
     if tag==87u || tag==89u {
         // The printed centre insert folds over the front of the pan
@@ -393,9 +396,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // weave at the sewn edge than on the blue-grey bolsters.
         let pan=tag==89u;
         let u=p.z;
-        let cap=p.y+.44*u*u+.54*(p.x+.28);
-        let x=select(cap,p.x+1.24*u*u-.64*max(0.,-.56-p.y),pan);
-        let crown=select(smoothstep(-.032,.04,p.y),0.,pan);
+        let y=p.y-i.facet.x;
+        let cap=y+.44*u*u+.54*(p.x+.28);
+        let x=select(cap,p.x+1.24*u*u-.64*max(0.,-.53-y),pan);
+        let crown=select(smoothstep(-.032,.04,y),0.,pan);
         let width=.14-crown*.053;
         let hem=abs(u)-width;
         let rolloff=1.-smoothstep(.00037,.0018,footprint);
@@ -410,7 +414,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let accent=1.-smoothstep(-.004,.003,hem+.016);
         let twill=vec3f(.18,.149,.301)*(.84+.19*cords+.14*warp);
         var yarn=mix(vec3f(.092,.102,.136),twill,1.-smoothstep(-.001,.001,hem));
-        let pitch=mix(.054,.074,crown);
+        let pitch=mix(.049,.074,crown);
         let bands=fract((x+.001-.009*crown)/pitch);
         let print=(1.-smoothstep(.209,.251,abs(bands-.5)))*accent;
         let amber=1.-smoothstep(.012,.014,abs(u-.004));
@@ -425,7 +429,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let back=(.32+.17*smoothstep(-.15,.88,n.y))*
             (1.-.84*crown*(1.-smoothstep(-.285,-.224,p.x)));
         let shade=select(back,
-            (.55+.45*smoothstep(-.17,.029,p.x))*(1.-.7*smoothstep(.204,.261,abs(u))),pan);
+            (.49+.51*smoothstep(-.14,.097,p.x))*(1.-.67*smoothstep(.211,.259,abs(u))),pan);
         return room*shade*(yarn*nap+fuzz);
     }
     if tag==52u {
@@ -530,28 +534,38 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         if r>1. {discard;}
         let centre=abs(p.z-.075)<.145;
         let lit=lamp==2. || (lamp==1. && centre) || (lamp==3. && p.z>.241);
-        let rim=1.-.7*smoothstep(.83,1.,r);
+        let rim=1.-.63*smoothstep(.82,1.,r);
         let sky_line=smoothstep(.009,.17,d.y+(p.z-.075)*d.x);
-        let glass=vec3f(.183,.148,.135)*room+day*(.035*sky_line+.012*grain);
-        return (glass+warm*select(0.,2.25-.68*r*r,lit))*rim;
+        let ribs=.5+.5*cos(r*70.);
+        let lamp_glass=vec3f(.199,.142,.118)*room+day*(.026*sky_line+.012*grain+.003*ribs);
+        let diffuser=(1.34-.72*r*r+.036*ribs)*vec3f(1.,.839,.642);
+        return (lamp_glass+select(vec3f(0.),diffuser,lit))*rim;
     }
     if tag==77u {
-        // Dark roof above, side windows by the two outer lamps and a
-        // narrow red reflection of the desk on the inward-facing arcs.
+        // Curved stamped bezel. The inner and outer lips reflect the
+        // darker ceiling before the bright wall of the cab. The left
+        // window is closer and the two inner rings pick up the red hood.
         let z=p.z-.075;
         let arc=i.uv*2.-1.;
         let az=arc.x*sign(z);
+        let radial=i.facet.x-.026;
         let seam=arc.y-az*(.19+abs(z)*.86)+.34*reflection.y;
-        let window=smoothstep(.21,.56,abs(az)) * smoothstep(.124,.213,abs(z));
-        let ceiling=vec3f(.021,.017,.019);
-        let red=vec3f(.74,.092,.102)+vec3f(.35,.22,.21)*smoothstep(.41,.97,az);
+        let wall=smoothstep(.124,.213,abs(z));
+        let window=smoothstep(.21,.56,abs(az))*wall;
+        let ceiling=vec3f(.016,.012,.014);
+        let red=vec3f(.66,.071,.085)+vec3f(.19,.109,.094)*smoothstep(.41,.97,az);
         let chrome=mix(ceiling,red,smoothstep(-.19,-.13,seam));
-        let outside=vec3f(.63,.62,.56)+sky*(.16+.10*reflection.y);
-        let band=1.-smoothstep(.038,.104,abs(seam+.24));
+        let outside=mix(vec3f(.36,.347,.279),vec3f(.514,.51,.493),smoothstep(-.28,.27,z));
+        let band=1.-smoothstep(.032,.096,abs(seam+.24));
         let edge=pow(1.-min(1.,abs(dot(v,n))),3.);
-        let glint=band*.29+edge*.34+.56*pow(shiny,72.);
-        let colour=mix(chrome,outside,window)+sky*glint;
-        return colour*(.05+.81*day+.39*cabin);
+        let glint=band*.2+edge*.15+.48*pow(shiny,72.);
+        let return_lip=1.-.48*smoothstep(.0029,.005,abs(radial));
+        let pillar=1.-.61*(1.-smoothstep(.024,.125,abs(seam+.48)));
+        let polish=.80+.23*smoothstep(-.64,.62,reflection.y)+.07*grain;
+        let colour=mix(chrome,outside,window)*polish*pillar+sky*glint;
+        let pin=select(0.,1.-smoothstep(.018,.051,abs(arc.x+.62)),arc.y>.6 && wall>.5);
+        let gasket=return_lip*(1.-.45*pin);
+        return colour*(.048+.74*day+.24*cabin)*gasket;
     }
     if tag==74u || tag==75u || tag==76u || tag==78u {
         let q=abs(i.uv);

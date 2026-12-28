@@ -1,6 +1,7 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
 mod alarm;
 mod assistance;
+mod chair;
 mod dispatch;
 mod display;
 mod drives;
@@ -13,6 +14,7 @@ mod load;
 mod startup;
 pub use alarm::Alarm;
 pub use assistance::{Sand, Vigilance};
+pub use chair::Chair;
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
 pub use drives::Drives;
@@ -104,6 +106,7 @@ pub struct Panel {
     pub cab_stroke: f32,
     pub heaters: [f32; 3],
     pub footrest: u8,
+    pub chair: Chair,
     pub volume: u8,
     pub volume_left: f32,
     pub help: bool,
@@ -330,6 +333,7 @@ impl Panel {
     }
 
     fn tick(&mut self, dt: f32) {
+        self.chair.step(dt);
         if self.supply == Supply::Disconnected {
             return;
         }

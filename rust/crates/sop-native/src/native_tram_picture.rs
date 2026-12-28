@@ -396,7 +396,9 @@ impl Pictures {
                         opening: if surface==Surface::Cab && draw==sop_render::tram_service::cab::WIPER {
                             v.manual.as_ref().and_then(|d|d.t15).map_or(0.,|c|c.panel.sweep.position())
                         }else{forward_door as f32},
-                        aft_opening: aft_door as f32,
+                        aft_opening: if surface==Surface::Cab && draw==sop_render::tram_service::cab::WIPER {
+                            v.manual.as_ref().and_then(|d|d.t15.as_ref()).map_or(0.,|c|c.panel.chair.arm())
+                        }else{aft_door as f32},
                         cab_indications: if surface==Surface::Cab {
                             v.manual.as_ref().and_then(|d| d.t15.as_ref()).map_or(0, |ctl| {
                                 let p=&ctl.panel;
@@ -440,7 +442,8 @@ impl Pictures {
                                 blade[5]=windscreen(&c.panel.sweep);
                                 let e=&c.panel.equipment;
                                 blade[6]=(((e.collector*511.).round() as u32)
-                                    | (((e.mist*255.).round() as u32)<<9)) as f32;
+                                    | (((e.mist*255.).round() as u32)<<9)
+                                    | (u32::from(c.panel.chair.setting())<<17)) as f32;
                                 let to=timing.map_or(destination,|t|usize::from(t.outbound()));
                                 blade[7]=equipment_word(&c.panel,instruments[7] as u32,to);
                             }

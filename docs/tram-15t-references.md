@@ -113,6 +113,18 @@ aspect ratio. The image edges move when fitting a different screen.
 Perspective away from the desk, especially depth in the footwell, is
 less certain. The camera offset and lens are estimates.
 
+The same [door view](https://k-report.net/foto/i012703.jpg) shows the
+folded arm, striped cushion and coloured tabs. At this resolution the
+arm tip occupies roughly x 167–258, y 451–518. The red and yellow tabs
+sit near (407, 592) and (419, 572). The
+[seat test](../rust/crates/sop-render/src/tram_service/cab/geometry/seat.rs)
+projects the actual mesh tip and both touch points. See also
+[Hájková, discussion of the 195 cm observer](https://k622.fd.cvut.cz/downloads/zaverecne_prace/DP-2015-Hajkova-Barbora.pdf#page=67).
+The author assumes that the driver can adjust the seat when discussing
+variation in eye height. The photograph does not establish what the
+tabs operate. Using them for height, the five positions, ±40 mm travel,
+arm movement, timing and requiring a standstill are game choices.
+
 ### Lower panel, handset and shelf
 
 Use the lower right of [U7](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)

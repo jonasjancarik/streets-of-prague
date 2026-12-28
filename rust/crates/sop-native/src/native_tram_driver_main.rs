@@ -263,7 +263,7 @@ impl App {
             p.startup.held_s=0.;
         }
         if (p.supply==Supply::Disconnected || p.starting()) &&
-           !matches!(button,BatteryOn|BatteryOff|Emergency|CabDoorClose|Close)
+           !matches!(button,BatteryOn|BatteryOff|Emergency|CabDoorClose|Close|Armrest|SeatRaise|SeatLower)
            && !(button==CabDoorToggle && p.cab_open) {return Ok(());}
         if !p.apex_powered() && matches!(button,
             Announce|RailAnnounce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
@@ -275,7 +275,7 @@ impl App {
             sound.tram_key(match button {
                 BellPedal | SandPedal => TramKey::Pedal,
                 Volume => TramKey::Preview,
-                Emergency | Rescue | BatteryOn | BatteryOff | Intercom => TramKey::Latch,
+                Emergency | Rescue | BatteryOn | BatteryOff | Intercom | Armrest | SeatRaise | SeatLower => TramKey::Latch,
                 Open | First | Close | Release | RailRelease | RailAnnounce | CabDoorToggle | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
                 _ => TramKey::Membrane,
             });
@@ -309,6 +309,8 @@ impl App {
                 p.terminal=0;
                 p.end_radio();
             },
+            Armrest => p.chair.toggle_arm(v.speed),
+            SeatRaise | SeatLower => p.chair.raise(button==SeatRaise,v.speed),
             FootUp => p.footrest=(p.footrest+1).min(4),
             FootDown => p.footrest=p.footrest.saturating_sub(1),
             CabDoorOpen | CabDoorClose | CabDoorToggle => {

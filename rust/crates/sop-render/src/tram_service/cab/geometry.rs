@@ -410,6 +410,9 @@ impl Mesh<'_> {
                     | RailRelease
                     | RailAnnounce
                     | CabDoorToggle
+                    | SeatLower
+                    | SeatRaise
+                    | Armrest
                     | Flash
                     | TurnLeft
                     | TurnRight
@@ -1027,11 +1030,11 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::super::CAB_RA
     m.wings();
     m.overhead();
     m.cabinet();
-    m.seat();
     let lever = m.count as u32;
     m.controller();
     let blade = m.count as u32;
     m.wiper();
+    m.seat();
     m.equipment();
     (m.base, m.rot) = plate(3);
     m.block(

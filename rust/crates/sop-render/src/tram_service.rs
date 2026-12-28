@@ -235,7 +235,13 @@ impl Frame {
             // desk uses the same slots as two 24-bit words plus the
             // two bytes of the clock and odometer, entirely as integers.
             let (control,aft)=if i.surface==Surface::Cab {
-                let more=if i.draw==cab::DESK {counters}else{0};
+                let more=match i.draw {
+                    cab::DESK=>counters,
+                    // Wiper crank occupies the full control word. Reuse
+                    // only the spare byte of aft for the armrest angle.
+                    cab::WIPER=>((i.aft_opening*255.).round() as u32)<<8,
+                    _=>0,
+                };
                 let signals=if i.draw==cab::WIPER {i.opening.to_bits()}else{i.instruments[6] as u32};
                 (signals|(more<<24),i.instruments[7] as u32|((more>>8)<<24))
             }else{(i.opening.to_bits(),i.aft_opening.to_bits())};
@@ -273,7 +279,8 @@ impl Frame {
                         // Retain the three pressure bits above the fleet number.
                         if i.draw==cab::WIPER {
                             let pressure=text[0] as u32 & (7<<21);
-                            text[0]=-((pressure | fleet_number() as u32) as f32);
+                            let seat=(i.instruments[6] as u32>>17)&127;
+                            text[0]=-((pressure | seat<<14 | fleet_number() as u32) as f32);
                         }
                         text
                     }

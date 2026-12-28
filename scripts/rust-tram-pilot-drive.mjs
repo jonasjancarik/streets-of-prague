@@ -85,7 +85,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- if(!routeOnly)assert.equal(layout.length,105);
+ if(!routeOnly)assert.equal(layout.length,108);
  const panel=()=>manual().t15.panel;
  const meters=()=>panel().electrical;
  const checkPower=()=>{
@@ -207,13 +207,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await capture('wet-relief');
  }
  async function exerciseDesk(){
+   const seated=s.camera.eye;
+   const wheel=async delta_y=>assert((await call({op:'pointer',kind:'wheel',delta_y})).pointer_consumed);
+   const fromDoor=async label=>{
+     for(let i=0;i<3;i++){await wheel(500);await advance({},2);}
+     s=await shot(label,'eye',0,-.37);
+   };
    if(deskOnly){
      // Pull back from the detent. Both wings should be clickable without
      // panning, with the original field of view and real parallax.
      const {eye,fov}=s.camera;
      const seatPitch=s.camera.target.reduce((sum,n,i)=>sum+(n-eye[i])*s.camera.up[i],0);
      assert(Math.abs(seatPitch+Math.sin(.246))<.001,'default seated pitch');
-     const wheel=async delta_y=>assert((await call({op:'pointer',kind:'wheel',delta_y})).pointer_consumed);
      await wheel(500);
      s=await shot('over-seat','eye',0,0);
      assert.equal(s.camera.fov,fov);
@@ -270,6 +275,51 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await lens('controller-plate',.73,-.462,2.8);
      await lens('line-terminal',-.79,-.14,3);
    }
+
+   // Only the oblique door position exposes the adjusters. Recompute
+   // the hit every time to catch stale projections as the seat moves.
+   const chair=()=>panel().chair;
+   for(const name of ['Armrest','SeatRaise','SeatLower']){
+     assert(!s.pointer_ui.tram_panel[layout.indexOf(name)],name+' through the cushion');
+   }
+   await fromDoor('seat-adjust');
+   const side=s.camera.eye;
+   const point=name=>s.pointer_ui.tram_panel[layout.indexOf(name)];
+   const tab=point('SeatRaise');
+   assert(tab&&point('SeatLower')&&point('Armrest'));
+   await click('SeatRaise');
+   await advance({},18);
+   assert.equal(chair().height,1);
+   await click('SeatRaise');
+   await advance({},20);
+   assert.equal(chair().lift_mm,40);
+   assert(Math.abs(point('SeatRaise')[1]-tab[1])>3);
+   const folded=point('Armrest');
+   await click('Armrest');
+   s=await shot('armrest-moving','eye',0,-.37,1,18);
+   assert(chair().lowered&&chair().fold>.38&&chair().fold<.62);
+   s=await shot('armrest-down','eye',0,-.37,1,26);
+   assert.equal(chair().fold,1);
+   assert(Math.hypot(...s.camera.eye.map((x,i)=>x-side[i]))<.002);
+   assert(Math.hypot(...point('Armrest').map((x,i)=>x-folded[i]))>40);
+   await click('Armrest');
+   await advance({},44);
+   assert.equal(chair().fold,0);
+   await wheel(-500);
+   s=await shot('seat-high','eye');
+   const dy=s.camera.eye[1]-seated[1];
+   trace('seat',{dy,tab,folded});
+   assert(Math.abs(dy-.04)<.001,'seat height '+dy);
+   await fromDoor('seat-raised');
+   for(let j=0;j<2;j++){
+     await click('SeatLower');
+     await advance({},18);
+   }
+   await wheel(-500);
+   s=await shot('seat-normal','eye');
+   assert.equal(chair().height,0);
+   assert.equal(chair().lift_mm,0);
+   assert(Math.hypot(...s.camera.eye.map((x,i)=>x-seated[i]))<.001);
 
    await click('Flash');
    assert(panel().flash>0 && !panel().high_beam);

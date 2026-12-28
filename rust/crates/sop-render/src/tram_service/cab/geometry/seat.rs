@@ -36,75 +36,106 @@ impl Mesh<'_> {
         // Longitudinal stations run forward. Raise the bolsters and
         // roll the front lip over the spring box above the pedestal.
         let pan = [
-            (-0.253, 0.667, 0.038, 0.208, 0.030),
-            (-0.193, 0.663, 0.050, 0.241, 0.046),
-            (-0.087, 0.658, 0.055, 0.254, 0.052),
-            (0.056, 0.643, 0.064, 0.256, 0.060),
-            (0.168, 0.630, 0.069, 0.254, 0.065),
-            (0.232, 0.632, 0.058, 0.249, 0.055),
-            (0.266, 0.641, 0.045, 0.244, 0.042),
-            (0.282, 0.644, 0.023, 0.228, 0.020),
+            (-0.253, 0.636, 0.038, 0.208, 0.030),
+            (-0.193, 0.632, 0.050, 0.241, 0.046),
+            (-0.087, 0.627, 0.055, 0.254, 0.052),
+            (0.083, 0.612, 0.064, 0.256, 0.060),
+            (0.219, 0.599, 0.069, 0.254, 0.065),
+            (0.303, 0.601, 0.058, 0.249, 0.055),
+            (0.350, 0.610, 0.045, 0.244, 0.042),
+            (0.371, 0.613, 0.023, 0.228, 0.020),
         ];
-        self.pad(&back, FABRIC);
-        self.pad(&pan, CUSHION);
-        // Base plate, bellows and seat height controls on the aisle side.
+        // Fixed foot, then one telescoping column. Only the top edge of
+        // the column follows the box. All dimensions in metres.
         self.block(
             vec3(-0.054, -1.167, 0.),
             vec3(0.394, 0.025, 0.423),
             DARK,
             SEAL,
         );
+        let moving = self.n;
         self.block(
-            vec3(-0.058, -0.96, 0.),
-            vec3(0.282, 0.389, 0.286),
+            vec3(-0.058, -0.944, 0.),
+            vec3(0.282, 0.426, 0.286),
             BLACK,
             VINYL,
         );
+        for y in [-0.796, -0.826, -0.856, -0.886, -0.916, -0.946] {
+            self.block(vec3(-0.058, y, 0.), vec3(0.319, 0.023, 0.318), RUBBER, SEAL);
+        }
+        self.pad(&back, FABRIC);
+        self.pad(&pan, CUSHION);
         self.block(
-            vec3(-0.053, -0.736, 0.),
-            vec3(0.411, 0.085, 0.408),
+            vec3(-0.026, -0.705, 0.),
+            vec3(0.435, 0.116, 0.408),
             RUBBER,
             SEAL,
         );
         self.block(
-            vec3(0.054, -0.696, 0.214),
-            vec3(0.306, 0.042, 0.044),
+            vec3(0.076, -0.664, 0.225),
+            vec3(0.309, 0.066, 0.051),
             BLACK,
             VINYL,
         );
-        for (x, c) in [(0.085, RED), (0.143, [0.82, 0.48, 0.016])] {
-            self.block(vec3(x, -0.693, 0.238), vec3(0.047, 0.017, 0.007), c, SATIN);
+        for (button, c) in [
+            (Button::SeatLower, RED),
+            (Button::SeatRaise, [0.82, 0.48, 0.016]),
+        ] {
+            let at = seat_tab(button == Button::SeatRaise);
+            self.block(at - Vec3::Z * 0.010, vec3(0.054, 0.030, 0.005), DARK, SEAL);
+            let start = self.n;
+            self.block(at - Vec3::Z * 0.007, vec3(0.047, 0.019, 0.014), c, SATIN);
+            for v in &mut self.out[start..self.n] {
+                v.opening[0] = (button as u8 + 1) as f32;
+            }
         }
-        // Folded aisle arm. The moulded cover is wider by the hinge.
-        // Both pivot and stowed tip clear the driver and the desk.
-        self.place(vec3(-0.188, -0.369, 0.265), Quat::from_rotation_z(1.448));
+        // A short clevis joins the arm pin to the backrest.
+        self.block(
+            vec3(-0.231, -0.324, 0.193),
+            vec3(0.152, 0.078, 0.034),
+            BLACK,
+            VINYL,
+        );
+        self.block(
+            vec3(-0.208, -0.324, 0.211),
+            vec3(0.132, 0.062, 0.009),
+            DARK,
+            SEAL,
+        );
+        self.place(ARM_PIN, Quat::from_rotation_z(ARM_UP));
         self.turned(
-            vec3(0., 0., -0.096),
+            vec3(0., 0., -0.114),
             Vec3::Z,
             &[
-                (0., 0.042, DARK, SEAL),
-                (0.040, 0.042, BLACK, VINYL),
-                (0.054, 0.035, GRAPHITE, VINYL),
-                (0.124, 0.035, BLACK, VINYL),
-                (0.128, 0.028, DARK, SEAL),
-                (0.128, 0., DARK, SEAL),
+                (0., 0., DARK, SEAL),
+                (0., 0.036, DARK, SEAL),
+                (0.046, 0.036, BLACK, VINYL),
+                (0.052, 0.033, GRAPHITE, VINYL),
+                (0.134, 0.033, BLACK, VINYL),
+                (0.141, 0.027, DARK, SEAL),
+                (0.141, 0., DARK, SEAL),
             ],
             16,
         );
         let arm = [
-            (-0.055, 0.0, 0.011, 0.015, 0.008),
-            (-0.048, 0.0, 0.029, 0.026, 0.008),
-            (-0.016, -0.001, 0.043, 0.031, 0.011),
-            (0.019, -0.002, 0.048, 0.034, 0.012),
-            (0.103, -0.006, 0.052, 0.034, 0.012),
-            (0.325, -0.009, 0.053, 0.033, 0.012),
-            (0.374, -0.011, 0.052, 0.033, 0.015),
-            (0.403, -0.013, 0.044, 0.032, 0.013),
-            (0.417, -0.014, 0.042, 0.032, 0.011),
-            (0.427, -0.015, 0.040, 0.030, 0.009),
-            (0.431, -0.015, 0.035, 0.026, 0.007),
+            (-0.051, 0.000, 0.009, 0.011, 0.007),
+            (-0.046, 0.000, 0.020, 0.022, 0.008),
+            (-0.016, -0.001, 0.030, 0.026, 0.008),
+            (0.019, -0.002, 0.035, 0.026, 0.009),
+            (0.103, -0.003, 0.036, 0.026, 0.010),
+            (0.331, -0.008, 0.036, 0.024, 0.009),
+            (0.374, -0.011, 0.034, 0.023, 0.009),
+            (0.392, -0.013, 0.022, 0.018, 0.008),
+            (0.408, -0.013, 0.018, 0.017, 0.007),
+            (0.421, -0.013, 0.018, 0.017, 0.006),
+            (0.425, -0.013, 0.016, 0.015, 0.005),
         ];
         self.pad(&arm, ARM_REST);
+        for v in &mut self.out[moving..self.n] {
+            if v.position[1] > -1.1 {
+                v.opening[2] = -9.;
+            }
+        }
         self.place(Vec3::ZERO, Quat::IDENTITY);
     }
 
@@ -179,6 +210,46 @@ impl Mesh<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn folded_pad_and_height_tabs_in_door_view_of_9326() {
+        let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];
+        super::super::fill(&mut vertices);
+        let mut camera = sop_core::Camera {
+            eye: [0.; 3],
+            target: [0.; 3],
+            up: [0.; 3],
+            fov: 55.,
+            near: 0.02,
+        };
+        view::apply(
+            &mut camera,
+            DMat4::from_translation(view::SEATED),
+            view::SIDE,
+            0.,
+            0.,
+        );
+        let (p, v) = camera.matrices(1024. / 682.);
+        let pixel = |pos: Vec3| {
+            let uv = (p * v).project_point3(pos.as_dvec3());
+            (512. * (1. + uv.x), 341. * (1. - uv.y))
+        };
+        let mut tip = [1024_f64, 0., 682., 0.];
+        for v in &vertices[..UNIQUE] {
+            if v.glow == ARM_REST as f32 && v.uv[1] >= 0.421 {
+                let (x, y) = pixel(v.position.into());
+                tip = [tip[0].min(x), tip[1].max(x), tip[2].min(y), tip[3].max(y)];
+            }
+        }
+        eprintln!("tip of armrest 9326 {tip:?}");
+        for (a, b) in tip.into_iter().zip([167., 258., 451., 518.]) {
+            assert!((a - b).abs() < 18.);
+        }
+        for (up, x0, y0) in [(false, 407., 592.), (true, 419., 572.)] {
+            let (x, y) = pixel(seat_tab(up));
+            assert!((x - x0).hypot(y - y0) < 26.);
+        }
+    }
+
+    #[test]
     fn headrest_is_behind_the_driver_and_leaves_the_wings_clear_in_the_rear_view() {
         let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];
         super::super::fill(&mut vertices);
@@ -203,7 +274,13 @@ mod tests {
             let at = Vec3::from(vert.position).as_dvec3();
             if vert.glow == ARM_REST as f32 {
                 arm += 1;
-                assert!(at.y < view::SEATED.y - 0.09 && at.z > 0.224);
+                assert_eq!(vert.opening[2], -9.);
+                assert!(at.y < view::SEATED.y - 0.068 && at.z > 0.254);
+                for i in 0..=24 {
+                    let rotation = Quat::from_rotation_z(-ARM_SWING * i as f32 / 24.);
+                    let q = ARM_PIN + rotation * (at.as_vec3() - ARM_PIN);
+                    assert!(q.x < 0.289 && q.y > -0.393 && q.z > 0.254);
+                }
                 continue;
             }
             if vert.glow != FABRIC as f32 {

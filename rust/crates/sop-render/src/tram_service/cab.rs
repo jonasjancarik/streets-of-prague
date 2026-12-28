@@ -303,6 +303,15 @@ const JAMB: Vec3 = vec3(-0.385, -0.369, 1.392);
 // the rack mesh, handset and ray casting, including the key extents.
 const RACK_SCALE: f32 = 0.648;
 const LIFT_PHONE: Vec3 = vec3(-0.218, 0.182, 0.130);
+const ARM_PIN: Vec3 = vec3(-0.154, -0.324, 0.289);
+const ARM_UP: f32 = 1.565;
+const ARM_SWING: f32 = 1.54;
+const SEAT_STROKE: f32 = 0.003;
+
+fn seat_tab(up: bool) -> Vec3 {
+    vec3(if up { 0.166 } else { 0.111 }, -0.647, 0.260)
+}
+
 const TREAD: f32 = -0.988;
 const PLATE_HALF: f32 = 0.022;
 const PEDAL_OFFSET: f32 = 0.174;
@@ -434,6 +443,8 @@ const BELL_TRAVEL: f32 = 0.003;
 #[derive(Default, Copy, Clone)]
 struct Switches {
     handset: f32,
+    arm: f32,
+    lift: f32,
     pressed: u32,
     pressure: f32,
     emergency: bool,
@@ -444,6 +455,8 @@ impl Switches {
         let flags = instruments[2] as u32;
         Self {
             handset: 0.,
+            arm: 0.,
+            lift: 0.,
             pressed: (flags >> 17) & 127,
             pressure: ((instruments[0] as u32 >> 21) & 7) as f32 / 7.,
             emergency: flags & (1 << 16) != 0,
@@ -463,6 +476,8 @@ impl Switches {
                 Bell => BELL_TRAVEL,
                 Flash => FLASH_TRAVEL,
                 RailAnnounce | RailRelease => GRAB_TRAVEL,
+                SeatRaise | SeatLower => SEAT_STROKE,
+                Armrest => 0.,
                 SandPedal | BellPedal => 0.008,
                 Open | First | Close | Release => 0.0028,
                 Emergency | Rescue | Grip | TurnLeft | TurnRight | ApexDispatch | ApexMenu
@@ -496,6 +511,8 @@ impl crate::Renderer {
         Some(Panel {
             switches: Switches {
                 handset: ((glass.cab_indications >> 21) & 15) as f32 / 15.,
+                arm: glass.aft_opening,
+                lift: (((glass.instruments[6] as u32 >> 17) & 127) as f32 - 40.) * 0.001,
                 ..Switches::read(&stick.instruments)
             },
             clip: p * v * cab,
@@ -511,6 +528,12 @@ impl Panel {
     fn visible(&self, key: Button) -> bool {
         use Button::*;
         match key {
+            // The adjustment tabs face the aisle. Never pick them through
+            // the seat from the seated driving eye or the rear overview.
+            Armrest | SeatLower | SeatRaise => {
+                let eye = self.clip.inverse().z_axis;
+                eye.z / eye.w > 0.32
+            }
             ApexStop | ApexDestination => !self.dispatch,
             ApexTraffic | ApexVehicle | ApexOperations => self.dispatch && !self.calling,
             _ => true,
@@ -533,6 +556,20 @@ impl Panel {
             return self.lever
                 * DMat4::from_translation((BELL - Vec3::Z * travel).as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        }
+        if matches!(key, Button::Armrest | Button::SeatLower | Button::SeatRaise) {
+            let (mut at, q) = if key == Button::Armrest {
+                let q = Quat::from_rotation_z(ARM_UP - ARM_SWING * self.switches.arm);
+                (ARM_PIN + q * vec3(0.255, 0.009, 0.024), q)
+            } else {
+                (
+                    seat_tab(key == Button::SeatRaise) - Vec3::Z * travel,
+                    Quat::IDENTITY,
+                )
+            };
+            at.y += self.switches.lift;
+            let face = q * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+            return self.clip * DMat4::from_rotation_translation(face.as_dquat(), at.as_dvec3());
         }
         if key == Button::Intercom {
             let (side, x, y, ..) = key.key();
@@ -700,6 +737,43 @@ mod tests {
                     }
                 }
             }
+            // Stand in the aisle and follow the moving pad and both tabs.
+            let side = p * DMat4::look_to_rh(
+                dvec3(-0.288, 0.346, 0.442),
+                dvec3(0.43, -1., -0.21),
+                DVec3::Y,
+            );
+            for key in [Button::Armrest, Button::SeatLower, Button::SeatRaise] {
+                assert!(!seen[key as usize], "{key:?} through seat");
+            }
+            for lift in [-0.040, 0., 0.040] {
+                for arm in [0., 0.5, 1.] {
+                    let panel = Panel {
+                        switches: Switches {
+                            lift,
+                            arm,
+                            ..Default::default()
+                        },
+                        clip: side,
+                        lever: side * lever(-1., 0.),
+                        size: [900. * aspect, 900.],
+                        dispatch: false,
+                        calling: false,
+                        footrest: 2,
+                    };
+                    for key in [Button::Armrest, Button::SeatLower, Button::SeatRaise] {
+                        let [x, y] = panel
+                            .centre(key)
+                            .unwrap_or_else(|| panic!("{key:?}, arm {arm}, lift {lift}"));
+                        assert_eq!(
+                            panel.hit(x, y),
+                            Some(key),
+                            "at {aspect} arm {arm} lift {lift}"
+                        );
+                        seen[key as usize] = true;
+                    }
+                }
+            }
             assert!(seen.iter().all(|v| *v), "unreachable control {seen:?}");
             let back = p * DMat4::look_to_rh(glam::DVec3::ZERO, -glam::DVec3::X, glam::DVec3::Y);
             let panel = Panel {
@@ -769,11 +843,9 @@ mod tests {
             }
         }
         panel.switches = Switches {
-            handset: 0.,
-            pressed: 0,
-            pressure: 0.,
             emergency: true,
             rescue: true,
+            ..Switches::default()
         };
         assert_eq!(panel.switches.travel(Emergency), LATCH_TRAVEL);
         assert_eq!(panel.switches.travel(Rescue), LATCH_TRAVEL);

@@ -50,7 +50,20 @@ pub fn wheel(zoom: f64, delta_y: f64) -> f64 {
 }
 
 pub fn apply(camera: &mut sop_core::Camera, frame: DMat4, zoom: f64, yaw: f64, pitch: f64) {
-    // Use the pitched front section, not the track tangent at the joint.
+    apply_seated(camera, frame, zoom, yaw, pitch, 0.);
+}
+
+/// The driver's head follows the suspension. The three inspection views
+/// are fixed to the vehicle so that the adjustment itself can be seen.
+pub fn apply_seated(
+    camera: &mut sop_core::Camera,
+    frame: DMat4,
+    zoom: f64,
+    yaw: f64,
+    pitch: f64,
+    seat_offset: f64,
+) {
+    // Use the vertical of the pitched leading body.
     let ease = |step: f64| {
         let t = step.clamp(0., 1.);
         t * t * (3. - 2. * t)
@@ -58,7 +71,10 @@ pub fn apply(camera: &mut sop_core::Camera, frame: DMat4, zoom: f64, yaw: f64, p
     let lift = ease((1. - zoom) / (1. - STOP));
     let back = ease((STOP - zoom) / (STOP - REAR));
     let beside = ease((REAR - zoom) / (REAR - SIDE));
-    let offset = OVERVIEW * lift + (SHOULDER - OVERVIEW) * back + (BESIDE - SHOULDER) * beside;
+    let offset = DVec3::Y * seat_offset * (1. - lift)
+        + OVERVIEW * lift
+        + (SHOULDER - OVERVIEW) * back
+        + (BESIDE - SHOULDER) * beside;
     let eye = frame.transform_point3(offset);
     if zoom > 1. {
         camera.fov = 2.
@@ -124,6 +140,35 @@ mod tests {
         assert_eq!(wheel(SIDE, -500.), 1.);
         assert_eq!(wheel(1., -f64::MAX), 3.);
         assert_eq!(wheel(3., 800.), 1.);
+    }
+
+    #[test]
+    fn height_follows_the_car_and_merges_into_the_fixed_overview() {
+        let car = DMat4::from_translation(dvec3(-4481., 12., 1921.))
+            * DMat4::from_rotation_y(1.34)
+            * DMat4::from_rotation_z(-0.080);
+        let frame = car * DMat4::from_translation(SEATED);
+        for setting in [-0.04, 0., 0.04] {
+            for zoom in (33..=100).map(|i| f64::from(i) / 100.).chain([2.4]) {
+                let mut camera = sop_core::Camera {
+                    eye: [0.; 3],
+                    target: [0.; 3],
+                    up: [0.; 3],
+                    fov: 55.,
+                    near: 0.02,
+                };
+                apply_seated(&mut camera, frame, zoom, 0., 0., setting);
+                let eye = DVec3::from(camera.eye);
+                assert!(inside(car, eye));
+                if zoom >= 1. {
+                    assert!(eye.distance(frame.transform_point3(DVec3::Y * setting)) < 1e-8);
+                }
+                if zoom <= STOP {
+                    apply(&mut camera, frame, zoom, 0., 0.);
+                    assert!(eye.distance(camera.eye.into()) < 1e-8);
+                }
+            }
+        }
     }
 
     #[test]

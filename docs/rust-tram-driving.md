@@ -73,6 +73,12 @@ still work. A second pullback moves just behind the upholstered headrest,
 as in [the photograph over the chair](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg).
 The third stop looks down past the right side of the seat, as in
 [car 9326](tram-15t-references.md#view-from-the-door-of-car-9326).
+At a standstill, click the black right armrest to fold it down or back up.
+The yellow tab raises the seat, the red one lowers it. Look down at the
+right edge of the cushion to see both. There are two 20 mm steps either
+side of centre. This is a playable interpretation of the photograph.
+Adjusting the seat moves the driving eye with the cushion. The wider
+views stay put so you can watch the adjustment.
 Lower the blind with the lower sunshade key under the mirror controls.
 Scroll up to return to the seat. Each direction stops at the normal
 driving position before starting the other movement. A new shift
@@ -391,7 +397,7 @@ runs lines 9, 10 and 15 on their mapped track through Anděl at 60 Hz.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 105 controls using
+settings. It waits for the scheduled 15T, exercises all 108 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes battery contact times, energy readings, passenger transfers, vehicle mass, door operations,
@@ -406,7 +412,7 @@ the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 105
+to position the isolated foot save at Újezd for a shorter test of all 108
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
 captures and `--clean` to omit the HUD from the PNGs only.

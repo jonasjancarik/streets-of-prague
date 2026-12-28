@@ -10556,11 +10556,10 @@ impl App {
             match owner.driver_frame(&world){
                 Ok(Some(frame))=>{
                     let v=owner.ride.actual(&owner.service).expect("actual cab owner");
-                    let desk=v.manual.as_ref().is_some_and(|d| d.t15.is_some());
                     let mut camera=self.camera.unwrap();
-                    if desk {
-                        sop_render::tram_service::cab::view::apply(&mut camera,frame,
-                            owner.cab_zoom,self.game.orbit_yaw,self.game.orbit_pitch);
+                    if let Some(desk)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
+                        sop_render::tram_service::cab::view::apply_seated(&mut camera,frame,
+                            owner.cab_zoom,self.game.orbit_yaw,self.game.orbit_pitch,desk.panel.chair.offset());
                     } else {
                         let eye=frame.w_axis.truncate();
                         camera.eye=eye.to_array();

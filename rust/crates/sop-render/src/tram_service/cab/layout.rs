@@ -105,6 +105,9 @@ define_controls! {
     RailAnnounce = (7, 0, 0, 36, 26),
     CabDoorToggle = (8, 0, 0, 38, 38),
     Intercom = (5, 53, 191, 52, 207),
+    Armrest = (9, 0, 0, 236, 64),
+    SeatRaise = (9, 0, 0, 49, 32),
+    SeatLower = (9, 0, 0, 49, 32),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 7] = [

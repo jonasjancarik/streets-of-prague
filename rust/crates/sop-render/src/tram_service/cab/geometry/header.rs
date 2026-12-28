@@ -105,6 +105,7 @@ impl Mesh<'_> {
         }
         for z in [-0.226, -0.093, 0.093, 0.226] {
             let lens = vec3(-0.037, 0.237, z);
+            let start = self.n;
             self.turned(
                 lens,
                 Vec3::X,
@@ -118,6 +119,12 @@ impl Mesh<'_> {
                 ],
                 28,
             );
+            // The ring UVs give the azimuth. Preserve the radial distance
+            // as well, so each lip picks up its own narrow reflection.
+            for v in &mut self.out[start..self.n] {
+                let d = self.rot.inverse() * (Vec3::from(v.position) - self.base) - lens;
+                v.opening[0] = d.y.hypot(d.z);
+            }
             self.face(lens, 0.044, 0.044, STEEL, 55);
         }
         for side in 0..2 {
