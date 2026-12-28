@@ -1,4 +1,4 @@
-//! The nine LCD pages have stable numeric codes for the diagnostic view
+//! The LCD pages have stable numeric codes for the diagnostic view
 //! and GPU packet. Position one is the first row highlighted by F.
 use super::{Panel, Supply};
 
@@ -17,6 +17,8 @@ pub enum Page {
     Drive,
     Salon,
     Trip,
+    Outside,
+    Alarm,
 }
 impl From<Page> for u8 {
     fn from(p: Page) -> Self {
@@ -65,6 +67,10 @@ impl Panel {
         self.help = false;
         self.volume_left = 0.;
         let down = key == Key::Down;
+        if self.page == Alarm && matches!(key, Key::Up | Key::Down) {
+            self.alarm.turn(down);
+            return;
+        }
         // In the read-only traction view the arrows keep their menu role.
         if self.page == Drive
             && self.supply == Supply::Standby
@@ -87,7 +93,7 @@ impl Panel {
         self.camera_lcd = 0;
         self.page = match key {
             Key::Functions => match self.page {
-                Gauges | Trip => SandRow,
+                Gauges | Trip | Outside | Alarm => SandRow,
                 Sand => SandRow,
                 Camera => CameraRow,
                 Drive => DriveRow,
@@ -134,19 +140,25 @@ impl Panel {
                 }
                 DriveRow => Drive,
                 SalonRow => Salon,
+                Alarm => {
+                    self.alarm.confirm();
+                    Gauges
+                }
                 Trip => {
                     self.trip_m = 0.;
                     Gauges
                 }
                 _ => Gauges,
             },
-            Key::Trip => {
-                if self.page == Trip {
-                    Gauges
-                } else {
-                    Trip
+            Key::Trip => match self.page {
+                Trip => Outside,
+                Outside => {
+                    self.alarm.edit();
+                    Alarm
                 }
-            }
+                Alarm => Gauges,
+                _ => Trip,
+            },
         }
     }
 }

@@ -275,6 +275,10 @@ impl App {
             });
         }
         if button==Close {p.cab_open=false;}
+        if button==Reset && p.alarm.ringing_s>0. {
+            p.alarm.ringing_s=0.;
+            return Ok(());
+        }
         if matches!(button,Reset|Help|Volume) {p.gauges();}
         match button {
             BatteryOn => {} // Protected contact sampled on every physics step.

@@ -66,12 +66,12 @@ pub struct Instance {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
     model: [[f32; 4]; 4],
-    control: f32,
+    control: u32,
     surface: u32,
     // Integer throughout. The desk carries 24 switch bits and an
     // eight-bit CCTV mask. Vehicle labels use the same word.
     caption: u32,
-    aft: f32,
+    aft: u32,
     text: [f32; 4],
 }
 const _:()=assert!(size_of::<Packed>()==96);
@@ -211,8 +211,8 @@ impl Frame {
         }
         let driver=input.iter().find(|r|r.draw==cab::DESK);
         let blade=input.iter().find(|r|r.draw==cab::WIPER);
-        let feeds=driver.and_then(|desk|input.iter().find(|r|r.draw==cab::LEVER && r.id==desk.id))
-            .map_or(0,|r|mirrors::camera_mask(r.instruments[5] as u32));
+        let (feeds,counters)=driver.and_then(|desk|input.iter().find(|r|r.draw==cab::LEVER && r.id==desk.id))
+            .map_or((0,0),|r|(mirrors::camera_mask(r.instruments[5] as u32),r.instruments[7] as u32));
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
@@ -221,9 +221,17 @@ impl Frame {
             }
             let fleet_number=||source.metadata.kinds[i.kind].sections[i.part].fleet_series
                 .map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32);
+            // The body still needs both exact f32 door strokes. The
+            // desk uses the same slots as two 24-bit words plus the
+            // two bytes of the clock and odometer, entirely as integers.
+            let (control,aft)=if i.surface==Surface::Cab {
+                let more=if i.draw==cab::DESK {counters}else{0};
+                let signals=if i.draw==cab::WIPER {i.opening.to_bits()}else{i.instruments[6] as u32};
+                (signals|(more<<24),i.instruments[7] as u32|((more>>8)<<24))
+            }else{(i.opening.to_bits(),i.aft_opening.to_bits())};
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
-                control: if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
+                control,
                 surface: i.surface as u32 | (i.cab_indications<<3),
                 caption: match i.surface {
                     Surface::Cab => {
@@ -238,7 +246,7 @@ impl Frame {
                             else {labels.modern[i.destination]}) as u32
                     }
                 },
-                aft: if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
+                aft,
                 text: if i.surface==Surface::Cab {
                         let mut text:[f32;4]=i.instruments[..4].try_into().unwrap();
                         // The fixed terminal and blade have no use for the

@@ -468,12 +468,56 @@ fn cab_boot(p:vec2f,remaining:u32,lod:f32)->vec3f {
     let t=cab_number(p,remaining,2u,vec2f(212.,159.),32.,lod);
     return mix(paper,status,min(1.,t*1.35));
 }
+// The black message window also stores four short runs of service type.
+// Mask its interior on the static dial before placing a dynamic message.
+fn dot_legend(p:vec2f,key:u32,c:vec2f,k:f32,lod:f32)->f32{
+    let size=vec2f(106.,19.);
+    let at=vec2f(542.,559.)+size*vec2f(f32(key%2u),f32(key/2u));
+    let q=(p-c)/k+size*.5;
+    if any(q<vec2f(0.)) || any(q>=size){return 0.;}
+    return cab_tile(at,q,size,max(0.,lod-log2(k)));
+}
+fn dot_readout(p:vec2f,page:u32,readout:u32,distance:u32,lod:f32,paper:vec3f,ink:vec3f)->vec3f{
+    let top=vec2f(208.,244.);
+    let line=vec2f(208.,271.);
+    var a=0.;
+    var b=0.;
+    var tint=ink;
+    if page==9u {
+        a=cab_word(p,57u,top,181.,lod);
+        b=cab_number(p,distance/10u,4u,line-vec2f(9.,0.),21.,lod)
+            +cab_number(p,distance%10u,1u,line+vec2f(29.,0.),21.,lod);
+        if cab_inside(p,line+vec2f(20.,7.),vec2f(1.6,1.8)) {b=1.;}
+    }else if page==10u {
+        a=dot_legend(p,0u,top,1.7,lod);
+        let negative=readout>=512u;
+        let temp=select(readout,1024u-readout,negative);
+        let n=select(1u,2u,temp>=100u);
+        if negative {
+            b=cab_glyph((p-line+vec2f(25.+f32(n)*7.,0.))/vec2f(13.4,21.)+.5,11u,lod);
+        }
+        b+=cab_number(p,temp/10u,n,line-vec2f(14.,0.),21.,lod)
+            +cab_number(p,temp%10u,1u,line+vec2f(12.,0.),21.,lod)
+            +desk_text(p,8u,line+vec2f(37.,-2.),1.24,lod);
+        if cab_inside(p,line+vec2f(3.,7.),vec2f(1.6,1.8)){b=1.;}
+    }else{
+        a=dot_legend(p,1u,top,1.28,lod);
+        b=cab_clock(p,(readout&2047u)*60u,line-vec2f(44.,0.),23.,lod);
+        let armed=readout>=2048u;
+        b+=dot_legend(p,select(2u,3u,armed),line+vec2f(53.,0.),.91,lod);
+        if armed{tint=cab_green;}
+    }
+    return mix(mix(paper,ink,min(1.,a*1.52)),tint,min(1.,b*1.56));
+}
 fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let flags=i.caption;
     let settings=i.settings.x;
     let signals=i.settings.y;
     let extra=i.settings.z&0xffffffu;
     let meters=i.settings.z>>24u;
+    let counter=u32(round(i.facet.x));
+    let distance=(counter&0xf000u)|(extra>>12u);
+    let ringing=(counter&2048u)!=0u;
     let selected=settings&63u;
     let speed=u32(round(i.forward.x));
     let dark=(settings&64u)!=0u;
@@ -481,14 +525,15 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let paper=select(vec3f(.478,.509,.517),vec3f(.008,.010,.015),dark);
     let ink=select(vec3f(.009,.017,.024),vec3f(.853,.799,.726),dark);
     let alarms=(flags&4u)!=0u || (settings&1048576u)!=0u || (i.settings.w&117440512u)!=0u;
-    if page>=1u && page<=8u && !alarms {
+    if page>=1u && page<=8u && !alarms && !ringing {
         return desk_page(p,page,i,lod,paper,ink);
     }
     // The AUTO flag on the saloon page doubles as the alternate trip
     // window marker on the main page. The stop/line limit bits stay put.
     let reduced=page==0u && (signals&268435456u)!=0u;
     let isolated=select(0u,(extra>>12u)&255u,reduced);
-    let white=cab_tex(vec2f(440.,320.)+p,lod);
+    let message=cab_inside(p,vec2f(208.,259.),vec2f(111.,29.));
+    let white=select(cab_tex(vec2f(440.,320.)+p,lod),0.,message);
     var brush=ink;
     if p.x>335. && white>.01 {brush=cab_camera_ink(p,paper,ink,flags>>24u);}
     var col=mix(paper,brush,min(1.,white*1.10));
@@ -508,6 +553,11 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             let code=select(select(47u,48u,attention==2u && speed==0u),49u,(attention&4u)!=0u);
             let t=cab_word(p,code,vec2f(214.,62.),211.,lod);
             return mix(select(cab_yellow,cab_red,(attention&2u)!=0u),vec3f(.012,.009,.006),min(1.,t*1.6));
+        }
+        if ringing && !alarms {
+            let alert=dot_legend(p,1u,vec2f(214.,62.),1.64,lod);
+            let back=select(cab_yellow,vec3f(.7,.3,.04),fract(i.forward.z)<.35);
+            return mix(back,vec3f(.018,.014,.011),min(1.,alert*1.54));
         }
         if (i.settings.w&262144u)!=0u{
             let volume=(i.settings.w>>16u)&3u;
@@ -553,9 +603,13 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             let kmh=cab_number(p,regime,2u,vec2f(229.,201.),14.,lod);
             return select(paper,mix(paper,cab_yellow,min(1.,1.5*(lit+kmh))),hp);
         }
-        let total=cab_number(p,(extra>>12u)*10u,7u,vec2f(214.,184.),13.4,lod);
-        let trip=cab_number(p,extra>>12u,5u,vec2f(214.,200.),13.4,lod);
-        col=mix(col,ink,min(1.,1.39*(total+trip)));
+        let total=cab_number(p,counter&1023u,7u,vec2f(214.,184.),13.4,lod);
+        col=mix(col,ink,min(1.,1.39*total));
+        if page==0u || page==9u {
+            // U11 shows the last digit of the trip counter in amber.
+            let trip=cab_number(p,distance,5u,vec2f(214.,200.),13.4,lod);
+            col=mix(col,select(ink,cab_yellow,p.x>227.),min(1.,1.39*trip));
+        }
     }
     if p.x<90. && p.y>43. && p.y<222. {
         // Four drive channels. Regenerative braking grows below zero.
@@ -645,17 +699,15 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let stop=extra&63u;
         var line1=cab_status(flags,settings);
         var line2=stop;
-        if page==9u {line1=57u;line2=37u;}
+        if page>=9u && !alarms && (i.settings.w&524288u)==0u {
+            return dot_readout(p,page,extra>>12u,distance,lod,paper,ink);
+        }
         if (i.settings.w&524288u)!=0u {
             line1=58u;
             line2=select(select(56u,53u,(flags&65u)!=0u),55u,(i.settings.w&3u)<3u);
         }
         let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
-        var t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
-        if page==9u && (i.settings.w&524288u)==0u {
-            t2=cab_number(p,extra>>12u,4u,vec2f(208.,271.),21.,lod);
-            if cab_inside(p,vec2f(208.,279.),vec2f(1.6,1.8)) {t2=1.;}
-        }
+        let t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
         let warning=page==0u && line1<=42u;
         let tint=select(ink,select(cab_red,cab_yellow,dark),warning);
         col=mix(col,tint,min(1.,t1*1.53));

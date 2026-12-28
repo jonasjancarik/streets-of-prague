@@ -198,8 +198,17 @@ Check the space just in front of the tram with camera 5.
   keys 7 and 8 raise and lower the brightness of both overhead monitors.
   Level zero blanks the monitors. The central preview stays on and the
   mirrors keep working. F returns to the highlighted row and E returns
-  to the gauges. The dot key shows trip
-  distance and E clears it when stopped. Moving returns to the gauges.
+  to the gauges. At rest the dot key cycles through daily kilometres,
+  outside temperature, the alarm and the normal display. The upper
+  counter measures whole kilometres since relief. The lower counter
+  shows tenths, with the last digit in amber. E on the daily page
+  zeros only this lower counter. Moving returns to the gauges.
+* **Alarm.** The arrows change the proposed time by one minute. E
+  accepts the setting. To cancel, return to that time and press E
+  again. The alert sounds once when the vehicle clock reaches the
+  selected minute. C silences it without cancelling a speed setting.
+  It times out after eight seconds. Switching the station off clears it.
+  The controls and timing are estimates. This is separate from vigilance.
 * **Drive groups.** In TRAKCE the third F page is read-only. For a practice
   isolation, stop, select ZAPNUTO and open that page. Choose a motor pair
   A1 through D2 with the bezel arrows. Bottom key 5 disconnects or restores

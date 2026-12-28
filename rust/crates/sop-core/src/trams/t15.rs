@@ -1,4 +1,5 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
+mod alarm;
 mod assistance;
 mod dispatch;
 mod display;
@@ -9,6 +10,7 @@ mod equipment;
 mod lever;
 mod load;
 mod startup;
+pub use alarm::Alarm;
 pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
@@ -103,6 +105,8 @@ pub struct Panel {
     pub point: u8,
     pub point_left: f32,
     pub trip_m: f64,
+    pub mileage_m: f64,
+    pub alarm: Alarm,
 }
 #[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize)]
 pub enum Supply {
@@ -260,6 +264,7 @@ impl Panel {
         self.supply = next;
         if matches!(next, Supply::Disconnected | Supply::Off) {
             self.gauges();
+            self.alarm = Alarm::default();
             self.equipment.reboot = 0.;
             self.announcement = 0.;
             self.terminal = 0;

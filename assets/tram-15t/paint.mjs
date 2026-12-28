@@ -561,6 +561,13 @@ export async function paint({font,width,height,stops}){
   ['VYPNOUT','ZAPNOUT','HP1','km/h','0–2','3–5','6–7','NÁPRAVA'].forEach((v,j)=>
     displayType(v,25.5+51*(j%4),8+16*Math.floor(j/4),51,16,11.8,595));
 
+  // Inside the empty message box of the dial. cab_lcd blanks this
+  // rectangle before compositing the active warning or dot-key page.
+  g.setTransform(s,0,0,s,542*s,559*s);
+  g.fillStyle='black';g.fillRect(0,0,212,38);
+  ['VENKOVNÍ TEPLOTA','BUDÍK','VYPNUTO','ZAPNUTO'].forEach((v,j)=>
+    displayType(v,53+(j%2)*106,9.5+19*Math.floor(j/2),106,19,14,610));
+
   // Supersample type and single-pixel line art independently of game AA.
   const out=document.createElement('canvas');out.width=width;out.height=height;
   const c=out.getContext('2d',{alpha:false});

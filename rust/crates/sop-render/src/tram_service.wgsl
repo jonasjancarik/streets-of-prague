@@ -1,4 +1,4 @@
-struct TramPose{model:mat4x4<f32>,control:f32,surface:u32,caption:u32,aft:f32,text:vec4<f32>};
+struct TramPose{model:mat4x4<f32>,control:u32,surface:u32,caption:u32,aft:u32,text:vec4<f32>};
 @group(1) @binding(0) var<storage,read> tram_poses:array<TramPose>;
 @group(1) @binding(1) var tram_labels:texture_2d_array<f32>;
 @group(1) @binding(2) var tram_sampler:sampler;
@@ -33,7 +33,10 @@ struct TramOutput {
     o.c=c;
     o.glow=glow;
     o.uv=uv0;
-    var at=p+opening*select(pose.control,pose.aft,p.x<0.);
+    var at=p;
+    if o.surface!=7u {
+        at+=opening*bitcast<f32>(select(pose.control,pose.aft,p.x<0.));
+    }
     if o.surface==1u && uv0.x<=-778. {
         o.uv.x=0.;
         if pose.text.y>0. && pose.text.w<511. {
@@ -91,15 +94,20 @@ struct TramOutput {
             let combined=u32(pose.text.w);
             o.forward=vec3f(pose.text.x,f32(combined>>17u),f32(combined&131071u));
         }
-        o.settings=vec4u(pose.caption&0xffffffu,u32(pose.control),u32(pose.aft),u32(pose.text.y));
+        o.settings=vec4u(pose.caption&0xffffffu,pose.control&0xffffffu,pose.aft&0xffffffu,u32(pose.text.y));
         let indications=pose.surface>>3u;
         o.settings.x|=(indications&255u)<<24u;
         o.settings.w|=((indications>>8u)&255u)<<24u;
         o.settings.y|=((indications>>16u)&31u)<<24u;
         o.settings.z|=(indications>>21u)<<24u;
         o.facet=opening.xy;
+        if u32(glow)==1u {
+            // The main display has no moving face. Keep its extra
+            // counters exact without extending the interpolator list.
+            o.facet=vec2f(f32((pose.control>>24u)|((pose.aft>>24u)<<8u)),0.);
+        }
         var normal=n;
-        at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,pose.control);
+        at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,bitcast<f32>(pose.control));
         if u32(glow)>=61u && u32(glow)<=63u && (o.settings.y&48u)!=0u {
             // 20° about the upright of the raked panel. 'opening' is the
             // radius from the pivot, weighted by the gaiter's flexibility.

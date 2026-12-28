@@ -156,8 +156,8 @@ mod tests {
                     draw: s.body,
                     surface: Surface::Body,
                     model: matrix.to_cols_array_2d(),
-                    opening: 0.,
-                    aft_opening: 0.,
+                    opening: 0.428,
+                    aft_opening: 0.573,
                     instruments: [0.;8],
                     cab_indications: 0,
                     destination: 0,
@@ -187,6 +187,8 @@ mod tests {
                     assert_eq!(frame.surfaces[draw], i.surface);
                     assert_eq!(p.surface & 7, i.surface as u32);
                     assert_eq!(p.surface >> 3, i.cab_indications);
+                    assert_eq!(f32::from_bits(p.control), i.opening);
+                    assert_eq!(f32::from_bits(p.aft), i.aft_opening);
                     let number = k.sections[i.part].fleet_series.map_or(0, |[first, last]| first + i.id % (last - first + 1));
                     assert_eq!(p.text[0], number as f32);
                     end += 1;
@@ -236,6 +238,22 @@ mod tests {
                     frame.light_picture(&source, 7)?.is_none(),
                     "incomplete actor must not authorize lamps"
                 );
+            }
+            if kind==0 {
+                use crate::tram_service::cab;
+                let mut desk=Instance{draw:cab::DESK,surface:Surface::Cab,..rows[0]};
+                desk.instruments[6]=0x800000u32 as f32;
+                desk.instruments[7]=0xabcdefu32 as f32;
+                let mut lever=Instance{draw:cab::LEVER,..desk};
+                lever.instruments[7]=0xfeffu32 as f32;
+                let blade=Instance{draw:cab::WIPER,..desk};
+                frame.prepare(&source,&[lever,desk,blade])?;
+                let hud=frame.rows[frame.ranges[cab::DESK].start as usize];
+                assert_eq!(hud.control,0xff800000);
+                assert_eq!(hud.aft,0xfeabcdef);
+                let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];
+                assert_eq!(f32::from_bits(arm.control),blade.opening);
+                assert_eq!(arm.aft,0xabcdef);
             }
             for r in &mut rows {
                 r.surface = Surface::Compact;

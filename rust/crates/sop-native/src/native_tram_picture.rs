@@ -119,7 +119,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let limit=if ctl.map_online() {
         (line.consist_limit(front)*3.6).round().clamp(0.,63.) as u32
     }else{0};
-    let trip=((panel.trip_m/10.) as u32)%4096;
+    let readout=panel.small_readout();
     // The stationary saloon sheet uses the two project-specific counters
     // for measured saloon and cab temperatures. Keep the APEX stop bits.
     use sop_core::trams::t15::Page;
@@ -131,10 +131,10 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         stop|(temp(panel.equipment.salon_c)<<6)|(temp(panel.equipment.cabin_c)<<15)
     }else if panel.page==Page::Drive || (panel.page==Page::Gauges && panel.drives.isolated()!=0) {
         // In reduced drive the normal trip window shows isolated axles.
-        // The separate trip page retains its uninterrupted 12-bit counter.
+        // The dot-key pages retain their own readouts.
         stop|(limit<<6)|(u32::from(panel.drives.isolated())<<12)
             |(u32::from(panel.drives.selected())<<20)
-    }else{stop|(limit<<6)|(trip<<12)};
+    }else{stop|(limit<<6)|(readout<<12)};
     // The cab shader and the picking planes read this same quantised stroke.
     let motion=sop_render::tram_service::cab::motion(v.speed,f64::from(ctl.effort),pressure) as u32;
     let aux=panel.supply as u32
@@ -447,6 +447,9 @@ impl Pictures {
                                 let tuning=c.panel.page==sop_core::trams::t15::Page::Camera;
                                 lever[5]=(u32::from(l)|(u32::from(r)<<4)|(u32::from(c.panel.camera_auto)<<8)
                                     |(u32::from(c.panel.monitor_level)<<11)|(u32::from(tuning)<<14)) as f32;
+                                // Extra desk readouts accompany the monitor controls.
+                                // The moving handle has neither a display nor a route.
+                                lever[7]=f32::from(c.panel.counter_word());
                             }
                             lever
                         }else if surface==Surface::Cab {instruments} else {[0.;8]},

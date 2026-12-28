@@ -593,7 +593,39 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().page,0);
    await click('Trip');
    assert.equal(panel().page,9);
+   if(deskOnly){
+     await lens('daily',0,-.18,3);
+     await click('Trip');
+     assert.equal(panel().page,10);
+     assert(Number.isFinite(equipment().outside_c));
+     await lens('outside',0,-.18,3);
+     await click('Trip');
+     assert.equal(panel().page,11);
+     const clock=()=>panel().alarm;
+     const before=clock().clock_min;
+     assert.equal(clock().draft,(before+5)%1440);
+     await click('PageUp');
+     assert.equal(clock().draft,(before+6)%1440);
+     const delay=s.progress.clock%60>53?2:1;
+     for(let k=6;k>delay;k--)await click('PageDown');
+     const target=(before+delay)%1440;
+     assert.equal(clock().draft,target);
+     await lens('alarm-set',0,-.18,3);
+     await click('Enter');
+     assert.equal(panel().page,0);
+     assert.equal(clock().target,target);
+     for(let k=0;k<37&&clock().ringing_s===0;k++)await advance({},120);
+     assert(clock().ringing_s>0,'alarm failed to ring at the selected minute');
+     assert.equal(clock().clock_min,target);
+     assert.equal(clock().target,null);
+     trace('alarm',{target,outside:equipment().outside_c,time:s.progress.clock});
+     await lens('alarm',0,-.18,3);
+     await click('Reset');
+     assert.equal(clock().ringing_s,0);
+     await click('Trip');
+   }
    await click('Enter');
+   assert.equal(panel().trip_m,0);
    assert.equal(panel().page,0);
    for(const [name,value] of [['LightsOff','Off'],['Position','Position'],['Dipped','Dipped']]){
      await click(name);
@@ -820,7 +852,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      if(i>0)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
    }
    aboard+=s.trams.runtime.passengers.on-s.trams.runtime.passengers.off;
-   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),
+   const {trip_m,mileage_m}=panel();
+   assert(mileage_m>=trip_m && trip_m>=0);
+   if(i>0)assert(trip_m>100);
+   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;

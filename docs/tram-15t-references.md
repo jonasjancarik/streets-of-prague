@@ -99,6 +99,15 @@ checks both monitors and the LCD against all three measured positions.
 
 ## Electronic map and the main display
 
+[Main display and its nine upper and five right keys, DPP page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9)
+lists a resettable distance, outside temperature and alarm under the
+dot key. [The dial close-up](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg)
+shows a seven-digit upper counter and five lower digits with the last
+in amber. This implementation interprets the last digit as tenths of a
+kilometre. There is no lifetime mileage in the vehicle bank, so the upper
+counter starts at relief. The alarm uses the vehicle clock. The five-minute
+initial proposal, arrow sequence, acknowledgement and sound are game choices.
+
 Rostislav Horňák, *EMA umí mazat či omezit rychlost*, DP kontakt 1/2018,
 [printed pages 12–13](https://www.dpp.cz/data/leaflets/documents/2019-12-03-10-44-08_DPK-1-2018-web.pdf#page=7)
 and [page 14 with the driver's display](https://www.dpp.cz/data/leaflets/documents/2019-12-03-10-44-08_DPK-1-2018-web.pdf#page=8).
