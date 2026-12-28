@@ -22,9 +22,11 @@ pub const ROWS: usize = 22;
 pub const WIDTH: usize = 48;
 /// Widest Source label shown here: Czech "Roční období" (12).
 const LABEL: usize = 13;
-const MAX_ITEMS: usize = 10;
+const MAX_ITEMS: usize = 11;
 const ITEM_ROW: usize = 6;
 mod choices;
+mod line9;
+use sop_core::trams::line9::Departure;
 mod beta;
 pub use beta::BetaView;
 
@@ -55,6 +57,10 @@ pub enum Item {
     Graphics,
     Sound,
     Language,
+    Tram,
+    Direction,
+    Departure,
+    Back,
 }
 /// Source TIMES (seconds since midnight), after "Now".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -246,6 +252,8 @@ pub struct Open {
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Choice {
     pub resume: bool,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub departure: Option<Departure>,
     /// Seconds since midnight, or None for the time now.
     pub time: Option<f64>,
     /// Day of the year to begin with (new game only; a save keeps its own).
@@ -291,6 +299,7 @@ struct DisplayKey {
 }
 
 pub struct Screen {
+    roster: line9::Roster,
     software_graphics: bool,
     web_differs: bool,
     native_links: bool,
@@ -335,6 +344,7 @@ pub struct Screen {
 impl Default for Screen {
     fn default() -> Self {
         Self {
+            roster: Default::default(),
             beta: beta::Beta::Off,
             software_graphics: false,
             web_differs: false,
@@ -639,7 +649,8 @@ impl Screen {
         if self.phase != Phase::Choosing || !matches!(self.saved, Saved::Reading) {
             return;
         }
-        self.resuming = matches!(saved, Saved::Found(_));
+        let found=matches!(saved,Saved::Found(_));
+        self.resuming = !self.saved_during_selection(found) && found;
         self.expanded=None;
         self.saved = saved;
         self.selected = 0;
@@ -673,9 +684,16 @@ impl Screen {
             out[n] = item;
             n += 1;
         };
-        if self.resuming {
-            push(Item::Fresh);
-        } else {
+        if self.departure().is_some() {
+            for item in [Item::Direction, Item::Departure, Item::Season, Item::Weather,
+                Item::Sound, Item::Language, Item::Back] {
+                push(item);
+            }
+            return (out,n);
+        }
+        if self.resuming { push(Item::Fresh); }
+        if self.roster.offered { push(Item::Tram); }
+        if !self.resuming {
             for item in [Item::Place, Item::Season, Item::Time, Item::Weather] {
                 push(item);
             }
@@ -698,7 +716,7 @@ impl Screen {
     fn editable(&self, item: Item) -> bool {
         match item {
             Item::Go => self.can_go(),
-            Item::Fresh | Item::Sound | Item::Language => true,
+            Item::Fresh | Item::Sound | Item::Language | Item::Tram | Item::Direction | Item::Departure | Item::Back => true,
             Item::Season => self.supports.season,
             Item::Time => self.supports.time,
             Item::Weather => self.supports.weather,
@@ -745,6 +763,10 @@ impl Screen {
                     self.touch();
                     return Action::Consumed;
                 }
+                if self.departure().is_some() {
+                    self.close_line9();
+                    return Action::Consumed;
+                }
                 // Back from the new-game choices to the saved game it left.
                 if !self.resuming && matches!(self.saved, Saved::Found(_)) {
                     self.resuming = true;
@@ -788,6 +810,9 @@ impl Screen {
                 return Action::Graphics(next);
             }
             Item::Go if step == 0 => return self.go(today),
+            Item::Tram if step==0 => self.open_line9(None),
+            Item::Back if step==0 => self.close_line9(),
+            Item::Direction | Item::Departure => self.change_service(item,step,chip),
             // Source: pressing the map chip opens the map; Enter on the row
             // does the same (the chip most worth a press). Arrows walk the
             // chips; Link and Random apply at once and forget the spot.
@@ -888,7 +913,10 @@ impl Screen {
         self.touch();
         Choice {
             resume: self.resuming,
-            time: if self.resuming {
+            departure: self.departure(),
+            time: if let Some(dep)=self.departure() {
+                Some(dep.clock_start())
+            } else if self.resuming {
                 None
             } else {
                 self.time.seconds()
@@ -896,13 +924,13 @@ impl Screen {
             season_day: if self.use_today { today } else { self.day },
             weather: self.weather,
             live: !self.resuming && self.using_live && self.live_today(today).is_some(),
-            view: self.view,
+            view: if self.departure().is_some(){SourceView::First}else{self.view},
             sound: self.sound,
             place: self.place,
         }
     }
     fn go_label(&self) -> &'static str {
-        if self.resuming {
+        if self.departure().is_some() { "Take the cab" } else if self.resuming {
             "Continue"
         } else if matches!(self.saved, Saved::Found(_)) {
             "Start new game"
@@ -915,6 +943,10 @@ impl Screen {
         match item {
             Item::Go => ("", Value::Text(self.go_label())),
             Item::Fresh => ("", Value::Text("New game")),
+            Item::Tram => ("",Value::Text("Drive a tram   -   Line 9")),
+            Item::Back => ("",Value::Text("Back to main menu")),
+            Item::Direction => ("Direction",Value::Text(self.departure().unwrap().direction.destination())),
+            Item::Departure => ("Departure",Value::Minute(self.departure().unwrap().minute)),
             Item::Place => (
                 "Place",
                 match self.place {
@@ -1002,6 +1034,8 @@ impl Screen {
         let item = self.selected();
         match item {
             Item::Go if !self.can_go() => "GAME IS STILL GETTING READY",
+            Item::Tram => "DRIVE THE 15T FROM TERMINUS TO TERMINUS",
+            _ if self.departure().is_some() => "SEPARATE DUTY - YOUR SAVED GAME IS KEPT",
             Item::Place if !self.editable(item) => {
                 "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET"
             }
@@ -1026,6 +1060,7 @@ impl Screen {
     /// game once its button was pressed.
     fn card(&self) -> Option<[String; 3]> {
         let t = |en| text(self.lang, en);
+        if let Some(d)=self.departure() {return Some(self.line9_card(d))}
         if self.resuming {
             let Saved::Found(cards) = &self.saved else {
                 return None;
@@ -1172,7 +1207,7 @@ impl Screen {
                 }
                 push_hud(line, &value);
                 if self.expanded==Some(*item) {
-                    offset=self.write_choices(*item,&mut lines[ITEM_ROW+i+1..ROWS-3]);
+                    offset=self.write_choices(*item,&mut lines[ITEM_ROW+i+1..ROWS-2]);
                 }
             }
         }
@@ -1181,15 +1216,19 @@ impl Screen {
             push_hud(&mut lines[ROWS - 4], t(self.message()));
         }
         if self.phase == Phase::Choosing {
-            push_hud(
-                &mut lines[ROWS - 3],
-                if self.expanded.is_some(){t(self.load(ready))}else{t("UP DOWN SELECT - LEFT RIGHT CHANGE")},
-            );
+            // An expanded three-row grid below the eleven-item native menu
+            // may occupy this last slot. The two interactive footers stay put.
+            if lines[ROWS-3].is_empty() {
+                push_hud(
+                    &mut lines[ROWS - 3],
+                    if self.expanded.is_some(){t(self.load(ready))}else{t("UP DOWN SELECT - LEFT RIGHT CHANGE")},
+                );
+            }
             push_hud(
                 &mut lines[ROWS - 2],
                 t(if self.expanded.is_some() {
                     "CLICK AN OPTION - ESC CLOSE"
-                } else if !self.resuming && matches!(self.saved, Saved::Found(_)) {
+                } else if self.departure().is_some() || (!self.resuming && matches!(self.saved, Saved::Found(_))) {
                     "ENTER CHOOSE - ESC BACK"
                 } else {
                     "ENTER CHOOSE"
@@ -1213,7 +1252,7 @@ impl Screen {
         &self.lines
     }
     fn save_warning(&self) -> Option<&'static str> {
-        if self.phase != Phase::Choosing { return None; }
+        if self.phase != Phase::Choosing || self.departure().is_some() { return None; }
         match self.saved {
             Saved::Lost => Some(text(self.lang, "The saved game from an earlier version can’t be opened.")),
             Saved::Unavailable => Some(text(self.lang, "COULD NOT READ THE SAVE")),
@@ -1301,6 +1340,7 @@ pub struct PlaceView {
 #[derive(Clone, Copy, Debug)]
 enum Value {
     Text(&'static str),
+    Minute(u16),
     /// Source "Now {time}".
     Now,
     Weather(Kind),
@@ -1312,6 +1352,7 @@ impl Value {
     fn text(self, now: [u8; 2]) -> (&'static str, String) {
         match self {
             Self::Text(s) => (s, String::new()),
+            Self::Minute(m) => ("",line9::clock(m)),
             Self::Spot => ("", String::new()),
             Self::Now => ("Now", format!(" {:02}:{:02}", now[0], now[1])),
             Self::Weather(k) => (
@@ -1415,6 +1456,13 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     }
     match en {
         // Source startscreen.ts/startmap.ts Place strings, as cs.ts has them.
+        "Drive a tram   -   Line 9" => "Řídit tramvaj   -   Linka 9",
+        "Take the cab" => "Převzít řízení",
+        "Direction" => "Směr",
+        "Departure" => "Odjezd",
+        "Back to main menu" => "Zpět do hlavní nabídky",
+        "DRIVE THE 15T FROM TERMINUS TO TERMINUS" => "ŘIĎ 15T Z KONEČNÉ NA KONEČNOU",
+        "SEPARATE DUTY - YOUR SAVED GAME IS KEPT" => "SAMOSTATNÁ SLUŽBA - ULOŽENÁ HRA ZŮSTANE",
         "Random street" => "Náhodná ulice",
         "Random" => "Náhodná",
         "Choose someone" => "Vybrat postavu",
