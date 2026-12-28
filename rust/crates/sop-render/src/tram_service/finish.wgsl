@@ -39,12 +39,12 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let d=film*2.-1.;
     let r=length(d);
     let pixel=max(.01,length(fwidth(film)));
-    let lens=tag>=21u && tag<=51u;
+    let lens=tag>=20u && tag<=51u;
     let key=tag>=100u;
     if tag==3u || key || lens {
         // The unmarked corner above the switch controls doubles as the
         // HVAC print tile. Keep the exposed sheet uniform, including mips.
-        let hidden=tag==3u && (i.uv.x<0. || cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
+        let hidden=tag==3u && (i.uv.x<0. || cab_inside(i.uv,vec2f(330.,384.),vec2f(108.,62.)) ||
             cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
             cab_inside(i.uv,vec2f(1019.,301.),vec2f(216.,21.)) ||
             cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)));

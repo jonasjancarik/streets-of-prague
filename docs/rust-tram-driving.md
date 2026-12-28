@@ -136,8 +136,18 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   1 and 8 without disturbing the overhead monitors. F returns to the
   highlighted row and E returns to the gauges. The dot key shows trip
   distance and E clears it when stopped. Moving returns to the gauges.
-  The drive sheet shows the common traction supply for all four bogies.
-  Individual axle failures and fault isolation are outside this model.
+* **Drive groups.** In TRAKCE the third F page is read-only. For a practice
+  isolation, stop, select ZAPNUTO and open that page. Choose a motor pair
+  A1 through D2 with the bezel arrows. Bottom key 5 disconnects or restores
+  the pair. Three through seven isolated axles require HP1 confirmation with
+  bottom key 8 after each change. Return to the gauges and select TRAKCE.
+  Red axle marks remain visible while driving. The normal trip counters
+  give way to a drive-status strip. The dot key still shows trip distance.
+  The game caps speed at 40 km/h with 3–5 pairs out, 20 km/h with 6–7
+  and prevents motion with all eight out. Disconnected pairs supply
+  neither torque nor electric braking. Disc brakes cover the shortfall
+  in an emergency or with at least three pairs out. This exercise condenses
+  the real diagnosis and HP cabinet switch onto the F page.
 * **APEX.** Tap the next stop or Menu for the following stops in this
   direction. Tap the destination for a larger sign. Tap the same field
   again to return. The number matches the exterior fleet number. Vyhlaš

@@ -218,6 +218,88 @@ fn desk_text(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
     if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
     return cab_tile(at,uv,size,max(0.,lod-log2(scale)));
 }
+fn drive_legend(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
+    let size=vec2f(51.,16.);
+    let at=vec2f(228.,409.)+size*vec2f(f32(id%4u),f32(id/4u));
+    let uv=(p-c)/scale+.5*size;
+    if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
+    return cab_tile(at,uv,size,max(0.,lod-log2(scale)));
+}
+fn drive_screen(p:vec2f,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f,amber:vec3f)->vec3f{
+    // Match the eight pairs split over bogies A–D and the count table
+    // pictured on page 13 of the handbook. 5 and 8 are contextual.
+    let bits=(i.settings.z>>12u)&255u;
+    let pair=(i.settings.z>>20u)&7u;
+    let count=countOneBits(bits);
+    let hp=(i.settings.w&2147483648u)!=0u;
+    let edit=(i.settings.w&3u)==2u;
+    let green=vec3f(.009,.209,.072);
+    var field=paper;
+    var pen=ink;
+    var t=0.;
+    if p.x>300. && p.y<277. {
+        let w=abs(p-vec2f(358.,161.));
+        let end=length(max(w-vec2f(11.,91.),vec2f(0.)));
+        if end>10. && end<12. {return ink;}
+        let bogie=u32(clamp(floor((p.y-56.)/52.),0.,3.));
+        let y=83.+52.*f32(bogie);
+        let axle=bogie*2u+u32(p.y>y);
+        let dy=abs(abs(p.y-y)-7.);
+        if w.x<20. && dy<5.5 {
+            if w.x>18. || dy>4.5{return ink;}
+            return select(green,cab_red,(bits&(1u<<axle))!=0u);
+        }
+        let arrow=p.x-311.;
+        let focus=83.+52.*f32(pair/2u)+select(-7.,7.,(pair&1u)!=0u);
+        if edit && arrow>0. && arrow<17. && abs(p.y-focus)<(17.-arrow)*.69{return amber;}
+        t=desk_text(p,9u+bogie,vec2f(397.,y),1.08,lod);
+    }else if p.y<94. {
+        t=drive_legend(p,7u,vec2f(75.,74.),1.43,lod);
+        t+=cab_number(p,count,1u,vec2f(146.,74.),23.,lod);
+        t+=drive_legend(p,3u,vec2f(240.,74.),1.31,lod);
+    }else if p.y<216. {
+        let row=u32(clamp(floor((p.y-94.)/30.),0.,3.));
+        let y=109.+30.*f32(row);
+        let selected=row==u32(count>=3u)+u32(count>=6u)+u32(count==8u);
+        if p.x>=22. && p.x<=294. {
+            if abs(p.y-y)>14. || abs(p.x-146.)<.85 {return mix(ink,paper,.67);}
+            if selected {
+                field=select(select(green,cab_red,count==8u),amber,count>=3u && count<8u && !hp);
+                pen=select(cab_white,vec3f(.018),count>=3u && count<8u && !hp);
+            }
+            if row!=3u {
+                t=drive_legend(p,row+4u,vec2f(82.,y),1.35,lod);
+                if row>0u {t+=drive_legend(p,2u,vec2f(191.,y),1.18,lod);}
+                t+=cab_number(p,array<u32,3>(60,40,20)[row],2u,vec2f(242.,y),19.,lod);
+            }else{
+                t=cab_number(p,8u,1u,vec2f(82.,y),18.,lod);
+                t+=cab_word(p,38u,vec2f(220.,y),124.,lod);
+            }
+        }
+    }else if p.y<275. {
+        if edit {
+            t=cab_word(p,62u,vec2f(99.,246.),134.,lod);
+            t+=desk_text(p,9u+pair/2u,vec2f(186.,246.),1.25,lod);
+            t+=cab_number(p,1u+(pair&1u),1u,vec2f(201.,246.),20.,lod);
+            if (bits&(1u<<pair))!=0u {pen=cab_red;}
+        }else{
+            t=cab_word(p,58u,vec2f(157.,246.),203.,lod);
+            pen=amber;
+        }
+    }else if edit {
+        let toggle=(bits&(1u<<pair))!=0u;
+        let confirm=p.x>254.;
+        let x=select(190.,317.,confirm);
+        if abs(p.x-x)<54. && abs(p.y-296.)<18. && (!confirm || (count>=3u && count<8u)) {
+            let frame=abs(p-vec2f(x,296.));
+            if any(frame>vec2f(52.,16.)) {return ink;}
+            field=select(mix(ink,paper,.875),green,confirm && hp);
+            pen=select(ink,cab_white,confirm && hp);
+            t=drive_legend(p,select(u32(toggle),2u,confirm),vec2f(x,296.),1.6,lod);
+        }
+    }
+    return mix(field,pen,min(1.,t*1.36));
+}
 fn desk_page(p:vec2f,page:u32,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f)->vec3f{
     let aux=i.settings.w;
     let settings=i.settings.x;
@@ -253,19 +335,7 @@ fn desk_page(p:vec2f,page:u32,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f)->vec3f
         t+=cab_number(p,sand,select(2u,3u,sand==100u),vec2f(x-9.,269.),32.,lod);
         t+=desk_text(p,13u,vec2f(x+31.,269.),1.26,lod);
     } else if page==7u {
-        let powered=(aux&1073741824u)==0u && (aux&3u)==3u;
-        let bogie=clamp(floor((p.y-60.)/58.),0.,3.);
-        let y=89.+58.*bogie;
-        if abs(p.y-y)<21. && abs(p.x-181.)<137. {
-            field=select(vec3f(.30,.072,.045),vec3f(.027,.217,.078),powered);
-            pen=cab_white;
-        }
-        t=cab_word(p,62u,vec2f(107.,y),161.,lod)+desk_text(p,9u+u32(bogie),vec2f(164.,y),1.1,lod);
-        t+=cab_word(p,select(38u,63u,powered),vec2f(243.,y),129.,lod);
-        // Longitudinal outline, two axle marks for each drive group.
-        let b=abs(p-vec2f(366.,173.));
-        if all(b<vec2f(26.,116.)) && any(b>vec2f(24.,114.)){return ink;}
-        if abs(p.x-366.)<20. && abs(abs(p.y-y)-7.)<5.{return select(amber,cab_green,powered);}
+        return drive_screen(p,i,lod,paper,ink,amber);
     } else if page==8u {
         let lower=p.y>=167.;
         let temp=(i.settings.z>>select(6u,15u,lower))&511u;
@@ -309,6 +379,10 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if page>=1u && page<=8u && !alarms {
         return desk_page(p,page,i,lod,paper,ink);
     }
+    // The AUTO flag on the saloon page doubles as the alternate trip
+    // window marker on the main page. The stop/line limit bits stay put.
+    let reduced=page==0u && (signals&268435456u)!=0u;
+    let isolated=select(0u,(extra>>12u)&255u,reduced);
     let white=cab_tex(vec2f(440.,320.)+p,lod);
     var col=mix(paper,ink,min(1.,white*1.10));
     if p.y<30.{
@@ -356,6 +430,19 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         if dot(q,axis)>36. && dot(q,axis)<88. && abs(dot(q,vec2f(-axis.y,axis.x)))<1.6 {
             return cab_green;
         }
+        if reduced && cab_inside(p,vec2f(214.,192.),vec2f(32.,17.)) {
+            // Use the two counter rows to show isolated pairs and HP.
+            let hp=(i.settings.w&2147483648u)!=0u;
+            if p.y<192. && abs(p.x-214.)<28. {
+                let j=u32((p.x-186.)/7.);
+                return select(vec3f(.01,.132,.047),cab_red,(isolated&(1u<<j))!=0u);
+            }
+            let count=countOneBits(isolated);
+            let regime=select(40u,20u,count>=6u);
+            let lit=drive_legend(p,2u,vec2f(199.,201.),.83,lod);
+            let kmh=cab_number(p,regime,2u,vec2f(229.,201.),14.,lod);
+            return select(paper,mix(paper,cab_yellow,min(1.,1.5*(lit+kmh))),hp);
+        }
         let meters=cab_number(p,(extra>>12u)*10u,7u,vec2f(214.,184.),13.4,lod);
         let trip=cab_number(p,extra>>12u,5u,vec2f(214.,200.),13.4,lod);
         col=mix(col,ink,min(1.,1.39*(meters+trip)));
@@ -368,7 +455,10 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         // The middle bogies carry more weight. Show the displayed request
         // per group. No independent wheel torque sensors in this model.
         let share=select(.91,1.09,x>14. && x<42.);
-        let force=clamp(i.forward.y*share,-1.,1.);
+        let group=u32(clamp(floor(x/14.),0.,3.));
+        let missing=countOneBits((isolated>>(2u*group))&3u);
+        let power=(1.-.5*f32(missing))*select(1.,1.12,reduced);
+        let force=clamp(i.forward.y*share*power,-1.,1.);
         let bar=d*force>0. && abs(d)<abs(force)*86.;
         if x>0. && x<56. && x%14.>2. && select(bar,d< -80.,parked) {
             return select(select(cab_red,cab_green,!parked && force>0.),cab_yellow,(flags&8u)!=0u);
@@ -397,6 +487,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
         if abs(p.x-375.)<22. && (abs(p.y-54.)<5. || abs(p.y-112.)<5. ||
             abs(p.y-188.)<5. || abs(p.y-253.)<5.) {
+            let bogie=u32(p.y>83.)+u32(p.y>150.)+u32(p.y>220.);
+            let which=2u*bogie+u32(p.y>array<f32,4>(54.,112.,188.,253.)[bogie]);
+            if (isolated&(1u<<which))!=0u {return cab_red;}
             return select(cab_green*.18,cab_yellow,(signals&3145728u)!=0u);
         }
     }
@@ -457,6 +550,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
     if supply==0u{return false;}
     if (settings&65536u)!=0u{return true;}
     switch id {
+        case 0u:{return (i.settings.w&2147483648u)!=0u;}
         case 1u:{return (signals&80u)!=0u && flash;}
         case 2u:{return (signals&96u)!=0u && flash;}
         case 3u:{return (signals&4u)!=0u;}
@@ -488,7 +582,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
 fn cab_lens(id:u32)->vec3f{
     switch id {
         case 3u:{return cab_blue;}
-        case 6u,7u,10u,12u,23u,26u,31u:{return cab_red;}
+        case 0u,6u,7u,10u,12u,23u,26u,31u:{return cab_red;}
         case 8u,9u,11u,13u,19u,24u,25u,27u,28u,29u,30u:{return vec3f(1.,.51,.018);}
         default:{return cab_green;}
     }

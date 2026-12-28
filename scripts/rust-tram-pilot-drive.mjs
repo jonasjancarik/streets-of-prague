@@ -360,7 +360,45 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('PageDown');
    await click('Enter');
    assert.equal(panel().page,7);
-   if(deskOnly)await lens('drive-groups',0,-.18,3);
+   if(deskOnly){
+     await lens('drive-groups',0,-.18,3);
+     // The same bottom keys have a different role on the pair diagram.
+     const limit=panel().limit;
+     await click('Forty');
+     await click('Minus');
+     assert.equal(panel().drives.isolated,0);
+     assert.equal(panel().limit,limit);
+     assert.equal(panel().camera_lcd,0);
+     await click('Standby');
+     await click('PageUp');
+     assert.equal(panel().drives.selected,7);
+     await click('PageDown');
+     for(let i=0;i<3;i++){
+       if(i)await click('PageDown');
+       await click('Forty');
+       assert.equal(panel().drives.isolated,(2<<i)-1);
+     }
+     await lens('drive-isolated',0,-.18,3);
+     assert(!panel().drives.hp);
+     await click('Minus');
+     assert(panel().drives.hp);
+     await lens('drive-hp',0,-.18,3);
+     await click('Enter');
+     await click('Traction');
+     await lens('hp-gauges',0,-.18,3);
+     await click('Standby');
+     await click('Functions');
+     await click('PageDown');
+     await click('PageDown');
+     await click('Enter');
+     for(let i=2;i>=0;i--){
+       await click('Forty');
+       if(i)await click('PageUp');
+     }
+     assert.deepEqual(panel().drives,{isolated:0,selected:0,hp:false});
+     await click('Traction');
+     assert.equal(panel().page,7);
+   }
    await click('PageDown');
    await click('Enter');
    assert.equal(panel().page,8);

@@ -4,13 +4,49 @@
 use crate::native_passenger_hud::PassengerHud;
 use sop_render::tram_service::cab::Button;
 
-pub(super) fn caption(key: Button, hud: PassengerHud, kmh: f64) -> &'static str {
+pub(super) fn caption(
+    key: Button,
+    hud: PassengerHud,
+    kmh: f64,
+    panel: Option<&sop_core::trams::t15::Panel>,
+) -> &'static str {
     use Button::*;
+    use sop_core::trams::t15::{Page, Supply};
+    if let Some(p) = panel
+        && p.page == Page::Drive
+    {
+        match key {
+            Forty | Minus if p.supply != Supply::Standby => {
+                return hud.text("Select Standby at rest", "V klidu přepněte na Zapnuto");
+            }
+            PageUp | PageDown if p.supply == Supply::Standby => {
+                return hud.text("Select a motor pair", "Vybrat dvojici motorů");
+            }
+            Forty if p.drives.isolated() & (1 << p.drives.selected()) != 0 => {
+                return hud.text("Reconnect motor pair", "Připojit dvojici motorů");
+            }
+            Forty => return hud.text("Isolate motor pair", "Odpojit dvojici motorů"),
+            Minus if !p.drives.needs_hp() => {
+                return hud.text(
+                    "HP1 for 3–7 isolated pairs",
+                    "HP1 pro 3 až 7 odpojených dvojic",
+                );
+            }
+            Minus if p.drives.hp_enabled() => {
+                return hud.text("Cancel restricted drive", "Zrušit havarijní pojezd");
+            }
+            Minus => return hud.text("Confirm restricted drive", "Potvrdit havarijní pojezd"),
+            _ => {}
+        }
+    }
     let (a, b) = match key {
         Dim => ("Dim indicator lamps", "Ztlumit signálky"),
         Bright => ("Brighten indicator lamps", "Zesílit signálky"),
         Bell => ("Bell  Q", "Zvonek  Q"),
-        Grip => ("Drag up / down or flick right", "Táhnout nahoru / dolů či doprava"),
+        Grip => (
+            "Drag up / down or flick right",
+            "Táhnout nahoru / dolů či doprava",
+        ),
         Flash => ("Headlight flash", "Světelná houkačka"),
         Reset => ("Clear selection / return", "Zrušit volbu a vrátit se"),
         Open => ("Open all passenger doors", "Otevřít všechny dveře"),
@@ -65,7 +101,10 @@ pub(super) fn caption(key: Button, hud: PassengerHud, kmh: f64) -> &'static str 
         CabReading => ("Aisle light", "Osvětlení uličky"),
         TurnLeft => ("Left indicator", "Levá směrovka"),
         TurnRight => ("Right indicator", "Pravá směrovka"),
-        Sander => ("Sand / powered slip override", "Pískování a vypnutí skluzové ochrany"),
+        Sander => (
+            "Sand / powered slip override",
+            "Pískování a vypnutí skluzové ochrany",
+        ),
         SandPedal => ("Sand pedal", "Pedál pískování"),
         BellPedal => ("Bell pedal", "Pedál zvonce"),
         RailOne => ("Rail brakes I", "Kolejnicové brzdy I"),
@@ -79,7 +118,10 @@ pub(super) fn caption(key: Button, hud: PassengerHud, kmh: f64) -> &'static str 
         ApexOperations => ("Service control", "Provozní dispečer"),
         Distress => ("Priority call (simulation)", "Tíseň (simulace)"),
         ClimatePower => ("Cab air conditioning", "Klimatizace kabiny"),
-        ClimateMode => ("Air / cool / heat / auto", "Větrání, chlazení, topení, auto"),
+        ClimateMode => (
+            "Air / cool / heat / auto",
+            "Větrání, chlazení, topení, auto",
+        ),
         ClimateFan => ("Blower speed", "Otáčky ventilátoru"),
         ClimateVents => ("Vent direction", "Směr ofukování"),
         ClimateFresh => ("Fresh / recirculated air", "Vnější a vnitřní okruh"),

@@ -422,7 +422,11 @@ impl State {
                         self.rows[3].push_str(match c.panel.supply {
                             Supply::Disconnected=>hud.text("BATTERY OFF","BATERIE VYPNUTA"),
                             _ if c.panel.rescue_cutout=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
-                            Supply::Off|Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            Supply::Off=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            _ if c.panel.drives.max_kmh()==0=>hud.text("NO ACTIVE MOTORS","VŠECHNY POHONY VYPNUTY"),
+                            _ if c.panel.drives.needs_hp() && !c.panel.drives.hp_enabled()=>hud.text("STANDBY   F   HP1","ZAPNUTO   F   HP1"),
+                            _ if !c.panel.equipment.powered()=>hud.text("CHECK COLLECTOR","ZKONTROLUJTE SBĚRAČ"),
+                            Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
                             Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
                             _=>hud.text("CAB DOOR","DVEŘE KABINY"),
                         });
@@ -433,10 +437,14 @@ impl State {
                     } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
                         else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
-                    let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    if let Some(c)=d.t15 && c.panel.drives.hp_enabled(){
+                        let _=write!(self.rows[4],"HP1   {} km/h   {} {}",c.panel.drives.max_kmh(),hud.text("SERVED","ODBAVENO"),run.served);
+                    }else{
+                        let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    }
                     if let Some(key)=hover {
                         self.rows[4].clear();
-                        self.rows[4].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6));
+                        self.rows[4].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6,d.t15.as_ref().map(|c|&c.panel)));
                     }
                     return Some((&self.rows[..5],badges));
                 }

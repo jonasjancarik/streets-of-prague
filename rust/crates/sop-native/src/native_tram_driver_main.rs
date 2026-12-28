@@ -248,7 +248,7 @@ impl App {
         let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
         let Some(d)=v.manual.as_mut() else {return Ok(())};
         let Some(c)=d.t15.as_mut() else {return Ok(())};
-        use sop_core::trams::t15::{Channel,DisplayKey,Exterior,Supply};
+        use sop_core::trams::t15::{Channel,DisplayKey,Exterior,Page,Supply};
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
@@ -326,6 +326,10 @@ impl App {
             Left | Right => p.right=button==Right,
             West | East => p.adjust(0,if button==East{1}else{-1}),
             Up | Down => p.adjust(1,if button==Up{1}else{-1}),
+            // The drive page owns keys 5 and 8, even in the read-only
+            // traction view. Never set an invisible speed or camera here.
+            Forty if p.page==Page::Drive => p.toggle_pair(v.speed),
+            Minus if p.page==Page::Drive => p.confirm_hp(v.speed),
             Ten | Fifteen | Twenty | Thirty | Forty | Fifty => {
                 p.select_speed([10,15,20,30,40,50][button as usize-Ten as usize]);
             }

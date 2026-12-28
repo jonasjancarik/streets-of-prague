@@ -105,6 +105,16 @@ and estimated physics are documented separately and are not operating instructio
   drive groups and saloon heating / ventilation. The game follows the
   four headings and selection order. The readouts and the channel
   navigation inside the camera page are adaptations for the game.
+* [Pages 12–14](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
+  describe pairs of motors, isolation outside TRAKCE and the difference
+  between electric braking and disc substitution. The table in the lower
+  photo on p. 13 specifies no extra limit for 0–2 axles out, HP1 at 40 km/h
+  for 3–5, HP1 at 20 km/h for 6–7 and no service for 8. This is the axle
+  table, distinct from the separate motor-fault table below it.
+  The real diagnosis selects the defective group and HP is a separate
+  cabinet switch. For practice, the game lets the player choose an axle
+  with the arrows and confirm HP1 on the display. The extra torque reserve
+  on the working pairs is an estimate.
 
 ## Radio and dispatch
 

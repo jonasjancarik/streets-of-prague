@@ -175,7 +175,7 @@ export async function paint({font,width,height,stops}){
   // Forward plate. Status indicators and the physical keys are independent.
   plate(-1,264,84);
   const signals=[
-    ['left','HP',1,12],['','',12,13],['','network',13,13],
+    ['left','HP',1,0],['','',12,13],['','network',13,13],
     ['','lamp',14,3],['position','dip',4,5],['right','lock',2,6]
   ];
   signals.forEach(([a,b,i,j],k)=>{
@@ -501,6 +501,13 @@ export async function paint({font,width,height,stops}){
   g.fillStyle='black';g.fillRect(0,0,416,34);
   ['Dopravní','Vlakový','Provozní','Tíseň','Volání','Spojeno','Ukončit','Zpět'].forEach((v,j)=>
     displayType(v,52+(j%4)*104,8.5+17*Math.floor(j/4),104,17,14,610));
+
+  // Context soft keys and table legend on the drive isolation page.
+  // This strip is below the climate tile on the blank wiper margin.
+  g.setTransform(s,0,0,s,228*s,409*s);
+  g.fillStyle='black';g.fillRect(0,0,204,32);
+  ['VYPNOUT','ZAPNOUT','HP1','km/h','0–2','3–5','6–7','NÁPRAVA'].forEach((v,j)=>
+    displayType(v,25.5+51*(j%4),8+16*Math.floor(j/4),51,16,11.8,595));
 
   // Supersample type and single-pixel line art independently of game AA.
   const out=document.createElement('canvas');out.width=width;out.height=height;
