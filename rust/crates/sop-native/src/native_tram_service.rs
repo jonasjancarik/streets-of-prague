@@ -604,6 +604,7 @@ impl State {
             brush:velocity*if p.sweep.mode==3 {1.}else{0.65},
             position:p.sweep.position(),
             pump:p.sweep.spray>0.,
+            blower:p.equipment.blower,
         })
     }
 

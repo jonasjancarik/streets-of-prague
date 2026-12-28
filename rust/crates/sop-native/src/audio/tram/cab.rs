@@ -26,6 +26,7 @@ pub struct Frame {
     pub brush: f32,
     pub position: f32,
     pub pump: bool,
+    pub blower: f32,
 }
 impl Frame {
     pub(super) fn bits(self) -> u32 {
@@ -38,6 +39,7 @@ impl Frame {
             | (((self.brush.clamp(0., 1.) * 255.).round() as u32) << BRUSH)
             | (((self.position.clamp(0., 1.) * 255.).round() as u32) << 16)
             | (u32::from(self.pump) << 24)
+            | (((self.blower.clamp(0., 1.) * 127.).round() as u32) << 25)
     }
 }
 
@@ -68,6 +70,8 @@ pub(super) struct Voice {
     motor: f32,
     pan: f32,
     pump: f32,
+    blower: f32,
+    impeller: f32,
     air: f32,
     wipe: f32,
     alarm: f32,
@@ -228,6 +232,18 @@ impl Voice {
             blade = self.wipe * (rubber + 0.0038 * whir)
                 + self.pump * (0.009 * band + 0.005 * sinusoid(self.motor, 5.));
         }
+        // The thermostat and fan inertia run in the vehicle. Ramp between
+        // their quantised publications here so a setting never clicks.
+        let fan = (self.flags >> 25) as f32 / 127.;
+        self.blower += (fan - self.blower) * 0.00052;
+        if self.blower > 0.0001 {
+            let flow = self.blower * (0.62 + 0.38 * self.blower);
+            self.impeller = (self.impeller + (72. + 81. * self.blower) * DT).fract();
+            let breath = 0.034 * (self.bass - self.lip) + 0.0032 * self.blower * band;
+            let hub = 0.0011 * sinusoid(self.impeller, 1.) + 0.00041 * sinusoid(self.impeller, 3.);
+            centre += flow * (breath + hub);
+            right += flow * 0.00082 * (noise - self.band);
+        }
         centre += 0.0105 * self.air * (noise - self.band);
         [
             centre + 0.65 * right + blade * (1. - self.pan),
@@ -360,6 +376,23 @@ mod tests {
             ) > 0.
         );
         assert!(render("wipe", Frame { brush: 1., ..frame }, None) > 0.);
+        let soft = render(
+            "fan-low",
+            Frame {
+                blower: 1. / 3.,
+                ..frame
+            },
+            None,
+        );
+        let fast = render(
+            "fan-high",
+            Frame {
+                blower: 1.,
+                ..frame
+            },
+            None,
+        );
+        assert!(soft > 0. && fast > soft * 3. && fast < full * 0.3);
         let all = Frame {
             volume: 3,
             vigilance: true,
@@ -370,6 +403,7 @@ mod tests {
             brush: 1.,
             position: 0.5,
             pump: true,
+            blower: 1.,
         };
         assert!(render("all", all, Some(Key::Latch)) > full);
         let mut v = Voice::default();
