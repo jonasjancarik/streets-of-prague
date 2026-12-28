@@ -2156,7 +2156,7 @@ impl Renderer {
             let targets = mirrors.targets(&self.device, source.sample_count());
             let shared = &self.shared_atmosphere.as_ref().context("15T atmosphere")?.bind;
             for (i, side) in targets.as_ref().unwrap().sides.iter().enumerate() {
-                let frame = crate::tram_service::mirrors::camera(cab,cab_origin,if i==0 {-1.} else {1.});
+                let frame = crate::tram_service::mirrors::camera(cab,cab_origin,if i==0 {-1.} else {1.},tram.mirror_trim(i));
                 let m = &mirrors.cameras[i];
                 let families = m.prepare_families(&self.device,&frame,stone.map(|(kit,f,_)|(kit,f)),self.signal_heads.as_ref())?;
                 m.upload(&self.queue,&frame);

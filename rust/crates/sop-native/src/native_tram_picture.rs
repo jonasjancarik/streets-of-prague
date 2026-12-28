@@ -238,8 +238,17 @@ impl Pictures {
                         | (u32::from(d.duty.as_ref().map_or(0, |r| r.obstructed))<<7)
                         | (((ctl.brightness+3) as u32)<<13)
                         | (u32::from(ctl.emergency_latched)<<16)
-                        | (u32::from(ctl.pressed)<<17);
-                    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32]
+                        | (u32::from(ctl.pressed)<<17)
+                        | (u32::from(ctl.panel.night)<<22)
+                        | (u32::from(ctl.panel.lamp_test>0.)<<23);
+                    let mirrors=ctl.panel.mirrors.into_iter().flatten().enumerate()
+                        .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)));
+                    let settings=u32::from(ctl.panel.limit)
+                        | (u32::from(ctl.panel.right)<<7)
+                        | (u32::from(ctl.panel.automatic)<<8)
+                        | d.duty.as_ref().map_or(0,|r|(u32::from(r.released)<<9)
+                            | (u32::from(r.automatic)<<15));
+                    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32,settings as f32,mirrors as f32]
                 })).unwrap_or_default();
                 // Each 15T section has a forward and aft portal. During
                 // closure the simulation clock owns the six leaf positions.
@@ -265,7 +274,7 @@ impl Pictures {
                         model: matrix.to_cols_array_2d(),
                         opening: forward_door as f32,
                         aft_opening: aft_door as f32,
-                        instruments: if surface==Surface::Cab {instruments} else {[0.;4]},
+                        instruments: if surface==Surface::Cab {instruments} else {[0.;6]},
                         destination,
                     });
                     Ok(())
@@ -282,8 +291,8 @@ impl Pictures {
                         push(cab::DESK, Surface::Cab, eye)?;
                         push(cab::LEVER, Surface::Cab, eye * DMat4::from_translation(cab::PIVOT.into())
                             * DMat4::from_rotation_z(-0.48 * control.handle))?;
-                        push(cab::NEEDLE, Surface::Cab, eye * DMat4::from_translation(cab::DIAL.into())
-                            * DMat4::from_rotation_x((v.speed * 3.6 / 5. - 8.) * 0.27))?;
+                        push(cab::GRIP, Surface::Cab, eye * DMat4::from_translation(cab::PIVOT.into())
+                            * DMat4::from_rotation_z(-0.48 * control.handle))?;
                     }
                     push(spec.glass, Surface::Glass, rigid)?;
                     for d in &spec.displays {

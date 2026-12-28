@@ -238,16 +238,49 @@ impl App {
         // Door commands are directional. A second click on Open must
         // never start the warning while a passenger is still entering.
         let key=match button {
-            Dim => {c.brightness=(c.brightness-1).max(-3);None}
-            Bright => {c.brightness=(c.brightness+1).min(3);None}
+            Dim | Bright => {
+                c.panel.automatic=false;
+                c.brightness=(c.brightness+if button==Bright {1}else{-1}).clamp(-3,3);
+                None
+            }
+            Day => {c.panel.night=!c.panel.night;None}
+            Brightness => {
+                c.panel.automatic=false;
+                c.brightness=if c.brightness==3 {-3}else{c.brightness+1};
+                None
+            }
+            AutoBrightness => {c.panel.automatic=!c.panel.automatic;None}
+            Test => {c.panel.lamp_test=2.;None}
+            Left | Right => {c.panel.right=button==Right;None}
+            West | East => {c.panel.adjust(0,if button==East{1}else{-1});None}
+            Up | Down => {c.panel.adjust(1,if button==Up{1}else{-1});None}
+            Ten | Fifteen | Twenty | Thirty | Forty | Fifty => {
+                let kmh=[10,15,20,30,40,50][button as usize-Ten as usize];
+                c.panel.limit=if c.panel.limit==kmh {0}else{kmh};
+                None
+            }
+            Plus | Minus => {
+                let start=if c.panel.limit==0 {(v.speed*3.6).round() as u8}else{c.panel.limit};
+                c.panel.limit=if button==Plus {(start+5).min(65)}else{start.saturating_sub(5)};
+                None
+            }
             Bell => Some(KeyCode::KeyQ),
             Emergency => {c.emergency_latched=true;None}
-            Reset if v.speed==0. => {c.emergency_latched=false;None}
-            Open if !d.doors && !d.locked && !owner.passengers.open_pending()=>Some(KeyCode::KeyX),
-            Close if d.doors => Some(KeyCode::KeyX),
-            Cancel if owner.passengers.open_pending()=>Some(KeyCode::KeyX),
-            Cancel | Open if d.doors => {
-                if let Some(run)=&mut d.duty {run.warning=0.;}
+            Reset if v.speed==0. => {c.emergency_latched=false;c.panel.limit=0;None}
+            Automatic => {
+                if let Some(run)=&mut d.duty {run.automatic=!run.automatic;}
+                None
+            }
+            Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
+                if let Some(run)=&mut d.duty {
+                    run.released=u8::from(button==First);
+                    run.demand=button==Release;
+                }
+                Some(KeyCode::KeyX)
+            }
+            Close if d.doors || owner.passengers.open_pending() => Some(KeyCode::KeyX),
+            Open if d.doors => {
+                if let Some(run)=&mut d.duty {run.released=0;run.demand=false;run.warning=0.;}
                 None
             }
             _=>None,

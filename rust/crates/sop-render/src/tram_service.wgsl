@@ -5,14 +5,16 @@ struct TramPose{model:mat4x4<f32>,control:vec4<f32>,text:vec4<f32>};
 struct TramOutput{@builtin(position)clip:vec4<f32>,@location(0)@interpolate(flat)forward:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)glow:f32,@location(6)@interpolate(flat)surface:u32,@location(7)@interpolate(flat)caption:u32,@location(8)local:vec3<f32>,@location(9)local_n:vec3<f32>};
 @vertex fn vs_tram(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@location(3)opening:vec3<f32>,@location(4)glow:f32,@location(5)uv0:vec2<f32>,@builtin(instance_index)i:u32)->TramOutput{let pose=tram_poses[i];var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
 if pose.control.y==7. && glow>=10. {
-    let press=(u32(pose.text.z)>>17u)&15u;
-    let key=1u+u32(glow)%10u;
+    let press=(u32(pose.text.z)>>17u)&31u;
+    let key=1u+u32(glow)%100u-10u;
     if key==press || (key==8u && (u32(pose.text.z)&65536u)!=0u) {
-        at+=vec3f(.306,-.952,0.)*select(.004,.012,key==8u);
+        let wing=(key>=5u && key<=10u)||key==3u;
+        at+=select(vec3f(.952,-.305,0.),vec3f(.88,-.305,.362),wing)*select(.0012,.003,key==8u);
     }
 }let world=pose.model*vec4(at,1.);var o:TramOutput;o.clip=eye_clip(camera.view_projection,eye_offset(pose.model,at,camera.eye.xyz),camera.eye.xyz);o.world=world.xyz;o.forward=pose.model[0].xyz;o.c=c;o.depth=o.clip.w;o.glow=glow;o.surface=u32(pose.control.y);o.caption=u32(pose.control.z);o.uv=uv0;o.local=p;o.local_n=n;
 if o.surface==7u {
     o.local=vec3f(pose.text.xy,pose.text.w);
+    o.local_n.x=pose.control.z;
     o.caption=u32(pose.text.z);
 }
 if o.surface==4u{let num=u32(pose.text.x);let slot=u32(glow);var digit=0u;if slot==0u{digit=num/1000u;}else if slot==1u{digit=(num/100u)%10u;}else if slot==2u{digit=(num/10u)%10u;}else{digit=num%10u;}o.uv.x=(f32(digit)+uv0.x)/10.;}return o;}

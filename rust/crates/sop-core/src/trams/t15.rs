@@ -24,12 +24,12 @@ pub struct Panel {
     pub lamp_test: f64,
     pub limit: u8,
     pub right: bool,
-    pub mirrors: [[i8;2];2],
+    pub mirrors: [[i8; 2]; 2],
 }
 impl Panel {
-    pub fn adjust(&mut self, axis:usize, delta:i8) {
-        let v=&mut self.mirrors[self.right as usize][axis];
-        *v=(*v+delta).clamp(-8,8);
+    pub fn adjust(&mut self, axis: usize, delta: i8) {
+        let v = &mut self.mirrors[self.right as usize][axis];
+        *v = (*v + delta).clamp(-8, 8);
     }
 }
 impl Controller {
@@ -39,7 +39,7 @@ impl Controller {
     }
 
     pub fn tick_panel(&mut self, dt: f64) {
-        self.panel.lamp_test=(self.panel.lamp_test-dt).max(0.);
+        self.panel.lamp_test = (self.panel.lamp_test - dt).max(0.);
         self.feedback_left = (self.feedback_left - dt).max(0.);
         if self.feedback_left == 0. {
             self.pressed = 0;
@@ -48,7 +48,7 @@ impl Controller {
 
     pub fn park(&mut self) {
         *self = Self {
-            panel:self.panel,
+            panel: self.panel,
             brightness: self.brightness,
             emergency_latched: self.emergency_latched,
             emergency: self.emergency_latched,
@@ -65,8 +65,8 @@ impl Controller {
         let mut target = movement.clamp(-1., 1.);
         // Selected speed is a ceiling, never a request to accelerate.
         if self.panel.limit != 0 {
-            let error = f64::from(self.panel.limit)/3.6 - speed;
-            target = target.min((error * 1.6).clamp(-1.,1.));
+            let error = f64::from(self.panel.limit) / 3.6 - speed;
+            target = target.min((error * 1.6).clamp(-1., 1.));
         }
         let rate = if target == 0. || self.handle * target < 0. {
             3.5
@@ -113,18 +113,26 @@ mod tests {
     #[test]
     fn speed_selection_and_mirrors_survive_a_stop() {
         let mut c = Controller::default();
-        c.panel.limit=15;
-        for _ in 0..15 {c.panel.adjust(0,-1);}
+        c.panel.limit = 15;
+        for _ in 0..15 {
+            c.panel.adjust(0, -1);
+        }
         c.park();
-        assert_eq!(c.panel.mirrors,[[-8,0],[0,0]]);
-        let mut v=0.;
-        for _ in 0..900 { v=c.step(v,1./60.,1.,false); }
-        assert!((v*3.6-15.).abs()<0.3);
-        assert!(c.step(v,0.2,-1.,false)<v);
+        assert_eq!(c.panel.mirrors, [[-8, 0], [0, 0]]);
+        let mut v = 0.;
+        for _ in 0..900 {
+            v = c.step(v, 1. / 60., 1., false);
+        }
+        assert!((v * 3.6 - 15.).abs() < 0.3);
+        assert!(c.step(v, 0.2, -1., false) < v);
     }
     #[test]
     fn mushroom_holds_through_door_cycle() {
-        let mut c = Controller { emergency_latched: true, brightness: -2, ..Default::default() };
+        let mut c = Controller {
+            emergency_latched: true,
+            brightness: -2,
+            ..Default::default()
+        };
         c.feedback(8);
         assert!(c.step(5., 0.1, 1., false) < 5.);
         c.park();

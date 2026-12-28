@@ -15,7 +15,7 @@ pub(crate) mod mirrors;
 mod lights;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = cab::NEEDLE + 1;
+const DRAWS: usize = cab::GRIP + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
@@ -56,7 +56,7 @@ pub struct Instance {
     pub model: [[f64; 4]; 4],
     pub opening: f32,
     pub aft_opening: f32,
-    pub instruments: [f32;4],
+    pub instruments: [f32;6],
     pub destination: usize,
 }
 #[repr(C)]
@@ -212,6 +212,7 @@ impl Frame {
                     i.opening,
                     i.surface as u32 as f32,
                     match i.surface {
+                        Surface::Cab => i.instruments[4] as usize,
                         Surface::Roof => source.metadata.labels[i.route].roof,
                         Surface::Fleet => source.metadata.fleet.unwrap(),
                         _ => {
@@ -224,7 +225,7 @@ impl Frame {
                     } as f32,
                     i.aft_opening,
                 ],
-                text: if i.surface==Surface::Cab { i.instruments } else { [
+                text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
                     0.,
@@ -265,6 +266,11 @@ pub struct Admission<'a> {
     _bank: &'a ReadyTrams,
 }
 impl ReadyTrams {
+    pub(crate) fn mirror_trim(&self,side:usize)->[f64;2] {
+        let Some(row)=self.frame.input.iter().find(|r|r.draw==cab::DESK) else {return [0.;2]};
+        let packed=(row.instruments[5] as u32)>>(side*10);
+        [packed&31,(packed>>5)&31].map(|v|(f64::from(v)-8.)*0.024)
+    }
     pub(crate) fn cab_view(&self, eye: [f64;3]) -> Option<glam::DMat4> {
         if self.frame.ranges[cab::DESK].is_empty() { return None; }
         let row = self.frame.input.iter().find(|r| r.draw == cab::DESK)?;

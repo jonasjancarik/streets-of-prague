@@ -162,9 +162,9 @@ impl Mirrors {
 }
 /// Driver sits 34 cm left of centre. Aim down the body with a slight
 /// outward cant so the side panels occupy the inboard edge of each image.
-pub(crate) fn camera(cab: DMat4, origin: [f64; 3], side: f64) -> MirrorFrame {
+pub(crate) fn camera(cab: DMat4, origin: [f64; 3], side: f64, trim:[f64;2]) -> MirrorFrame {
     let eye = cab.transform_point3(dvec3(1.05, 0.68, 0.34 + side * 1.72));
-    let direction = cab.transform_vector3(dvec3(-1., -0.31, side * 0.185));
+    let direction = cab.transform_vector3(dvec3(-1., -0.31+trim[1], side * 0.185+trim[0]));
     let view = DMat4::look_to_rh(eye, direction, DVec3::Y);
     let projection = DMat4::perspective_rh(1.13, W as f64 / H as f64, 0.09, 115.);
     let vp = projection * view;

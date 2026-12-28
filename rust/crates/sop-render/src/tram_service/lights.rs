@@ -146,7 +146,7 @@ mod tests {
                     model: matrix.to_cols_array_2d(),
                     opening: 0.,
                     aft_opening: 0.,
-                    instruments: [0.;4],
+                    instruments: [0.;6],
                     destination: 0,
                 })
                 .collect();
