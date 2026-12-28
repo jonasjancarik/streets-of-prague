@@ -206,7 +206,10 @@ impl Button {
             | Self::ApexMenu
             | Self::ApexAnnounce
             | Self::ApexStop
-            | Self::ApexDestination => 0.0015,
+            | Self::ApexDestination
+            | Self::ApexTraffic
+            | Self::ApexVehicle
+            | Self::ApexOperations => 0.0015,
             Self::Bell | Self::Grip | Self::Flash => 0.,
             _ => 0.0018,
         }
@@ -311,6 +314,8 @@ pub struct Panel {
     clip: DMat4,
     lever: DMat4,
     footrest: u32,
+    dispatch: bool,
+    calling: bool,
     size: [f64; 2],
 }
 impl crate::Renderer {
@@ -321,9 +326,12 @@ impl crate::Renderer {
         let trams = self.tram_service.as_ref()?;
         let cab = trams.cab_view(camera.eye)?;
         let stick = trams.frame.input.iter().find(|r| r.draw == LEVER)?;
+        let glass = trams.frame.input.iter().find(|r| r.draw == WIPER)?;
         let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
         Some(Panel {
             clip: p * v * cab,
+            dispatch: (stick.cab_indications >> 11) & 3 == 2,
+            calling: glass.instruments[3] as u32 >> 17 != 0,
             footrest: (stick.instruments[1] as u32 >> 5) & 7,
             lever: p * v * DMat4::from_cols_array_2d(&stick.model),
             size: size.map(f64::from),
@@ -331,6 +339,15 @@ impl crate::Renderer {
     }
 }
 impl Panel {
+    fn visible(&self, key: Button) -> bool {
+        use Button::*;
+        match key {
+            ApexStop | ApexDestination => !self.dispatch,
+            ApexTraffic | ApexVehicle | ApexOperations => self.dispatch && !self.calling,
+            _ => true,
+        }
+    }
+
     fn plane(&self, key: Button) -> DMat4 {
         // The outboard end faces the far wall. Its pressable lip and
         // the grip are picked on the driver-facing tangent of the barrel.
@@ -361,6 +378,9 @@ impl Panel {
         self.clip * DMat4::from_rotation_translation(q.as_dquat(), centre.as_dvec3())
     }
     pub fn centre(&self, key: Button) -> Option<[f64; 2]> {
+        if !self.visible(key) {
+            return None;
+        }
         let c = self.plane(key).w_axis;
         if c.w <= 0. || c.x.abs() > c.w || c.y.abs() > c.w {
             return None;
@@ -379,6 +399,9 @@ impl Panel {
         let mut nearest = f64::INFINITY;
         let mut hit = None;
         for &key in BUTTONS {
+            if !self.visible(key) {
+                continue;
+            }
             let plane = self.plane(key);
             let inverse = plane.inverse();
             let from = inverse.project_point3(dvec3(u, v, 0.));
@@ -417,26 +440,32 @@ mod tests {
             ] {
                 let v = DMat4::look_to_rh(glam::DVec3::ZERO, dvec3(1., pitch, yaw), glam::DVec3::Y);
                 for handle in [-1., 0., 1.] {
-                    let panel = Panel {
-                        clip: p * v,
-                        footrest: ((handle + 1.) * 2.) as u32,
-                        lever: p * v * lever(handle, 0.),
-                        size: [900. * aspect, 900.],
-                    };
-                    for &key in BUTTONS {
-                        let Some([x, y]) = panel.centre(key) else {
-                            continue;
+                    for (dispatch, calling) in [(false, false), (true, false), (true, true)] {
+                        let panel = Panel {
+                            clip: p * v,
+                            dispatch,
+                            calling,
+                            footrest: ((handle + 1.) * 2.) as u32,
+                            lever: p * v * lever(handle, 0.),
+                            size: [900. * aspect, 900.],
                         };
-                        seen[key as usize] = true;
-                        assert_eq!(panel.hit(x, y), Some(key), "at {aspect} yaw {yaw}");
+                        for &key in BUTTONS {
+                            let Some([x, y]) = panel.centre(key) else {
+                                continue;
+                            };
+                            seen[key as usize] = true;
+                            assert_eq!(panel.hit(x, y), Some(key), "at {aspect} yaw {yaw}");
+                        }
+                        assert_eq!(panel.hit(0., 0.), None);
                     }
-                    assert_eq!(panel.hit(0., 0.), None);
                 }
             }
             assert!(seen.iter().all(|v| *v), "unreachable control {seen:?}");
             let back = p * DMat4::look_to_rh(glam::DVec3::ZERO, -glam::DVec3::X, glam::DVec3::Y);
             let panel = Panel {
                 clip: back,
+                dispatch: false,
+                calling: false,
                 footrest: 2,
                 lever: back * lever(0., 0.),
                 size: [900. * aspect, 900.],

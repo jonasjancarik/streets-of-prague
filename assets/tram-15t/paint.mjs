@@ -246,16 +246,16 @@ export async function paint({font,width,height,stops}){
   selector(71,184,[['SystemOff','VYPNUTO'],['Standby','ZAPNUTO'],['Traction','TRAKCE']],'ŘÍZENÍ',112,69);
   lamp('',112,179,18,4);lamp('',48,157,25,4);lamp('',26,210,26,4);
   capsule(155,92,29,59);label('SOS',155,73,7);label('(( • ))',155,81,6);
-  tactile(null,155,105);label('TÍSEŇ',155,128,6.2);
+  tactile('Distress',155,105);label('TÍSEŇ',155,128,6.2);
   capsule(207,92);lamp('',207,80,13);tactile(null,207,104);
   selector(305,87,[['CabOff','0'],['CabHalf','1/2'],['CabFull','2/2'],['CabReading','ULIČKA']],'OSVĚTLENÍ KABINY',102,64);
   symbol('sun',305,99,.8);
   for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',27],[234,'mirror','TOPENÍ|ZRCÁTEK',28],[288,'air','TOPENÍ|PODNOŽKY',29]]){
-    capsule(x,180);lamp(mark,x,168,id);tactile(({207:"HeatGlass",234:"HeatMirrors",288:"HeatFoot"})[x],x,192);label(t,x,219,5.5,26);
+    capsule(x,180);lamp(mark,x,168,id);tactile(({207:"HeatGlass",234:"HeatMirrors",288:"HeatFoot"})[x],x,192);label(t,x,219,5.5,23.5);
   }
   capsule(315,180);tactile('FootUp',315,168,'knob');tactile('FootDown',315,192,'knob');
   symbol('up',320,170,.34);symbol('down',320,194,.34);
-  label('PODNOŽKA',315,219,5,27);
+  label('PODNOŽKA',315,216,5,23.5);
 
   plate(1,360);
   // Right wing. The first amber indication is a slip light, not the bell.
@@ -266,8 +266,8 @@ export async function paint({font,width,height,stops}){
   capsule(98,63);tactile('RailTwo',98,51,'rail2');tactile('RailOne',98,75,'rail1');
   label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
   capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
-  capsule(40,217);lamp('speaker',40,205,20);tactile('Announce',40,229);
-  label('HLÁŠENÍ|ZASTÁVEK',40,251,5.4,48);
+  capsule(40,208);lamp('speaker',40,196,20);tactile('Announce',40,220);
+  label('HLÁŠENÍ|ZASTÁVEK',40,242,5.4,48);
   socket(129,175,111,125,9);
   box(129,175,111,125,9,foil,ink);
   for(const [name,x,y,t] of [['Open',98,139,'OTEVÍRÁNÍ'],['Close',160,139,'ZAVÍRÁNÍ'],['First',98,205,'PRVNÍ'],['Release',160,205,'UVOLNĚNÍ']]){
@@ -346,6 +346,9 @@ export async function paint({font,width,height,stops}){
   }
   button('ApexStop',76,67,118,24);
   button('ApexDestination',76,93,118,24);
+  // Alternative targets on the same glass when the dispatch menu is open.
+  ['ApexTraffic','ApexVehicle','ApexOperations'].forEach((name,j)=>
+    button(name,105,66+25*j,165,23));
 
   // Equipment rack below the terminal. Use the unprinted upper-right
   // corner of the wiper panel and the hidden patch behind the APEX glass.
@@ -486,6 +489,11 @@ export async function paint({font,width,height,stops}){
   g.fillStyle='black';g.fillRect(0,0,244,42);
   ['SALÓN','KABINA','°C','A','B','C','D','%'].forEach((v,j)=>
     displayType(v,30.5+(j%4)*61,10.5+Math.floor(j/4)*21,61,21,15,550));
+
+  g.setTransform(s,0,0,s,811*s,283*s);
+  g.fillStyle='black';g.fillRect(0,0,416,34);
+  ['Dopravní','Vlakový','Provozní','Tíseň','Volání','Spojeno','Ukončit','Zpět'].forEach((v,j)=>
+    displayType(v,52+(j%4)*104,8.5+17*Math.floor(j/4),104,17,14,610));
 
   // Supersample type and single-pixel line art independently of game AA.
   const out=document.createElement('canvas');out.width=width;out.height=height;

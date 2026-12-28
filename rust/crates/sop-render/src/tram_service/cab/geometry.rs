@@ -328,6 +328,9 @@ impl Mesh<'_> {
                     | ApexAnnounce
                     | ApexStop
                     | ApexDestination
+                    | ApexTraffic
+                    | ApexVehicle
+                    | ApexOperations
             ) {
                 continue;
             }

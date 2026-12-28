@@ -379,6 +379,8 @@ impl Pictures {
                         instruments: if draw==sop_render::tram_service::cab::WIPER {
                             let mut blade = instruments;
                             if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
+                                // APEX clock seconds and DORIS state share one exact float.
+                                blade[3]=(clock.rem_euclid(86400.) as u32 | c.panel.radio.code()<<17) as f32;
                                 blade[5]=windscreen(&c.panel.sweep);
                                 let e=&c.panel.equipment;
                                 blade[6]=(((e.collector*511.).round() as u32)

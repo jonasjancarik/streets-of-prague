@@ -248,18 +248,15 @@ impl App {
         let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
         let Some(d)=v.manual.as_mut() else {return Ok(())};
         let Some(c)=d.t15.as_mut() else {return Ok(())};
-        use sop_core::trams::t15::{DisplayKey,Exterior,Supply};
+        use sop_core::trams::t15::{Channel,DisplayKey,Exterior,Supply};
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
         if p.supply==Supply::Disconnected &&
            !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
-        if p.supply==Supply::Off && matches!(button,
-            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination) {
-            return Ok(());
-        }
-        if p.equipment.reboot>0. && matches!(button,
-            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination) {
+        if !p.apex_powered() && matches!(button,
+            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
+            Distress|ApexTraffic|ApexVehicle|ApexOperations) {
             return Ok(());
         }
         if let Some(sound)=&self.sound {
@@ -296,6 +293,7 @@ impl App {
                 p.equipment.reboot=2.5;
                 p.announcement=0.;
                 p.terminal=0;
+                p.end_radio();
             },
             FootUp => p.footrest=(p.footrest+1).min(4),
             FootDown => p.footrest=p.footrest.saturating_sub(1),
@@ -364,12 +362,13 @@ impl App {
                 p.turn=if p.turn==side {0}else{side};
             }
             Announce | ApexAnnounce => {if d.duty.is_some(){p.announcement=4.;}}
-            ApexDispatch | ApexMenu | ApexStop | ApexDestination => {
-                let page=match button {
-                    ApexDispatch=>2,
-                    ApexDestination=>3,
-                    _=>1,
-                };
+            Distress => p.request_channel(Channel::Priority),
+            ApexTraffic => p.request_channel(Channel::Traffic),
+            ApexVehicle => p.request_channel(Channel::Vehicle),
+            ApexOperations => p.request_channel(Channel::Operations),
+            ApexDispatch => p.dispatch_menu(),
+            ApexMenu | ApexStop | ApexDestination => {
+                let page=if button==ApexDestination {3} else {1};
                 p.terminal=if p.terminal==page {0} else {page};
             }
             RailOne | RailTwo => p.rail_button(if button==RailOne {1}else{2}),

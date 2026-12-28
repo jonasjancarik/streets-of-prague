@@ -1,9 +1,11 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
 mod assistance;
+mod dispatch;
 mod display;
 mod equipment;
 mod lever;
 pub use assistance::{Sand, Vigilance};
+pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
@@ -62,6 +64,7 @@ pub struct Panel {
     pub announcement: f32,
     /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
     pub terminal: u8,
+    pub radio: Radio,
     pub equipment: Equipment,
     pub rail_stage: u8,
     pub rail_left: f32,
@@ -223,6 +226,7 @@ impl Panel {
             self.equipment.reboot = 0.;
             self.announcement = 0.;
             self.terminal = 0;
+            self.end_radio();
         }
         if matches!(next, Supply::Standby | Supply::Off) {
             self.rescue_cutout = false;
@@ -281,6 +285,7 @@ impl Panel {
             return;
         }
         self.sweep.tick(dt);
+        self.radio.tick(dt);
         self.flash = (self.flash - dt).max(0.);
         self.tilt = (self.tilt - dt).max(0.);
         let door = if self.cab_open { 1. } else { 0. };

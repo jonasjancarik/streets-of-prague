@@ -52,7 +52,7 @@ define_controls! {
     Rescue = (-2, 49, 185, 44, 44),
     RailOne = (1, 98, 75, 19, 19),
     RailTwo = (1, 98, 51, 19, 19),
-    Announce = (1, 40, 229, 19, 19),
+    Announce = (1, 40, 220, 19, 19),
     Functions = (0, 426, 28, 22, 18),
     PageUp = (0, 449, 96, 19, 23),
     PageDown = (0, 449, 126, 19, 23),
@@ -97,6 +97,10 @@ define_controls! {
     OisReset = (5, 414, 446, 33, 33),
     Grip = (3, 0, 0, 111, 51),
     Flash = (3, 0, 0, 27, 34),
+    Distress = (-1, 155, 105, 19, 19),
+    ApexTraffic = (2, 105, 66, 165, 23),
+    ApexVehicle = (2, 105, 91, 165, 23),
+    ApexOperations = (2, 105, 116, 165, 23),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 5] = [
@@ -149,7 +153,7 @@ pub(super) const LIGHTS: &[(i32, i32, i32, i32, u32)] = &[
     (-1, 288, 168, 20, 29), // air
     (1, 40, 51, 20, 19), // slip
     (1, 155, 51, 20, 13), // spare
-    (1, 40, 205, 20, 20), // speaker
+    (1, 40, 196, 20, 20), // speaker
     (1, 87, 128, 5, 22), // spare
     (1, 149, 128, 5, 23), // spare
     (1, 149, 194, 5, 24), // spare

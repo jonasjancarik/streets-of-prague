@@ -139,13 +139,17 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   The drive sheet shows the common traction supply for all four bogies.
   Individual axle failures and fault isolation are outside this model.
 * **APEX.** Tap the next stop or Menu for the following stops in this
-  direction. Tap the destination for a larger sign. Dispečer brings up
-  the current vehicle and line information for a report. It does not
-  contact a dispatcher. Tap the same field again to return. The number
-  is the one on the vehicle exterior. Vyhlaš and the separate announcement
-  key both show a visual cue and give a short confirmation tone. Route
-  fields stay linked to the active duty, with local detail pages in place
-  of the real system's line programming and radio network.
+  direction. Tap the destination for a larger sign. Tap the same field
+  again to return. The number matches the exterior fleet number. Vyhlaš
+  and the separate announcement key both show a visual cue and give a
+  short confirmation tone. Route fields stay linked to the active duty.
+* **Simulated radio.** Tap Dispečer, then Dopravní for traffic, Vlakový
+  for the vehicle or Provozní for service regulation. The terminal shows
+  a pending request, then the assigned channel, stop, clock and fleet number.
+  The left Tíseň key immediately takes priority over an ordinary call and
+  leaves the brakes alone. Ukončit ends the call and Zpět closes the menu.
+  Allow 1.5 seconds for assignment and 45 seconds for automatic release in
+  the simulation. No microphone, voice conversation or network is involved.
 * **Lower right rack.** Under the APEX the seven climate keys are power,
   mode, blower, vent direction, recirculation and two temperature keys.
   Automatic mode accepts ±4 °C. With the climate system off or air being
@@ -216,7 +220,7 @@ stands still, to steer away within the available road width.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 97 controls using
+settings. It waits for the scheduled 15T, exercises all 101 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
@@ -225,7 +229,7 @@ opportunities, and the number of pedestrian steps yielding to a tram.
 Walkers use the same path samples as the train's braking queries, including
 the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 97
+to position the isolated foot save at Újezd for a shorter test of all 101
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
 captures and `--clean` to omit the HUD from the PNGs only. For a separate

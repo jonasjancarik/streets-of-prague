@@ -46,6 +46,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // HVAC print tile. Keep the exposed sheet uniform, including mips.
         let hidden=tag==3u && (cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
             cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
+            cab_inside(i.uv,vec2f(1019.,301.),vec2f(216.,21.)) ||
             cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)));
         let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
         let paper=vec3f(.006,.007,.010)+vec3f(.753,.766,.772)*pow(mask,2.44);

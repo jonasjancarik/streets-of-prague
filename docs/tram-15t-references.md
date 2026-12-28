@@ -74,12 +74,26 @@ and estimated physics are documented separately and are not operating instructio
   The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
   has a dark theme and includes an additional row for departure information.
   The game follows the later screen and uses its middle row for live
-  service status. The stop list and local report are game-specific pages.
+  service status. The stop list and dispatch screens are adaptations.
 * [Page 13](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
   shows the F menu, arrow and enter key selection, sand levels, cameras,
   drive groups and saloon heating / ventilation. The game follows the
   four headings and selection order. The readouts and the channel
   navigation inside the camera page are adaptations for the game.
+
+## Radio and dispatch
+
+* [DORIS, Pražské tramvaje](https://www.prazsketramvaje.cz/view.php?cisloclanku=2013010201)
+  describes the channel request, central assignment, the roles of the
+  traffic, vehicle and operations desks, and priority from the separate
+  emergency call button. See the [left hand controls](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9.jpg)
+  for the red surround and black TÍSEŇ pushbutton.
+* [DPP technical test, April 2012, page 23](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/testy_d1_technika_20120401.pdf#page=23)
+  shows the blue, yellow and white dispatcher keys on an older **keypad**
+  APEX. Only their order and colour cues inform the simulated submenu. The
+  15T touch display itself follows the photo and manual above. The timings,
+  status screen and end-call action are game conventions. There is no
+  connection to a dispatcher or external radio service.
 
 ## Earlier comparison
 

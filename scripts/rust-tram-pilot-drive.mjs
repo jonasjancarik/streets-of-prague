@@ -39,7 +39,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- if(!routeOnly)assert.equal(layout.length,97);
+ if(!routeOnly)assert.equal(layout.length,101);
  const panel=()=>manual().t15.panel;
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
@@ -58,7 +58,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(!points?.[index]){
      // Turn the actual driver's head. The side wings can be outside
      // the current aspect and the bell travels with the parked handle.
-     const left=['Bell','Flash','Grip','Rescue','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
+     const left=['Bell','Flash','Grip','Rescue','Distress','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
      const rack=/^(Climate|Collector|Salon|Ois)/.test(name);
      s=await shot('look-'+name,'eye',rack ? -.86 : left ? .62 : -.62,rack ? -.69 : -.25);
      points=s.pointer_ui?.tram_panel;
@@ -163,6 +163,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().supply,'Off');
    await click('BatteryOff');
    assert.equal(panel().supply,'Disconnected');
+   await click('Distress');
+   assert.equal(panel().radio.channel,'Idle');
    await capture('battery-cut');
    s=await shot('battery','eye',.58,-.16);
    await click('Traction');
@@ -434,7 +436,31 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().terminal,0);
    await click('ApexDispatch');
    assert.equal(panel().terminal,2);
+   await advance({},6);
    if(deskOnly)await lens('dispatch',-.79,-.14,3);
+   const radio=()=>panel().radio;
+   for(const channel of ['Traffic','Vehicle','Operations']){
+     await click('Apex'+channel);
+     assert.equal(radio().channel,channel);
+     assert(!radio().connected);
+     if(channel==='Vehicle'&&deskOnly)await lens('calling',-.79,-.14,3);
+     await advance({},98);
+     assert(radio().connected);
+     if(channel==='Vehicle'){
+       if(deskOnly)await lens('connected',-.79,-.14,3);
+       await click('Distress');
+       assert.equal(radio().channel,'Priority');
+       assert(radio().connected&&!manual().t15.emergency_latched);
+       if(deskOnly)await lens('priority-call',-.79,-.14,3);
+     }
+     await click('ApexDispatch');
+     assert.equal(radio().channel,'Idle');
+     assert.equal(panel().terminal,2);
+     await advance({},6);
+   }
+   await click('ApexDispatch');
+   assert.equal(panel().terminal,0);
+   await advance({},6);
    await click('ApexDestination');
    assert.equal(panel().terminal,3);
    await click('ApexDestination');
