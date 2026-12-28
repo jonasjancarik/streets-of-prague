@@ -124,6 +124,18 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   key both show a visual cue and give a short confirmation tone. Route
   fields stay linked to the active duty, with local detail pages in place
   of the real system's line programming and radio network.
+* **Lower right rack.** Under the APEX the seven climate keys are power,
+  mode, blower, vent direction, recirculation and two temperature keys.
+  Automatic mode accepts ±4 °C. With the climate system off or air being
+  recirculated, the inner edge of the glass can mist up. Fresh air and
+  glass heat help clear it. The game estimates ambient temperature from
+  season, time of day and weather. The saloon thermostat is separate.
+  The emergency lamp selection arms the panel indicator. The guarded
+  isolators and grounding controls are visual fittings.
+* **Collector.** Use the two SBĚRAČ switches at rest. The game blocks
+  power until the shoe reaches the wire again. Watch the line voltage
+  column or change to the exterior view. RESET OIS briefly restarts
+  the APEX without changing the route, traction or passenger count.
 * **Sound.** The driver's switches, treadles, turn relay, warning pulses,
   sand and wiper motor are generated in the native Trams mixer. The desk
   volume key controls electronic alerts. The passenger door signal and
@@ -172,12 +184,16 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 83 controls using
+settings. It waits for the scheduled 15T, exercises all 95 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
+The approach log in `arrivals.jsonl` records line 9 vehicles, boarding
+opportunities, and the number of pedestrian steps yielding to a tram.
+Walkers use the same path samples as the train's braking queries, including
+the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 83
+to position the isolated foot save at Újezd for a shorter test of all 95
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 

@@ -243,9 +243,16 @@ impl Frame {
                     else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
                         && let Some(desk)=driver.filter(|d|d.id==i.id) {
                         let mut text=[desk.instruments[3],desk.instruments[6]+1.,desk.instruments[1],0.];
-                        if i.surface==Surface::Glass {
-                            text[3]=blade.filter(|r|r.id==i.id).map_or(0.,|r|r.instruments[5]);
-                        }
+                        if let Some(aux)=blade.filter(|r|r.id==i.id) {
+                            if i.surface==Surface::Glass {
+                                text[3]=aux.instruments[5];
+                                // The glass only needs the rate bits from the switch word.
+                                let mist=(aux.instruments[6] as u32 >>9)&255;
+                                text[1]=(((desk.instruments[6] as u32 & (3<<7)) | (mist<<9))+1) as f32;
+                            } else {
+                                text[3]=(aux.instruments[6] as u32 & 511) as f32;
+                            }
+                        } else {text[3]=511.;}
                         text
                     } else { [
                     fleet_number(),
@@ -397,7 +404,8 @@ pub fn shader() -> Result<String> {
         ),
         crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
-        concat!(include_str!("tram_service/instruments.wgsl"),"\n",include_str!("tram_service.wgsl"))
+        concat!(include_str!("tram_service/instruments.wgsl"),"\n",
+            include_str!("tram_service/equipment.wgsl"),"\n",include_str!("tram_service.wgsl"))
     ))
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
@@ -528,12 +536,14 @@ impl Renderer {
             let mut desk = vec![bytemuck::Zeroable::zeroed(); cab::VERTICES];
             // Use existing scratch. The street mesh gets the same material
             // unless its owner has a separate, moving cab this frame.
-            for range in cab::replaced_parts(source) {
+            let removed=cab::replaced_parts(source).map(|r|(r,-777.));
+            let moving=cab::collector_parts(source).into_iter().zip([-778.,-779.,-780.]);
+            for (range,mark) in removed.into_iter().chain(moving) {
                 if range.is_empty() {continue;}
                 let offset = range.start * size_of::<sop_world::models::tram_service::Vertex>();
                 let patch=&mut desk[..range.len()];
                 patch.copy_from_slice(&source.vertices[range]);
-                for v in patch.iter_mut() { v.uv[0]=-777.; }
+                for v in patch.iter_mut() { v.uv[0]=mark; }
                 let bytes=bytemuck::cast_slice(patch);
                 mapped.slice(offset..offset+bytes.len()).copy_from_slice(bytes);
             }

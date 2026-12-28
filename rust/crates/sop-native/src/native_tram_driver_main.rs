@@ -244,6 +244,10 @@ impl App {
             Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination) {
             return Ok(());
         }
+        if p.equipment.reboot>0. && matches!(button,
+            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination) {
+            return Ok(());
+        }
         if let Some(sound)=&self.sound {
             use crate::audio::TramKey;
             sound.tram_key(match button {
@@ -267,6 +271,20 @@ impl App {
             Standby => p.power(Supply::Standby,v.speed),
             Traction => p.power(Supply::Traction,v.speed),
             HeatGlass|HeatMirrors|HeatFoot => p.heat(button as usize-HeatGlass as usize),
+            ClimatePower=>p.equipment.toggle(),
+            ClimateMode=>p.equipment.next_mode(),
+            ClimateFan=>if p.equipment.enabled {p.equipment.fan=(p.equipment.fan+1)%4;},
+            ClimateVents=>if p.equipment.enabled {p.equipment.vents=(p.equipment.vents+1)%4;},
+            ClimateFresh=>if p.equipment.enabled {p.equipment.recirculate=!p.equipment.recirculate;},
+            ClimateDown | ClimateUp=>p.equipment.offset(if button==ClimateDown {-1}else{1}),
+            SalonLamps=>p.equipment.backup_lamps=!p.equipment.backup_lamps,
+            SalonAuto=>p.equipment.salon_auto=!p.equipment.salon_auto,
+            CollectorUp | CollectorDown=>p.equipment.request_collector(button==CollectorUp,v.speed,p.supply),
+            OisReset=>if v.speed==0. && p.supply!=Supply::Off {
+                p.equipment.reboot=2.5;
+                p.announcement=0.;
+                p.terminal=0;
+            },
             FootUp => p.footrest=(p.footrest+1).min(4),
             FootDown => p.footrest=p.footrest.saturating_sub(1),
             CabDoorOpen => {if v.speed==0. {p.cab_open=true;}}

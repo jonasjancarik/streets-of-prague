@@ -69,6 +69,49 @@ pub(super) fn replaced_parts(
     [dash, plinth, blade.start as usize..blade.end as usize]
 }
 
+/// Paired lower bars, upper bar and shoe of the canonical 15T. Match
+/// complete untextured prisms and leave any substitute mesh alone.
+pub(super) fn collector_parts(
+    source: &sop_world::models::tram_service::PreparedTrams,
+) -> [std::ops::Range<usize>; 3] {
+    let section = &source.metadata.kinds[0].sections[0];
+    let body = &source.metadata.draws[section.body];
+    let first = body.first as usize;
+    let empty = [0..0, 0..0, 0..0];
+    if body.count < 324 {
+        return empty;
+    }
+    let v = &source.vertices[first..first + 324];
+    if v[108..]
+        .iter()
+        .any(|a| a.uv != [0.; 2] || a.opening != [0.; 3])
+    {
+        return empty;
+    }
+    let fits = |range: std::ops::Range<usize>, a: [f32; 3], b: [f32; 3]| {
+        (0..3).all(|axis| {
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for x in &v[range.clone()] {
+                min = min.min(x.position[axis]);
+                max = max.max(x.position[axis]);
+            }
+            (min - a[axis]).abs() < 0.001 && (max - b[axis]).abs() < 0.001
+        })
+    };
+    if !fits(108..216, [1.24, 5.4, -0.845], [1.36, 5.6, 0.845])
+        || !fits(216..288, [0.33, 3.789, -0.175], [1.72, 4.666, 0.175])
+        || !fits(288..324, [0.3297, 4.6127, -0.03], [1.3203, 5.5321, 0.03])
+    {
+        return empty;
+    }
+    [
+        first + 108..first + 216,
+        first + 216..first + 288,
+        first + 288..first + 324,
+    ]
+}
+
 /// Recognise the fitted wiper in the canonical, unindexed 15T front.
 /// Two 60-vertex links precede two 36-vertex rubber blade sections.
 /// The stock draw remains unchanged for every other tram. Fail closed
@@ -132,6 +175,7 @@ include!("cab/layout.rs");
 impl Button {
     fn depth(self) -> f32 {
         match self {
+            _ if self.key().0 == 5 => 0.0045,
             Self::Emergency | Self::Rescue => 0.034,
             Self::Open | Self::First | Self::Release | Self::Close => 0.0105,
             Self::TurnLeft | Self::TurnRight => 0.037,
@@ -169,10 +213,18 @@ fn width(side: i32) -> i32 {
         -1 => 380,
         0 => 648,
         1 => 360,
+        5 => 520,
         _ => 280,
     }
 }
 fn plate(side: i32) -> (Vec3, Quat) {
+    if side == 5 {
+        // Diagonal face beneath the APEX with a slight upward rake.
+        return (
+            vec3(0.369, -0.746, 0.555),
+            Quat::from_rotation_y(-0.74) * Quat::from_rotation_z(-0.14),
+        );
+    }
     let tilt = Quat::from_rotation_z(TILT);
     let s = side.signum() as f32;
     let fold = tilt * Quat::from_rotation_y(-s * 0.39);
@@ -188,7 +240,7 @@ fn plate(side: i32) -> (Vec3, Quat) {
 fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
     vec3(
         -depth,
-        0.130 - y as f32 * 0.001,
+        (if side == 5 { 0.302 } else { 0.130 }) - y as f32 * 0.001,
         (x as f32 - 0.5 * width(side) as f32) * 0.001,
     )
 }
@@ -313,7 +365,13 @@ mod tests {
         for aspect in [1.33, 1.6, 2.1] {
             let p = DMat4::perspective_rh(1.13, aspect, 0.05, 6000.);
             let mut seen = vec![false; BUTTONS.len()];
-            for (yaw, pitch) in [(-0.74, -0.35), (0., -0.35), (0.74, -0.35), (0., -1.6)] {
+            for (yaw, pitch) in [
+                (-0.74, -0.35),
+                (0., -0.35),
+                (0.74, -0.35),
+                (1.45, -1.85),
+                (0., -1.6),
+            ] {
                 let v = DMat4::look_to_rh(glam::DVec3::ZERO, dvec3(1., pitch, yaw), glam::DVec3::Y);
                 for handle in [-1., 0., 1.] {
                     let panel = Panel {

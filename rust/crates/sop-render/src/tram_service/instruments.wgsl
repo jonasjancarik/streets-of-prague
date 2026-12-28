@@ -234,7 +234,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
     }
     if p.y>258. && p.y<291. && p.x<86. {
-        if (abs(p.x-33.)<6. && p.y>271.) || (abs(p.x-62.)<6. && p.y>262.) {
+        if (abs(p.x-33.)<6. && p.y>271. && (i.settings.w&1073741824u)==0u) || (abs(p.x-62.)<6. && p.y>262.) {
             return cab_green*.8;
         }
     }
@@ -399,7 +399,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let grain=tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*465.)-.5;
     let lamp_power=.59+.137*f32((settings>>17u)&7u);
     if tag==1u || tag==2u {
-        if (i.settings.w&3u)<=1u {return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;}
+        if (i.settings.w&3u)<=1u || tag==2u && (i.settings.w&536870912u)!=0u {return vec3f(.008,.013,.017)+sky*(.015+.068*fresnel)*day;}
         var col=vec3f(0.);
         if tag==1u {col=cab_lcd(texel,i,lod);}
         else {col=cab_terminal(texel,i,lod);}
@@ -415,7 +415,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let lens=tag>=21u && tag<=51u;
     let key=tag>=100u;
     if tag==3u || key || lens {
-        let mask=cab_tex(i.uv,lod);
+        // The unmarked corner above the switch controls doubles as the
+        // HVAC print tile. Keep the exposed sheet uniform, including mips.
+        let hidden=tag==3u && cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5));
+        let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
         let paper=vec3f(.007,.009,.012)+vec3f(.665,.696,.736)*pow(mask,2.4);
         // The laminated key surrounds are warmer than the grey steel below.
         let vinyl=vec3f(.073,.064,.043)*smoothstep(.235,.303,mask)*(1.-smoothstep(.352,.57,mask));
@@ -526,10 +529,20 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         return mix(globe,brass,lip);
     }
     if tag==56u {return vec3f(.003,.005,.009)+sky*(.011+.054*fresnel)*day;}
-    if tag==54u {
-        let value=cab_number(i.uv*vec2f(106.,45.),28u,2u,vec2f(76.,23.),36.,1.);
-        let led=distance(fract(i.uv*vec2f(6.,1.)),vec2f(.5));
-        return i.c*room+select(vec3f(0.),cab_green,i.uv.x<.49 && led<.094)+cab_red*value;
+    if tag==54u || tag==57u {return rack_surface(i,tag,lod,room,slot);}
+    if tag==58u {
+        let rim=1.-smoothstep(.056,.118,min(edge.x,edge.y));
+        let glint=smoothstep(.57,.77,film.x-.33*film.y);
+        return room*(vec3f(.146,.006,.003)+sky*(.36*rim+glint*.056+fresnel*.14));
+    }
+    if tag==59u {
+        if r>1.{discard;}
+        let grille=length(fract(film*vec2f(16.,13.))-.5);
+        return room*vec3f(.008+.037*smoothstep(.21,.32,grille)+.16*smoothstep(.84,.91,r));
+    }
+    if tag==60u {
+        let ribs=abs(fract(p.y*196.+p.x*33.)-.5);
+        return room*(vec3f(.009)+vec3f(.063)*smoothstep(.15,.43,ribs));
     }
     if tag==9u && n.y>.55 {
         let stitch=abs(fract(vec2f(p.x+p.z,p.z-p.x)*24.)-.5);

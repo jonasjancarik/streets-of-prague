@@ -21,6 +21,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    s=await shot(label,'eye',yaw,pitch);
    const ratio=Math.tan(fov*Math.PI/360)/Math.tan(s.camera.fov*Math.PI/360);
    assert(Math.abs(ratio-magnification)<.001,'cab magnification '+ratio);
+   if(label==='climate'){
+     await click('ClimateFan');
+     assert.equal(panel().equipment.fan,2);
+   }
    if(label==='instruments'){
      await click('Ten');
      assert.equal(panel().limit,10);
@@ -32,7 +36,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- assert.equal(layout.length,83);
+ assert.equal(layout.length,95);
  const panel=()=>manual().t15.panel;
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
@@ -52,7 +56,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      // Turn the actual driver's head. The side wings can be outside
      // the current aspect and the bell travels with the parked handle.
      const left=['Bell','Rescue','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
-     s=await shot('look-'+name,'eye',left ? .62 : -.62,-.25);
+     const rack=/^(Climate|Collector|Salon|Ois)/.test(name);
+     s=await shot('look-'+name,'eye',rack ? -.86 : left ? .62 : -.62,rack ? -.69 : -.25);
      points=s.pointer_ui?.tram_panel;
    }
    assert(points?.[index],'key not visible '+name+' '+JSON.stringify(points));
@@ -112,6 +117,59 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.equal(actor().speed,0);
  await click('Traction');
  assert.equal(panel().supply,'Traction');
+ const equipment=()=>panel().equipment;
+ s=await shot('right-rack','eye',-.86,-.69);
+ await click('ClimatePower');
+ assert(!equipment().enabled);
+ await click('ClimatePower');
+ assert(equipment().enabled && equipment().mode==='Auto');
+ await click('ClimateUp');
+ assert.equal(equipment().trim,1);
+ await click('ClimateDown');
+ assert.equal(equipment().trim,0);
+ await click('ClimateMode');
+ assert.equal(equipment().mode,'Air');
+ await click('ClimateFan');
+ await click('ClimateFresh');
+ await click('ClimateVents');
+ assert.equal(equipment().fan,1);
+ assert.equal(equipment().vents,1);
+ assert(equipment().recirculate);
+ if(deskOnly)await lens('climate',-.91,-.52,2.4);
+ await click('ClimatePower');
+ await click('ClimatePower');
+ assert.equal(equipment().mode,'Auto');
+ assert.equal(equipment().fan,0);
+ assert.equal(equipment().vents,0);
+ assert(!equipment().recirculate);
+ await click('SalonLamps');
+ await click('SalonAuto');
+ assert(equipment().backup_lamps && !equipment().salon_auto);
+ await click('SalonLamps');
+ await click('SalonAuto');
+ assert(!equipment().backup_lamps && equipment().salon_auto);
+ await click('OisReset');
+ assert(equipment().reboot>0);
+ if(deskOnly)await capture('ois-restart');
+ await click('CollectorDown');
+ await advance({throttle:1},150);
+ assert(!equipment().collector_up);
+ assert.equal(equipment().collector,0);
+ assert.equal(actor().speed,0);
+ assert.equal(equipment().reboot,0);
+ if(deskOnly){
+   await capture('collector-dropped','third');
+   await capture('disconnected-wire');
+ }
+ await click('CollectorUp');
+ await advance({throttle:1},55);
+ assert(equipment().collector>0 && equipment().collector<1);
+ assert.equal(actor().speed,0);
+ await advance({},96);
+ assert.equal(equipment().collector,1);
+ assert.equal(actor().speed,0);
+ if(deskOnly)await capture('collector-on-wire','third');
+ s=await shot('systems-on','eye',.58,-.16);
  await click('HeatGlass');
  await click('HeatMirrors');
  await click('HeatFoot');

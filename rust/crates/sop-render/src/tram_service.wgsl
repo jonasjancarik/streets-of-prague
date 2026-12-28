@@ -34,6 +34,32 @@ struct TramOutput {
     o.glow=glow;
     o.uv=uv0;
     var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
+    if o.surface==1u && uv0.x<=-778. {
+        o.uv.x=0.;
+        if pose.text.y>0. && pose.text.w<511. {
+            // Rotate the rigid arms about their pins. Preserve both link
+            // lengths and keep the pickup shoe level throughout the stroke.
+            let fold=1.-smoothstep(0.,1.,pose.text.w/511.);
+            let a=fold*.478;
+            let b=-fold*.627;
+            let lower=mat2x2f(cos(a),sin(a),-sin(a),cos(a));
+            let upper=mat2x2f(cos(b),sin(b),-sin(b),cos(b));
+            let pin=vec2f(1.702,3.8188);
+            let joint=vec2f(.349,4.6354);
+            let elbow=pin+lower*(joint-pin);
+            if uv0.x==-779. {
+                at=vec3f(pin+lower*(p.xy-pin),p.z);
+                o.local_n=vec3f(lower*n.xy,n.z);
+            }else if uv0.x==-780. {
+                at=vec3f(elbow+upper*(p.xy-joint),p.z);
+                o.local_n=vec3f(upper*n.xy,n.z);
+            }else{
+                let end=vec2f(1.3,5.51);
+                at=p+vec3f(elbow+upper*(end-joint)-end,0.);
+            }
+            o.local=at;
+        }
+    }
     if o.surface==1u && uv0.x==-777. {
         // Only marked complete triangles of the original street model.
         o.uv.x=0.;
@@ -153,7 +179,8 @@ fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
     let clean=trail.x*front;
     let paper=tram_film(i.local,1.);
     let dusty=paper*(1.-clean*.75);
-    let mist=rain*edge*select(.15,.021,glass_heat);
+    let indoor=f32((i.settings.y>>9u)&255u)/255.;
+    let mist=rain*edge*select(.11,.021,glass_heat)+indoor*(.06+.24*edge);
     let spray_area=1.-smoothstep(.13,.51,abs(abs(p.x)-.33)+.45*abs(p.y-1.91));
     let drops=clamp(rain*1.14+spray_area*smoothstep(0.,.26,spray)*1.6,0.,1.);
     let water=drops*(1.-clean*.988);
@@ -164,7 +191,8 @@ fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
     let contact=trail.y*drops*front;
     let bands=tram_noise(vec2f(trail.z*210.,p.x*1.3));
     let smear=contact*.16+clean*bands*rain*.031;
-    let reflection=vec3f(.041,.052,.059)*(.2+.8*sky)+vec3f(.12,.13,.14)*(edge*rain+dusty);
+    let reflection=vec3f(.041,.052,.059)*(.2+.8*sky)+vec3f(.12,.13,.14)*(edge*rain+dusty)
+        +vec3f(.32,.367,.4)*indoor*(.21+.79*sky);
     let gleam=vec3f(.76,.87,1.)*(.105+sky*.96)*(bead.y+.31*contact);
     let opacity=.035+.17*graze+.21*dusty+mist+water*.045+bead.x*.58+smear;
     return vec4f(reflection+gleam,clamp(opacity,.015,.85));

@@ -83,6 +83,18 @@ define_controls! {
     ApexAnnounce = (2, 163, 171, 55, 21),
     ApexStop = (2, 76, 67, 118, 24),
     ApexDestination = (2, 76, 93, 118, 24),
+    ClimatePower = (5, 197, 145, 31, 32),
+    ClimateMode = (5, 233, 145, 31, 32),
+    ClimateFan = (5, 269, 145, 31, 32),
+    ClimateVents = (5, 305, 145, 31, 32),
+    ClimateFresh = (5, 341, 145, 31, 32),
+    ClimateDown = (5, 407, 145, 31, 32),
+    ClimateUp = (5, 449, 145, 31, 32),
+    SalonLamps = (5, 238, 268, 33, 33),
+    SalonAuto = (5, 384, 268, 37, 35),
+    CollectorUp = (5, 238, 358, 33, 33),
+    CollectorDown = (5, 326, 358, 33, 33),
+    OisReset = (5, 414, 446, 33, 33),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 5] = [

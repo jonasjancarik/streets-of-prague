@@ -49,7 +49,7 @@ and estimated physics are documented separately and are not operating instructio
   covers the left pedal and SKLUZ key, automatic sanding under braking,
   the three pairs of sanders and yellow drive bars during slip control.
 * [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
-  operation, automatic closing and obstruction handling.
+  operation, automatic closing and obstruction handling. The two collector keys are described on page 6.
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
   automatic heater cutouts and the battery circuit.
 * [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the top strip, the speed selectors, the low-speed functions of
@@ -58,10 +58,14 @@ and estimated physics are documented separately and are not operating instructio
   press gives two four-way pictures. The game estimates camera numbering
   and the default channel pairs from these sources.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
-
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the microphone, seven cab
   climate keys, saloon ventilation, lighting and collector controls.
+  The four-degree trim range and automatic modes follow the handbook.
+  The thermostat, air and heat flow, visibility through the glass and time
+  to raise the collector are estimates for the game. The roof linkage
+  is fitted to the project's [single-arm pantograph](../assets/trams/build.py#L296)
+  and its [mount on the leading section](../assets/trams/build.py#L407).
 * [Page 12](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=12)
   identifies the APEX touch fields, intercom and display fault messages.
   The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)

@@ -24,6 +24,24 @@ fn windscreen(s: &sop_core::trams::t15::Wiper) -> f32 {
     history as f32
 }
 
+/// The fixed equipment row is shared with the wiper mechanism. Its
+/// unused speed/effort and route fields drive the APEX and auxiliary rack.
+fn equipment_word(p:&sop_core::trams::t15::Panel,stop:u32,destination:usize)->f32{
+    let e=&p.equipment;
+    let bits=(stop&63) | ((destination as u32)<<6)
+        | (u32::from(e.enabled)<<7)
+        | ((e.mode as u32)<<8)
+        | (u32::from(e.fan)<<10)
+        | (u32::from(e.vents)<<12)
+        | (u32::from(e.recirculate)<<14)
+        | ((e.target().clamp(0.,31.) as u32)<<15)
+        | (u32::from(e.in_salon(p.supply))<<20)
+        | (u32::from(e.backup_lamps)<<22)
+        | (u32::from(e.collector_up)<<23);
+    debug_assert!(bits < 1<<24);
+    bits as f32
+}
+
 /// Cab pose rows use integer fields exactly representable in f32 (24 bits).
 /// These match cab_motion/cab_finish in sop-render's instruments.wgsl. Clock,
 /// SI motion, door animations and the timetable all come from this same frame.
@@ -345,16 +363,18 @@ impl Pictures {
                                     | (u32::from(p.vigilance.tripped)<<9)
                                     | (u32::from(p.rescue_cutout)<<10)
                                     | (u32::from(p.terminal)<<11)
+                                    | (u32::from(p.equipment.reboot>0.)<<13)
+                                    | (u32::from(!p.equipment.powered())<<14)
                             })
                         }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {
                             let mut blade = instruments;
                             if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
                                 blade[5]=windscreen(&c.panel.sweep);
-                                // The fixed auxiliaries share this pose with
-                                // the blade. APEX reads the scheduled stop and
-                                // destination without depending on blade travel.
-                                blade[7]=(((instruments[7] as u32)&63)|((destination as u32)<<6)) as f32;
+                                let e=&c.panel.equipment;
+                                blade[6]=(((e.collector*511.).round() as u32)
+                                    | (((e.mist*255.).round() as u32)<<9)) as f32;
+                                blade[7]=equipment_word(&c.panel,instruments[7] as u32,destination);
                             }
                             blade
                         }else if draw==sop_render::tram_service::cab::LEVER {

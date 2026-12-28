@@ -136,6 +136,7 @@ mod tests {
         drop((old_cpu,old_gpu));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
         eprintln!("actual37routes/184layers/14144rows: storage={storage:?},portable={portable:?}; same96B and complete old/current+candidate+Queue invoice");
         let mut frame = Frame::new();
+        assert_eq!(cab::collector_parts(&source).map(|p|p.len()),[108,72,36]);
         let fitted = cab::replaced_parts(&source);
         assert_eq!(fitted.each_ref().map(|r| r.len()), [936,300,192], "street desk, raised plinth and fixed blade");
         assert!(fitted.into_iter().flatten().all(|j|source.vertices[j].uv==[0.;2]));

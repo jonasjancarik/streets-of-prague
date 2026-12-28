@@ -312,6 +312,63 @@ export async function paint({font,width,height,stops}){
   button('ApexStop',76,67,118,24);
   button('ApexDestination',76,93,118,24);
 
+  // Equipment rack below the terminal. Use the unprinted upper-right
+  // corner of the wiper panel and the hidden patch behind the APEX glass.
+  side=5;
+  g.setTransform(s,0,0,s,228*s,328*s);
+  g.fillStyle=grey;g.fillRect(0,0,204,76);
+  box(102,38,201,73,9,'#929292',ink,1.1);
+  box(169,22,55,34,2,black,'#575757');
+  const switches=['Power','Mode','Fan','Vents','Fresh','Down','Up'];
+  const commandX=[15,39,63,87,111,155,183];
+  for(const [k,v] of commandX.entries()){
+    box(v,59,18.5,18.5,9.25,black,ink,.8);
+    if(k===0)path('M12 55A5 5 0 1 0 18 55M15 53V58',ink,1.45);
+    if(k===1)symbol('air',v,59,.73);
+    if(k===2){
+      g.save();g.translate(v,59);
+      for(let j=0;j<4;j++){path('M0 0Q-5 -7 0 -7Q4 -6 0 0',null,0,ink);g.rotate(Math.PI/2);}
+      g.restore();
+    }
+    if(k===3)symbol('up',v,59,.66);
+    if(k===4)path('M105 59H117M114 56L117 59L114 62M108 56L105 59L108 62',ink,1.2);
+    if(k>4)label(k===5?'−':'+',v,59,13);
+    button('Climate'+switches[k],174+Math.round(v*1.5),145,31,32);
+  }
+  for(const [j,x] of [39,63,87,111].entries())for(let k=0;k<4;k++){
+    const y=10+10.3*k;
+    if(j===3&&k<2)continue;
+    box(x,y,7.8,7.8,4,black,ink,.5);
+    label([['A','≈','❄','≋'],['A','I','II','III'],['A','↑','↕','↓'],['','','→','↺']][j][k],x,y,6,6.6);
+  }
+  g.setTransform(s,0,0,s,1280*s,75*s);
+  g.fillStyle='black';g.fillRect(0,0,160,142);
+  function stack(x,y,legend,hotKey){
+    box(x,y,24,33,5,'#767676',ink,.85);
+    label(legend,x,y-22,5.9,42,ink,650);
+    box(x,y+6,13,13,6.5,key,ink,.85);
+    box(x,y-8,11,11,5.5,'#eee');
+    if(hotKey)button(hotKey,166+x*2,194+(y+6)*2,33,33);
+  }
+  stack(36,31,'ZÁŘIVKY','SalonLamps');
+  path('M31 23H41M32 25V26M36 25V26M40 25V26',black,1);
+  box(109,31,66,33,5,'#787878',ink,.7);
+  box(109,37,13,13,6.5,key,ink,.85);
+  label('SALÓN',109,9,6.8);
+  path('M106 36A3.5 3.5 0 1 0 112 36M109 33V37',ink,.8);
+  button('SalonAuto',384,268,37,35);
+  for(const x of [88,109,130])box(x,21,6,6,3,'#eee');
+  label('AUTO',109,28,5.3);
+  symbol('air',130,29,.41);
+  stack(36,76,'SBĚRAČ|NAHORU','CollectorUp');
+  stack(80,76,'SBĚRAČ|DOLŮ','CollectorDown');
+  for(const x of [36,80])path('M'+x+' 64l4 4 -4 3 -4 -3ZM'+(x-4)+' 63h8',black,.85);
+  stack(36,120,'UZEMNĚNÍ');
+  path('M36 108V112M32 112H40M33 114H39M35 116H37',black,.85);
+  stack(80,120,'REZERVA');
+  stack(124,120,'RESET OIS','OisReset');
+  label('OIS',124,112,5,10,black);
+
   // LCD underprint. Bold numerals and rules retain their weight at cab distance.
   g.setTransform(s,0,0,s,440*s,320*s);
   g.fillStyle='black';g.fillRect(0,0,424,320);

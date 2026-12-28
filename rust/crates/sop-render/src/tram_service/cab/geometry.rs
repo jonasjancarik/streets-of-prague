@@ -119,14 +119,24 @@ impl Mesh<'_> {
                 };
                 let l = radial(i);
                 let h = radial(i + 1);
-                for (ax, radius, d) in [
+                let pair = [
                     (a, r, l),
                     (b, s, l),
                     (b, s, h),
                     (b, s, h),
                     (a, r, h),
                     (a, r, l),
-                ] {
+                ];
+                // A zero-radius cap is a fan. Leave out its second,
+                // zero-area triangle and spend those vertices on fittings.
+                let visible = if s == 0. {
+                    &pair[3..]
+                } else if r == 0. {
+                    &pair[..3]
+                } else {
+                    &pair[..]
+                };
+                for &(ax, radius, d) in visible {
                     let v = vec3(ax, 0., 0.) + d * radius;
                     let n = vec3(slope.x, 0., 0.) + d * slope.y;
                     self.vertex(
@@ -280,6 +290,9 @@ impl Mesh<'_> {
                 continue;
             }
             let (side, x, y, w, h) = button.key();
+            if side == 5 {
+                continue;
+            }
             (self.base, self.rot) = plate(side);
             let p = local(side, x, y, 0.);
             let id = button as u32;
@@ -582,32 +595,6 @@ impl Mesh<'_> {
         for z in [-0.29, 0.29] {
             self.face(vec3(0.914, -0.543, z), 0.017, 0.017, BLACK, SCREW);
         }
-        // Spring clip and microphone handset beside the equipment rack.
-        self.place(vec3(0.44, -0.566, 0.458), Quat::from_rotation_y(-0.31));
-        self.block(Vec3::ZERO, vec3(0.023, 0.203, 0.084), DARK, SEAL);
-        self.block(
-            vec3(-0.025, 0.002, 0.),
-            vec3(0.041, 0.157, 0.063),
-            BLACK,
-            VINYL,
-        );
-        for y in [-0.075, 0.075] {
-            self.block(
-                vec3(-0.049, y, 0.),
-                vec3(0.044, 0.054, 0.072),
-                RUBBER,
-                VINYL,
-            );
-            self.face(vec3(-0.072, y, 0.), 0.04, 0.029, BLACK, GRILLE);
-        }
-        self.tube(
-            vec3(-0.024, -0.088, 0.),
-            vec3(-0.033, -0.231, 0.),
-            0.007,
-            DARK,
-            SEAL,
-            10,
-        );
     }
 
     fn cabinet(&mut self) {
@@ -634,20 +621,19 @@ impl Mesh<'_> {
         );
         for s in [-1., 1.] {
             let at = |x, y, z| vec3(x, y, z * s);
+            // The right cabinet terminates against the diagonal rack.
+            let (start, end) = if s > 0. { (0.574, 0.91) } else { (0.168, 0.91) };
+            let mid = (start + end) * 0.5;
+            let len = end - start;
+            self.block(at(mid, -0.841, 0.58), vec3(len, 0.782, 0.455), IVORY, SATIN);
             self.block(
-                at(0.556, -0.841, 0.58),
-                vec3(0.722, 0.782, 0.455),
-                IVORY,
-                SATIN,
-            );
-            self.block(
-                at(0.538, -0.435, 0.585),
-                vec3(0.752, 0.041, 0.485),
+                at(mid, -0.435, 0.585),
+                vec3(len, 0.041, 0.485),
                 BLACK,
                 VINYL,
             );
             self.tube(
-                at(0.165, -0.425, 0.342),
+                at(start, -0.425, 0.342),
                 at(0.894, -0.425, 0.342),
                 0.016,
                 GRAPHITE,
@@ -655,8 +641,8 @@ impl Mesh<'_> {
                 16,
             );
             self.block(
-                at(0.54, -0.411, 0.578),
-                vec3(0.73, 0.016, 0.456),
+                at(mid, -0.411, 0.578),
+                vec3(len - 0.007, 0.016, 0.456),
                 GRAPHITE,
                 TOP,
             );
@@ -680,20 +666,25 @@ impl Mesh<'_> {
                     SATIN,
                 );
             }
-            self.block(
-                at(0.408, -0.641, 0.35),
-                vec3(0.22, 0.283, 0.008),
-                BLACK,
-                SEAL,
-            );
-            self.block(
-                at(0.408, -0.641, 0.345),
-                vec3(0.21, 0.273, 0.005),
-                IVORY,
-                SATIN,
-            );
+            if s < 0. {
+                self.block(
+                    at(0.408, -0.641, 0.35),
+                    vec3(0.22, 0.283, 0.008),
+                    BLACK,
+                    SEAL,
+                );
+                self.block(
+                    at(0.408, -0.641, 0.345),
+                    vec3(0.21, 0.273, 0.005),
+                    IVORY,
+                    SATIN,
+                );
+            }
             for z in [0.382, 0.728] {
                 for x in [0.225, 0.702] {
+                    if x < start {
+                        continue;
+                    }
                     self.card(
                         at(x, -0.402, z),
                         Vec3::Z * 0.014,
@@ -725,36 +716,7 @@ impl Mesh<'_> {
             );
             self.place(Vec3::ZERO, Quat::IDENTITY);
         }
-        // Radio cradle, front edge of the right-hand equipment rack.
-        self.place(vec3(0.412, -0.587, 0.696), Quat::from_rotation_y(-0.827));
-        self.block(Vec3::ZERO, vec3(0.094, 0.31, 0.309), BLACK, VINYL);
-        self.block(
-            vec3(-0.053, 0.08, 0.),
-            vec3(0.014, 0.081, 0.225),
-            GREY,
-            SATIN,
-        );
-        self.face(vec3(-0.061, 0.084, -0.032), 0.106, 0.045, DARK, 54);
-        for z in [0.044, 0.081] {
-            self.turned(
-                vec3(-0.062, 0.085, z),
-                -Vec3::X,
-                &[
-                    (0., 0.014, GREY, VINYL),
-                    (0.018, 0.014, BLACK, SEAL),
-                    (0.019, 0., BLACK, 0),
-                ],
-                10,
-            );
-        }
-        for y in [0., -0.049, -0.098] {
-            self.block(
-                vec3(-0.05, y, 0.),
-                vec3(0.012, 0.035, 0.255),
-                GRAPHITE,
-                SATIN,
-            );
-        }
+
         // Hidden end of the rolling blind and the hand rail on its hem.
         self.place(Vec3::ZERO, Quat::IDENTITY);
         self.tube(
@@ -905,6 +867,110 @@ impl Mesh<'_> {
         self.face(Vec3::ZERO, 0.024, 0.024, BLACK, KEY + Button::Bell as u32);
     }
 
+    fn equipment(&mut self) {
+        (self.base, self.rot) = plate(5);
+        // Sheet, folded top rail and mounting surround. The two printed
+        // areas live on the same plane used for physical pointer tests.
+        self.block(vec3(0.077, 0., 0.), vec3(0.154, 0.60, 0.518), BLACK, VINYL);
+        self.block(
+            vec3(0.042, 0.307, 0.),
+            vec3(0.126, 0.031, 0.524),
+            GRAPHITE,
+            VINYL,
+        );
+        self.tube(
+            vec3(-0.012, 0.299, -0.26),
+            vec3(-0.012, 0.299, 0.26),
+            0.0145,
+            BLACK,
+            VINYL,
+            10,
+        );
+        self.block(
+            local(5, 327, 113, 0.001),
+            vec3(0.006, 0.127, 0.321),
+            DARK,
+            SEAL,
+        );
+        self.card(
+            local(5, 327, 113, 0.0045),
+            Vec3::Z * 0.306,
+            Vec3::Y * 0.114,
+            IVORY,
+            54,
+            [228., 328., 204., 76.],
+        );
+        self.card(
+            local(5, 326, 336, 0.0045),
+            Vec3::Z * 0.320,
+            Vec3::Y * 0.284,
+            BLACK,
+            57,
+            [1280., 75., 160., 142.],
+        );
+        for x in [18, 502] {
+            for y in [22, 571] {
+                self.face(local(5, x, y, 0.002), 0.016, 0.016, STEEL, SCREW);
+            }
+        }
+        // Recessed safety covers stay closed. They have no input targets.
+        for x in [222, 323, 424] {
+            self.block(
+                local(5, x, 534, 0.007),
+                vec3(0.013, 0.073, 0.065),
+                DARK,
+                SEAL,
+            );
+            self.face(local(5, x, 534, 0.014), 0.053, 0.06, RED, 58);
+        }
+        // Receiver and a second, ivory palm microphone on its spring clip.
+        self.block(
+            local(5, 55, 188, 0.019),
+            vec3(0.034, 0.238, 0.068),
+            RUBBER,
+            SEAL,
+        );
+        self.block(
+            local(5, 55, 188, 0.048),
+            vec3(0.035, 0.204, 0.044),
+            DARK,
+            VINYL,
+        );
+        for y in [96, 280] {
+            self.block(
+                local(5, 55, y, 0.067),
+                vec3(0.056, 0.062, 0.068),
+                BLACK,
+                VINYL,
+            );
+            self.face(local(5, 55, y, 0.096), 0.043, 0.031, DARK, GRILLE);
+        }
+        let mic = local(5, 138, 293, 0.004);
+        self.turned(
+            mic,
+            -Vec3::X,
+            &[
+                (0., 0.034, BLACK, SEAL),
+                (0.023, 0.047, IVORY, SATIN),
+                (0.053, 0.047, IVORY, SATIN),
+                (0.071, 0.036, IVORY, SATIN),
+                (0.073, 0., IVORY, SATIN),
+            ],
+            10,
+        );
+        self.face(mic - Vec3::X * 0.074, 0.066, 0.051, DARK, 59);
+        for (x, y) in [(55, 298), (139, 336)] {
+            self.tube(
+                local(5, x, y, 0.051),
+                local(5, x + 6, 599, 0.037),
+                0.006,
+                BLACK,
+                60,
+                6,
+            );
+        }
+    }
+
     fn wiper(&mut self) {
         self.place(Vec3::ZERO, Quat::IDENTITY);
         // The shader fits both parallel arms and the segmented rubber edge
@@ -945,6 +1011,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     m.controller();
     let blade = m.n as u32;
     m.wiper();
+    m.equipment();
     (m.base, m.rot) = plate(2);
     m.face(local(2, 105, 119, 0.0015), 0.176, 0.132, BLACK, 2);
     [
