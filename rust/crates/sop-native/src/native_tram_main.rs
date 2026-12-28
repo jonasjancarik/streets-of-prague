@@ -328,6 +328,8 @@ impl State {
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
+        at_desk:bool,
+        hover:Option<sop_render::tram_service::cab::Button>,
     ) -> Option<(&[String],sop_render::DepartureBadges)> {
         let mut badges=sop_render::DepartureBadges::default();
         use std::fmt::Write;
@@ -399,6 +401,10 @@ impl State {
                 }
                 if let Some(run) = &d.duty {
                     for row in &mut self.rows[1..9] { row.clear(); }
+                    if at_desk {
+                        self.rows[0].clear();
+                        let _=write!(self.rows[0],"TRAM {}    15T    {:.0} KM/H",line.reference,v.speed*3.6);
+                    }
                     let gap = line.stop_gap(v);
                     let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
                         line.headsign(o.service.front(v)), line.speed_limit(o.service.front(v))*3.6);
@@ -407,12 +413,24 @@ impl State {
                         self.rows[3].push_str(hud.text("RESCUE   CLICK LEFT STOP AT REST","ZÁCHRANNÁ BRZDA   V KLIDU STISKNI LEVÝ STOP"));
                     } else if d.t15.is_some_and(|c|c.emergency_latched) {
                         self.rows[3].push_str(hud.text("EMERGENCY   CLICK RIGHT STOP AT REST","NOUZOVÁ BRZDA   V KLIDU STISKNI PRAVÝ STOP"));
+                    } else if let Some(c)=d.t15 && c.panel.interlocked() {
+                        use sop_core::trams::t15::Supply;
+                        self.rows[3].push_str(match c.panel.supply {
+                            Supply::Disconnected=>hud.text("BATTERY OFF","BATERIE VYPNUTA"),
+                            Supply::Off|Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
+                            _=>hud.text("CAB DOOR","DVEŘE KABINY"),
+                        });
                     } else if run.obstructed != 0 {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
                     } else { self.rows[3].push_str(if run.warning > 0. {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
                         else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
                     let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    if let Some(key)=hover {
+                        self.rows[4].clear();
+                        self.rows[4].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6));
+                    }
                     return Some((&self.rows[..5],badges));
                 }
                 if let Some(mission) = mission {

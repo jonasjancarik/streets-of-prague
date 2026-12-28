@@ -234,11 +234,40 @@ impl App {
         let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
         let Some(d)=v.manual.as_mut() else {return Ok(())};
         let Some(c)=d.t15.as_mut() else {return Ok(())};
-        use sop_core::trams::t15::Exterior;
+        use sop_core::trams::t15::{Exterior,Supply};
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
+        if p.supply==Supply::Disconnected &&
+           !matches!(button,BatteryOn|Emergency|Rescue|CabDoorClose|Close){return Ok(());}
+        if button==Close {p.cab_open=false;}
         match button {
+            BatteryOn => {
+                if p.supply==Supply::Disconnected {p.power(Supply::Off,v.speed);}
+            }
+            BatteryOff => p.power(Supply::Disconnected,v.speed),
+            SystemOff => p.power(Supply::Off,v.speed),
+            Standby => p.power(Supply::Standby,v.speed),
+            Traction => p.power(Supply::Traction,v.speed),
+            HeatGlass|HeatMirrors|HeatFoot => p.heat(button as usize-HeatGlass as usize),
+            FootUp => p.footrest=(p.footrest+1).min(4),
+            FootDown => p.footrest=p.footrest.saturating_sub(1),
+            CabDoorOpen => {if v.speed==0. {p.cab_open=true;}}
+            CabDoorClose => p.cab_open=false,
+            Volume => {p.volume=(p.volume+1)%4;p.volume_left=2.;}
+            Help => p.help=!p.help,
+            PointCoast | PointThrow => {
+                p.point_pulse(button==PointThrow);
+                // Scheduled runs keep their booked path. Free driving uses
+                // the same real graph and next switch as A/D.
+                if d.duty.is_none(){
+                    let turn=if button==PointCoast{0}else{
+                        d.options.iter().find(|o|o.turn!=d.preference).map_or(0,|o|o.turn)
+                    };
+                    d.choose(turn);
+                }
+            }
+            Single => p.sweep.single(),
             Dim | Bright => {
                 p.lamp_level=(p.lamp_level+if button==Bright {1}else{-1}).clamp(-3,3);
             }
@@ -271,7 +300,7 @@ impl App {
                 if p.page==3 && v.speed==0. {p.trip_m=0.;}
                 p.page=0;
             }
-            Reset => {p.page=0;p.limit=0;}
+            Reset => {p.page=0;p.limit=0;p.help=false;p.volume_left=0.;}
             Hazard => p.hazards=!p.hazards,
             Fog => {
                 if p.exterior!=Exterior::Off {p.fog=!p.fog;}

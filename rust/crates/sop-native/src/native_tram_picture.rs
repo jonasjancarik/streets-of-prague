@@ -30,21 +30,21 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let flags = u32::from(d.doors) | (u32::from(warning)<<1)
         | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
         | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
-        | (u32::from(run.is_some())<<5) | (u32::from(d.locked)<<6)
+        | (u32::from(run.is_some())<<5) | (u32::from(d.locked || panel.interlocked())<<6)
         | (u32::from(run.map_or(0, |r| r.obstructed))<<7)
         | (((ctl.brightness+3) as u32)<<13)
         | (u32::from(ctl.emergency_latched)<<16)
-        | (u32::from(ctl.pressed)<<17)
-        | (u32::from(panel.night)<<23);
+        | (u32::from(ctl.pressed)<<17);
     let presets=if panel.camera_auto {[u8::from(d.doors||d.locked);2]}else{panel.camera};
     let mirrors=panel.mirrors.into_iter().flatten().enumerate()
         .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)))
         | (u32::from(presets[0])<<20) | (u32::from(presets[1])<<22);
     let settings=u32::from(panel.limit)
+        | (u32::from(panel.night)<<6)
         | (u32::from(panel.right)<<7)
         | (u32::from(panel.automatic)<<8)
         | (released<<9)
-        | (u32::from(run.is_some_and(|r|r.automatic))<<15)
+        | (u32::from(run.is_some_and(|r|r.automatic && r.demand))<<15)
         | (u32::from(panel.lamp_test>0.)<<16)
         | (((panel.lamp_level+3) as u32)<<17)
         | (u32::from(ctl.rescue_latched)<<20)
@@ -67,8 +67,23 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
     let limit=(line.speed_limit(front)*3.6).round().clamp(0.,63.) as u32;
     let trip=((panel.trip_m/10.) as u32)%4096;
     let extra=stop|(limit<<6)|(trip<<12);
-    debug_assert!([flags,settings,mirrors,signals,extra].iter().all(|v|*v<(1<<24)));
-    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32,
+    // Quantise only the visual pose (0.01 km/h and 0.1% of handle travel)
+    // to leave a separate 24-bit word for the auxiliary equipment.
+    let motion=((v.speed*360.).round() as u32) | ((((ctl.handle+1.)*1000.).round() as u32)<<13);
+    let aux=panel.supply as u32
+        | (u32::from(panel.heaters[0]>0.)<<2)
+        | (u32::from(panel.heaters[1]>0.)<<3)
+        | (u32::from(panel.heaters[2]>0.)<<4)
+        | (u32::from(panel.footrest)<<5)
+        | (((panel.cab_stroke*255.).round() as u32)<<8)
+        | (u32::from(panel.volume)<<16)
+        | (u32::from(panel.volume_left>0.)<<18)
+        | (u32::from(panel.help)<<19)
+        | (u32::from(panel.point)<<20)
+        | (u32::from(run.is_some_and(|r|r.demand))<<22)
+        | (u32::from(panel.cab_open)<<23);
+    debug_assert!([motion,aux,flags,settings,mirrors,signals,extra].iter().all(|v|*v<(1<<24)));
+    [motion as f32,aux as f32,flags as f32,clock.rem_euclid(86400.) as f32,
      settings as f32,mirrors as f32,signals as f32,extra as f32]
 }
 

@@ -778,6 +778,11 @@ impl App {
             cs:self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,attribution:Default::default(),fit:Default::default(),
             fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
     }
+    pub(super) fn tram_hover(&self)->Option<sop_render::tram_service::cab::Button>{
+        let [x,y]=self.pointer.position?;
+        let (panel,_)=self.driver_panel()?;
+        panel.hit(x,y)
+    }
     fn driver_panel(&self) -> Option<(sop_render::tram_service::cab::Panel,u64)> {
         if self.game.view!=View::Eye || self.game.paused || self.photo.active()
             || self.desktop.drag.is_some() || self.occluded || self.suspended

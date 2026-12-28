@@ -377,6 +377,7 @@ mod native_tram;
 mod native_tram_service;
 #[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
 mod native_tram_picture;
+mod native_tram_labels;
 #[allow(dead_code)]
 mod native_tram_environment;
 #[allow(dead_code)]
@@ -10517,9 +10518,31 @@ impl App {
             }
         }
         if self.game.view==View::Eye&&let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()){
-            match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;
-                let desk=v.manual.as_ref().is_some_and(|d| d.t15.is_some());
-                let pitch=(self.game.orbit_pitch-if desk {0.142}else{0.}).clamp(-1.54,1.54);let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
+            match owner.driver_frame(&world){
+                Ok(Some(frame))=>{
+                    let v=owner.ride.actual(&owner.service).expect("actual cab owner");
+                    let desk=v.manual.as_ref().is_some_and(|d| d.t15.is_some());
+                    let pitch=(self.game.orbit_pitch-if desk {0.102}else{0.}).clamp(-1.54,1.54);
+                    let mut camera=self.camera.unwrap();
+                    let eye=frame.w_axis.truncate();
+                    camera.eye=eye.to_array();
+                    if desk {
+                        // Read the same pitched front-section frame as the desk.
+                        // A track sample at the articulation can differ on a curve.
+                        let (s,c)=self.game.orbit_yaw.sin_cos();
+                        let forward=glam::dvec3(c*pitch.cos(),pitch.sin(),-s*pitch.cos());
+                        camera.target=(eye+frame.transform_vector3(forward)).to_array();
+                        camera.up=frame.y_axis.truncate().to_array();
+                    } else {
+                        let h=v.parts[2].angle+self.game.orbit_yaw;
+                        camera.target=(eye+glam::dvec3(h.cos()*pitch.cos(),pitch.sin(),-h.sin()*pitch.cos())).to_array();
+                        camera.up=[0.,1.,0.];
+                    }
+                    self.camera=Some(camera);
+                }
+                Ok(None)=>{self.camera=previous_camera;return;}
+                Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}
+            }
         }
         // Source upgrades can replace a Scene ticket while an unrelated car
         // still awaits presentation support. Publish the matching bench/static
@@ -10802,6 +10825,8 @@ impl App {
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
         let weather_height = self.camera.map(|camera| self.weather_view(camera).1);
+        let at_desk=self.game.view==View::Eye && self.tram_service.driving();
+        let cab_hover=if at_desk && !self.pad.using_pad(){self.tram_hover()}else{None};
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -11292,7 +11317,7 @@ impl App {
                     takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none(),
                 })
             };
-            if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
+            if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);

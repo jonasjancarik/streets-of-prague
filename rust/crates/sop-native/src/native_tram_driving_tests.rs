@@ -82,7 +82,7 @@ fn actual_driver(){
     let (drive,start)=owner.prepare_takeover(&budget).unwrap();owner.commit_takeover(drive,start).unwrap();
     let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);
     for (a,b) in before.into_iter().zip(after.parts){assert!((a.x-b.x).hypot(a.y-b.y)<1e-8);assert!((a.angle-b.angle).sin().abs()<1e-8);}
-    let eye=owner.driver_eye(&Flat).unwrap().unwrap();assert!(eye.into_iter().all(f64::is_finite));
+    let frame=owner.driver_frame(&Flat).unwrap().unwrap();assert!(frame.is_finite() && (frame.determinant()-1.).abs()<1e-8);
     assert!(after.manual.as_ref().unwrap().t15.is_some());
     let initial=after.station;let fixed=1./60.;let mut switches=0;
     // At a platform a prior wait remains visible to the other tram until
