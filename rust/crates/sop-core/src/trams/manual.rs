@@ -257,6 +257,7 @@ impl Route {
 pub struct Controls {
     pub movement: f64,
     pub wet: f64,
+    pub outside_c: f32,
     pub turn: f64,
     pub brake: bool,
     pub aim: Option<(f64, f64)>,
@@ -423,7 +424,12 @@ impl Drive {
             self.nudge(turn);
         }
         self.turning = turn;
-        if let Some(c) = &mut self.t15 { c.tick_panel(dt); }
+        if let Some(c) = &mut self.t15 {
+            c.wet = ctl.wet;
+            c.panel.equipment.outside_c = ctl.outside_c;
+            c.panel.equipment.passengers = self.doors;
+            c.tick_panel(dt);
+        }
         if self.locked {
             if let Some(c) = &mut self.t15 {
                 c.park_tick(dt, ctl.movement);
@@ -433,7 +439,6 @@ impl Drive {
             return Ok(None);
         }
         if let Some(c) = &mut self.t15 {
-            c.wet = ctl.wet;
             *speed = c.step(*speed, dt, ctl.movement, ctl.brake);
         } else {
             let a = if ctl.brake {

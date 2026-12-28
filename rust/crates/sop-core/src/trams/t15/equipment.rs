@@ -1,0 +1,243 @@
+//! Auxiliary panel under the APEX. Key order and modes follow DPP's
+//! July 2012 handbook, pp. 6 and 11. The thermal model, set points and
+//! collector travel time are approximate game parameters.
+use super::Supply;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[repr(u8)]
+pub enum Mode {
+    #[default]
+    Auto,
+    Air,
+    Cool,
+    Heat,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Equipment {
+    pub enabled: bool,
+    pub mode: Mode,
+    /// 0 = automatic, values 1..3 override just this function.
+    pub fan: u8,
+    pub vents: u8,
+    pub recirculate: bool,
+    pub trim: i8,
+    pub cabin_c: f32,
+    pub salon_c: f32,
+    pub outside_c: f32,
+    pub blower: f32,
+    pub mist: f32,
+    pub salon_auto: bool,
+    pub backup_lamps: bool,
+    pub collector_up: bool,
+    pub collector: f32,
+    pub reboot: f32,
+    pub passengers: bool,
+}
+impl Default for Equipment {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: Mode::Auto,
+            fan: 0,
+            vents: 0,
+            recirculate: false,
+            trim: 0,
+            cabin_c: 22.,
+            salon_c: 20.,
+            outside_c: 13.,
+            blower: 0.25,
+            mist: 0.,
+            salon_auto: true,
+            backup_lamps: false,
+            collector_up: true,
+            collector: 1.,
+            reboot: 0.,
+            passengers: false,
+        }
+    }
+}
+
+impl Equipment {
+    /// The game weather has no thermometer. Approximate a diurnal air
+    /// temperature, using the active season and precipitation only.
+    pub fn ambient(day: f64, clock: f64, wet: f64, snow: f64) -> f32 {
+        let season = ((day - 198.) * std::f64::consts::TAU / 365.).cos();
+        let sun = ((clock - 15. * 3600.) * std::f64::consts::TAU / 86400.).cos();
+        let t = 10.4 + 10.9 * season + 4.3 * sun - wet * 2.7;
+        if snow > 0.1 {
+            t.min(1.) as f32
+        } else {
+            t as f32
+        }
+    }
+    pub fn powered(&self) -> bool {
+        self.collector_up && self.collector >= 1.
+    }
+    pub fn request_collector(&mut self, raised: bool, speed: f64, supply: Supply) {
+        if speed == 0. && supply != Supply::Disconnected {
+            self.collector_up = raised;
+        }
+    }
+    pub fn toggle(&mut self) {
+        self.enabled = !self.enabled;
+        if self.enabled {
+            self.mode = Mode::Auto;
+            self.fan = 0;
+            self.vents = 0;
+            self.recirculate = false;
+        }
+    }
+    pub fn next_mode(&mut self) {
+        if self.enabled {
+            self.mode = match self.mode {
+                Mode::Auto => Mode::Air,
+                Mode::Air => Mode::Cool,
+                Mode::Cool => Mode::Heat,
+                Mode::Heat => Mode::Auto,
+            };
+        }
+    }
+    pub fn offset(&mut self, delta: i8) {
+        if self.enabled && self.mode == Mode::Auto {
+            self.trim = self.trim.saturating_add(delta).clamp(-4, 4);
+        }
+    }
+    pub fn target(&self) -> f32 {
+        (21. + (self.outside_c - 20.).max(0.) * 0.25 + self.trim as f32).round()
+    }
+    pub fn running(&self, supply: Supply) -> bool {
+        self.powered() && supply == Supply::Traction
+    }
+    pub fn in_salon(&self, supply: Supply) -> u8 {
+        if !self.running(supply) || !self.salon_auto {
+            0
+        } else if self.salon_c < 19. {
+            2
+        } else {
+            1
+        }
+    }
+    pub(super) fn tick(&mut self, dt: f32, supply: Supply, door: f32, heater: bool, wet: f32) {
+        self.reboot = (self.reboot - dt).max(0.);
+        if supply != Supply::Disconnected {
+            let goal = if self.collector_up { 1. } else { 0. };
+            let t = dt / 2.2;
+            self.collector += (goal - self.collector).clamp(-t, t);
+        }
+        let on = self.running(supply) && self.enabled;
+        let error = self.target() - self.cabin_c;
+        let demand = match self.mode {
+            Mode::Auto => (error * 0.4).clamp(-1., 1.),
+            Mode::Air => 0.,
+            Mode::Cool => -1.,
+            Mode::Heat => 1.,
+        };
+        let request = if !on {
+            0.
+        } else if self.fan > 0 {
+            self.fan as f32 / 3.
+        } else {
+            0.23 + 0.77 * demand.abs()
+        };
+        self.blower += (request - self.blower) * (dt / 0.85).min(1.);
+        let fresh = if self.recirculate { 0.1 } else { 1. };
+        let air = 0.0014 + 0.008 * door + 0.002 * fresh * self.blower;
+        let heating = if on { demand * self.blower * 0.235 } else { 0. };
+        let t = dt.min(5.);
+        self.cabin_c = (self.cabin_c
+            + t * ((self.outside_c - self.cabin_c) * air + heating + 0.003))
+            .clamp(5., 40.);
+        let loss = 0.001 + if self.passengers { 0.008 } else { 0. };
+        let warm = if self.in_salon(supply) == 2 {
+            0.059
+        } else {
+            0.
+        };
+        self.salon_c =
+            (self.salon_c + t * ((self.outside_c - self.salon_c) * loss + warm)).clamp(0., 42.);
+        // Defogging is distinct from the external sweep. Rooted at the
+        // windshield perimeter, it responds to fresh air and glass heat.
+        let wind = if self.vents == 1 {
+            1.
+        } else if self.vents == 0 {
+            0.8
+        } else {
+            0.22
+        };
+        let damp =
+            (wet * 0.67 + ((self.cabin_c - self.outside_c - 8.) / 25.).max(0.)).clamp(0., 1.);
+        let clear = if heater {
+            1.
+        } else {
+            self.blower * wind * (0.6 + fresh * 1.9)
+        };
+        let film = (damp - clear).clamp(0., 1.);
+        self.mist += (film - self.mist) * (dt / if film < self.mist { 4. } else { 46. }).min(1.);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn auto_trim_manual_cycle_and_direction_have_distinct_effects() {
+        let mut a = Equipment::default();
+        for _ in 0..5 {
+            a.offset(1);
+        }
+        assert_eq!(a.trim, 4);
+        a.next_mode();
+        a.offset(-1);
+        assert_eq!(a.trim, 4);
+        assert_eq!(a.mode, Mode::Air);
+        let mut cold = a;
+        cold.next_mode();
+        let mut hot = cold;
+        hot.next_mode();
+        for c in [&mut cold, &mut hot, &mut a] {
+            for _ in 0..120 {
+                c.tick(0.1, Supply::Traction, 0., false, 0.);
+            }
+        }
+        assert!(cold.cabin_c < a.cabin_c && a.cabin_c < hot.cabin_c);
+        hot.next_mode();
+        assert_eq!(hot.mode, Mode::Auto);
+        let mut a = Equipment {
+            fan: 2,
+            recirculate: true,
+            vents: 2,
+            outside_c: 2.,
+            ..Equipment::default()
+        };
+        a.toggle();
+        for _ in 0..150 {
+            a.tick(0.1, Supply::Traction, 0., false, 1.);
+        }
+        assert!(a.mist > 0.25);
+        a.toggle();
+        assert_eq!((a.vents, a.fan, a.recirculate), (0, 0, false));
+        for _ in 0..150 {
+            a.tick(0.1, Supply::Traction, 0., true, 1.);
+        }
+        assert!(a.mist < 0.01);
+    }
+    #[test]
+    fn opening_the_circuit_cuts_power_until_the_shoe_reaches_the_wire() {
+        let mut a = Equipment::default();
+        a.request_collector(false, 1., Supply::Traction);
+        assert!(a.powered());
+        a.request_collector(false, 0., Supply::Traction);
+        assert!(!a.powered());
+        a.tick(3., Supply::Traction, 0., false, 0.);
+        assert_eq!(a.collector, 0.);
+        a.request_collector(true, 0., Supply::Disconnected);
+        assert!(!a.collector_up);
+        a.request_collector(true, 0., Supply::Standby);
+        a.tick(2., Supply::Traction, 0., false, 0.);
+        assert!(!a.powered());
+        assert_eq!(a.in_salon(Supply::Traction), 0);
+        a.tick(0.3, Supply::Traction, 0., false, 0.);
+        assert!(a.powered());
+        assert_eq!(a.in_salon(Supply::Traction), 1);
+    }
+}

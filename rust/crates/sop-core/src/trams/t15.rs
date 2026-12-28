@@ -1,6 +1,8 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
 mod assistance;
+mod equipment;
 pub use assistance::{Sand, Vigilance};
+pub use equipment::{Equipment, Mode};
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
@@ -49,6 +51,7 @@ pub struct Panel {
     pub announcement: f32,
     /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
     pub terminal: u8,
+    pub equipment: Equipment,
     pub rail_stage: u8,
     pub rail_left: f32,
     /// The player inherits an energised desk when taking the shift.
@@ -188,6 +191,7 @@ impl Panel {
 
     pub fn interlocked(&self) -> bool {
         self.supply != Supply::Traction
+            || !self.equipment.powered()
             || self.rescue_cutout
             || self.cab_open
             || self.cab_stroke > 0.
@@ -203,6 +207,7 @@ impl Panel {
         // Opening the battery circuit never re-enables power on reconnection.
         self.supply = next;
         if matches!(next, Supply::Disconnected | Supply::Off) {
+            self.equipment.reboot = 0.;
             self.announcement = 0.;
             self.terminal = 0;
         }
@@ -322,7 +327,15 @@ impl Controller {
     }
 
     pub fn tick_panel(&mut self, dt: f64) {
-        self.panel.tick(dt as f32);
+        let p = &mut self.panel;
+        p.tick(dt as f32);
+        p.equipment.tick(
+            dt as f32,
+            p.supply,
+            p.cab_stroke,
+            p.heaters[0] > 0.,
+            self.wet as f32,
+        );
         self.panel.lamp_test = (self.panel.lamp_test - dt).max(0.);
         self.feedback_left = (self.feedback_left - dt).max(0.);
         if self.feedback_left == 0. {
