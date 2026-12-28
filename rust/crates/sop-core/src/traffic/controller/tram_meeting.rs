@@ -11,6 +11,8 @@ pub(super) struct Approach {
     half_width: f64,
     reach: f64,
     aim: f64,
+    left_turn: Option<LeftTurn>,
+    wait: bool,
 }
 
 impl Approach {
@@ -22,7 +24,30 @@ impl Approach {
             half_width: width * 0.5,
             reach,
             aim: f64::NEG_INFINITY,
+            left_turn: None,
+            wait: false,
         }
+    }
+
+    // Look past the junction before steering into it. Otherwise a car and
+    // tram side by side in different lanes see each other only after the
+    // car's nose has already started turning across the rails.
+    pub(super) fn preview(&mut self, car: Point, speed: f64, point: Point, angle: f64) {
+        let (s, c) = angle.sin_cos();
+        if self.lane[0] * s - self.lane[1] * c > 0.21 {
+            self.left_turn = Some(LeftTurn {
+                car,
+                nose: [
+                    point[0] + self.half_length * c,
+                    point[1] + self.half_length * s,
+                ],
+                speed,
+            });
+        }
+    }
+
+    pub(super) fn yield_to_tram(&self) -> bool {
+        self.wait
     }
 
     pub(super) fn observe(&mut self, o: Obstacle, tangent: Point) {
@@ -31,7 +56,17 @@ impl Approach {
         // The chord has arbitrary length. Exclude crossings, same-direction
         // tracks and any degenerate pair before projecting onto our lane.
         let projection = tx * fx + ty * fy;
-        if projection >= 0. || projection * projection < 0.96 * (tx * tx + ty * ty) {
+        let norm = tx * tx + ty * ty;
+        if projection >= 0. || norm < 1e-8 || projection * projection < 0.82 * norm {
+            return;
+        }
+        if !self.wait
+            && let Some(turn) = &self.left_turn
+        {
+            let d = norm.sqrt();
+            self.wait = turn.conflict(o, [tx / d, ty / d], self.half_length, self.half_width);
+        }
+        if projection * projection < 0.96 * norm {
             return;
         }
         let dx = o.x - self.origin[0];
@@ -50,6 +85,40 @@ impl Approach {
 
     pub(super) fn offset(&self) -> f64 {
         self.aim
+    }
+}
+
+#[derive(Debug)]
+struct LeftTurn {
+    car: Point,
+    nose: Point,
+    speed: f64,
+}
+
+impl LeftTurn {
+    fn conflict(&self, rail: Obstacle, [tx, ty]: Point, half_length: f64, half_width: f64) -> bool {
+        // Work in the frame of this section, including the tail as it clears.
+        // On a Czech two-way road the approaching car is on the left of the
+        // train. A parallel lane or a car already committed to the crossing
+        // must not be held across the tracks by this preview.
+        let across = |[x, y]: Point| (y - rail.y) * tx - (x - rail.x) * ty;
+        let clearance = rail.r + half_width;
+        let side = across(self.car);
+        let end = across(self.nose);
+        if side < clearance - 0.08 || end > clearance + 0.28 || end > side - 0.64 {
+            return false;
+        }
+        let along = |[x, y]: Point| (x - rail.x) * tx + (y - rail.y) * ty;
+        let gap = along(self.car);
+        if gap < -half_length - rail.r {
+            return false;
+        }
+        let advance = (gap - along(self.nose)).max(0.);
+        // How long until the rear of the car has left the conflict? Bound
+        // creeping speed so a stationary driver can use a real gap.
+        let duration = ((advance + half_length) / self.speed.max(2.5) + 0.4).min(4.5);
+        let train = (rail.vx * tx + rail.vy * ty).max(0.);
+        gap <= advance + rail.r + train * duration
     }
 }
 
@@ -87,6 +156,45 @@ mod tests {
         }
         assert!((1.09..1.11).contains(&p.offset()), "{}", p.offset());
         // Parking and available width clamp this request in controller::step.
+    }
+
+    #[test]
+    fn left_turn_waits_before_cutting_across_the_arbesovo_tracks() {
+        // Estate approaching Švandovo divadlo in the opposing lane.
+        // The driver had 3.10 m separation, closing at over 10 m/s.
+        let mut p = Approach::new([0., 0.], [1., 0.], 4.6, 1.8, 23.);
+        p.preview([0., 0.], 4.58, [9.8, 1.2], 0.64);
+        let mut tram = circle(16.12, 3.10);
+        tram.vx = -6.29;
+        p.observe(tram, [-7.7, 0.]);
+        assert!(p.yield_to_tram());
+        assert!(!p.offset().is_finite(), "both lanes already have room");
+        // A stopped train on the far side leaves a usable gap. The rear
+        // of a moving tram still holds the turn until it passes.
+        let mut clear = Approach::new([0., 0.], [1., 0.], 4.6, 1.8, 23.);
+        clear.preview([0., 0.], 0., [5.5, 0.7], 0.41);
+        for x in [-4.1, 16.12] {
+            clear.observe(circle(x, 3.1), [-7.7, 0.]);
+        }
+        assert!(!clear.yield_to_tram());
+        clear.observe(circle(-2.2, 3.1), [-7.7, 0.]);
+        assert!(clear.yield_to_tram());
+    }
+
+    #[test]
+    fn straight_right_turn_and_diverging_rails_do_not_stop_the_driver() {
+        for (next, angle, dir) in [
+            ([8., 0.], 0., [-1., 0.]),
+            ([6., -4.], -0.8, [-1., 0.]),
+            ([6., 2.], 0.6, [1., 0.]),
+            ([6., 2.], 0.6, [0., -1.]),
+            ([6., 2.], 0.6, [0., 0.]),
+        ] {
+            let mut p = Approach::new([0., 0.], [1., 0.], 4.6, 1.8, 23.);
+            p.preview([0., 0.], 4., next, angle);
+            p.observe(circle(6., 3.1), dir);
+            assert!(!p.yield_to_tram());
+        }
     }
 
     #[test]

@@ -881,16 +881,22 @@ fn step(
     let (mut oncoming, mut passing_you, mut nudge) = (false, false, f64::INFINITY);
     work.seen.clear();
     work.obstacles.clear();
-    if migrated && edge.is_some() && a.kerb.is_none() && c.four_wheel().is_some() {
-        work.obstacles.rails = Some(tram_meeting::Approach::new(
+    if a.kerb.is_none() && c.four_wheel().is_some() {
+        let mut rails = tram_meeting::Approach::new(
             [here.x, here.y], [hx, hy], length, width, reach + 8.,
-        ));
+        );
+        // Both path-following and physical traffic must yield before a
+        // left turn. Use the same planned connector as the speed decision.
+        rails.preview([c.x,c.y],a.speed,[look.p.x,look.p.y],look.p.ang);
+        work.obstacles.rails=Some(rails);
     }
     (inputs.near)([c.x, c.y], reach + 8., &mut work.obstacles)?;
     if let Some(rails) = &work.obstacles.rails {
-        // Use the ordinary bounded steering aim. Parked cars, kerbs,
-        // junction decisions, braking and the physical solve still apply.
-        meeting = meeting.max(rails.offset());
+        crossing_brake=rails.yield_to_tram();
+        if migrated && edge.is_some() {
+            // Physical steering stays bounded by parking and kerbs.
+            meeting = meeting.max(rails.offset());
+        }
     }
     for oi in 0..work.obstacles.values.len() {
         let o = work.obstacles.values[oi];
