@@ -259,6 +259,7 @@ pub struct Controls {
     pub grip: super::t15::Lever,
     pub battery_key: super::t15::BatteryKey,
     pub wet: f64,
+    pub rain: f32,
     pub outside_c: f32,
     pub turn: f64,
     pub brake: bool,
@@ -431,6 +432,7 @@ impl Drive {
         self.turning = turn;
         if let Some(c) = &mut self.t15 {
             c.wet = ctl.wet;
+            c.panel.equipment.mirror.advance(dt as f32, ctl.rain, c.panel.heaters[1] > 0.);
             c.panel.equipment.outside_c = ctl.outside_c;
             c.panel.equipment.passengers = self.doors;
             let held = self.duty.as_ref().map_or(0, |d| d.held);

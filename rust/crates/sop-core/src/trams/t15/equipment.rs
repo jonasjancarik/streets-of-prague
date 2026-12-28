@@ -13,6 +13,37 @@ pub enum Mode {
     Heat,
 }
 
+/// Estimated retained water on both exterior mirrors. The cab glass has
+/// its own interior mist and wiper. Dry rails and falling rain are separate.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct MirrorGlass {
+    pub water: f32,
+    pub warmth: f32,
+    #[serde(skip)]
+    exposed: bool,
+}
+
+impl MirrorGlass {
+    pub(in crate::trams) fn advance(&mut self, dt: f32, rain: f32, heater: bool) {
+        let precipitation = rain.clamp(0., 1.);
+        if !self.exposed {
+            self.water = precipitation;
+            self.exposed = true;
+        }
+        let (target, tau) = if heater { (1., 18.) } else { (0., 54.) };
+        self.warmth += (target - self.warmth) * (dt / tau).min(1.);
+        // Heating drains the film. During a shower new beads still hit
+        // the glass. After the shower the unheated surface dries slowly.
+        let goal = precipitation * (1. - 0.83 * self.warmth);
+        let rate = if self.water < goal {
+            0.25
+        } else {
+            0.012 + 0.19 * self.warmth
+        };
+        self.water += (goal - self.water) * (dt * rate).min(1.);
+    }
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Equipment {
     pub enabled: bool,
@@ -29,6 +60,7 @@ pub struct Equipment {
     /// Estimated time to cool the heating elements after a heat request.
     pub cooling_s: f32,
     pub mist: f32,
+    pub mirror: MirrorGlass,
     pub salon_auto: bool,
     pub backup_lamps: bool,
     pub collector_up: bool,
@@ -51,6 +83,7 @@ impl Default for Equipment {
             blower: 0.25,
             cooling_s: 0.,
             mist: 0.,
+            mirror: MirrorGlass::default(),
             salon_auto: true,
             backup_lamps: false,
             collector_up: true,
@@ -200,6 +233,37 @@ impl Equipment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_rain_beads_the_mirrors_and_heat_clears_the_film_over_time() {
+        let mut dry = MirrorGlass::default();
+        for heat in [false, true] {
+            for _ in 0..600 {
+                dry.advance(1. / 60., 0., heat);
+            }
+            assert_eq!(dry.water, 0.);
+        }
+        let mut rain = MirrorGlass::default();
+        rain.advance(1. / 60., 1., false);
+        assert_eq!(rain.water, 1.);
+        rain.advance(1. / 60., 1., true);
+        assert!(rain.water > 0.999);
+        for _ in 0..3600 {
+            rain.advance(1. / 60., 1., true);
+        }
+        assert!((0.16..0.25).contains(&rain.water));
+        let heated = rain;
+        for _ in 0..3600 {
+            rain.advance(1. / 60., 1., false);
+        }
+        assert!(rain.water > heated.water + 0.35);
+        let mut cleared = rain;
+        for _ in 0..1800 {
+            rain.advance(1. / 60., 0., false);
+            cleared.advance(1. / 60., 0., true);
+        }
+        assert!(cleared.water < 0.03 && rain.water > cleared.water * 3.);
+    }
+
     #[test]
     fn auto_trim_manual_cycle_and_direction_have_distinct_effects() {
         let mut a = Equipment::default();
