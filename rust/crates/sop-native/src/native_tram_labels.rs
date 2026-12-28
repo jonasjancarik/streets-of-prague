@@ -10,6 +10,8 @@ pub(super) fn caption(key: Button, hud: PassengerHud, kmh: f64) -> &'static str 
         Dim => ("Dim indicator lamps", "Ztlumit signálky"),
         Bright => ("Brighten indicator lamps", "Zesílit signálky"),
         Bell => ("Bell  Q", "Zvonek  Q"),
+        Grip => ("Drag up / down or flick right", "Táhnout nahoru / dolů či doprava"),
+        Flash => ("Headlight flash", "Světelná houkačka"),
         Reset => ("Clear selection / return", "Zrušit volbu a vrátit se"),
         Open => ("Open all passenger doors", "Otevřít všechny dveře"),
         First => ("First passenger door", "První dveře pro cestující"),

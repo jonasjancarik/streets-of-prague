@@ -256,6 +256,7 @@ impl Route {
 #[derive(Clone, Copy, Default)]
 pub struct Controls {
     pub movement: f64,
+    pub grip: super::t15::Lever,
     pub wet: f64,
     pub outside_c: f32,
     pub turn: f64,
@@ -439,7 +440,7 @@ impl Drive {
             return Ok(None);
         }
         if let Some(c) = &mut self.t15 {
-            *speed = c.step(*speed, dt, ctl.movement, ctl.brake);
+            *speed = c.advance(*speed, dt, ctl.movement, ctl.brake,ctl.grip);
         } else {
             let a = if ctl.brake {
                 -3.2

@@ -74,8 +74,9 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (u32::from(ctl.rescue_latched)<<20)
         | (u32::from(panel.cabin)<<21)
         | (u32::from(panel.announcement>0.)<<23);
-    let signals=panel.exterior as u32
-        | (u32::from(panel.high_beam)<<2)
+    let lamp=if panel.flash>0. {sop_core::trams::t15::Exterior::Dipped} else {panel.exterior};
+    let signals=lamp as u32
+        | (u32::from(panel.full_beam())<<2)
         | (u32::from(panel.fog)<<3)
         | (u32::from(panel.turn<0)<<4)
         | (u32::from(panel.turn>0)<<5)
@@ -84,7 +85,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (u32::from(panel.sweep.washes>0)<<9)
         | ((u32::from(u8::from(panel.page))&3)<<10)
         | (((panel.shade*255.).round() as u32)<<12)
-        | (u32::from(panel.rail_stage)<<20)
+        | (u32::from(ctl.rail_stage())<<20)
         | ((destination as u32)<<22)
         | (u32::from(panel.camera_auto!=0)<<23);
     let stop=run.map_or(37,|_|sop_render::tram_service::cab::stop_index(&line.halts[v.halt].name));
@@ -409,7 +410,7 @@ impl Pictures {
                         use glam::{DMat4, dvec3};
                         let eye = rigid * DMat4::from_translation(dvec3(seat[0]+0.1, seat[1]+0.78, seat[2]));
                         push(cab::DESK, Surface::Cab, eye)?;
-                        push(cab::LEVER, Surface::Cab, eye * cab::lever(v.speed,control.handle))?;
+                        push(cab::LEVER, Surface::Cab, eye * cab::lever(control.grip_position(v.speed),control.panel.tilt))?;
                         push(cab::WIPER, Surface::Cab, eye)?;
                     }
                     push(spec.glass, Surface::Glass, rigid)?;

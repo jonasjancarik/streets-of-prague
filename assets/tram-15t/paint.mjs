@@ -31,6 +31,21 @@ export async function paint({font,width,height,stops}){
     const lines=msg.split('|');
     lines.forEach((v,i)=>g.fillText(v,x,y+(i-(lines.length-1)/2)*px*1.1,max));
   }
+  // A canvas middle baseline ignores the height of Czech accents.
+  // Reserve a black sampling gutter on every side of each LCD tile.
+  function displayType(t,x,y,w,h,px,weight){
+    if(!t)return;
+    g.save();
+    g.translate(x,y);
+    g.textAlign='center';g.textBaseline='alphabetic';
+    g.font=weight+' '+px+'px Inter';
+    g.fillStyle=ink;
+    const m=g.measureText(t);
+    const a=m.actualBoundingBoxAscent,d=m.actualBoundingBoxDescent;
+    g.scale(1,Math.min(1,(h-3.5)/(a+d)));
+    g.fillText(t,0,.5*(a-d),w-5);
+    g.restore();
+  }
   function path(d,c=ink,t=1.1,fill=null){
     const p=new Path2D(d);
     if(fill){g.fillStyle=fill;g.fill(p);}
@@ -279,6 +294,8 @@ export async function paint({font,width,height,stops}){
   button('Emergency',239,194,44);
   buttons.Rescue=[-2,49,185,44,44];
   buttons.Bell=[3,0,0,31,31];
+  buttons.Grip=[3,0,0,111,51];
+  buttons.Flash=[3,0,0,27,34];
   buttons.SandPedal=[4,0,0,96,145];
   buttons.BellPedal=[4,0,0,96,145];
 
@@ -418,7 +435,7 @@ export async function paint({font,width,height,stops}){
   // Reusable text runs. The shader never has to synthesize a 7-segment number.
   g.setTransform(s,0,0,s,864*s,320*s);
   g.fillStyle='black';g.fillRect(0,0,672,320);
-  [...'0123456789:−'].forEach((n,i)=>label(n,16+32*i,25,42,30,ink,740));
+  [...'0123456789:−'].forEach((n,i)=>displayType(n,16+32*i,24,32,48,42,680));
   ['AUTO','DISP','+5','−5'].forEach((n,i)=>label(n,414+60*i,25,19,55));
   // Three curved STOP legends around each red mushroom.
   g.save();g.translate(648,24);
@@ -436,7 +453,7 @@ export async function paint({font,width,height,stops}){
     'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA','PODVOZEK','PŘIPRAVENO',
   ];
   [...stops,'', ...messages].forEach((t,i)=>{
-    label(t,84+(i%4)*168,56+17*Math.floor(i/4),13.9,164,ink,605);
+    displayType(t,84+(i%4)*168,56.5+17*Math.floor(i/4),168,17,13.2,575);
   });
 
   // Type for F pages. Split over two unprinted header margins. These
@@ -446,11 +463,11 @@ export async function paint({font,width,height,stops}){
   const items=['STAV PÍSKOVAČŮ','KAMEROVÝ SYSTÉM',
     'VYPÍNÁNÍ POHONŮ PODVOZKŮ/NÁPRAV','TOPENÍ A VENTILACE SALÓNU',
     'VĚTRÁNÍ','TOPENÍ'];
-  items.forEach((v,j)=>label(v,106+(j%2)*212,8+17*Math.floor(j/2),13.1,206,ink,545));
+  items.forEach((v,j)=>displayType(v,106+(j%2)*212,8.5+17*Math.floor(j/2),212,17,12.6,505));
   g.setTransform(s,0,0,s,1274*s,5*s);
   g.fillStyle='black';g.fillRect(0,0,244,42);
   ['SALÓN','KABINA','°C','A','B','C','D','%'].forEach((v,j)=>
-    label(v,30.5+(j%4)*61,10+Math.floor(j/4)*21,15,59,ink,590));
+    displayType(v,30.5+(j%4)*61,10.5+Math.floor(j/4)*21,61,21,15,550));
 
   // Supersample type and single-pixel line art independently of game AA.
   const out=document.createElement('canvas');out.width=width;out.height=height;

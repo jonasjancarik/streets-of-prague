@@ -45,14 +45,24 @@ const cab_white=vec3f(.97,.939,.878);
 fn cab_tex(p:vec2f,lod:f32)->f32{
     return textureSampleLevel(cab_ink,tram_sampler,p/cab_size,lod).r;
 }
+// Preserve the black gutters around diacritics, numbers and menu rows.
+// Coverage outside a tile is zero even when its neighbour is in use.
+fn cab_tile(origin:vec2f,uv:vec2f,size:vec2f,lod:f32)->f32{
+    let edge=min(uv,size-uv);
+    let margin=min(edge.x,edge.y);
+    if margin<.75{return 0.;}
+    let level=clamp(min(lod,log2(max(1.,margin))-.34),0.,1.7);
+    return cab_tex(origin+uv,level)*smoothstep(.75,1.35,margin);
+}
 fn cab_word(p:vec2f,id:u32,centre:vec2f,width:f32,lod:f32)->f32 {
     let q=(p-centre)*(168./width)+vec2f(84.,8.5);
     if any(q<vec2f(0.)) || any(q>=vec2f(168.,17.)){return 0.;}
-    let corner=vec2f(864.+168.*f32(id%4u),367.5+17.*f32(id/4u));
-    return cab_tex(corner+q,lod);
+    let corner=vec2f(864.+168.*f32(id%4u),368.+17.*f32(id/4u));
+    return cab_tile(corner,q,vec2f(168.,17.),lod);
 }
 fn cab_glyph(uv:vec2f,idx:u32,lod:f32)->f32{
-    return cab_tex(vec2f(864.,320.)+vec2f(32.,48.)*(uv+vec2f(f32(idx),0.)),lod);
+    let size=vec2f(32.,48.);
+    return cab_tile(vec2f(864.+32.*f32(idx),320.),size*uv,size,lod);
 }
 fn cab_number(p:vec2f,value:u32,digits:u32,centre:vec2f,h:f32,lod:f32)->f32{
     let q=(p-centre)/vec2f(h*.637,h)+vec2f(f32(digits)*.5,.5);
@@ -172,7 +182,7 @@ fn desk_text(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
                   vec2f(1274.,5.)+size*vec2f(f32(unit_id%4u),f32(unit_id/4u)),small);
     let uv=(p-c)/scale+size*.5;
     if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
-    return cab_tex(at+uv,max(0.,lod-log2(scale)));
+    return cab_tile(at,uv,size,max(0.,lod-log2(scale)));
 }
 fn desk_page(p:vec2f,page:u32,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f)->vec3f{
     let aux=i.settings.w;
@@ -318,11 +328,16 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     }
     if p.x<90. && p.y>43. && p.y<222. {
         // Four drive channels. Regenerative braking grows below zero.
-        let force=select(i.forward.y,-.087,(flags&16u)!=0u && speed==0u);
+        let parked=(flags&16u)!=0u && speed==0u;
         let d=134.-p.y;
         let x=p.x-21.;
-        if x>0. && x<56. && x%14.>2. && d*force>0. && abs(d)<abs(force)*86. {
-            return select(select(cab_red,cab_green,force>0.),cab_yellow,(flags&8u)!=0u);
+        // The middle bogies carry more weight. Show the displayed request
+        // per group. No independent wheel torque sensors in this model.
+        let share=select(.91,1.09,x>14. && x<42.);
+        let force=clamp(i.forward.y*share,-1.,1.);
+        let bar=d*force>0. && abs(d)<abs(force)*86.;
+        if x>0. && x<56. && x%14.>2. && select(bar,d< -80.,parked) {
+            return select(select(cab_red,cab_green,!parked && force>0.),cab_yellow,(flags&8u)!=0u);
         }
     }
     if p.y>258. && p.y<291. && p.x<86. {
@@ -336,7 +351,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let sanding=(settings&2147483648u)!=0u;
         if abs(abs(p.x-375.)-20.)<4. && (abs(p.y-42.)<4. ||
             abs(p.y-101.)<4. || abs(p.y-177.)<4.) {
-            return select(select(ink,cab_green,sanding),cab_yellow,sand<10u);
+            return select(select(select(ink,cab_green,sanding),cab_yellow,sand<10u),cab_red,sand==0u);
         }
         let y=array<f32,6>(66.,93.,135.,162.,210.,239.);
         for(var j=0u;j<6u;j++){
@@ -350,6 +365,12 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             abs(p.y-188.)<5. || abs(p.y-253.)<5.) {
             return select(cab_green*.18,cab_yellow,(signals&3145728u)!=0u);
         }
+    }
+    // Direction arrow to the right of the scale. Both ends of the route
+    // are forward operation from the same cab.
+    if cab_inside(p,vec2f(319.,119.),vec2f(12.,17.)) && (i.settings.w&3u)==3u {
+        let d=vec2f(abs(p.x-319.),p.y-104.);
+        if (d.y<18. && d.x<d.y*.59) || (d.y>14. && d.y<28. && d.x<4.) {return cab_green*.6;}
     }
     if cab_inside(p,vec2f(307.,198.),vec2f(27.,15.)) && selected>0u{
         let value=cab_number(p,selected,2u,vec2f(307.,198.),29.,lod);

@@ -2,6 +2,7 @@
 //! Panels keep their own row/selection ownership. Clicks use native_key, hence
 //! the same commands, validation, confirmations and storage/restore ownership.
 use crate::*;
+mod grip;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
 use sop_app::persistence::preferences::SettingsTab;
@@ -335,13 +336,14 @@ impl Controls {
         }
     }
 }
-// The poster owns its own multi-touch gesture. This HUD can retain either
-// a mouse map drag or a single pressed touch target, never both.
+// The poster owns its own multi-touch gesture. A map drag, the 15T
+// master controller and a pressed HUD target have exclusive capture.
 #[derive(Default)]
 enum Capture {
     #[default]
     None,
     Map(native_navigation_map::Drag),
+    Grip(grip::Grip),
     Touch(u64,Target),
 }
 // Keep only the publication witness here. Glyph advances belong to the
@@ -779,8 +781,11 @@ impl App {
             fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
     }
     pub(super) fn tram_hover(&self)->Option<sop_render::tram_service::cab::Button>{
-        let [x,y]=self.pointer.position?;
         let (panel,_)=self.driver_panel()?;
+        if matches!(self.pointer.capture,Capture::Grip(_)){
+            return Some(sop_render::tram_service::cab::Button::Grip);
+        }
+        let [x,y]=self.pointer.position?;
         panel.hit(x,y)
     }
     fn driver_panel(&self) -> Option<(sop_render::tram_service::cab::Panel,u64)> {
@@ -1130,11 +1135,33 @@ impl App {
         self.native_key(event_loop, key, ElementState::Released, false, false);
         if !matches!(key,KeyCode::KeyJ|KeyCode::KeyK|KeyCode::KeyH){self.clear_play_input();}
     }
+    fn move_grip(&mut self,point:[f64;2])->Result<()> {
+        let witness=self.driver_panel().map(|(_,w)|w).filter(|_|!self.profile_frame_pending());
+        let Capture::Grip(g)=&mut self.pointer.capture else{return Ok(())};
+        if Some(g.witness)!=witness {
+            self.pointer.cancel_lever();
+            return Ok(());
+        }
+        if g.update(point) {self.tram_tip_right()?;}
+        if let Some(window)=&self.window {window.request_redraw();}
+        Ok(())
+    }
+
     /// Raw touch is not guaranteed to be translated to a mouse by the OS.
     /// Map pan/pinch, camera, pedals and dialogue keep their own contacts.
     pub(super) fn hud_touch(&mut self, id:u64, phase:sop_app::mvp::TouchPhase,
         [x,y]:[f64;2], event_loop:&ActiveEventLoop) -> Result<bool> {
         use sop_app::mvp::TouchPhase as Phase;
+        if let Capture::Grip(g)=&self.pointer.capture {
+            if g.finger==Some(id){
+                match phase {
+                    Phase::Move => self.move_grip([x,y])?,
+                    Phase::End | Phase::Cancel => self.pointer.cancel_lever(),
+                    Phase::Start => {}
+                }
+            }
+            return Ok(true);
+        }
         let input=if matches!(self.pointer.capture,Capture::Touch(finger,_) if finger==id) {
             if !matches!(phase,Phase::End|Phase::Cancel) {return Ok(true);}
             let Some(target)=self.pointer.finish_touch(id,matches!(phase,Phase::Cancel)) else{return Ok(true);};
@@ -1172,7 +1199,9 @@ impl App {
         // controls keep their normal release semantics, including purchases.
         let result=self.pointer_input(input,event_loop);
         self.pointer.position=cursor;
-        if matches!(input,PointerInput::Press) {
+        if matches!(input,PointerInput::Press) && let Capture::Grip(g)=&mut self.pointer.capture {
+            g.finger=Some(id);
+        } else if matches!(input,PointerInput::Press) {
             self.pointer.capture=self.pointer.pressed.take().map_or(Capture::None,|target|Capture::Touch(id,target));
             if let Capture::Touch(_,target)=self.pointer.capture
                 && target.item.is_some() && target.panel!=Panel::None && self.pointer.layout().is_none() {
@@ -1191,6 +1220,27 @@ impl App {
     ) -> Result<bool> {
         let panel = self.pointer_panel();
         let modal = !matches!(panel, Panel::None | Panel::Taxi);
+        if matches!(self.pointer.capture,Capture::Grip(_)) {
+            if matches!(input,PointerInput::Cancel | PointerInput::Leave) || modal {
+                self.pointer.cancel_lever();
+            } else if let Capture::Grip(g)=&self.pointer.capture {
+                if g.finger.is_some(){return Ok(true);}
+                match input {
+                    PointerInput::Move{x,y} => {
+                        anyhow::ensure!(x.is_finite() && y.is_finite(),"invalid driver pointer");
+                        self.pointer.position=Some([x,y]);
+                        self.move_grip([x,y])?;
+                        if let Some(window)=&self.window {window.set_cursor(winit::window::CursorIcon::Grabbing);}
+                    }
+                    PointerInput::Release => {
+                        self.pointer.cancel_lever();
+                        if let Some(window)=&self.window {window.set_cursor(winit::window::CursorIcon::Default);}
+                    }
+                    _=>{}
+                }
+                return Ok(true);
+            }
+        }
         if self.photo.active() && panel==Panel::None && !self.navigation_map.active() {
             self.photo_pointer(input,false);
             return Ok(true);
@@ -1291,6 +1341,12 @@ impl App {
                     }
                     if target.taxi_pick() {
                         self.pointer_key(target.key, event_loop);
+                    }
+                    if target.panel==Panel::None && target.key==KeyCode::F24 &&
+                        target.item==Some(sop_render::tram_service::cab::Button::Grip as usize) &&
+                        !self.profile_frame_pending() && let Some(w)=&self.window {
+                        self.pointer.capture=Capture::Grip(grip::Grip::begin(target,[x,y],w.inner_size().height));
+                        self.tram_panel_action(sop_render::tram_service::cab::Button::Grip)?;
                     }
                     // Retain capture to consume the matching mouse or touch
                     // release even when the selection changed the panel.
@@ -1680,7 +1736,8 @@ impl App {
         }).collect();
         let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.iter().map(|&key|panel.centre(key)).collect::<Vec<_>>());
         let keys=desk.as_ref().map(|_|sop_render::tram_service::cab::BUTTONS.iter().map(|key|key.name()).collect::<Vec<_>>());
-        serde_json::json!({"tram_keys":keys,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
+        let stroke=keys.as_ref().and_then(|_|self.window.as_ref()).map(|w|grip::Grip::stroke(w.inner_size().height));
+        serde_json::json!({"tram_keys":keys,"tram_stroke_px":stroke,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }

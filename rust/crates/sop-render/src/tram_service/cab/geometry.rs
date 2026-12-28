@@ -277,7 +277,9 @@ impl Mesh<'_> {
             use Button::*;
             if matches!(
                 button,
-                Bell | TurnLeft
+                Bell | Grip
+                    | Flash
+                    | TurnLeft
                     | TurnRight
                     | SandPedal
                     | BellPedal
@@ -834,7 +836,7 @@ impl Mesh<'_> {
                 (0.075, 0.022, BLACK, VINYL),
                 (0.086, 0.022, BLACK, VINYL),
                 (0.089, 0.017, STEEL, CHROME),
-                (0.092, 0.014, STEEL, CHROME),
+                (0.092, 0.013, STEEL, CHROME),
                 (0.139, 0.014, BLACK, SEAL),
                 (0.147, 0.016, BLACK, 0),
             ],
@@ -845,9 +847,11 @@ impl Mesh<'_> {
             vec3(0., BELL.y, 0.),
             Vec3::Z,
             &[
-                (-0.092, 0., DARK, VINYL),
-                (-0.092, 0.016, BLACK, VINYL),
-                (-0.087, 0.02, BLACK, VINYL),
+                (-0.101, 0., DARK, VINYL),
+                (-0.101, 0.012, BLACK, VINYL),
+                (-0.096, 0.014, GRAPHITE, SATIN),
+                (-0.095, 0.017, DARK, VINYL),
+                (-0.090, 0.020, BLACK, VINYL),
                 (-0.032, 0.025, STEEL, CHROME),
                 (-0.028, 0.029, STEEL, CHROME),
                 (0.024, 0.029, STEEL, CHROME),

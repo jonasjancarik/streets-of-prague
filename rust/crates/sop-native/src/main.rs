@@ -2346,6 +2346,7 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        self.pointer.cancel_lever();
         self.profile_axes = None;
         #[cfg(feature="rapier-physics")]
         { self.launch_drive = None; }
@@ -5072,6 +5073,7 @@ impl App {
         let pistol_blocked=self.pistol.armed&&(self.police.active()||self.recovery.state.wasted_t>0.||self.recovery.state.frozen>0.
             ||self.player_air.active()||self.tram_service.active()||self.boats.active()||self.funicular.active()
             ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active()||self.metro_walk.below());
+        let at_driver_eye = self.game.view == View::Eye && !self.game.paused;
         let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
@@ -5647,8 +5649,12 @@ impl App {
                 sop_core::trams::t15::Equipment::ambient(
                     self.progress.season_day,self.progress.clock.t,weather.wet,weather.snow)
             } else {0.};
+            let grip=self.pointer.lever_input(self.scene_epoch,trams.ride.vehicle,
+                at_driver_eye && !self.photo.active()
+                && self.input.throttle==0. && !self.input.handbrake && !self.suspended && !self.occluded);
             trams.controls=sop_core::trams::manual::Controls{
                 outside_c,wet:weather.wet,movement:self.input.throttle,turn:self.input.steer,
+                grip,
                 brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag)),
             };
             if let Some(crowd)=&mut self.city_crowd{

@@ -227,6 +227,20 @@ impl App {
             .map_err(|e| anyhow::anyhow!("tram driver camera: {e:?}"))?;
         Ok(true)
     }
+    pub(super) fn tram_tip_right(&mut self) -> Result<()> {
+        if self.profile_frame_pending() { return Ok(()); }
+        let Some(owner)=self.tram_service.owner.as_mut() else {return Ok(())};
+        let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
+        let Some(d)=v.manual.as_mut() else {return Ok(())};
+        let Some(c)=d.t15.as_mut() else {return Ok(())};
+        let open=d.doors || owner.passengers.open_pending();
+        if c.tip_right(v.speed,open,d.locked) {
+            self.tram_panel_action(sop_render::tram_service::cab::Button::Close)?;
+        } else if let Some(sound)=&self.sound {
+            sound.tram_key(crate::audio::TramKey::Cap);
+        }
+        Ok(())
+    }
     pub(super) fn tram_panel_action(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {
         use sop_render::tram_service::cab::Button::*;
         if self.profile_frame_pending() {return Ok(());}
@@ -254,7 +268,7 @@ impl App {
                 BellPedal | SandPedal => TramKey::Pedal,
                 Volume => TramKey::Preview,
                 Emergency | Rescue | BatteryOn | BatteryOff => TramKey::Latch,
-                Open | First | Close | Release | TurnLeft | TurnRight | Sander | Bell => TramKey::Cap,
+                Open | First | Close | Release | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
                 _ => TramKey::Membrane,
             });
         }
@@ -334,10 +348,12 @@ impl App {
             Fog => {
                 if p.exterior!=Exterior::Off {p.fog=!p.fog;}
             }
-            LightsOff => {p.exterior=Exterior::Off;p.high_beam=false;p.fog=false;}
-            Position => {p.exterior=Exterior::Position;p.high_beam=false;}
-            Dipped => {p.exterior=Exterior::Dipped;p.high_beam=false;}
-            Beam => {p.exterior=Exterior::Dipped;p.high_beam=!p.high_beam;}
+            Grip => {} // Continuous travel is owned by pointer capture.
+            Flash => p.flash_lights(),
+            LightsOff => {p.exterior=Exterior::Off;p.high_beam=false;p.flash=0.;p.fog=false;}
+            Position => {p.exterior=Exterior::Position;p.high_beam=false;p.flash=0.;}
+            Dipped => {p.exterior=Exterior::Dipped;p.high_beam=false;p.flash=0.;}
+            Beam => {p.exterior=Exterior::Dipped;p.high_beam=!p.high_beam;p.flash=0.;}
             ShadeUp => p.shade_target=p.shade_target.saturating_sub(1),
             ShadeDown => p.shade_target=(p.shade_target+1).min(4),
             WiperOff | Intermittent | Slow | Fast => p.sweep.select(button as u8-WiperOff as u8),

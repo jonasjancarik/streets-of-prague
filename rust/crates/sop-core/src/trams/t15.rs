@@ -1,14 +1,21 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
 mod assistance;
 mod display;
-pub use display::{DisplayKey, Page};
 mod equipment;
+mod lever;
 pub use assistance::{Sand, Vigilance};
+pub use display::{DisplayKey, Page};
 pub use equipment::{Equipment, Mode};
+pub use lever::Lever;
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
     pub handle: f64,
+    /// Speed captured by the driver's intermediate detent, in km/h.
+    pub cruise: Option<f64>,
+    pub small_brake: Option<f64>,
+    pub lever_rail: u8,
+    pub roll_release: f64,
     pub emergency_latched: bool,
     pub rescue_latched: bool,
     pub panel: Panel,
@@ -37,6 +44,8 @@ pub struct Panel {
     pub cabin: u8,
     pub exterior: Exterior,
     pub high_beam: bool,
+    pub flash: f32,
+    pub tilt: f32,
     pub fog: bool,
     pub hazards: bool,
     pub turn: i8,
@@ -223,6 +232,8 @@ impl Panel {
             self.camera_lcd = 0;
             self.exterior = Exterior::Off;
             self.high_beam = false;
+            self.flash = 0.;
+            self.tilt = 0.;
             self.hazards = false;
             self.fog = false;
             self.turn = 0;
@@ -270,6 +281,8 @@ impl Panel {
             return;
         }
         self.sweep.tick(dt);
+        self.flash = (self.flash - dt).max(0.);
+        self.tilt = (self.tilt - dt).max(0.);
         let door = if self.cab_open { 1. } else { 0. };
         self.cab_stroke += (door - self.cab_stroke).clamp(-dt, dt);
         for remaining in &mut self.heaters {
@@ -298,6 +311,10 @@ impl Default for Controller {
     fn default() -> Self {
         Self {
             handle: 0.,
+            cruise: None,
+            small_brake: None,
+            lever_rail: 0,
+            roll_release: 0.,
             emergency_latched: false,
             rescue_latched: false,
             panel: Panel {
@@ -373,11 +390,48 @@ impl Controller {
     }
 
     pub fn step(&mut self, speed: f64, dt: f64, movement: f64, emergency: bool) -> f64 {
-        // Keyboard commands slew through the range; neutral returns to coast.
-        let mut target = movement.clamp(-1., 1.);
+        self.advance(speed, dt, movement, emergency, Lever::Coast)
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        speed: f64,
+        dt: f64,
+        movement: f64,
+        emergency: bool,
+        grip: Lever,
+    ) -> f64 {
+        // Keyboard commands slew through the range. Neutral returns to coast.
+        self.lever_rail = if let Lever::Rail(stage) = grip {
+            stage.min(2)
+        } else {
+            0
+        };
+        let mut target = if grip == Lever::Coast {
+            movement
+        } else {
+            grip.value()
+        }
+        .clamp(-1., 1.);
         let vigilance = self.panel.vigilance.step(dt, speed, target);
         if speed > 0. || target > 0. {
             self.panel.gauges();
+        }
+        let emergency = emergency || self.emergency_latched || self.rescue_latched;
+        let inhibited =
+            self.panel.interlocked() || self.rail_stage() != 0 || emergency || vigilance;
+        if inhibited || speed > 0. || target != 0. {
+            self.roll_release = 0.;
+        }
+        if grip == Lever::Detent && !inhibited {
+            target = self.governed_thrust(speed, dt);
+        } else {
+            self.cruise = None;
+        }
+        if grip == Lever::Feather && !inhibited && speed > 0. {
+            target = self.feather(speed);
+        } else {
+            self.small_brake = None;
         }
         if self.panel.interlocked() {
             target = target.min(0.);
@@ -393,19 +447,19 @@ impl Controller {
         } else {
             1.4
         };
-        let emergency = emergency || self.emergency_latched || self.rescue_latched;
-        if self.panel.rail_stage != 0 {
+        if self.rail_stage() != 0 {
+            self.handle = self.handle.min(0.);
             target = target.min(0.);
         }
         self.emergency = emergency;
-        self.handle = if emergency || vigilance {
+        self.handle = if emergency || vigilance || self.lever_rail != 0 {
             -1.
         } else {
             self.handle + (target - self.handle).clamp(-rate * dt, rate * dt)
         };
         // Representative loaded mass, constant force followed by a power limit.
-        let mass = 48_000.;
-        let traction = self.handle.max(0.) * 58_000_f64.min(720_000. / speed.max(1.));
+        let mass = Self::MASS;
+        let traction = self.handle.max(0.) * Self::available(speed);
         let demand = (-self.handle).max(0.) * 68_000.;
         // Wheel/rail force saturates on wet rail. Magnetic track brakes don't
         // transmit force through the driven wheels.
@@ -430,14 +484,16 @@ impl Controller {
         self.rail_n = if emergency {
             75_000.
         } else {
-            37_500. * f64::from(self.panel.rail_stage)
+            37_500. * f64::from(self.rail_stage())
         };
-        let resistance = 1_500. + 5. * speed * speed;
+        let resistance = self.resistance(speed);
         let force =
             traction.min(limit) - self.electric_n - self.mechanical_n - self.rail_n - resistance;
         let a = force / mass - 9.81 * self.grade;
-        // Automatic hold at zero; a downhill grade cannot start a parked tram.
-        let next = if speed == 0. && self.handle <= 0. {
+        // At zero only an explicit lateral release permits a downhill roll.
+        let release = self.roll_release > 0.;
+        self.roll_release = (self.roll_release - dt).max(0.);
+        let next = if speed == 0. && self.handle <= 0. && !release {
             0.
         } else {
             (speed + a * dt).clamp(0., 60. / 3.6)

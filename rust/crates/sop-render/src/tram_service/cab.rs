@@ -184,7 +184,7 @@ impl Button {
             | Self::ApexAnnounce
             | Self::ApexStop
             | Self::ApexDestination => 0.0015,
-            Self::Bell => 0.,
+            Self::Bell | Self::Grip | Self::Flash => 0.,
             _ => 0.0026,
         }
     }
@@ -263,15 +263,12 @@ pub(super) fn screen(slot: usize) -> (Vec3, Quat, [f32; 2]) {
     }
 }
 
-/// Assign parked travel at a standstill. The graphics cannot feed back into
-/// the simulation. The same transform is used for picking the bell.
-pub fn lever(speed: f64, handle: f64) -> DMat4 {
-    let demand = if speed < 0.015 && handle <= 0. {
-        -1.
-    } else {
-        handle
-    };
-    DMat4::from_translation(PIVOT.as_dvec3()) * DMat4::from_rotation_z(-0.49 * demand)
+/// Use this exact pose for picking both ends of the moving grip.
+pub fn lever(demand: f64, side: f32) -> DMat4 {
+    let tilt = (std::f64::consts::PI * f64::from(side) / 0.36).sin() * 0.16;
+    DMat4::from_translation(PIVOT.as_dvec3())
+        * DMat4::from_rotation_x(tilt)
+        * DMat4::from_rotation_z(-demand * if demand < 0. { 0.705 } else { 0.55 })
 }
 
 pub struct Panel {
@@ -299,6 +296,16 @@ impl crate::Renderer {
 }
 impl Panel {
     fn plane(&self, key: Button) -> DMat4 {
+        // The outboard end faces the far wall. Its pressable lip and
+        // the grip are picked on the driver-facing tangent of the barrel.
+        if matches!(key, Button::Grip | Button::Flash) {
+            let at = if key == Button::Grip {
+                vec3(-0.027, BELL.y, -0.008)
+            } else {
+                vec3(-0.017, BELL.y, -0.089)
+            };
+            return self.lever * DMat4::from_translation(at.as_dvec3());
+        }
         if key == Button::Bell {
             return self.lever
                 * DMat4::from_translation(BELL.as_dvec3())
@@ -377,7 +384,7 @@ mod tests {
                     let panel = Panel {
                         clip: p * v,
                         footrest: ((handle + 1.) * 2.) as u32,
-                        lever: p * v * lever(5., handle),
+                        lever: p * v * lever(handle, 0.),
                         size: [900. * aspect, 900.],
                     };
                     for &key in BUTTONS {

@@ -95,6 +95,8 @@ define_controls! {
     CollectorUp = (5, 238, 358, 33, 33),
     CollectorDown = (5, 326, 358, 33, 33),
     OisReset = (5, 414, 446, 33, 33),
+    Grip = (3, 0, 0, 111, 51),
+    Flash = (3, 0, 0, 27, 34),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 5] = [
