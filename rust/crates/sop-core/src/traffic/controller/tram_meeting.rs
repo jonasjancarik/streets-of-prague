@@ -1,4 +1,5 @@
-//! Give a parallel oncoming tram its full half-width. A car can steer,
+//! Leave room alongside oncoming trams and yield before turning left
+//! across either track. The car can steer away from the rail,
 //! the train cannot. Never infer the rail heading from a stopped vehicle's
 //! velocity, the order of spatial cells or a different articulation.
 use super::{Obstacle, Point};
@@ -53,20 +54,26 @@ impl Approach {
     pub(super) fn observe(&mut self, o: Obstacle, tangent: Point) {
         let [fx, fy] = self.lane;
         let [tx, ty] = tangent;
-        // The chord has arbitrary length. Exclude crossings, same-direction
-        // tracks and any degenerate pair before projecting onto our lane.
+        // A left turn can cut off an oncoming car or the tram overtaking
+        // the car from behind. Ignore crossing or degenerate track chords.
         let projection = tx * fx + ty * fy;
         let norm = tx * tx + ty * ty;
-        if projection >= 0. || norm < 1e-8 || projection * projection < 0.82 * norm {
+        if norm < 1e-8 || projection * projection < 0.82 * norm {
             return;
         }
         if !self.wait
             && let Some(turn) = &self.left_turn
         {
-            let d = norm.sqrt();
+            // Orient the chord against the car, on either track. Only
+            // oncoming trams need the additional lateral steering below.
+            let d = if projection > 0. {
+                -norm.sqrt()
+            } else {
+                norm.sqrt()
+            };
             self.wait = turn.conflict(o, [tx / d, ty / d], self.half_length, self.half_width);
         }
-        if projection * projection < 0.96 * norm {
+        if projection >= 0. || projection * projection < 0.96 * norm {
             return;
         }
         let dx = o.x - self.origin[0];
@@ -97,9 +104,8 @@ struct LeftTurn {
 
 impl LeftTurn {
     fn conflict(&self, rail: Obstacle, [tx, ty]: Point, half_length: f64, half_width: f64) -> bool {
-        // Work in the frame of this section, including the tail as it clears.
-        // On a Czech two-way road the approaching car is on the left of the
-        // train. A parallel lane or a car already committed to the crossing
+        // Positive side means that the rail is to the left of the car.
+        // A parallel lane or a car already committed to the crossing
         // must not be held across the tracks by this preview.
         let across = |[x, y]: Point| (y - rail.y) * tx - (x - rail.x) * ty;
         let clearance = rail.r + half_width;
@@ -110,15 +116,21 @@ impl LeftTurn {
         }
         let along = |[x, y]: Point| (x - rail.x) * tx + (y - rail.y) * ty;
         let gap = along(self.car);
-        if gap < -half_length - rail.r {
-            return false;
-        }
         let advance = (gap - along(self.nose)).max(0.);
         // How long until the rear of the car has left the conflict? Bound
         // creeping speed so a stationary driver can use a real gap.
         let duration = ((advance + half_length) / self.speed.max(2.5) + 0.4).min(4.5);
-        let train = (rail.vx * tx + rail.vy * ty).max(0.);
-        gap <= advance + rail.r + train * duration
+        let train = rail.vx * tx + rail.vy * ty;
+        if train >= 0. {
+            return gap >= -half_length - rail.r && gap <= advance + rail.r + train * duration;
+        }
+        // In the same direction the nose can catch us from behind. Test
+        // overlap throughout a turn at the anticipated crossing speed,
+        // including the tail of a tram already overtaking. A stopped car
+        // must not start a turn just as the first section passes.
+        let margin = rail.r + half_length;
+        let after = gap - train * duration - advance;
+        gap.max(after) >= -margin && gap.min(after) <= margin
     }
 }
 
@@ -182,11 +194,34 @@ mod tests {
     }
 
     #[test]
-    fn straight_right_turn_and_diverging_rails_do_not_stop_the_driver() {
+    fn car_parallel_to_line_9_waits_for_the_last_section_before_turning_left() {
+        // SUV on the right, 45 m before Arbesovo náměstí. The train
+        // catches up as the driver slows for the connector.
+        let check = |x, y, speed, car_speed, heading| {
+            let mut p = Approach::new([0., 0.], [1., 0.], 4.7, 1.9, 28.);
+            p.preview([0., 0.], car_speed, [9.4, 1.1], 0.54);
+            let mut tram = circle(x, y);
+            tram.vx = speed;
+            p.observe(tram, heading);
+            assert!(!p.offset().is_finite());
+            p.yield_to_tram()
+        };
+        let same = [7.7, 0.];
+        assert!(check(-1.5, 3.07, 7.97, 6.66, same));
+        assert!(check(-9., 3.07, 7.97, 4., same));
+        assert!(check(3., 3.07, 7.97, 0., same));
+        assert!(!check(5.5, 3.07, 7.97, 0., same));
+        assert!(!check(-12., 3.07, 2., 6., same));
+        assert!(!check(-1., -3.1, 7.97, 6., same));
+        assert!(!check(-1., 3.07, 7.97, 6., [0., 7.7]));
+    }
+
+    #[test]
+    fn straight_right_turn_and_crossing_rails_do_not_stop_the_driver() {
         for (next, angle, dir) in [
             ([8., 0.], 0., [-1., 0.]),
             ([6., -4.], -0.8, [-1., 0.]),
-            ([6., 2.], 0.6, [1., 0.]),
+            ([9., -0.5], -0.2, [1., 0.]),
             ([6., 2.], 0.6, [0., -1.]),
             ([6., 2.], 0.6, [0., 0.]),
         ] {
