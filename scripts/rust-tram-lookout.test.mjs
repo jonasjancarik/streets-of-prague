@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {schedule} from './rust-tram-line9.mjs';
+import {railProfile,schedule} from './rust-tram-line9.mjs';
 import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
@@ -310,4 +310,22 @@ test('dispatch sheets start and finish on different platforms and keep both Å½iÅ
   line.stops[46][2]='A';
   assert.throws(()=>schedule(line,'back'));
   assert.doesNotThrow(()=>schedule(line,'out'));
+});
+
+test('track report uses each sealed section and flags a jump independently of the grade',()=>{
+  const flags=[];
+  const profile=railProfile(5,(kind,data)=>flags.push([kind,data]));
+  const frame=(base,tip=0)=>({trams:{runtime:{actors:[{id:5,halt:2,speed:5}],
+    physics:{frozen:[{id:5,parts:[0,.42,.84+tip].map(h=>({matrix:[[1,.04],[],[],[0,base+h]]}))}]}}}});
+  profile.observe(frame(2),135);
+  profile.observe(frame(2.16),139);
+  assert.equal(flags.length,0);
+  assert(profile.stats.maxGrade>.04 && profile.stats.maxGrade<.041);
+  profile.observe(frame(2.24,2.1),141);
+  assert.equal(flags.length,1);
+  assert.equal(flags[0][0],'check-rail');
+  assert.equal(profile.stats.metres,6);
+  assert.equal(profile.stats.maxSpeed,5);
+  assert.throws(()=>profile.observe(frame(10),171),/position change/);
+  assert.throws(()=>profile.observe(frame(NaN),142),/elevation/);
 });

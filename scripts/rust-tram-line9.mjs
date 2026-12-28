@@ -25,6 +25,43 @@ export function schedule(line,direction) {
   return {first,length,stops};
 }
 
+
+// Local trace of what the sealed R2 scene actually drew under this unit.
+// Distinguish vertical discontinuities from a sustained climb. A suspect
+// grade goes in the protocol for inspection without changing the train.
+export function railProfile(id,trace){
+  let last;
+  const stats={samples:0,metres:0,maxSpeed:0,climb:0,descent:0,maxGrade:0,maxSectionGrade:0,worstStep:0,review:0};
+  const observe=(s,front)=>{
+    const r=s.trams.runtime,vehicle=r.actors.find(a=>a.id===id);
+    const frame=r.physics.frozen.find(v=>v.id===id);
+    assert.equal(frame?.parts.length,3,'missing tram section');
+    const y=frame.parts.map(({matrix})=>matrix[3][1]);
+    const pitch=frame.parts.map(({matrix})=>Math.tan(Math.asin(matrix[0][1])));
+    assert([...y,...pitch,front].every(Number.isFinite),'invalid track elevation');
+    const now={front,y,pitch,halt:vehicle.halt};
+    stats.samples++;
+    stats.maxSpeed=Math.max(stats.maxSpeed,vehicle.speed);
+    stats.maxGrade=Math.max(stats.maxGrade,Math.abs((y[2]-y[0])/20.9));
+    stats.maxSectionGrade=Math.max(stats.maxSectionGrade,...pitch.map(Math.abs));
+    if(last){
+      const run=front-last.front;
+      assert(run>=-.001 && run<24,'unexpected rail position change '+run+' m');
+      const step=Math.max(...y.map((h,i)=>Math.abs(h-last.y[i])));
+      const rise=y[1]-last.y[1];
+      stats.metres+=Math.max(0,run);
+      stats.climb+=Math.max(0,rise);
+      stats.descent+=Math.max(0,-rise);
+      stats.worstStep=Math.max(stats.worstStep,step);
+      if(step>Math.max(.7,.19*run) || pitch.some(p=>Math.abs(p)>.14)){
+        if(stats.review++<64)trace('check-rail',{last,now,run,step});
+      }
+    }
+    last=now;
+  };
+  return {observe,stats};
+}
+
 export function dutySession({call,out,profile,first,stops,wetNight,early}){
   const readAuto=()=>{
     const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');

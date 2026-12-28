@@ -2,6 +2,49 @@
 
 ## Line 9 · Škoda 15T duty
 
+### From the main menu
+
+In the streamed native city with trams enabled, choose **Drive a tram – Line 9**.
+Pick a direction, departure, season and weather. **Take the cab** opens
+the first-person view on the departure platform 30 seconds before the
+booked minute. Use **Back to main menu** or **Esc** to return to the
+previous start card. In Czech the actions are **Řídit tramvaj**, **Převzít
+řízení** and **Zpět do hlavní nabídky**.
+
+| Working | First platform | Last platform | Calls | Journey |
+| --- | --- | --- | --- | --- |
+| To Spojovací | Sídliště Řepy C | Spojovací B | 0–37 | 55 min |
+| To Sídliště Řepy | Spojovací A | Sídliště Řepy L | 38–75 | 56 min |
+
+The departure choices are game start times. [The timing data](tram-15t-references.md#journey-times-on-the-service-terminal)
+supply the intervals. The [dispatcher](../rust/crates/sop-core/src/trams/line9.rs)
+checks the stop order, platform codes and service frequency, phases the
+existing slots for line 9 and assigns one to a 15T before the city is
+published. The driver takes that seat through the usual duty path. There
+is no passenger fare, extra train or takeover. The separate five-stop
+Tram mission does not run on this duty.
+
+Start the first passenger exchange with **X**. Use the departure countdown,
+the mirror on the platform side and the door lamps before pulling away.
+Each working has 38 calls. At Nákladové nádraží Žižkov serve **D then B**
+towards Spojovací, **A then C** towards Řepy. The two calls have distinct
+positions in the log even though their names match.
+
+At the last stop let the whole saloon alight and prove the doors closed.
+The car stays braked. Press **E** to hand the car back. The log measures
+departures at the first 37 calls and arrival at the last. The simulation
+counts a call as on time from 30 seconds early through 60 seconds late.
+Misses, incidents and time above the limit are separate. A handover at
+an earlier platform closes the run early. Use the left and right arrows
+to read the four pages of calls. Choose **Enter** to walk away or **M**
+to select another duty.
+
+This standalone session protects the normal autosave, including after
+continuing on foot. Return to the ordinary start menu to resume normal
+saving. An active terminal working cannot yet be saved and resumed.
+
+### Taking over in the street
+
 Board a **stopped 15T on line 9** with **E** and press **J** before departure.
 When you are close enough to an open door, the platform card advertises
 relief on that car. Once aboard, you can also click **Start duty** on the
@@ -28,7 +71,8 @@ follow the scheduled route. **F** still starts the separate free-drive mode.
   still hand over. Opening again does not count a second service.
 
 The [controller](../rust/crates/sop-core/src/trams/t15.rs) uses estimated
-force curves. At relief it assumes 56 passengers (48 t in total). Each
+force curves. A new menu working starts empty at 43.8 t. A street
+relief assumes 56 passengers (48 t in total). Each
 completed boarding or alighting changes the mass by 75 kg, between 43.8
 and 58.8 t. Reopening at the same stop keeps the previous exchange. See
 `load.aboard` and `load.mass_kg` in the controller snapshot. Tractive effort,
@@ -338,6 +382,28 @@ The game models electrical interlocks without a full electrical network.
 
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 
+### Full working test
+
+Use the same native binary and city bank as for the short pilot below.
+The runner joins the diagnostic queue through `scripts/game-lock.mjs`,
+opens a private profile and uses the real start menu. A prior autosave
+is optional. It is checked byte for byte and is never loaded for driving.
+
+```sh
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --early --again --prior=FOOT_SAVE
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --again
+node scripts/rust-tram-duty.mjs BANK --line9=back EXE
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
+```
+
+The early check exercises pause, handover at the first platform and
+another launch. The other checks follow the entire working. The test
+driver reads the same limits, tram sections and road actors on every
+approach. It uses normal drive inputs and pointer actions. A private
+`pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
+and incidents. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
+extra screenshots. Menu and handover pictures are recorded separately.
+
 ### Reproducing the pilot
 
 Run `node scripts/tram-line9-pilot.mjs BANK/praha_now/lines.json` to print
@@ -345,6 +411,14 @@ the six outbound stops from Anděl to Národní třída, right-side portal
 positions in local metres, speed profile and branches in the shared graph.
 Nodes with multiple outgoing edges are route choices in this data set.
 They have not been surveyed as individual physical switches.
+Append `out` or `back` to audit the full working, including the first
+six portals on the loop behind the Řepy marker. `nearby_signal_sites`
+lists junctions with at least one road or walk head within 16 m of the
+centreline. Their phases govern road traffic and pedestrians. The bank
+does not supply a separate tram signal plan. Branch counts depend on the
+particular bank. On the route, `track` records distance, maximum speed
+and elevation statistics from the three sealed collision bodies.
+`check-rail` retains suspicious height changes for visual review.
 
 For the native test, use `node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE]`.
 BANK contains praha_now and both native caches. FOOT_SAVE is a hand save or autosave on foot

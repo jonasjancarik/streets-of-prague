@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {railProfile} from './rust-tram-line9.mjs';
 import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
+ const profile=working&&railProfile(id,trace);
  const scan=lookout(track);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
@@ -981,6 +983,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const {grade,handle,acceleration,effort,ema,load}=manual().t15;
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=nose();
+       profile?.observe(s,front);
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous);
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
@@ -1007,6 +1010,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    assert.equal(actor().speed,0);
    assert(Math.abs(gap(station))<=9,'stop position '+name);
+   profile?.observe(s,nose());
    console.log('Arrived',id,name,gap(station));
    await capture('stop-'+i);
    const demand=i===1&&!routeOnly;
@@ -1198,7 +1202,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(drawn_kwh>0 && returned_kwh>0,'complete drive must include regeneration');
    trace('energy',{drawn_kwh,returned_kwh});
  }
- if(working)assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
+ if(working){
+   trace('track',profile.stats);
+   assert(Math.abs(profile.stats.metres-(stops.at(-1)[0]-stops[0][0]))<=9);
+   assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
+ }
  const overspeed=run().overspeed_s;
  await capture('finished');
  s=await call({op:'tram',key:'interact'});
