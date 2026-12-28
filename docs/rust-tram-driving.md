@@ -341,6 +341,13 @@ outside the rail envelope compares the time needed to cross with the
 arrival and clearance of each moving tram section. The ordinary obstacle
 checks still apply to stopped vehicles.
 
+Add `--decisions` to include slow or stopping road users within 30 m
+in `run.log`. Filter the JSON lines on `target == "sop_native::tram_lookout"`
+and compare the simulation clock and vehicle ID with `pilot.jsonl`. Once
+per 60 controller updates this reports the chosen blocker, speed request
+before and after the traffic signal, and any crossing brake. This is a
+sample of the live solve and cannot steer or move a car.
+
 At rail crossings, nearby automated trams look for the path of a
 moving staffed car up to 36 m ahead of its nose and through its rear
 section. If they can still stop, they leave space before entering that

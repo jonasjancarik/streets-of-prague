@@ -2197,18 +2197,30 @@ impl NativeTraffic {
         // at the pickup. Observe the actual controller pass at the player too.
         let sequence = self.steps;
         let world_step = self.trace_world_step;
-        let origin = world_step.map(|_| frame.actor());
+        // Optional scripted service observations. Read the actual decision at
+        // most once per simulated second, without a second controller solve.
+        let road_trace = sequence.is_multiple_of(60)
+            && tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG);
+        let origin = (road_trace || world_step.is_some()).then(|| frame.actor());
         let observe = |a: &traffic::Agent, decision: traffic::SpeedDecision| {
             let Some([px,py]) = origin else { return };
             let vehicle = a.vehicle();
             let c = &vehicle.car;
-            if a.taxi_order().is_some() || (c.x-px).hypot(c.y-py) <= 12. {
+            let range = (c.x-px).hypot(c.y-py);
+            if road_trace && range <= 30. && (decision.target < 1. || c.speed() < 1.) {
+                tracing::debug!(target:"sop_native::tram_lookout", sequence, clock=frame.clock,
+                    slot=vehicle.id().slot(), id=?vehicle.id(), x=c.x, y=c.y, h=c.h, speed=c.speed(),
+                    edge=%a.route().head().raw().id, station=a.route().station(),
+                    queue=?a.queue_observation(), ?decision, "slow road user");
+            }
+            if world_step.is_some() && (a.taxi_order().is_some() || range <= 12.) {
                 tracing::debug!(target:"sop_native::queue", ?world_step, sequence, id=?vehicle.id(),
                     x=c.x, y=c.y, speed=c.speed(), edge=%a.route().head().raw().id,
                     station=a.route().station(), queue=?a.queue_observation(), ?decision, "traffic request");
             }
         };
-        let trace = origin.is_some() && tracing::enabled!(target:"sop_native::queue", tracing::Level::DEBUG);
+        let trace = road_trace || (world_step.is_some()
+            && tracing::enabled!(target:"sop_native::queue", tracing::Level::DEBUG));
         for event in self.traffic.update_observed(
             graph, frame.dt, &mut inputs, random, &mut admitted, &mut external,
             trace.then_some(&observe),
