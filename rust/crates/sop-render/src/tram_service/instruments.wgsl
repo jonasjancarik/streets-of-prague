@@ -23,10 +23,10 @@ fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
         at=vec3f(door.x,p.y,door.y);
     }
     let press=(flags>>17u)&127u;
-    if (tag==12u || tag==53u || tag==9u) && p.y<-.9 {
+    if (tag==12u || tag==53u || tag==72u || tag==9u) && p.y<-.9 {
         at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
-        if tag!=9u && ((p.z<0. && press==77u)||(p.z>0. && press==78u)) {
-            at.y-=max(0.,p.x-.669)*.135;
+        if (tag==12u || tag==72u) && ((p.z<0. && press==77u)||(p.z>0. && press==78u)) {
+            at.y-=.008;
         }
     }
     if tag>=100u && tag-99u==press {at-=n*select(.0014,.0028,tag>=104u&&tag<=108u);}

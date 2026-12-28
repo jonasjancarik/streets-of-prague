@@ -7,17 +7,19 @@ export async function paint({font,width,height,stops}){
   surface.width=width*s;surface.height=height*s;
   const g=surface.getContext('2d',{alpha:false,willReadFrequently:true});
   const buttons={},lamps=[];
-  // Terminal and left rescue switch use the same material beyond the two folds.
-  const tiles={'-2':[1256,0,280,320],'-1':[796,0,460,320],0:[0,0,796,320],
-               1:[0,320,440,320],2:[1256,0,280,320]};
-  let side;
+  // Seven facets. The unprinted margin of the pilot-light sheet
+  // extends off the atlas. The shader supplies bare paint there.
+  const tiles={'-3':[1256,0,280,320],'-2':[796,0,460,320],'-1':[-50,0,264,320],
+               0:[214,0,368,320],1:[582,0,214,320],2:[0,320,440,320],3:[1256,0,280,320]};
+  let side,offset;
   const black='#060606',grey='#393939',ink='#e8e8e8',foil='#505050',key='#111111';
-  function plate(n,w){
-    side=n;
+  function plate(n,w,origin=0){
+    side=n;offset=origin;
     const [x,y,tw,th]=tiles[n];
     g.setTransform(s*tw/w,0,0,s*th/260,s*x,s*y);
     g.fillStyle=grey;
     g.fillRect(0,0,w,260);
+    g.translate(origin,0);
     g.lineJoin=g.lineCap='round';
   }
   function box(x,y,w,h,r,fill,line=null,weight=1){
@@ -114,19 +116,22 @@ export async function paint({font,width,height,stops}){
   function button(id,x,y,w=20,h=w){
     if(!id)return;
     if(buttons[id])throw Error('repeated '+id);
-    buttons[id]=[side,x,y,w,h];
+    buttons[id]=[side,x+offset,y,w,h];
   }
   function lamp(name,x,y,id=0,n=20){
-    box(x,y,n,n,(id===10||id===11)?2.4:n/2,'#eeeeee');
+    // The emitters sit behind a translucent cover in the printed foil.
+    // Leave a narrow unlit rim between the lit area and the white keyline.
+    box(x,y,n,n,(id===10||id===11)?2.4:n/2,'#8e8e8e');
+    box(x,y,n*.91,n*.91,(id===10||id===11)?2.4:n*.46,'#ececec');
     if(name)symbol(name,x,y,n/24,black);
-    lamps.push({label:name||'spare',data:[side,x,y,n,id]});
+    lamps.push({label:name||'spare',data:[side,x+offset,y,n,id]});
   }
   // Print the tiny contact shadow into the shared single-channel mask.
   // Bright ink and the lamp symbols keep their own coverage.
   function socket(x,y,w,h,r){
     g.save();
     g.shadowColor='rgba(0,0,0,.64)';
-    g.shadowBlur=s*2.7;
+    g.shadowBlur=s*2.3;
     g.shadowOffsetY=s*1.6;
     box(x,y,w,h,r,'#222222');
     g.restore();
@@ -137,7 +142,7 @@ export async function paint({font,width,height,stops}){
   }
   function tactile(id,x,y,mark='',d=19){
     socket(x,y,d+.6,d+.6,d/2+.3);
-    box(x,y,d+2.25,d+2.25,d/2+1.12,'#dadada');
+    box(x,y,d+1.95,d+1.95,d/2+.97,'#cbcbcb');
     box(x,y,d,d,d/2,key);
     if(mark)symbol(mark,x,y,d/22);
     button(id,x,y,d,d);
@@ -168,7 +173,7 @@ export async function paint({font,width,height,stops}){
     button(id,x,y,w,h);
   }
   // Forward plate. Status indicators and the physical keys are independent.
-  plate(0,648);
+  plate(-1,264,84);
   const signals=[
     ['left','HP',1,12],['','',12,13],['','network',13,13],
     ['','lamp',14,3],['position','dip',4,5],['right','lock',2,6]
@@ -181,7 +186,7 @@ export async function paint({font,width,height,stops}){
   label('POZIČNÍ|SVĚTLA',134,24,5.1,23);
   ['HAVARIJNÍ|POJEZD','','SÍŤ','DÁLKOVÁ|SVĚTLA','TLUMENÁ|SVĚTLA','BLOKOVÁNÍ|ROZJEZDU'].forEach((t,i)=>label(t,42+23*i,90,4.7,22));
   for(const [y,id] of [[121,12],[198,13]]){
-    capsule(17,y,24,51);lamp('',17,y-11,id,18);tactile(null,17,y+11,'',16);
+    capsule(-12,y,24,51);lamp('',-12,y-11,id,18);tactile(null,-12,y+11,'',16);
   }
   for(const x of [51,76,108,133,158])capsule(x,133,24,52);
   tactile('Bright',51,122,'+',17);tactile('Dim',51,144,'−',17);
@@ -198,6 +203,7 @@ export async function paint({font,width,height,stops}){
   selector(134,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
   symbol('tram',134,217,.76);
 
+  plate(0,296,-176);
   // LCD and membrane. The F display has nine keys above and ten below.
   box(324,130,285,236,4,'#474747',black,1.8);
   box(317,130,232,174,3,black,'#252525',3);
@@ -208,6 +214,7 @@ export async function paint({font,width,height,stops}){
   ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
   label('ČIDLO',191,65,4.3,14);lamp('',191,199,9,4);
 
+  plate(1,146,-480);
   label('MECHANICKÁ BRZDA',553,18,6.1,98);
   label('NOUZOVÉ ODBRZDĚNÍ',553,89,6,100);
   capsule(553,40,103,24);capsule(553,68,103,21);
@@ -236,7 +243,7 @@ export async function paint({font,width,height,stops}){
   capsule(576,215);tactile('ShadeUp',576,203,'shadeup');tactile('ShadeDown',576,227,'shadedown');
   label('SLUNEČNÍ CLONA',576,250,5.6,64);
 
-  plate(-1,380);
+  plate(-2,380);
   // Left electrical, heating and cab light groups.
   capsule(53,92,28,58);
   tactile('BatteryOn',53,79);tactile('BatteryOff',53,105);
@@ -257,7 +264,7 @@ export async function paint({font,width,height,stops}){
   symbol('up',320,170,.34);symbol('down',320,194,.34);
   label('PODNOŽKA',315,216,5,23.5);
 
-  plate(1,360);
+  plate(2,360);
   // Right wing. The first amber indication is a slip light, not the bell.
   for(const [x,icon,id] of [[40,'slip',19],[155,'',13]]){
     capsule(x,63);lamp(icon,x,51,id);tactile(x===40?'Sander':null,x,75);
@@ -272,8 +279,8 @@ export async function paint({font,width,height,stops}){
   box(129,175,111,125,9,foil,ink);
   for(const [name,x,y,t] of [['Open',98,139,'OTEVÍRÁNÍ'],['Close',160,139,'ZAVÍRÁNÍ'],['First',98,205,'PRVNÍ'],['Release',160,205,'UVOLNĚNÍ']]){
     socket(x,y,36,36,18);
-    box(x,y,35,35,18,black,ink,1.2);
-    box(x,y,28,28,14,'#eeeeee');
+    box(x,y,35,35,18,black,'#888',.76);
+    box(x,y,27,27,13.5,'#eeeeee');
     g.save();g.translate(x,y);
     if(name==='Close'){
       path('M-10 -9L-1 0L-10 9ZM10 -9L1 0L10 9Z',black,1.1,black);
@@ -302,24 +309,24 @@ export async function paint({font,width,height,stops}){
   button('TurnLeft',204,208,23,34);button('TurnRight',232,208,23,34);
   label('SMĚROVKY',218,239,6.2);
 
-  plate(2,280);
-  box(105,119,189,147,8,key,ink,1.35);
-  box(105,119,180,137,6,black,'#878787');
-  tactile(null,222,67);
-  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(217+j*3,98+i*3,1.15,1.15,.5,black);
-  box(222,141,16,13,2,key,ink);label('▥',222,141,9);
-  label('NOUZOVÁ BRZDA',239,228,6.1,58);
-  button('Emergency',239,194,44);
-  buttons.Rescue=[-2,49,185,44,44];
-  buttons.Bell=[3,0,0,31,31];
-  buttons.Grip=[3,0,0,111,51];
-  buttons.Flash=[3,0,0,27,34];
-  buttons.SandPedal=[4,0,0,96,145];
-  buttons.BellPedal=[4,0,0,96,145];
+  plate(3,346);
+  box(130,126,222,157,7,key,'#888',1.25);
+  box(130,126,214,151,5,black,'#272727');
+  tactile(null,266,77);
+  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(261+j*3,98+i*3,1.15,1.15,.5,black);
+  box(266,141,20,14,2,key,'#888');box(266,141,14,9,1,ink);box(266,137,7,2,1,'#555');
+  label('NOUZOVÁ BRZDA',299,221,6.1,58);
+  button('Emergency',299,186,44);
+  buttons.Rescue=[-3,49,185,44,44];
+  buttons.Bell=[6,0,0,31,31];
+  buttons.Grip=[6,0,0,103,44];
+  buttons.Flash=[6,0,0,24,31];
+  buttons.SandPedal=[4,0,0,58,58];
+  buttons.BellPedal=[4,0,0,58,58];
 
   // APEX. These texels sit under the opaque centre glass, separated
   // from its exposed frame by a gutter for filtered and mipmapped edges.
-  label('APEX',35,196,7.8,29,'#aaa',500);
+  label('APEX',45,209,7.8,29,'#aaa',500);
   g.setTransform(s,0,0,s,260*s,64*s);
   g.fillStyle='black';g.fillRect(0,0,256,192);
   const fields=['Příští zastávka','Cílová zastávka'];
@@ -342,17 +349,17 @@ export async function paint({font,width,height,stops}){
       path('M-4 -3H4M-4 0H4M-4 3H4',ink,1.2);
     }else symbol('speaker',0,0,.91);
     g.restore();
-    button(touch[k],Math.round(17+x*176/256),171,55,21);
+    button(touch[k],Math.round(26+x*208/256),183,64,23);
   }
-  button('ApexStop',76,67,118,24);
-  button('ApexDestination',76,93,118,24);
+  button('ApexStop',96,67,138,26);
+  button('ApexDestination',96,96,138,26);
   // Alternative targets on the same glass when the dispatch menu is open.
   ['ApexTraffic','ApexVehicle','ApexOperations'].forEach((name,j)=>
-    button(name,105,66+25*j,165,23));
+    button(name,130,67+28*j,194,25));
 
   // Equipment rack below the terminal. Use the unprinted upper-right
   // corner of the wiper panel and the hidden patch behind the APEX glass.
-  side=5;
+  side=5;offset=0;
   g.setTransform(s,0,0,s,228*s,328*s);
   g.fillStyle=grey;g.fillRect(0,0,204,76);
   box(102,38,201,73,9,'#929292',ink,1.1);

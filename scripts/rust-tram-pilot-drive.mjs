@@ -122,11 +122,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      s=await shot('desk-right','eye',-.58,-.21);
      s=await shot('desk-detail','eye',0,-.16);
      await lens('instruments',0,-.18,3);
-     await lens('door-switches',-.48,-.17,2.7);
-     await lens('left-switches',.453,-.19,2.7);
+     await lens('door-switches',-.442,-.206,2.85);
+     await lens('left-switches',.612,-.188,2.7);
      await lens('driver-mirror',.976,.372,2.45);
      await lens('platform-mirror',-1.18,.288,2.45);
-     await lens('grip',.59,-.34,2.55);
+     await lens('grip',.72,-.36,2.59);
      await lens('line-terminal',-.79,-.14,3);
    }
 
@@ -376,10 +376,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Beam');
    await click('TurnLeft');
    assert.equal(panel().turn,-1);
-   if(deskOnly)await lens('stalk-left',-.56,-.22,3);
+   if(deskOnly)await lens('stalk-left',-.505,-.26,3);
    await click('TurnRight');
    assert.equal(panel().turn,1);
-   if(deskOnly)await lens('stalk-right',-.56,-.22,3);
+   if(deskOnly)await lens('stalk-right',-.505,-.26,3);
    await click('TurnRight');
    assert.equal(panel().turn,0);
    for(const [name,mode] of [['Intermittent',1],['Slow',2],['Fast',3]]){

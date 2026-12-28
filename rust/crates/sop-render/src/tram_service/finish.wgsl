@@ -44,7 +44,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     if tag==3u || key || lens {
         // The unmarked corner above the switch controls doubles as the
         // HVAC print tile. Keep the exposed sheet uniform, including mips.
-        let hidden=tag==3u && (cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
+        let hidden=tag==3u && (i.uv.x<0. || cab_inside(i.uv,vec2f(330.,366.),vec2f(108.,43.5)) ||
             cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
             cab_inside(i.uv,vec2f(1019.,301.),vec2f(216.,21.)) ||
             cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)));
@@ -80,8 +80,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let selected_key=key && cab_active(k,i);
         let door=k==4u || k==5u || k==6u || k==8u;
         if lens || door || k==2u {
-            let square=tag==30u||tag==31u;
-            let shape=select(r,max(abs(d.x),abs(d.y)),square);
+            let brake=tag==30u||tag==31u;
+            let shape=select(r,max(abs(d.x),abs(d.y)),brake);
             if shape>1.{discard;}
             let symbol=smoothstep(.074,.826,mask);
             let band=.039*smoothstep(.69,.98,-d.y)+.014*pow(shape,6.);
@@ -92,7 +92,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let id=select(select(14u,12u,k==6u),tag-20u,lens);
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
             let on=select(pushed,cab_lamp(id,i),lens);
-            let face=.057+.943*symbol;
+            // The common rectangular strip is lit by four round emitters.
+            let spread=select(1.,.37+.63*(1.-smoothstep(.72,.99,r)),brake);
+            let face=.039+.961*symbol;
             let rim=1.-.41*smoothstep(.77,1.,shape);
             let dome=.963-.17*d.y+.074*max(0.,1.-shape*shape);
             let shell=room*(colour*select(.326,.72,door)+vec3f(.021))*rim*dome*face;
@@ -106,7 +108,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let strength=select(1.47,2.17,miniature);
             let bloom=source*lamp_power*select(0.,strength,on)*(.33+.89*hotspot);
             let edge_light=sky*(band+.002+grain*.003)*(.16+.84*day);
-            return shell+face*bloom+edge_light;
+            return shell+spread*face*bloom+edge_light;
         }
         let pad=k>=14u && k<=19u;
         let selector=(k>=32u && k<=34u)||(k>=38u && k<=41u)||
@@ -140,10 +142,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let bevel=smoothstep(.55,.71,r)*(1.-smoothstep(.72,.86,r));
         let groove=smoothstep(.39,.50,r)*(1.-smoothstep(.5,.58,r));
         let shade=.152-.19*dx+.66*bevel-.076*groove+.42*crescent;
-        let steel=vec3f(1.,.882,.772)*clamp(shade,.05,1.)*room;
+        let steel=vec3f(1.,.89,.809)*clamp(shade,.05,1.)*room;
         let edge=vec3f(.014,.012,.011)*room;
         let cut=max(slot,smoothstep(.77,.92,r));
-        return mix(steel,edge,cut);
+        return mix(steel,edge,cut)*select(.114,.82,i.c.r>.14);
     }
     if tag==18u || tag==88u {
         if r>1.{discard;}
@@ -174,11 +176,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let bright=1.-smoothstep(.024,.422,abs(at.x-.79));
             let polished=.079+.625*glint+.143*bright+.32*bands+.061*wear;
             let pin=vec3f(.257,.084,.013)*(1.-smoothstep(.0,.05,abs(at.x-.265)));
-            let contact=.46+.54*smoothstep(.092,.106,p.y)*(1.-smoothstep(.124,.138,p.y));
+            let contact=.46+.54*smoothstep(.069,.081,p.y)*(1.-smoothstep(.149,.172,p.y));
             return contact*((sky*polished+pin+lower*.45)*(.067+.908*day)+warm*.188*cabin);
         }
         if tag==68u {
-            let frame=1.-smoothstep(.024,.081,abs(p.z+.009+.033*at.y));
+            let frame=1.-smoothstep(.009,.058,abs(p.z+.038+.033*at.y));
             bands=(bands+.204*window+.063)*(.97-.245*frame);
         }
         return (sky*bands+lower)*(.047+.94*day)*(.958+brushed*.068)+warm*(.045+.25*window)*cabin+i.c*.047;
@@ -218,16 +220,35 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glass=mix(vec3f(.105,.097,.083),sky*.38,1.-i.uv.y);
         return mix(i.c,glass,shade)*room;
     }
-    if tag==12u || tag==19u {
-        let rib=abs(fract(select(film.y*9.,film.x*23.,tag==19u))-.5);
-        let comb=select(.13+.234*smoothstep(.15,.24,rib),.05+.71*smoothstep(.14,.28,rib),tag==19u);
+    if tag==71u {
+        // Polished grab bar under the right switch panel. The window
+        // reflection wraps along it as the seated eye moves.
+        let stripe=1.-smoothstep(.016,.109,abs(reflection.y-.35));
+        let stripe2=1.-smoothstep(.0,.043,abs(reflection.y-.165));
+        let lacquer=vec3f(.024,.018,.016)*(1.+grain*.052);
+        let glint=.062*pow(shiny,72.)+.53*stripe+.209*stripe2+.031*fresnel;
+        return lacquer*room+glint*(sky*day+warm*.39*cabin);
+    }
+    if tag==53u || tag==72u {
+        let sheen=smoothstep(.04,.44,reflection.y);
+        return (i.c*(.18+.32*sheen)+sky*(.012+.061*fresnel+.066*pow(shiny,51.)))*room;
+    }
+    if tag==12u {
+        if r>1.{discard;}
+        let band=.08+.27*smoothstep(.74,.97,r);
+        let knurl=cos(r*29.)*(1.-smoothstep(.067,.23,pixel));
+        return (vec3f(.031+band*.12+knurl*.012)+sky*band*.08)*room;
+    }
+    if tag==19u {
+        let rib=abs(fract(film.x*23.)-.5);
+        let comb=.05+.71*smoothstep(.14,.28,rib);
         return (i.c+vec3f(.083))*room*comb;
     }
     if tag==14u {
         // Contact shadows at the roller, the end of the pen and the sheet.
         let z=abs(p.z);
-        let recess=length(max(abs(p.xz-vec2f(.597,-.418))-vec2f(.108,.052),vec2f(0.)));
-        let cap=length(vec2f(p.x-.706-(p.z+.542)*.39,max(0.,abs(p.z+.542)-.065)));
+        let recess=length(max(abs(p.xz-vec2f(.475,-.396))-vec2f(.108,.052),vec2f(0.)));
+        let cap=length(vec2f(p.x-.651-(p.z+.535)*1.12,max(0.,abs(p.z+.535)-.049)));
         let side=mix(.37,1.,smoothstep(.334,.417,z));
         let lip=1.-.92*smoothstep(.586,.807,p.x+max(0.,z-.398)*.37);
         let ao=(.35+.65*smoothstep(0.,.045,recess))*(.19+.81*smoothstep(.003,.019,cap));
@@ -266,9 +287,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         return room*(vec3f(.009)+vec3f(.063)*smoothstep(.15,.43,ribs));
     }
     if tag==9u && n.y>.55 {
-        let stitch=abs(fract(vec2f(p.x+p.z,p.z-p.x)*24.)-.5);
-        let tread=(1.-smoothstep(.11,.18,stitch.x))*(1.-smoothstep(.26,.41,stitch.y));
-        return (i.c+vec3f(.107*tread+grain*.03))*room*.73;
+        // Alternating anti-slip lozenges. Opposing bevels catch different
+        // amounts of light. Filter to the mean albedo on a distant plate.
+        let q=vec2f(p.x+p.z,p.z-p.x)*17.;
+        let cell=floor(q+.5);
+        let d0=fract(q+.5)-.5;
+        let d=select(d0,d0.yx,fract((cell.x+cell.y)*.5)>.1);
+        let lozenge=length(d*vec2f(2.27,8.7));
+        let ridge=(1.-smoothstep(.6,1.,lozenge))*(.12-.75*d.y-.084*d.x);
+        let tread=mix(ridge,.012,smoothstep(.001,.007,footprint));
+        let pedal=length(vec2f(p.x-.735,abs(p.z)-.205));
+        let ao=(.24+.76*smoothstep(.019,.069,pedal))*(1.-smoothstep(.23,.36,abs(p.z))*.77)
+              *(1.-smoothstep(.67,.918,p.x)*.69);
+        return (i.c*.62+vec3f(tread+grain*.023))*room*.74*ao;
     }
     if tag==8u {
         let contact=1.-.78*smoothstep(.57,.942,p.x);

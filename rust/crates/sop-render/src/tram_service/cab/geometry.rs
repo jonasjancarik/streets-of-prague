@@ -2,6 +2,7 @@
 //! Build once per tram bank. No per-frame tessellation or uploaded video.
 use super::*;
 
+mod moulding;
 mod wings;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -168,7 +169,7 @@ impl Mesh<'_> {
         );
     }
     fn panel_ink(&mut self, side: i32, x: f32, y: f32, w: f32, h: f32, depth: f32, tag: u32) {
-        let (u, v, tw, th) = TILES[(side + 2) as usize];
+        let (u, v, tw, th) = TILES[(side + 3) as usize];
         let sx = tw as f32 / width(side) as f32;
         let sy = th as f32 / 260.;
         let rect = [
@@ -190,15 +191,14 @@ impl Mesh<'_> {
             rect,
         );
     }
-    // Mitre both cylindrical rails at the true bend of the steel sheet.
-    // The paint is continuous across the joint, even at grazing angles.
+    // Mitre the lower padded rail at the true bend of the steel sheet.
     fn rail_joint(&mut self, first: usize, side: i32) {
         let half = width(side) as f32 * 0.0005;
         let undo = self.rot.conjugate();
         for v in &mut self.out[first..self.n] {
             let mut px = undo * (Vec3::from_array(v.position) - self.base);
             let dir = if px.z < 0. { -1 } else { 1 };
-            if (side + dir).abs() > 2 {
+            if (side + dir).abs() > 3 {
                 continue;
             }
             let neighbour = plate(side + dir).1;
@@ -209,7 +209,8 @@ impl Mesh<'_> {
     }
 
     fn plates(&mut self) {
-        for side in -2..=2 {
+        self.moulding();
+        for side in -3..=3 {
             (self.base, self.rot) = plate(side);
             let w = width(side) as f32 * 0.001;
             // Each wing is a separate sheet seated in the same return.
@@ -218,9 +219,9 @@ impl Mesh<'_> {
                 vec3(0.072, 0.266, w + 0.001),
                 DARK,
                 0,
-                side.abs() == 2,
+                side.abs() == 3,
             );
-            if side != -2 {
+            if side != -3 {
                 self.panel_ink(
                     side,
                     width(side) as f32 * 0.5,
@@ -231,35 +232,34 @@ impl Mesh<'_> {
                     PRINT,
                 );
             }
-            // Continuous rolled red edge over black gasket and padded lower rail.
+            // Seamed black bolster under the continuous top moulding.
             let rails = self.n;
-            self.extrusion(
-                vec3(0.021, 0.137, 0.),
-                vec3(0.064, 0.011, w + 0.003),
-                RED,
-                LACQUER,
-                side.abs() == 2,
-            );
-            self.tube(
-                vec3(-0.011, 0.136, -w * 0.5 - 0.002),
-                vec3(-0.011, 0.136, w * 0.5 + 0.002),
-                0.0077,
-                RED,
-                LACQUER,
-                14,
-            );
             self.tube(
                 vec3(-0.006, -0.146, -w * 0.5),
                 vec3(-0.006, -0.146, w * 0.5),
-                0.017,
-                BLACK,
-                VINYL,
-                16,
+                0.0165,
+                DARK,
+                if side == 2 { 71 } else { VINYL },
+                24,
             );
             self.rail_joint(rails, side);
-            for z in [-w * 0.5 + 0.009, w * 0.5 - 0.009] {
-                for y in [-0.119, 0.119] {
-                    self.face(vec3(-0.0012, y, z), 0.0114, 0.0114, STEEL, SCREW);
+            // Four black retainers at the sides of the control monitor.
+            // One fastener at each outer corner of the wing sheets.
+            let cap = if side == 0 { 0.0058 } else { 0.011 };
+            for d in [-1, 1] {
+                if side == -3 && d == 1 || side == -2 && d == -1 {
+                    continue;
+                }
+                let z = d as f32 * (w * 0.5 - if side == 0 { 0.005 } else { 0.015 });
+                let level = if side == 0 { 0.084 } else { 0.111 };
+                for y in [-level, level] {
+                    self.face(
+                        vec3(-0.0012, y, z),
+                        cap,
+                        cap,
+                        if side == 0 { BLACK } else { STEEL },
+                        SCREW,
+                    );
                 }
             }
             if side == 0 {
@@ -271,20 +271,20 @@ impl Mesh<'_> {
                     (317, 219, 237, 5),
                 ] {
                     self.block(
-                        local(side, x, y, 0.002),
+                        local(side, x - 176, y, 0.002),
                         vec3(0.006, h as f32 * 0.001, w as f32 * 0.001),
                         DARK,
                         SEAL,
                     );
                 }
-                self.face(local(0, 317, 130, 0.0015), 0.228, 0.171, BLACK, 1);
+                self.face(local(0, 141, 130, 0.0015), 0.228, 0.171, BLACK, 1);
             }
-            if side.abs() == 2 {
+            if side.abs() == 3 {
                 let z = side.signum() as f32 * (w * 0.5 - 0.003);
                 self.tube(
-                    vec3(-0.004, -0.131, z),
-                    vec3(-0.004, 0.137, z),
-                    0.01,
+                    vec3(-0.004, -0.144, z),
+                    vec3(-0.004, 0.135, z),
+                    0.012,
                     RED,
                     LACQUER,
                     12,
@@ -352,7 +352,7 @@ impl Mesh<'_> {
                             (-0.005, 0.023, BLACK, SEAL),
                             (0., 0.024, BLACK, 0),
                         ],
-                        16,
+                        28,
                     );
                     self.face(
                         p - Vec3::X * 0.0341,
@@ -373,7 +373,7 @@ impl Mesh<'_> {
                             (-0.008, 0.0178, BLACK, SEAL),
                             (0., 0.0178, DARK, 0),
                         ],
-                        14,
+                        36,
                     );
                     self.panel_ink(side, x as f32, y as f32, 27., 27., button.depth(), KEY + id);
                 }
@@ -389,8 +389,8 @@ impl Mesh<'_> {
             }
         }
         // Two directions of the sprung stalk share one boot.
-        (self.base, self.rot) = plate(1);
-        let pivot = local(1, 218, 208, 0.);
+        (self.base, self.rot) = plate(2);
+        let pivot = local(2, 218, 208, 0.);
         let first = self.n;
         self.turned(
             pivot,
@@ -408,7 +408,7 @@ impl Mesh<'_> {
                 (-0.006, 0.017, BLACK, BOOT),
                 (0., 0.018, BLACK, BOOT),
             ],
-            12,
+            22,
         );
         // Preserve the actual panel axis and pivot through both folds.
         // The shader flexes the bellows less than the rigid portion.
@@ -594,7 +594,7 @@ impl Mesh<'_> {
         );
         // Close off the console beneath the two returns where the wings rise.
         // Match their fold in plan but keep the boot below the switch film.
-        for side in [-2, -1, 1, 2] {
+        for side in [-3, -2, -1, 1, 2, 3] {
             (self.base, self.rot) = plate(side);
             self.block(
                 vec3(0.044, -0.175, 0.),
@@ -706,7 +706,7 @@ impl Mesh<'_> {
                     (0.008, 0.047, DARK, SEAL),
                     (0.008, 0., DARK, 0),
                 ],
-                12,
+                24,
             );
             for j in -3..=3 {
                 let y = j as f32 * 0.011;
@@ -749,22 +749,37 @@ impl Mesh<'_> {
                     );
                 }
             }
-            // Pedal, hinge rod and fluted cover.
+            // Short metal plungers in sockets on the moving chequer plate.
+            // Only the inner cap moves vertically when pressed.
             (self.base, self.rot) = super::pedal(s > 0.);
-            self.block(Vec3::ZERO, vec3(0.155, 0.014, 0.101), BLACK, 53);
-            self.tube(
-                vec3(-0.066, -0.016, -0.064),
-                vec3(-0.066, -0.016, 0.064),
-                0.009,
-                STEEL,
-                53,
-                10,
+            self.turned(
+                Vec3::ZERO,
+                Vec3::Y,
+                &[
+                    (-0.002, 0.027, DARK, 53),
+                    (0.003, 0.027, STEEL, 53),
+                    (0.006, 0.023, STEEL, 53),
+                    (0.006, 0.018, DARK, 53),
+                    (0.002, 0.016, DARK, 53),
+                    (0.002, 0., BLACK, 53),
+                ],
+                24,
+            );
+            self.turned(
+                Vec3::ZERO,
+                Vec3::Y,
+                &[
+                    (0.002, 0.014, STEEL, 72),
+                    (0.021, 0.014, STEEL, 72),
+                    (0.023, 0.012, BLACK, 72),
+                ],
+                24,
             );
             self.card(
-                Vec3::Y * 0.0076,
-                Vec3::Z * 0.096,
-                Vec3::X * 0.145,
-                GREY,
+                Vec3::Y * PEDAL_TOP,
+                Vec3::Z * 0.024,
+                Vec3::X * 0.024,
+                BLACK,
                 PEDAL,
                 [0., 0., 1., 1.],
             );
@@ -791,7 +806,10 @@ impl Mesh<'_> {
             12,
         );
         // The small red pen sits in a shallow recess under the switch sheet.
-        self.place(vec3(0.706, -0.398, -0.542), Quat::from_rotation_y(0.39));
+        self.place(
+            vec3(0.651, -0.3978, -0.535),
+            Quat::from_rotation_y(facet(-2).1),
+        );
         self.turned(
             Vec3::ZERO,
             Vec3::Z,
@@ -813,27 +831,27 @@ impl Mesh<'_> {
         );
         // Quadrant and fixed escutcheon of the master controller.
         self.place(PIVOT, Quat::IDENTITY);
-        self.block(vec3(0., 0.019, 0.), vec3(0.201, 0.006, 0.079), DARK, SEAL);
+        self.block(vec3(0., 0.029, 0.), vec3(0.178, 0.006, 0.081), DARK, SEAL);
         self.arc(
             Vec3::ZERO,
             Vec3::Z,
             &[
                 (-0.035, 0., BLACK, SATIN),
-                (-0.035, 0.078, GRAPHITE, VINYL),
-                (-0.032, 0.082, BLACK, VINYL),
-                (-0.016, 0.082, DARK, SEAL),
-                (-0.014, 0.078, DARK, SEAL),
-                (0.014, 0.078, BLACK, VINYL),
-                (0.016, 0.082, BLACK, VINYL),
-                (0.032, 0.082, GRAPHITE, VINYL),
-                (0.035, 0.079, BLACK, SATIN),
+                (-0.035, 0.069, GRAPHITE, VINYL),
+                (-0.032, 0.072, BLACK, VINYL),
+                (-0.016, 0.072, DARK, SEAL),
+                (-0.014, 0.069, DARK, SEAL),
+                (0.014, 0.069, BLACK, VINYL),
+                (0.016, 0.072, BLACK, VINYL),
+                (0.032, 0.072, GRAPHITE, VINYL),
+                (0.035, 0.071, BLACK, SATIN),
                 (0.035, 0., BLACK, 0),
             ],
-            28,
-            14,
+            44,
+            22,
         );
         self.card(
-            vec3(0., 0.052, 0.0355),
+            vec3(0., 0.049, 0.0355),
             Vec3::X * 0.014,
             Vec3::Y * 0.014,
             STEEL,
@@ -865,7 +883,18 @@ impl Mesh<'_> {
             LACQUER,
         );
         for z in [-0.226, -0.093, 0.093, 0.226] {
-            self.face(vec3(-0.016, 0.164, z), 0.066, 0.066, STEEL, 55);
+            let lens = vec3(-0.016, 0.164, z);
+            self.turned(
+                lens,
+                Vec3::X,
+                &[
+                    (-0.0015, 0.028, STEEL, FLANGE),
+                    (0., 0.031, BLACK, SEAL),
+                    (0.004, 0.033, BLACK, SEAL),
+                ],
+                24,
+            );
+            self.face(lens, 0.056, 0.056, STEEL, 55);
         }
         for side in 0..2 {
             let (origin, q, [w, h]) = screen(side);
@@ -881,46 +910,56 @@ impl Mesh<'_> {
 
     fn controller(&mut self) {
         self.place(Vec3::ZERO, Quat::IDENTITY);
+        // The narrow polished shaft pivots inside the arc of the fixed
+        // quadrant. Its pivot and both end switches are shared with Panel.
         self.turned(
             Vec3::ZERO,
             Vec3::Y,
             &[
-                (0.075, 0.022, BLACK, VINYL),
-                (0.086, 0.022, BLACK, VINYL),
-                (0.089, 0.017, STEEL, CHROME),
-                (0.092, 0.013, STEEL, STEM),
-                (0.139, 0.014, BLACK, SEAL),
-                (0.147, 0.016, BLACK, 0),
+                (0.051, 0.022, BLACK, VINYL),
+                (0.069, 0.022, BLACK, VINYL),
+                (0.071, 0.019, DARK, GRIP),
+                (0.072, 0.014, STEEL, STEM),
+                (0.165, 0.014, STEEL, CHROME),
+                (0.168, 0.016, BLACK, GRIP),
+                (0.179, 0.017, BLACK, GRIP),
             ],
-            16,
+            28,
         );
-        // Traverse the grip from the headlight end to the horn button.
+        // From the outboard flash plunger through the flared metal sleeve
+        // and tapered black grip to the bell on the driver's end.
         self.turned(
             vec3(0., BELL.y, 0.),
             Vec3::Z,
             &[
-                (-0.101, 0., DARK, GRIP),
-                (-0.101, 0.012, BLACK, GRIP),
-                (-0.096, 0.014, GRAPHITE, SATIN),
-                (-0.095, 0.017, DARK, GRIP),
-                (-0.090, 0.020, BLACK, GRIP),
-                (-0.032, 0.025, STEEL, SLEEVE),
-                (-0.028, 0.029, STEEL, SLEEVE),
-                (0.024, 0.029, STEEL, SLEEVE),
-                (0.028, 0.027, BLACK, GRIP),
-                (0.029, 0.026, BLACK, GRIP),
-                (0.061, 0.025, BLACK, GRIP),
-                (0.067, 0.023, BLACK, GRIP),
-                (0.068, 0.02, GRAPHITE, GRIP),
-                (0.072, 0.019, DARK, SEAL),
-                (0.072, 0.014, BLACK, GRIP),
-                (0.075, 0.014, BLACK, GRIP),
-                (0.077, 0.012, BLACK, 0),
+                (-0.128, 0., DARK, GRIP),
+                (-0.128, 0.011, BLACK, GRIP),
+                (-0.127, 0.013, GRAPHITE, GRIP),
+                (-0.121, 0.013, BLACK, SEAL),
+                (-0.120, 0.016, BLACK, GRIP),
+                (-0.117, 0.018, BLACK, GRIP),
+                (-0.082, 0.020, BLACK, GRIP),
+                (-0.079, 0.022, STEEL, SLEEVE),
+                (-0.078, 0.023, STEEL, SLEEVE),
+                (-0.042, 0.027, STEEL, SLEEVE),
+                (-0.040, 0.027, BLACK, GRIP),
+                (-0.038, 0.0275, BLACK, GRIP),
+                (-0.035, 0.0275, BLACK, GRIP),
+                (0.016, 0.023, BLACK, GRIP),
+                (0.020, 0.022, BLACK, GRIP),
+                (0.023, 0.019, GRAPHITE, GRIP),
+                (0.023, 0.018, DARK, SEAL),
+                (0.025, 0.017, BLACK, GRIP),
+                (0.028, 0.017, BLACK, GRIP),
+                (0.030, 0.015, DARK, SEAL),
+                (0.030, 0.012, BLACK, GRIP),
+                (0.034, 0.012, BLACK, GRIP),
+                (BELL.z, 0.011, BLACK, 0),
             ],
-            18,
+            32,
         );
         self.place(BELL, Quat::from_rotation_y(FRAC_PI_2));
-        self.face(Vec3::ZERO, 0.024, 0.024, BLACK, KEY + Button::Bell as u32);
+        self.face(Vec3::ZERO, 0.022, 0.022, BLACK, KEY + Button::Bell as u32);
     }
 
     fn equipment(&mut self) {
@@ -1072,8 +1111,8 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     let blade = m.count as u32;
     m.wiper();
     m.equipment();
-    (m.base, m.rot) = plate(2);
-    m.face(local(2, 105, 119, 0.0015), 0.176, 0.132, BLACK, 2);
+    (m.base, m.rot) = plate(3);
+    m.face(local(3, 130, 126, 0.0015), 0.208, 0.146, BLACK, 2);
     [
         (0, lever),
         (lever, blade - lever),

@@ -230,44 +230,53 @@ pub fn stop_index(name: &str) -> u32 {
 }
 
 const CENTRE: Vec3 = vec3(0.879, -0.293, 0.);
-const PIVOT: Vec3 = vec3(0.597, -0.421, -0.418);
-const BELL: Vec3 = vec3(0., 0.164, 0.077);
+const PIVOT: Vec3 = vec3(0.475, -0.432, -0.396);
+const BELL: Vec3 = vec3(0., 0.195, 0.036);
+const PEDAL_TOP: f32 = 0.023;
 fn pedal(right: bool) -> (Vec3, Quat) {
     (
-        vec3(0.735, -1.154, if right { 0.205 } else { -0.205 }),
-        Quat::from_rotation_z(0.235),
+        vec3(0.735, -1.1925, if right { 0.205 } else { -0.205 }),
+        Quat::IDENTITY,
     )
 }
-const TILT: f32 = -0.31;
-fn width(side: i32) -> i32 {
+// A slightly raked common hinge keeps the printed sheets and the
+// continuous moulding together. The display is offset in the console.
+// See the paired photo measurements in docs/tram-15t-references.md.
+const TILT: f32 = -0.048;
+fn facet(side: i32) -> (i32, f32) {
     match side {
-        -2 => 145,
-        -1 => 380,
-        0 => 648,
-        1 => 360,
-        5 => 520,
-        _ => 280,
+        -3 => (145, 0.947),
+        -2 => (380, 0.841),
+        -1 => (264, 0.196),
+        0 => (296, 0.),
+        1 => (146, -0.154),
+        2 => (360, -0.428),
+        3 => (346, -0.877),
+        5 => (520, -0.74),
+        _ => unreachable!("no desk facet for {side}"),
     }
+}
+fn width(side: i32) -> i32 {
+    facet(side).0
 }
 fn plate(side: i32) -> (Vec3, Quat) {
     if side == 5 {
         // Diagonal face beneath the APEX with a slight upward rake.
         return (
             vec3(0.369, -0.746, 0.555),
-            Quat::from_rotation_y(-0.74) * Quat::from_rotation_z(-0.14),
+            Quat::from_rotation_y(facet(5).1) * Quat::from_rotation_z(-0.14),
         );
     }
     let tilt = Quat::from_rotation_z(TILT);
-    let s = side.signum() as f32;
-    let fold = tilt * Quat::from_rotation_y(-s * 0.39);
-    let hinge = CENTRE + Vec3::Z * (s * 0.324);
-    let (base, q) = if side.abs() == 2 {
-        let start = hinge + fold * Vec3::Z * (s * width(side / 2) as f32 * 0.001);
-        (start, tilt * Quat::from_rotation_y(-s * 0.945))
-    } else {
-        (hinge, fold)
-    };
-    (base + q * Vec3::Z * (s * width(side) as f32 * 0.0005), q)
+    let s = side.signum();
+    let mut at = CENTRE + Vec3::Z * (s as f32 * width(0) as f32 * 0.0005);
+    let mut q = tilt;
+    for i in 1..=side.abs() {
+        let (w, bend) = facet(s * i);
+        q = tilt * Quat::from_rotation_y(bend);
+        at += q * Vec3::Z * (s as f32 * w as f32 * if i == side.abs() { 0.0005 } else { 0.001 });
+    }
+    (at, q)
 }
 fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
     vec3(
@@ -304,7 +313,7 @@ pub(super) fn screen(slot: usize) -> (Vec3, Quat, [f32; 2]) {
         (pos, q, [0.228, 0.16])
     } else {
         let (p, q) = plate(0);
-        (p + q * local(0, 317, 130, 0.0015), q, [0.224, 0.167])
+        (p + q * local(0, 141, 130, 0.0015), q, [0.224, 0.167])
     }
 }
 
@@ -359,9 +368,9 @@ impl Panel {
         // the grip are picked on the driver-facing tangent of the barrel.
         if matches!(key, Button::Grip | Button::Flash) {
             let at = if key == Button::Grip {
-                vec3(-0.027, BELL.y, -0.008)
+                vec3(-0.024, BELL.y, -0.039)
             } else {
-                vec3(-0.017, BELL.y, -0.089)
+                vec3(-0.016, BELL.y, -0.114)
             };
             return self.lever * DMat4::from_translation(at.as_dvec3());
         }
@@ -373,7 +382,7 @@ impl Panel {
         if matches!(key, Button::SandPedal | Button::BellPedal) {
             let (mut pos, q) = pedal(key == Button::BellPedal);
             pos.y += (self.footrest as f32 - 2.) * 0.026;
-            pos += q * Vec3::Y * 0.0076;
+            pos += q * Vec3::Y * PEDAL_TOP;
             return self.clip
                 * DMat4::from_rotation_translation(q.as_dquat(), pos.as_dvec3())
                 * DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2);
@@ -432,6 +441,28 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seven_facets_share_hinges_and_the_switches_fit_the_print() {
+        for side in -3..3 {
+            let (a, p) = plate(side);
+            let (b, q) = plate(side + 1);
+            for y in [0, 130, 260] {
+                let left = a + p * local(side, width(side), y, 0.);
+                let right = b + q * local(side + 1, 0, y, 0.);
+                assert!(left.distance(right) < 1e-6);
+            }
+        }
+        for &key in BUTTONS {
+            let (side, x, y, w, h) = key.key();
+            if side.abs() <= 3 {
+                assert!(
+                    2 * x >= w && 2 * x + w <= 2 * width(side) && 2 * y >= h && 2 * y + h <= 520,
+                    "{key:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn picking_follows_view_and_rejects_rearward_camera() {
         for aspect in [1.33, 1.6, 2.1] {
