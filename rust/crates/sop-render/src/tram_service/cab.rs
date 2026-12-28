@@ -151,6 +151,12 @@ pub fn stop_index(name: &str) -> u32 {
 const CENTRE: Vec3 = vec3(0.879, -0.293, 0.);
 const PIVOT: Vec3 = vec3(0.597, -0.421, -0.418);
 const BELL: Vec3 = vec3(0., 0.164, 0.077);
+fn pedal(right: bool) -> (Vec3, Quat) {
+    (
+        vec3(0.735, -1.154, if right { 0.205 } else { -0.205 }),
+        Quat::from_rotation_z(0.235),
+    )
+}
 const TILT: f32 = -0.31;
 fn width(side: i32) -> i32 {
     match side {
@@ -214,6 +220,7 @@ pub fn lever(speed: f64, handle: f64) -> DMat4 {
 pub struct Panel {
     clip: DMat4,
     lever: DMat4,
+    footrest: u32,
     size: [f64; 2],
 }
 impl crate::Renderer {
@@ -227,6 +234,7 @@ impl crate::Renderer {
         let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
         Some(Panel {
             clip: p * v * cab,
+            footrest: (stick.instruments[1] as u32 >> 5) & 7,
             lever: p * v * DMat4::from_cols_array_2d(&stick.model),
             size: size.map(f64::from),
         })
@@ -238,6 +246,14 @@ impl Panel {
             return self.lever
                 * DMat4::from_translation(BELL.as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        }
+        if matches!(key, Button::SandPedal | Button::BellPedal) {
+            let (mut pos, q) = pedal(key == Button::BellPedal);
+            pos.y += (self.footrest as f32 - 2.) * 0.026;
+            pos += q * Vec3::Y * 0.0076;
+            return self.clip
+                * DMat4::from_rotation_translation(q.as_dquat(), pos.as_dvec3())
+                * DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2);
         }
         let (side, x, y, _, _) = key.key();
         let (base, q) = plate(side);
@@ -292,11 +308,12 @@ mod tests {
         for aspect in [1.33, 1.6, 2.1] {
             let p = DMat4::perspective_rh(1.13, aspect, 0.05, 6000.);
             let mut seen = vec![false; BUTTONS.len()];
-            for yaw in [-0.74, 0., 0.74] {
-                let v = DMat4::look_to_rh(glam::DVec3::ZERO, dvec3(1., -0.35, yaw), glam::DVec3::Y);
+            for (yaw, pitch) in [(-0.74, -0.35), (0., -0.35), (0.74, -0.35), (0., -1.6)] {
+                let v = DMat4::look_to_rh(glam::DVec3::ZERO, dvec3(1., pitch, yaw), glam::DVec3::Y);
                 for handle in [-1., 0., 1.] {
                     let panel = Panel {
                         clip: p * v,
+                        footrest: ((handle + 1.) * 2.) as u32,
                         lever: p * v * lever(5., handle),
                         size: [900. * aspect, 900.],
                     };
@@ -314,6 +331,7 @@ mod tests {
             let back = p * DMat4::look_to_rh(glam::DVec3::ZERO, -glam::DVec3::X, glam::DVec3::Y);
             let panel = Panel {
                 clip: back,
+                footrest: 2,
                 lever: back * lever(0., 0.),
                 size: [900. * aspect, 900.],
             };

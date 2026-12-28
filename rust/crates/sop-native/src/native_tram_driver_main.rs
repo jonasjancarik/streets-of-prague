@@ -239,7 +239,7 @@ impl App {
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
         if p.supply==Supply::Disconnected &&
-           !matches!(button,BatteryOn|Emergency|Rescue|CabDoorClose|Close){return Ok(());}
+           !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
         if button==Close {p.cab_open=false;}
         if matches!(button,Reset|Enter|Help|PageDown|PageUp|Functions|Trip|Volume){
             p.camera_lcd=0;
@@ -322,13 +322,13 @@ impl App {
             }
             Announce => {if d.duty.is_some(){p.announcement=4.;}}
             RailOne | RailTwo => p.rail_button(if button==RailOne {1}else{2}),
-            Bell => {self.tram_driver_key(KeyCode::KeyQ)?;}
+            Sander | SandPedal => {if p.supply==Supply::Traction {p.sand.press();}}
+            Bell | BellPedal => {self.tram_driver_key(KeyCode::KeyQ)?;}
             // The second action represents twisting the head to release.
             // Neither C nor releasing the keyboard brake unlatches either.
             Emergency => c.emergency_latched=!c.emergency_latched || v.speed>0.,
             Rescue => {
-                c.rescue_latched=!c.rescue_latched || v.speed>0.;
-                if c.rescue_latched {self.tram_driver_key(KeyCode::KeyQ)?;}
+                if c.rescue(v.speed) {self.tram_driver_key(KeyCode::KeyQ)?;}
             }
             Automatic => {
                 if let Some(run)=&mut d.duty {run.automatic=!run.automatic;}

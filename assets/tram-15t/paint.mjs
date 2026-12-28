@@ -231,7 +231,7 @@ export async function paint({font,width,height,stops}){
   plate(1,360);
   // Right wing. The first amber indication is a slip light, not the bell.
   for(const [x,icon,id] of [[40,'slip',19],[155,'',13]]){
-    capsule(x,63);lamp(icon,x,51,id);tactile(null,x,75);
+    capsule(x,63);lamp(icon,x,51,id);tactile(x===40?'Sander':null,x,75);
   }
   label('SKLUZ',40,98,6.2);
   capsule(98,63);tactile('RailTwo',98,51,'rail2');tactile('RailOne',98,75,'rail1');
@@ -279,6 +279,8 @@ export async function paint({font,width,height,stops}){
   button('Emergency',239,194,44);
   buttons.Rescue=[-2,49,185,44,44];
   buttons.Bell=[3,0,0,31,31];
+  buttons.SandPedal=[4,0,0,96,145];
+  buttons.BellPedal=[4,0,0,96,145];
 
   // LCD underprint. Bold numerals and rules retain their weight at cab distance.
   g.setTransform(s,0,0,s,440*s,320*s);
@@ -333,7 +335,7 @@ export async function paint({font,width,height,stops}){
   const messages=[
     'BLOKOVÁNÍ JÍZDY','ZAVÍRÁNÍ DVEŘÍ','NOUZOVÁ BRZDA','ZÁCHRANNÁ BRZDA',
     'PŘEKÁŽKA VE DVEŘÍCH','ZASTÁVKA','PŘÍŠTÍ ZASTÁVKA','BEZ CESTUJÍCÍCH',
-    'JÍZDA','ČAS','LINKA','CÍL','SLUŽBA','OHLÁŠENO','RYCHLOST','DVEŘE',
+    'JÍZDA','BDĚLOST','ZAPARKUJTE','ZAPNUTO → TRAKCE','PÍSEK  %','OHLÁŠENO','RYCHLOST','DVEŘE',
     'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA',
   ];
   [...stops,'', ...messages].forEach((t,i)=>{

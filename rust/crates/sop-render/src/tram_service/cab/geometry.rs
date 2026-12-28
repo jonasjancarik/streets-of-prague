@@ -268,7 +268,7 @@ impl Mesh<'_> {
         }
         for &button in BUTTONS {
             use Button::*;
-            if matches!(button, Bell | TurnLeft | TurnRight) {
+            if matches!(button, Bell | TurnLeft | TurnRight | SandPedal | BellPedal) {
                 continue;
             }
             let (side, x, y, w, h) = button.key();
@@ -697,7 +697,7 @@ impl Mesh<'_> {
                 }
             }
             // Pedal, hinge rod and fluted cover.
-            self.place(at(0.735, -1.154, 0.205), Quat::from_rotation_z(0.235));
+            (self.base, self.rot) = super::pedal(s > 0.);
             self.block(Vec3::ZERO, vec3(0.155, 0.014, 0.101), BLACK, 53);
             self.tube(
                 vec3(-0.066, -0.016, -0.064),

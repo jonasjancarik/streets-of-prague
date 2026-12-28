@@ -336,6 +336,16 @@ impl Pictures {
                             v.manual.as_ref().and_then(|d|d.t15).map_or(0.,|c|c.panel.sweep.position())
                         }else{forward_door as f32},
                         aft_opening: aft_door as f32,
+                        cab_indications: if surface==Surface::Cab {
+                            v.manual.as_ref().and_then(|d| d.t15.as_ref()).map_or(0, |ctl| {
+                                let p=&ctl.panel;
+                                u32::from(p.sand.percent())
+                                    | (u32::from(p.sand.active)<<7)
+                                    | (u32::from(p.vigilance.warning())<<8)
+                                    | (u32::from(p.vigilance.tripped)<<9)
+                                    | (u32::from(p.rescue_cutout)<<10)
+                            })
+                        }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {
                             let mut blade = instruments;
                             if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {

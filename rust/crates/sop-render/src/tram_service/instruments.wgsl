@@ -22,10 +22,13 @@ fn cab_motion(p:vec3f,n:vec3f,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
         let door=hinge+vec2f(q.x*cos(angle)-q.y*sin(angle),q.y*cos(angle)+q.x*sin(angle));
         at=vec3f(door.x,p.y,door.y);
     }
-    if tag==12u || tag==53u || tag==9u {
-        at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
-    }
     let press=(flags>>17u)&127u;
+    if (tag==12u || tag==53u || tag==9u) && p.y<-.9 {
+        at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
+        if tag!=9u && ((p.z<0. && press==77u)||(p.z>0. && press==78u)) {
+            at.y-=max(0.,p.x-.669)*.135;
+        }
+    }
     if tag>=100u && tag-99u==press {at-=n*select(.0014,.0028,tag>=104u&&tag<=108u);}
     if (tag==18u && (flags&65536u)!=0u) || (tag==88u && (state.x&1048576u)!=0u){
         at-=n*.004;
@@ -134,6 +137,12 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             let t=cab_word(p,cab_status(flags,settings),vec2f(214.,62.),211.,lod);
             return mix(vec3f(.945,.211,.03),vec3f(.014,.007,.004),min(1.,t*1.6));
         }
+        let attention=(i.settings.w>>24u)&7u;
+        if attention!=0u && (attention!=1u || fract(i.forward.z)<.72) {
+            let code=select(select(47u,48u,attention==2u && speed==0u),49u,(attention&4u)!=0u);
+            let t=cab_word(p,code,vec2f(214.,62.),211.,lod);
+            return mix(select(cab_yellow,cab_red,(attention&2u)!=0u),vec3f(.012,.009,.006),min(1.,t*1.6));
+        }
         if (i.settings.w&262144u)!=0u{
             let volume=(i.settings.w>>16u)&3u;
             let x=(p.x-122.)/46.;
@@ -172,7 +181,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let d=134.-p.y;
         let x=p.x-21.;
         if x>0. && x<56. && x%14.>2. && d*force>0. && abs(d)<abs(force)*86. {
-            return select(cab_red,cab_green,force>0.);
+            return select(select(cab_red,cab_green,force>0.),cab_yellow,(flags&8u)!=0u);
         }
     }
     if p.y>258. && p.y<291. && p.x<86. {
@@ -181,6 +190,13 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
     }
     if p.x>340. && p.y<291. {
+        // Three pairs of sanders, ahead of the first three bogies.
+        let sand=(settings>>24u)&127u;
+        let sanding=(settings&2147483648u)!=0u;
+        if abs(abs(p.x-375.)-20.)<4. && (abs(p.y-42.)<4. ||
+            abs(p.y-101.)<4. || abs(p.y-177.)<4.) {
+            return select(select(ink,cab_green,sanding),cab_yellow,sand<10u);
+        }
         let y=array<f32,6>(66.,93.,135.,162.,210.,239.);
         for(var j=0u;j<6u;j++){
             if cab_inside(p,vec2f(394.,y[j]),vec2f(4.5,10.)) {
@@ -202,7 +218,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let stop=extra&63u;
         var line1=cab_status(flags,settings);
         var line2=stop;
-        if page==1u {line1=54u;line2=select(46u,43u,(signals&8388608u)!=0u);}
+        if page==1u {line1=50u;line2=37u;}
         if page==2u {line1=53u;line2=select(60u,59u,(flags&1u)!=0u);}
         if page==3u {line1=57u;line2=37u;}
         if (i.settings.w&524288u)!=0u {
@@ -211,7 +227,11 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
         let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
         var t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
-        if page==3u {
+        if page==1u && (i.settings.w&524288u)==0u {
+            let percent=(settings>>24u)&127u;
+            t2=cab_number(p,percent,select(2u,3u,percent==100u),vec2f(208.,271.),23.,lod);
+        }
+        if page==3u && (i.settings.w&524288u)==0u {
             t2=cab_number(p,extra>>12u,4u,vec2f(208.,271.),21.,lod);
             if cab_inside(p,vec2f(208.,279.),vec2f(1.6,1.8)) {t2=1.;}
         }
@@ -302,6 +322,7 @@ fn cab_active(k:u32,i:TramOutput)->bool{
         case 50u,51u:{return (signals>>20u&3u)==k-49u;}
         case 69u:{return (i.settings.w&8388608u)!=0u;}
         case 72u:{return (i.settings.w&524288u)!=0u;}
+        case 75u:{return (settings&2147483648u)!=0u;}
         default:{return false;}
     }
 }

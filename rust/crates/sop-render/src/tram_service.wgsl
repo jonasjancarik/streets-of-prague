@@ -23,7 +23,7 @@ struct TramOutput {
     @builtin(instance_index)i:u32)->TramOutput {
     let pose=tram_poses[i];
     var o:TramOutput;
-    o.surface=u32(pose.control.y);
+    o.surface=u32(pose.control.y)&7u;
     o.caption=u32(pose.control.z);
     o.forward=pose.model[0].xyz;
     o.settings=vec4u(0);
@@ -60,6 +60,10 @@ struct TramOutput {
         let motion=u32(pose.text.x);
         o.forward=vec3f(f32(motion&8191u)*.01,f32(motion>>13u)*.001-1.,pose.text.w);
         o.settings=vec4u(vec3u(pose.control.zxw),u32(pose.text.y));
+        let indications=u32(pose.control.y)>>3u;
+        o.settings.x|=(indications&255u)<<24u;
+        o.settings.w|=((indications>>8u)&255u)<<24u;
+        o.settings.y|=(indications>>16u)<<24u;
         o.facet=opening.xy;
         o.local_n=(pose.model*vec4f(n,0.)).xyz;
         at=cab_motion(p,n,u32(glow),o.caption,o.settings,pose.control.x);
@@ -172,8 +176,8 @@ if i.surface==7u {
 // The standard shell has a single continuous side pane. Clear only the
 // driver's right-hand doorway, between the first passenger door and mirror.
 if (i.surface==1u || i.surface==2u) && ((i.settings.z>>8u)&255u)!=0u &&
-    i.local.x>3.60 && i.local.x<4.143 && i.local.z>1.174 &&
-    i.local.y>.695 && i.local.y<2.61 {discard;}
+    i.local.x>3.60 && i.local.x<4.143 && i.local.z>1.088 &&
+    i.local.y>.665 && i.local.y<2.61 {discard;}
 let footprint=length(fwidth(i.local));
 if i.surface==2u && i.settings.x!=0u && i.local.x>3.32 {
     let section_eye=dot(camera.eye.xyz-i.world,i.forward)+i.local.x;

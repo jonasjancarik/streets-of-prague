@@ -62,12 +62,23 @@ and release the same control. The bell moves with the handle.
 * **Master controller** on the left. The inboard end of its grip rings the
   bell. The handle sits back when parked and returns to a vertical coast
   position while rolling. The amber wheel symbol on the right wing lights
-  when the simulated adhesion limit is reached.
+  when the simulated adhesion limit is reached. The right pedal also
+  rings the bell. Press SKLUZ or the left pedal for a short sand pulse.
+  A braking slide can start the sanders automatically. Yellow effort bars
+  show intervention. The three pairs on the vehicle outline turn green
+  while feeding and yellow on low supply. The six outlets share a simulated
+  stock. Pulse length, capacity and wet-rail improvement are estimates.
+* **Vigilance.** After two minutes moving without a change of controller
+  command or a limiter key, an alert gives ten seconds to respond. The
+  bell and indicators do not count. After automatic service braking, wait
+  for a complete stop and press **S** to park before powering up.
 * **Brakes.** The lower rail key I requests a short two-bogie pulse. The
   upper one II uses both pairs. The right red mushroom latches emergency
   braking. The left rescue switch rings the bell and uses mechanical and
   rail brakes independently of the electric brake. Once stationary, click
-  the same cap again to simulate the twist release. Space stays momentary.
+  the same cap again to simulate the twist release. After the left rescue
+  switch also select ZAPNUTO or VYPNUTO, then TRAKCE. Its separate circuit
+  needs battery power. Space stays momentary.
   C clears the display page and speed selection. Both latches survive C.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
   Each mirror follows the front car and keeps its horizontal and vertical
@@ -146,12 +157,12 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 75 controls using
+settings. It waits for the scheduled 15T, exercises all 78 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 75
+to position the isolated foot save at Újezd for a shorter test of all 78
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 

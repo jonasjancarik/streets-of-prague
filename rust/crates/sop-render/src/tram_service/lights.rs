@@ -158,6 +158,7 @@ mod tests {
                     opening: 0.,
                     aft_opening: 0.,
                     instruments: [0.;8],
+                    cab_indications: 0,
                     destination: 0,
                 })
                 .collect();

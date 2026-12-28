@@ -59,6 +59,17 @@ and estimated physics are documented separately and are not operating instructio
   and the default channel pairs from these sources.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
 
+* [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
+  shows the lower right equipment rack with the microphone, seven cab
+  climate keys, saloon ventilation, lighting and collector controls.
+* [Page 12](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=12)
+  identifies the APEX touch fields, intercom and display fault messages.
+  The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
+  has a dark theme and includes an additional row for departure information.
+* [Page 13](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
+  shows the F menu, arrow and enter key selection, sand levels, cameras,
+  drive groups and saloon heating / ventilation.
+
 ## Earlier comparison
 
 [Veřejná doprava, vehicle 9200 at BVV, 14 September 2009](https://verejna-doprava.eu/mfoto/dpp-15t-bvv.htm)

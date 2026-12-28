@@ -13,7 +13,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const capture=async (label,view='eye')=>{s=await shot(label,view);};
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- assert.equal(layout.length,75);
+ assert.equal(layout.length,78);
  const panel=()=>manual().t15.panel;
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
@@ -96,12 +96,24 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  await click('FootUp');
  assert.equal(panel().footrest,3);
  s=await shot('footwell','eye',0,-.8);
+ const sand=panel().sand.remaining;
+ await click('SandPedal');
+ await advance({},12);
+ assert(panel().sand.active && panel().sand.remaining<sand);
+ const pedalRing=actor().ring??0;
+ await click('BellPedal');
+ assert.equal(actor().ring,pedalRing+1);
  s=await shot('heaters','eye',.72,-.19);
  await click('FootDown');
  assert.equal(panel().footrest,2);
  await capture('supply-restored');
  await click('Dipped');
  s=await shot('wiper-bank','eye',-.55,-.16);
+ await click('Sander');
+ assert(panel().sand.manual>1.);
+ await advance({},12);
+ assert(panel().sand.active);
+ if(deskOnly)await capture('sanding');
  await click('PointThrow');
  assert.equal(panel().point,2);
  await click('PointCoast');
@@ -243,6 +255,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.equal(actor().ring,old+2);
  await click('Rescue');
  assert(!manual().t15.rescue_latched);
+ assert(panel().rescue_cutout);
+ await advance({throttle:1},40);
+ assert.equal(actor().speed,0);
+ if(deskOnly)await capture('rescue-cutout');
+ await click('Standby');
+ assert(!panel().rescue_cutout);
+ await click('Traction');
+ assert.equal(panel().supply,'Traction');
  s=await shot('terminal','eye',-.83,-.23);
  await click('Emergency');
  await advance({throttle:1},30);

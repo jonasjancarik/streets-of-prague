@@ -75,6 +75,9 @@ define_controls! {
     Help = (0, 270, 28, 22, 18),
     PointCoast = (1, 277, 142, 19, 19),
     PointThrow = (1, 304, 142, 19, 19),
+    Sander = (1, 40, 75, 19, 19),
+    SandPedal = (4, 0, 0, 96, 145),
+    BellPedal = (4, 0, 0, 96, 145),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 5] = [

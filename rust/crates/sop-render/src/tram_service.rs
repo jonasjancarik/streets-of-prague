@@ -57,6 +57,9 @@ pub struct Instance {
     pub opening: f32,
     pub aft_opening: f32,
     pub instruments: [f32;8],
+    /// Packs in the 4-byte alignment hole before the model. On the GPU the
+    /// upper 21 exact integer bits of the surface word are free on cab draws.
+    pub cab_indications: u32,
     pub destination: usize,
 }
 #[repr(C)]
@@ -132,6 +135,7 @@ impl Frame {
                     && i.destination < 2
                     && i.route < source.metadata.labels.len()
                     && i.instruments.iter().all(|v| v.is_finite())
+                    && i.cab_indications < (1<<21)
                     && (0. ..=1.).contains(&i.aft_opening)
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
@@ -212,7 +216,7 @@ impl Frame {
                 model: i.model.map(|c| c.map(|v| v as f32)),
                 control: [
                     if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
-                    i.surface as u32 as f32,
+                    (i.surface as u32 | (i.cab_indications<<3)) as f32,
                     match i.surface {
                         Surface::Cab => i.instruments[4] as usize,
                         Surface::Roof => source.metadata.labels[i.route].roof,

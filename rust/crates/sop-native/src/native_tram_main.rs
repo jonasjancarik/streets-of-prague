@@ -413,10 +413,15 @@ impl State {
                         self.rows[3].push_str(hud.text("RESCUE   CLICK LEFT STOP AT REST","ZÁCHRANNÁ BRZDA   V KLIDU STISKNI LEVÝ STOP"));
                     } else if d.t15.is_some_and(|c|c.emergency_latched) {
                         self.rows[3].push_str(hud.text("EMERGENCY   CLICK RIGHT STOP AT REST","NOUZOVÁ BRZDA   V KLIDU STISKNI PRAVÝ STOP"));
+                    } else if d.t15.is_some_and(|c|c.panel.vigilance.tripped) {
+                        self.rows[3].push_str(if v.speed==0. {hud.text("S PARK TO RESET","S ZAPARKOVAT")} else {hud.text("VIGILANCE BRAKE","BRZDA BDĚLOSTI")});
+                    } else if d.t15.is_some_and(|c|c.panel.vigilance.warning()) {
+                        self.rows[3].push_str(hud.text("VIGILANCE   MOVE HANDLE","BDĚLOST   POHNĚTE ŘADIČEM"));
                     } else if let Some(c)=d.t15 && c.panel.interlocked() {
                         use sop_core::trams::t15::Supply;
                         self.rows[3].push_str(match c.panel.supply {
                             Supply::Disconnected=>hud.text("BATTERY OFF","BATERIE VYPNUTA"),
+                            _ if c.panel.rescue_cutout=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
                             Supply::Off|Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
                             Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
                             _=>hud.text("CAB DOOR","DVEŘE KABINY"),
