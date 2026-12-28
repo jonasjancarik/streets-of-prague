@@ -125,6 +125,22 @@ variation in eye height. The photograph does not establish what the
 tabs operate. Using them for height, the five positions, ±40 mm travel,
 arm movement, timing and requiring a standstill are game choices.
 
+### Seat and lower cabinets at the 15T4 launch
+
+[Ondřej Matěj Hrubeš, MHD86, Pankrác, 24 August 2015](https://mhd86.cz/2015/08/24/dpp-predstavil-nove-tramvaje-skoda-15t4-pro-prahu/)
+includes a [wide 800 × 600 view of the cab](https://mhd86.cz/wp-content/uploads/2015/08/P8241742-1.jpg).
+Look for the red tab on the armrest, the locks on the pale side panels,
+the two black plates below the controller, the end of the right grab
+rail and the metal strip behind the footrest. The tab's function is
+unclear. The photo also shows the checker plate and the gap between
+the cushion and the desk in daylight.
+
+Useful panel landmarks in source pixels are the battery key at (131, 203),
+door open at (543, 223) and the right stop at (730, 405). Fitting a pinhole
+camera to 33 control centres gave an RMS image error of about 6 px on
+the desk. That fit is specific to the desk. Use the other views to check
+the seat position and depth separately.
+
 ### Lower panel, handset and shelf
 
 Use the lower right of [U7](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
