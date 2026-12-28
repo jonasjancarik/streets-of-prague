@@ -42,7 +42,26 @@ pub struct Panel {
     pub announcement: f32,
     pub rail_stage: u8,
     pub rail_left: f32,
+    /// The player inherits an energised desk when taking the shift.
+    pub supply: Supply,
+    pub cab_open: bool,
+    pub cab_stroke: f32,
+    pub heaters: [f32; 3],
+    pub footrest: u8,
+    pub volume: u8,
+    pub volume_left: f32,
+    pub help: bool,
+    pub point: u8,
+    pub point_left: f32,
     pub trip_m: f64,
+}
+#[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize)]
+pub enum Supply {
+    Disconnected,
+    Off,
+    Standby,
+    #[default]
+    Traction,
 }
 #[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize)]
 pub enum Exterior {
@@ -64,6 +83,10 @@ pub struct Wiper {
 impl Wiper {
     pub fn select(&mut self, mode: u8) {
         self.mode = mode.min(3);
+        self.wait = 0.;
+    }
+    pub fn single(&mut self) {
+        self.washes = self.washes.max(1);
         self.wait = 0.;
     }
     pub fn wash(&mut self) {
@@ -97,6 +120,41 @@ impl Wiper {
 }
 
 impl Panel {
+    pub fn interlocked(&self) -> bool {
+        self.supply != Supply::Traction || self.cab_open || self.cab_stroke > 0. || self.point != 0
+    }
+    pub fn power(&mut self, next: Supply, speed: f64) {
+        if speed != 0. {
+            return;
+        }
+        if self.supply == Supply::Disconnected && next != Supply::Off {
+            return;
+        }
+        // Opening the battery circuit never re-enables power on reconnection.
+        self.supply = next;
+        if next == Supply::Disconnected {
+            self.heaters.fill(0.);
+            self.exterior = Exterior::Off;
+            self.high_beam = false;
+            self.hazards = false;
+            self.fog = false;
+            self.turn = 0;
+            self.cabin = 0;
+            self.sweep = Wiper::default();
+            self.lamp_test = 0.;
+        }
+        if next != Supply::Traction {
+            self.limit = 0;
+        }
+    }
+    pub fn point_pulse(&mut self, throw: bool) {
+        self.point = if throw { 2 } else { 1 };
+        self.point_left = 0.8;
+    }
+    pub fn heat(&mut self, index: usize) {
+        let t = &mut self.heaters[index];
+        *t = if *t > 0. { 0. } else { 600. };
+    }
     pub fn select_speed(&mut self, kmh: u8) {
         self.limit = if self.limit == kmh { 0 } else { kmh };
     }
@@ -119,7 +177,20 @@ impl Panel {
     }
 
     fn tick(&mut self, dt: f32) {
+        if self.supply == Supply::Disconnected {
+            return;
+        }
         self.sweep.tick(dt);
+        let door = if self.cab_open { 1. } else { 0. };
+        self.cab_stroke += (door - self.cab_stroke).clamp(-dt, dt);
+        for remaining in &mut self.heaters {
+            *remaining = (*remaining - dt).max(0.);
+        }
+        self.volume_left = (self.volume_left - dt).max(0.);
+        self.point_left = (self.point_left - dt).max(0.);
+        if self.point_left == 0. {
+            self.point = 0;
+        }
         let error = f32::from(self.shade_target) * 0.25 - self.shade;
         self.shade += error.clamp(-dt, dt);
         self.announcement = (self.announcement - dt).max(0.);
@@ -142,6 +213,8 @@ impl Default for Controller {
             rescue_latched: false,
             panel: Panel {
                 night: true,
+                volume: 2,
+                footrest: 2,
                 ..Panel::default()
             },
             brightness: 0,
@@ -192,6 +265,10 @@ impl Controller {
     pub fn step(&mut self, speed: f64, dt: f64, movement: f64, emergency: bool) -> f64 {
         // Keyboard commands slew through the range; neutral returns to coast.
         let mut target = movement.clamp(-1., 1.);
+        if self.panel.interlocked() {
+            target = target.min(0.);
+            self.handle = self.handle.min(0.);
+        }
         // Selected speed is a ceiling, never a request to accelerate.
         if self.panel.limit != 0 {
             let error = f64::from(self.panel.limit) / 3.6 - speed;
@@ -288,6 +365,38 @@ mod tests {
         assert_eq!(c.panel.limit, 0);
         c.grade = -0.08;
         assert!(c.step(60. / 3.6, 0.2, 1., false) * 3.6 <= 60.0001);
+    }
+    #[test]
+    fn desk_supply_door_and_points_cannot_create_uncommanded_traction() {
+        let mut c = Controller::default();
+        c.panel.power(Supply::Disconnected, 0.);
+        c.panel.power(Supply::Traction, 0.);
+        assert_eq!(c.panel.supply, Supply::Disconnected);
+        for state in [Supply::Disconnected, Supply::Off, Supply::Standby] {
+            c.panel.power(state, 0.);
+            assert_eq!(c.step(0., 0.2, 1., false), 0.);
+        }
+        c.panel.power(Supply::Traction, 0.);
+        c.panel.cab_open = true;
+        c.tick_panel(0.8);
+        c.panel.cab_open = false;
+        c.tick_panel(0.2);
+        assert_eq!(c.step(0., 0.2, 1., false), 0.);
+        c.tick_panel(1.);
+        assert!(c.step(0., 0.2, 1., false) > 0.);
+        c.panel.power(Supply::Off, 2.);
+        assert_eq!(c.panel.supply, Supply::Traction);
+        c.panel.point_pulse(true);
+        assert!(c.step(2., 0.1, 1., false) < 2.);
+        c.tick_panel(1.);
+        assert!(c.step(2., 0.1, 1., false) > 2.);
+        for i in 0..3 {
+            c.panel.heat(i);
+        }
+        c.tick_panel(598.);
+        assert!(c.panel.heaters.iter().all(|v| *v > 0.));
+        c.tick_panel(2.);
+        assert_eq!(c.panel.heaters, [0.; 3]);
     }
     #[test]
     fn two_track_brake_stages_and_rescue_latch() {
