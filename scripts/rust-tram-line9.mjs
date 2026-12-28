@@ -26,16 +26,67 @@ export function schedule(line,direction) {
 }
 
 
+// Re-sample the published polyline at the six bogies independently of
+// the game's track graph. Check the three section centres in the sealed
+// physics snapshot. This also covers the rear on the other side of point
+// zero. Road and walk heads are evidence of nearby signals only.
+export function routeSurvey(pts,trace) {
+  const d=[0];
+  for(let i=1;i<pts.length;i++){
+    const [x,y]=pts[i], [u,v]=pts[i-1];
+    d.push(d[i-1]+Math.hypot(x-u,y-v));
+  }
+  const length=d.at(-1);
+  assert(length>31.1);
+  function point(at){
+    const target=(at%length+length)%length;
+    let lo=0,hi=d.length-1;
+    while(hi>lo+1){
+      const k=(hi+lo)>>1;
+      if(d[k]<target)lo=k;
+      else hi=k;
+    }
+    const u=(target-d[lo])/(d[hi]-d[lo]||1);
+    return pts[lo].map((x,i)=>x+u*(pts[hi][i]-x));
+  }
+  const road=new Set(),walk=new Set(),yielded=new Set();
+  const stats={maxOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0};
+  const observe=(s,front,vehicle,frame)=>{
+    for(let i=0;i<3;i++){
+      const centre=front-15.55+(i-1)*10.45;
+      const [x0,y0]=point(centre-3.5),[x1,y1]=point(centre+3.5);
+      const [x,,z]=frame.parts[i].matrix[3];
+      const offset=Math.hypot(x-(x0+x1)/2,z+(y0+y1)/2);
+      assert(Number.isFinite(offset),'invalid rail position');
+      stats.maxOffset=Math.max(stats.maxOffset,offset);
+      if(offset>.10 && stats.mismatch++<12)trace('check-path',{front,i,offset,halt:vehicle.halt});
+    }
+    const [x,y]=point(front);
+    for(const head of s.signal_heads?.instances??[]){
+      const [a,,b]=head.root[3];
+      if((x-a)**2+(y+b)**2<=16**2)(head.walk?walk:road).add(head.key);
+    }
+    if(vehicle.wait_for!=null)yielded.add(vehicle.wait_for);
+    stats.yieldedTo=yielded.size;
+    stats.roadHeads=road.size;
+    stats.walkHeads=walk.size;
+    stats.streamFailures=Math.max(stats.streamFailures,s.streaming?.failed??0);
+  };
+  return {observe,stats};
+}
+
 // Local trace of what the sealed R2 scene actually drew under this unit.
 // Distinguish vertical discontinuities from a sustained climb. A suspect
 // grade goes in the protocol for inspection without changing the train.
-export function railProfile(id,trace){
+export function railProfile(id,trace,pts){
+  const survey=pts&&routeSurvey(pts,trace);
   let last;
   const stats={samples:0,metres:0,maxSpeed:0,climb:0,descent:0,maxGrade:0,maxSectionGrade:0,worstStep:0,review:0};
   const observe=(s,front)=>{
     const r=s.trams.runtime,vehicle=r.actors.find(a=>a.id===id);
     const frame=r.physics.frozen.find(v=>v.id===id);
     assert.equal(frame?.parts.length,3,'missing tram section');
+    survey?.observe(s,front,vehicle,frame);
     const y=frame.parts.map(({matrix})=>matrix[3][1]);
     const pitch=frame.parts.map(({matrix})=>Math.tan(Math.asin(matrix[0][1])));
     assert([...y,...pitch,front].every(Number.isFinite),'invalid track elevation');
@@ -59,6 +110,7 @@ export function railProfile(id,trace){
     }
     last=now;
   };
+  if(survey)stats.route=survey.stats;
   return {observe,stats};
 }
 

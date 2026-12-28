@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {railProfile,schedule} from './rust-tram-line9.mjs';
+import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
@@ -328,6 +328,28 @@ test('track report uses each sealed section and flags a jump independently of th
   assert.equal(profile.stats.maxSpeed,5);
   assert.throws(()=>profile.observe(frame(10),171),/position change/);
   assert.throws(()=>profile.observe(frame(NaN),142),/elevation/);
+});
+
+test('measure all six bogies through the loop origin and count roadside heads once',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[26,15.55,5.1].map(y=>({matrix:[[],[],[],[0,6,-y]]}));
+  const signal=(key,walk,z)=>({key,walk,root:[[],[],[],[1,2,z]]});
+  const state={streaming:{failed:0},signal_heads:{instances:[signal(4,false,4),signal(5,true,15),signal(6,false,29)]}};
+  for(let i=0;i<2;i++)path.observe(state,0,{wait_for:0,halt:0},{parts});
+  assert(path.stats.maxOffset<1e-8);
+  assert.equal(path.stats.roadHeads,1);
+  assert.equal(path.stats.walkHeads,1);
+  assert.equal(path.stats.yieldedTo,1);
+  assert.equal(flags.length,0);
+  parts[1].matrix[3][0]+=.4;
+  state.streaming.failed=1;
+  path.observe(state,0,{wait_for:null,halt:0},{parts});
+  assert.equal(path.stats.maxOffset,.4);
+  assert.equal(path.stats.streamFailures,1);
+  assert.equal(path.stats.mismatch,1);
+  assert.equal(flags[0][0],'check-path');
+  assert.equal(flags[0][1].i,1);
 });
 
 test('use clear open track to keep time and coast for traffic beyond the street lookout',()=>{

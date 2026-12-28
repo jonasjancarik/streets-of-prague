@@ -8,7 +8,8 @@ import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mj
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
- const profile=working&&railProfile(id,trace);
+ const profile=working&&railProfile(id,trace,track);
+ const platforms=[];
  const scan=lookout(track);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
@@ -1113,6 +1114,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    const {trip_m,mileage_m}=panel();
    assert(mileage_m>=trip_m && trip_m>=0);
    if(i>0)assert(trip_m>100);
+   if(working){
+     const {on,off}=s.trams.runtime.passengers;
+     platforms.push({gap:gap(station),aboard,on,off,rain:s.progress.weather.conditions.rain});
+   }
    trace('service',{name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
@@ -1250,4 +1255,5 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.deepEqual(incidents,[],'reported incident during passenger service');
  assert.equal(overspeed,0,'speeding during passenger service');
  console.log('Pilot passed, handed back',id,'controls',clicked.size,'incidents',incidents);
+ if(working)return {track:profile.stats,platforms};
 }

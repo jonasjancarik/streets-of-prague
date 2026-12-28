@@ -286,14 +286,19 @@ try{
    check(s);
    s=await shot('cab',null);
    s=await session.pause();
+   let survey;
    if(early){
      s=await call({op:'tram',key:'interact'});
      for(let i=0;s.trams.runtime.active&&i<30;i++)s=await step({},6);
      assert(!s.trams.runtime.active,'early handover');
    }else{
-     await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
+     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
    }
    report=await session.results(id,again);
+   if(survey){
+     report.track=survey.track;
+     report.calls.forEach((c,i)=>Object.assign(c,survey.platforms[i]));
+   }
    session.unchanged();
  }else{
    // Record the actual platform offers while waiting for relief. These
