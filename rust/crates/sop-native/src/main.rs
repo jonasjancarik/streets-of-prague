@@ -5663,6 +5663,9 @@ impl App {
                 // A suspended alighter resumes the same door step. It must
                 // not count the same tick twice towards the grab release.
                 if !doors_resume {
+                    if trams.passengers.vehicle.is_some() && (trams.controls.movement>0. || trams.controls.grip.value()>0.) {
+                        trams.passengers.cancel_unused(&mut trams.service,crowd)?;
+                    }
                     let contact=self.pointer.door_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
                     if trams.ride.vehicle.and_then(|id|trams.service.actor_mut(id))
                         .and_then(|v|v.manual.as_mut()).is_some_and(|d|contact.apply(d,dt))

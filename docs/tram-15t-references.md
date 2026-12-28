@@ -307,7 +307,12 @@ and estimated physics are documented separately and are not operating instructio
   approximately half a second of pressure. Page 7 ties the departure
   warning to the close key or a sideways tip of the master controller.
   The game retains a minimum three-second warning for a tap, extends it
-  for a longer hold and waits for passenger clearance. The two collector
+  for a longer hold and waits for passenger clearance. See the lower
+  right diagram on [page 7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=7)
+  for a yellow border around each door released by the driver. The
+  separate red closing lamp flashes while a release is unused (page 6).
+  The wording on the LCD and the selection of still-moving pairs for
+  reopening are game interpretations. The two collector
   keys are described on page 6.
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
   automatic heater cutouts and the battery circuit. For the three LEDs

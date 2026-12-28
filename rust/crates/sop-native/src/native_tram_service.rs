@@ -252,20 +252,33 @@ impl State {
         use sop_render::tram_service::cab::Button;
         use sop_core::trams::t15::Supply;
         let Some(id) = self.ride.vehicle else {return Ok(false);};
-        let Some(v) = self.service.actor_mut(id) else {return Ok(false);};
-        let Some(d) = v.manual.as_mut() else {return Ok(false);};
-        if button == Button::RailRelease && (v.speed != 0. || d.locked || d.doors
-            || self.passengers.vehicle.is_some() || self.passengers.open_pending()
-            || d.t15.is_none_or(|c| c.panel.supply == Supply::Disconnected || c.panel.starting()))
-        {
+        let demand = matches!(button, Button::Release | Button::RailRelease);
+        let active = self.passengers.vehicle == Some(id);
+        if self.passengers.open_pending() || (!active && self.passengers.at_vehicle(&self.service,id).is_none()) {
             return Ok(false);
         }
-        if let Some(run) = &mut d.duty {
+        let Some(v) = self.service.actor_mut(id) else {return Ok(false);};
+        let Some(d) = v.manual.as_mut() else {return Ok(false);};
+        if d.t15.is_some_and(|c| v.speed != 0. || c.grip_position(v.speed) != -1.
+            || c.panel.supply == Supply::Disconnected || c.panel.starting()) {
+            return Ok(false);
+        }
+        if demand && (active || d.doors || d.locked) {
+            // Release may interrupt closure but cannot toggle an open
+            // doorway shut or manufacture a second passenger exchange.
+            let Some(run) = &mut d.duty else {return Ok(false);};
+            if !active && !(run.exchanged && run.closing > 0.) {return Ok(false);}
+            if !run.resume_demand() {return Ok(false);}
+            if active {
+                run.begin_exchange();
+                return Ok(true);
+            }
+        } else if let Some(run) = &mut d.duty {
             if run.closing > 0. && (button != Button::Open || !run.exchanged) {
                 return Ok(false);
             }
             run.released = u8::from(button == Button::First);
-            run.demand = matches!(button, Button::Release | Button::RailRelease);
+            run.demand = demand;
         }
         self.passengers.open(&mut self.service, id, crowd, random)?;
         Ok(self.passengers.vehicle == Some(id) || self.passengers.open_pending())

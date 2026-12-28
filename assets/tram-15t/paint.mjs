@@ -538,7 +538,7 @@ export async function paint({font,width,height,stops}){
     'BLOKOVÁNÍ JÍZDY','ZAVÍRÁNÍ DVEŘÍ','NOUZOVÁ BRZDA','ZÁCHRANNÁ BRZDA',
     'PŘEKÁŽKA VE DVEŘÍCH','ZASTÁVKA','PŘÍŠTÍ ZASTÁVKA','BEZ CESTUJÍCÍCH',
     'JÍZDA','BDĚLOST','ZAPARKUJTE','ZAPNUTO → TRAKCE','PÍSEK  %','OHLÁŠENO','RYCHLOST','DVEŘE',
-    'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA','PODVOZEK','PŘIPRAVENO',
+    'KAMERY','BATERIE','KONTROLA','DENNÍ KM','DIAGNOSTIKA','OTEVŘENO','ZAVŘENO','VÝSTRAHA','PODVOZEK','UVOLNĚNÍ DVEŘÍ',
   ];
   [...stops,'', ...messages].forEach((t,i)=>{
     displayType(t,84+(i%4)*168,56.5+17*Math.floor(i/4),168,17,13.2,575);

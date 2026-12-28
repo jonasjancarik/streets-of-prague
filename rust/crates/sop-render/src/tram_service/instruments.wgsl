@@ -669,10 +669,14 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
         let y=array<f32,6>(66.,93.,135.,162.,210.,239.);
         for(var j=0u;j<6u;j++){
-            if cab_inside(p,vec2f(394.,y[j]),vec2f(4.5,10.)) {
+            let cell=abs(p-vec2f(394.,y[j]));
+            if all(cell<vec2f(5.5,11.)) {
+                // With demand enabled, the yellow border is independent
+                // of the green closed / red open proof (DPP p.7).
                 let open=(settings&(512u<<j))!=0u;
-                let warning=(flags&(128u<<j))!=0u;
-                return select(select(cab_green*.44,cab_red,open),cab_yellow,warning);
+                let attention=(flags&(128u<<j))!=0u;
+                let border=(i.settings.w&4194304u)!=0u && any(cell>vec2f(3.2,8.7));
+                return select(select(cab_green*.44,cab_red,open),cab_yellow,attention || border);
             }
         }
         if abs(p.x-375.)<22. && (abs(p.y-54.)<5. || abs(p.y-112.)<5. ||
@@ -715,7 +719,8 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     }
     if cab_inside(p,vec2f(208.,259.),vec2f(112.,29.)){
         let stop=extra&63u;
-        var line1=cab_status(flags,settings);
+        let unused=(i.settings.w&4194304u)!=0u && (flags&7u)==0u && (settings&1048576u)==0u;
+        var line1=select(cab_status(flags,settings),63u,unused);
         var line2=stop;
         if page>=9u && !alarms && (i.settings.w&524288u)==0u {
             return dot_readout(p,page,extra>>12u,distance,lod,paper,ink);
@@ -726,7 +731,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         }
         let t1=cab_word(p,line1,vec2f(208.,244.),181.,lod);
         let t2=cab_word(p,line2,vec2f(208.,271.),202.,lod);
-        let warning=page==0u && line1<=42u;
+        let warning=page==0u && (line1<=42u || line1==63u);
         let tint=select(ink,select(cab_red,cab_yellow,dark),warning);
         col=mix(col,tint,min(1.,t1*1.53));
         return mix(col,ink,min(1.,t2*1.51));
@@ -791,7 +796,11 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
         case 21u:{return (settings&32768u)!=0u;}
         // Green on Opening proves closed. Red on Closing means open.
         case 22u:{return ((settings>>9u)&63u)==0u;}
-        case 23u:{return ((settings>>9u)&63u)!=0u && ((flags&2u)==0u||flash);}
+        case 23u:{
+            let open=((settings>>9u)&63u)!=0u;
+            let released=(i.settings.w&4194304u)!=0u;
+            return select(released && flash,(flags&2u)==0u || flash,open);
+        }
         case 24u:{return (i.settings.w&4194304u)!=0u && ((settings>>9u)&63u)!=0u;}
         case 25u:{return supply==2u;}
         case 26u:{return supply==1u;}

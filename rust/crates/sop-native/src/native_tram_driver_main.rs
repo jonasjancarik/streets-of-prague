@@ -406,7 +406,8 @@ impl App {
             }
             // Door commands are directional. A second click on Open must
             // never start the warning while a passenger is still entering.
-            Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
+            Release => return self.tram_door_command(button),
+            Open | First if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
                 return self.tram_door_command(button);
             }
             Close if d.duty.as_ref().is_some_and(|r|r.held!=0) => {
@@ -423,7 +424,7 @@ impl App {
                     run.begin_exchange();
                 }
             }
-            Open | First | Release | RailRelease | Close => {}
+            Open | First | RailRelease | Close => {}
         }
         Ok(())
     }
@@ -432,6 +433,11 @@ impl App {
         let owner = self.tram_service.owner.as_mut().unwrap();
         let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
         let id = owner.ride.vehicle.unwrap();
+        if button == sop_render::tram_service::cab::Button::Release {
+            owner.open_doors(button,crowd,&mut || self.random.draw())?;
+            return Ok(());
+        }
+        if owner.passengers.cancel_unused(&mut owner.service,crowd)? {return Ok(());}
         let Some(d)=owner.service.actor_mut(id).and_then(|v|v.manual.as_mut()) else {return Ok(());};
         let run=d.duty.as_mut();
         if owner.passengers.vehicle.is_some() || owner.passengers.open_pending() {

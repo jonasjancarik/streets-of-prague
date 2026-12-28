@@ -45,6 +45,48 @@ impl Duty {
             .fold(0, |mask, (i, t)| mask | (u8::from(*t > 0.) << i))
     }
 
+    /// Demand release can be unused, including on a second stop request
+    /// after a completed exchange. Never infer that from the open mask
+    /// alone: a requested pair can be closing under automatic control.
+    pub fn unused_release(&self) -> bool {
+        self.demand
+            && self.released == 0
+            && self.open_mask() == 0
+            && self.closing == 0.
+            && self.warning == 0.
+    }
+
+    /// The yellow switch abandons closure on the remaining pairs, without
+    /// opening a previously closed entrance. The exchange owner calls
+    /// begin_exchange once the existing stop reservation is secured.
+    pub fn resume_demand(&mut self) -> bool {
+        if self.warning == 0.
+            && self.closing == 0.
+            && self.caution == 0
+            && self.held == 0
+            && !self.strokes.iter().any(|&v| v > 0. && v < TRAVEL)
+        {
+            return false;
+        }
+        let remaining = self.open_mask();
+        if remaining == 0 {
+            return false;
+        }
+        self.released = remaining;
+        self.demand = true;
+        true
+    }
+
+    /// Return the exchange to the driver just once, including a stop
+    /// where nobody used the released doors.
+    pub fn finish_exchange(&mut self) {
+        if !self.exchanged {
+            self.served += 1;
+        }
+        self.exchanged = true;
+        self.close_doors();
+    }
+
     /// The open button also abandons an outstanding departure warning.
     pub fn begin_exchange(&mut self) {
         self.warning = 0.;
@@ -171,6 +213,57 @@ impl Duty {
             }
         }
     }
+}
+
+#[test]
+fn a_release_during_closure_restores_only_the_unproved_portals() {
+    let mut run = Duty {
+        released: 1 | 4 | 32,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    assert!(!run.resume_demand());
+    run.request_close();
+    assert!(run.resume_demand());
+    run.begin_exchange();
+    assert_eq!(run.warning, 0.);
+    assert_eq!(run.open_mask(), 37);
+    assert!(!run.unused_release());
+    run.finish_exchange();
+    run.advance_doors(0.65, 0);
+    run.advance_doors(0.25, 4);
+    assert!(run.exchanged);
+    assert!(run.resume_demand());
+    assert_eq!(run.released, 4);
+    run.begin_exchange();
+    assert_eq!(run.open_mask(), 4);
+    assert_eq!(run.strokes[2], TRAVEL);
+    assert_eq!((run.closing, run.obstructed), (0., 0));
+    run.finish_exchange();
+    run.advance_doors(TRAVEL, 0);
+    assert_eq!(run.served, 1);
+    assert!(!run.resume_demand());
+}
+
+#[test]
+fn only_a_genuinely_unused_release_can_be_cancelled_by_power() {
+    let mut run = Duty {
+        demand: true,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    assert!(run.unused_release());
+    run.finish_exchange();
+    assert_eq!((run.served, run.closing), (1, 0.));
+    assert!(!run.unused_release());
+    run.demand = true;
+    run.released = 16;
+    run.begin_exchange();
+    assert!(!run.unused_release());
+    run.strokes.fill(0.);
+    assert!(!run.unused_release());
+    run.finish_exchange();
+    assert_eq!(run.served, 1);
 }
 
 #[test]

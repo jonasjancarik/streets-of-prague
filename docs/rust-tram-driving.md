@@ -110,7 +110,11 @@ Check the space just in front of the tram with camera 5.
   track individual seats. With automatic mode enabled each released door
   waits for its own passengers, gives a warning and closes independently.
   The simulation uses three quiet seconds and three warning seconds.
-  On a second release at the same stop unused doors remain shut.
+  Press yellow during closure to reopen the remaining pairs. Released
+  doors have a yellow border on the car diagram. An unused release
+  flashes the red closing lamp and displays **UVOLNĚNÍ DVEŘÍ**. Red, a
+  sideways tip or a request for power cancels that unused release.
+  No passenger group is created twice at the same stop.
   Free driving keeps the original grouped door behaviour.
 * **Master controller** on the left. Press the right end for the bell.
   The left end flashes the headlamps or cancels an active high beam.

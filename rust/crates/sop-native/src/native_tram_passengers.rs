@@ -277,6 +277,22 @@ impl Passengers {
         if let Some(run)=&mut d.duty {run.begin_exchange();}
         Ok(true)
     }
+    /// A release with no request can be withdrawn by the red button,
+    /// the controller tip or a request for power. Never cancel an alighter
+    /// credit or race the last part of automatic closure.
+    pub(crate) fn cancel_unused(&mut self, service: &mut Service, crowd: &mut NativeCrowd) -> Result<bool> {
+        if self.leaving != 0 || !self.boarding.is_empty() || self.pending.is_some() || self.step_dt.is_some() {
+            return Ok(false);
+        }
+        let Some(d) = self.vehicle.and_then(|id|service.actor_mut(id)).and_then(|v|v.manual.as_mut())
+            else {return Ok(false);};
+        let Some(run) = &mut d.duty else {return Ok(false);};
+        if !run.unused_release() {return Ok(false);}
+        run.finish_exchange();
+        d.locked = false;
+        self.close(service, crowd)?;
+        Ok(true)
+    }
     pub fn close(&mut self, service: &mut Service, crowd: &mut NativeCrowd) -> Result<()> {
         for id in self.boarding.drain(..) {
             crowd.tram_release(id)?;
@@ -449,9 +465,7 @@ impl Passengers {
             if run.automatic && run.demand && run.warning==0. {
                 run.advance_automatic(dt,reserved,obstruction);
                 if run.open_mask()==0 && self.timer>=3. && done {
-                    if !run.exchanged {run.served+=1;}
-                    run.exchanged=true;
-                    run.close_doors();
+                    run.finish_exchange();
                     self.close(service,crowd)?;
                 }
             } else if run.advance_warning(dt) {
@@ -459,9 +473,7 @@ impl Passengers {
                 // 25 s dwell cap, release distant or obstructed walkers
                 // on the platform. Never discard an alighter in progress.
                 if done {
-                    if !run.exchanged { run.served += 1; }
-                    run.exchanged = true;
-                    run.close_doors();
+                    run.finish_exchange();
                     self.close(service, crowd)?;
                 } else {
                     run.warning = 3.;

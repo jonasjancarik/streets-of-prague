@@ -961,6 +961,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await letGo();
      await advance({},3);
      assert(!run().close_held && run().warning===0 && run().closing>0);
+     await click('Release');
+     assert(run().demand && run().released===1 && run().closing===0);
+     assert.equal(run().strokes.filter(t=>t>0).length,1,'restore only unproved door');
+     await advance({throttle:1},24);
+     assert(manual().locked && actor().speed===0 && run().strokes[0]>.7);
+     await click('Close');
      await awaitClosure(90);
      assert(!manual().locked);
      await click('First');
@@ -1009,12 +1015,22 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(!manual().locked);
      await click('Automatic');
      assert(!run().automatic);
+     await click('Release');
+     assert(run().demand && manual().locked && run().released===0);
+     if(deskOnly)await lens('unused-release',0,-.18,3);
+     await click('Close');
+     assert(!manual().locked && !run().demand && !run().warning);
      assert.equal(run().served,1);
+     assert.equal(s.trams.runtime.passengers.on,on);
+     assert.equal(s.trams.runtime.passengers.off,off);
      checkLoad();
      if(deskOnly){
+       await click('Release');
+       assert(manual().locked && run().demand && run().released===0);
        const halt=actor().halt;
        const stationBefore=actor().station;
        await drag('cruise');
+       assert(!manual().locked && !run().demand,'request power with an unused release');
        assert(actor().station>stationBefore+.5);
        assert.equal(actor().halt,halt,'alignment changed stop');
        assert.equal(run().served,1);
