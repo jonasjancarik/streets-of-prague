@@ -10,10 +10,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const scan=lookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
  const incidents=[];
+ // The forward lookout deliberately ignores traffic behind the cab. Retain
+ // independent evidence of vehicles alongside all three sections, including
+ // a follower coming into contact with the tail on a bend.
+ const alongside=parts=>s.traffic.poses
+   .filter(c=>parts.some(p=>(p.x-c.x)**2+(p.y-c.y)**2 < 14**2))
+   .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:kind})=>
+     ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind}));
  const observeIncident=()=>{
    const notice=s.police.runtime?.last_notice;
    if(notice && notice.sequence>lastNotice){
-     trace('notice',{...notice,time:s.progress.clock});
+     const parts=s.trams.runtime.actors.find(v=>v.id===id)?.parts??[];
+     trace('notice',{...notice,time:s.progress.clock,parts,beside:alongside(parts)});
      incidents.push(notice.crime);
      lastNotice=notice.sequence;
    }
@@ -588,7 +596,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const front=a.station+15.55;
        const sight=scan(front,a.speed,s.traffic.poses,grade);
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,time:s.progress.clock,
-         cars:sight.cars,roadLimit:sight.limit,
+         cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts),parts:a.parts,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
@@ -709,9 +717,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.equal(s.trams.runtime.takeovers,0);
  await capture('handover');
  trace('handed-back',{id,controls:clicked.size,incidents,overspeed,time:s.progress.clock});
- if(routeOnly){
-   assert.deepEqual(incidents,[],'reported incident during passenger service');
-   assert.equal(overspeed,0,'speeding during passenger service');
- }
+ assert.deepEqual(incidents,[],'reported incident during passenger service');
+ assert.equal(overspeed,0,'speeding during passenger service');
  console.log('Pilot passed, handed back',id,'controls',clicked.size,'incidents',incidents);
 }
