@@ -184,6 +184,22 @@ starts seated.
   again to return. The number matches the exterior fleet number. Vyhlaš
   and the separate announcement key both show a visual cue and give a
   short confirmation tone. Route fields stay linked to the active duty.
+* **Journey times.** On line 9 the duty card and APEX show the planned
+  local minute at the current platform. The clock on the right shows
+  actual game time. On the home page the time turns green for the last
+  15 seconds and amber when overdue. Warnings take priority. Menu shows
+  this and up to three further times in the same direction. Two platforms
+  with the same name can have different times.
+
+  The game schedules cars by frequency. On relief it takes the current
+  clock plus remaining dwell, subtracts the inherited delay and rounds
+  up to a minute. Subsequent offsets follow the [DPP stop posters](tram-15t-references.md#journey-times-on-the-service-terminal),
+  with one simulated minute to turn round at either end. Later delays
+  stay visible. A departure time is guidance only. A different stop
+  sequence disables the times. In `trams.runtime.manual.duty.timing`,
+  `departure_minute` is measured from midnight and `last_delta_s` is
+  negative for an early departure. This samples the last pull-away after
+  passenger service once the tram leaves the platform window.
 * **Simulated radio.** Tap Dispečer, then Dopravní for traffic, Vlakový
   for the vehicle or Provozní for service regulation. The terminal shows
   a pending request, then the assigned channel, stop, clock and fleet number.
@@ -252,7 +268,9 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For a normal passenger run, append `--route`. The driver uses the door
 keys at all six stops, observes the speed profile and returns the same
-vehicle at Národní třída. The trace also records police heat, takeovers
+vehicle at Národní třída. If early it keeps the doors open until the
+departure warning. The test checks the six scheduled minutes, each
+pull-away and any time spent over the limit. The trace also records police heat, takeovers
 and road incidents. A new police report during the run fails the check
 even if the search has ended by the last stop. The scripted driver projects
 visible traffic and short turning movements onto the upcoming track. It
@@ -269,7 +287,9 @@ coordinates of the isolated foot save to Anděl A, preserving clock and traffic
 settings. It waits for the scheduled 15T, exercises all 101 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
-includes door operations, station errors and time spent over the speed limit.
+includes door operations, station errors, departure times, vehicles beside
+all three sections and time spent over the speed limit. Both runs fail if
+a new road incident is reported or the overspeed counter increases.
 The approach log in `arrivals.jsonl` records line 9 vehicles, boarding
 opportunities, and the number of pedestrian steps yielding to a tram.
 Walkers use the same path samples as the train's braking queries, including

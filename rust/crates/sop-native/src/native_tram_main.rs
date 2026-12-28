@@ -413,6 +413,10 @@ impl State {
                     let gap = line.stop_gap(v);
                     let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
                         line.headsign(o.service.front(v)), line.consist_limit(o.service.front(v))*3.6);
+                    if let Some(t)=run.timing {
+                        let m=t.departure_minute;
+                        let _=write!(self.rows[2],"{:02}:{:02}   ",m/60,m%60);
+                    }
                     let _ = write!(self.rows[2], "{}   {gap:.0} m",line.halts[v.halt].name);
                     if d.t15.is_some_and(|c|c.rescue_latched) {
                         self.rows[3].push_str(hud.text("RESCUE   CLICK LEFT STOP AT REST","ZÁCHRANNÁ BRZDA   V KLIDU STISKNI LEVÝ STOP"));

@@ -29,6 +29,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const manual=()=>s.trams.runtime.manual;
  const run=()=>manual().duty;
  const gap=station=>station-actor().station-15.55;
+ const booked=run().timing?.departure_minute;
+ const toDeparture=()=>{
+   const due=run().timing.departure_minute*60;
+   return (due-s.progress.clock%86400+129600)%86400-43200;
+ };
+ assert(Number.isInteger(booked)&&booked>=0&&booked<1440,'line 9 running card at relief');
  const advance=async (input,count)=>{s=await step(input,count);observeIncident();};
  const capture=async (label,view='eye')=>{s=await shot(label,view);observeIncident();};
  const lens=async (label,yaw,pitch,magnification,settle=12)=>{
@@ -643,6 +649,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    if(routeOnly){
      await advance({},240);
+     // Keep the platform available until the departure warning. Use
+     // live seconds including traffic delays, never jump the clock.
+     const hold=toDeparture()-3.8;
+     if(hold>0){
+       trace('hold',{name,seconds:hold,time:s.progress.clock});
+       for(let ticks=Math.ceil(hold*60);ticks>0;ticks-=240){
+         await advance({},Math.min(ticks,240));
+         assert(manual().locked && actor().speed===0);
+       }
+     }
      await capture('boarding-'+i);
      assert(manual().locked);
    }
@@ -664,6 +680,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(!manual().locked,'door lock '+JSON.stringify(run()));
    assert.equal(run().served,i+1);
    assert.equal(run().missed,0);
+   const timing=run().timing;
+   assert.equal(timing.call,actor().halt);
+   assert.equal(timing.departure_minute,(booked+[0,1,2,3,6,8][i])%1440,'booked departure at '+name);
+   assert.equal(Number.isInteger(timing.last_delta_s),i>0,'departure sample at '+name);
+   if(routeOnly){
+     assert(toDeparture()<=0,'premature closure at '+name);
+     if(i>0)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
+   }
    trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){

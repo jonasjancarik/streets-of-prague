@@ -102,6 +102,15 @@ fn cab_radio_text(q:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
     return cab_tile(vec2f(811.+104.*f32(id%4u),283.+17.*f32(id/4u)),st,vec2f(104.,17.),lod);
 }
 
+// The dark APEX uses HH:MM for the duty and HH:MM:SS for its clock.
+fn cab_timed_stop(q:vec2f,id:u32,y:f32,minute:u32,lod:f32) -> f32 {
+    if q.x<54. {
+        let clock=cab_clock(q,minute*60u,vec2f(42.,y),15.6,lod);
+        return select(0.,clock,q.x<50.89);
+    }
+    return cab_word(q,id,vec2f(154.,y),197.,lod);
+}
+
 // The dark APEX in the service car. Graphics are in the display's own
 // pixel grid. The glass uses the fixed auxiliary draw, which carries the
 // actual street fleet number in place of the moving handle and speed.
@@ -114,6 +123,8 @@ fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let dest=select(0u,36u,outbound);
     let announcing=(i.settings.x&8388608u)!=0u;
     let page=(i.settings.w>>27u)&3u;
+    let diagram=(i.settings.w>>2u)&2047u;
+    let minute=max(1u,diagram)-1u;
     let radio=u32(i.forward.y);
     let channel=radio&7u;
     let linked=(radio&8u)!=0u;
@@ -149,14 +160,26 @@ fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         // List only stops remaining in this direction. The selected trip
         // is fixed by the relief, independent of the displayed page.
         let row=min(3u,u32(q.y/28.));
-        let index=i32(stop)+select(-1,1,outbound)*i32(row);
+        // Names share ink. Consecutive calls at different platforms
+        // of Nákladové nádraží Žižkov have their own departure times.
+        var index=i32(stop);
+        var due=minute;
+        for(var leg=0u;leg<row;leg++){
+            let step=(i.settings.w>>(13u+3u*leg))&7u;
+            due=(due+1u+(step&3u))%1440u;
+            if (step&4u)==0u {index+=select(-1,1,outbound);}
+        }
         let y=14.+f32(row)*28.;
         alpha=0.;
         if index>=0 && index<37 {
             if row==0u {paper=vec3f(.029,.143,.128);}
             if abs(q.y-y)>13.2 {paper=line;}
-            alpha=cab_number(q,row+1u,1u,vec2f(16.,y),15.,level);
-            alpha+=cab_word(q,u32(index),vec2f(139.,y),206.,level);
+            if diagram>0u {
+                alpha=cab_timed_stop(q,u32(index),y,due,level);
+            }else{
+                alpha=cab_number(q,row+1u,1u,vec2f(16.,y),15.,level);
+                alpha+=cab_word(q,u32(index),vec2f(139.,y),206.,level);
+            }
         }
     }else if page==2u {
         if channel==0u {
@@ -201,8 +224,20 @@ fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             if abs(q.x-213.)<26. && abs(q.y-68.)<2.6 && q.x%17.3>1.3 {return line;}
         }
     }else if q.y<111.{
-        if announcing {ink=vec3f(.319,.991,.534);}
-        alpha+=cab_word(q,select(cab_status(i.caption,i.settings.x),51u,announcing),vec2f(128.,95.),191.,level);
+        // Keep emergency, beam, warning and announcement messages on
+        // top. A normal open door need not hide the booked departure.
+        let urgent=(i.caption&8070u)!=0u || (i.settings.x&1048576u)!=0u;
+        if service && diagram>0u && !announcing && !urgent {
+            let away=(minute*60u+86400u-u32(i.forward.z))%86400u;
+            if q.x<54. {
+                if away<=15u {ink=vec3f(.402,.935,.532);}
+                if away>43200u {ink=vec3f(1.,.693,.194);}
+            }
+            alpha+=cab_timed_stop(q,stop,95.,minute,level);
+        }else{
+            if announcing {ink=vec3f(.319,.991,.534);}
+            alpha+=cab_word(q,select(cab_status(i.caption,i.settings.x),51u,announcing),vec2f(128.,95.),191.,level);
+        }
     }
     return mix(paper,ink,clamp(alpha*1.35,0.,1.));
 }

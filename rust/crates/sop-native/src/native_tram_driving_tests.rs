@@ -58,10 +58,15 @@ fn actual_driver(){
     // Isolate route following before the first spatial traffic frame. This
     // exercises the actual six-stop stationing, including the river crossing.
     let route = owner.service.lines()[staffed.line].clone();
+    assert_eq!(staffed.manual.as_ref().unwrap().duty.as_ref().unwrap().timing.unwrap().call as usize,halt);
+    owner.service.leave_manual(id).unwrap();
     let first = route.halts.iter().position(|h|h.name=="Anděl").unwrap();
     let v = owner.service.actor_mut(id).unwrap();
     v.halt = first;
     v.station = route.halts[first].station-sop_core::trams::HALF;
+    v.dwell=5.;
+    owner.start_duty(&budget).unwrap();
+    let booked=owner.service.actor(id).unwrap().manual.as_ref().unwrap().duty.as_ref().unwrap().timing.unwrap().departure_minute;
     for (i,name) in ["Anděl","Arbesovo náměstí","Švandovo divadlo","Újezd","Národní divadlo","Národní třída"].iter().enumerate() {
         let sign = owner.passengers.at_vehicle(&owner.service,id).expect("shared platform must permit door release");
         assert_eq!(owner.passengers.name(&owner.service,sign),*name);
@@ -70,6 +75,10 @@ fn actual_driver(){
         assert!(route.stop_gap(v).abs()<=9. && v.speed==0.);
         let run = v.manual.as_mut().unwrap().duty.as_mut().unwrap();
         assert_eq!(run.missed,0);
+        let t=run.timing.unwrap();
+        assert_eq!(usize::from(t.call),v.halt);
+        assert_eq!(t.departure_minute,(booked+[0,1,2,3,6,8][i])%1440);
+        assert_eq!(t.last_delta_s.is_some(),i>0);
         if i==5 {break;}
         run.exchanged=true;
         run.served=(i+1) as u32;

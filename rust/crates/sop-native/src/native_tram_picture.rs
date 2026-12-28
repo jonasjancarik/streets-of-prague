@@ -42,6 +42,25 @@ fn equipment_word(p:&sop_core::trams::t15::Panel,stop:u32,destination:usize)->f3
     bits as f32
 }
 
+/// The fixed rack and APEX only need the low supply bits of the auxiliary
+/// word. Store a local minute plus one (zero means no diagram), followed
+/// by three legs of 1–4 minutes and a "repeat this name" bit for each.
+fn running_card(supply:f32, timing:Option<sop_core::trams::manual::Timing>) -> f32 {
+    let mut bits=supply as u32 & 3;
+    if let Some(t)=timing {
+        bits|=(u32::from(t.departure_minute)+1)<<2;
+        for (i,leg) in t.following().into_iter().enumerate() {
+            if let Some(leg)=leg {
+                debug_assert!((1..=4).contains(&leg.minutes));
+                let step=u32::from(leg.minutes-1) | (u32::from(leg.same_name)<<2);
+                bits|=step<<(13+i*3);
+            }
+        }
+    }
+    debug_assert!(bits < 1<<22);
+    bits as f32
+}
+
 /// Cab pose rows use integer fields exactly representable in f32 (24 bits).
 /// These match cab_motion/cab_finish in sop-render's instruments.wgsl. Clock,
 /// SI motion, door animations and the timetable all come from this same frame.
@@ -394,13 +413,16 @@ impl Pictures {
                         instruments: if draw==sop_render::tram_service::cab::WIPER {
                             let mut blade = instruments;
                             if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
+                                let timing=v.manual.as_ref().and_then(|d|d.duty.as_ref()).and_then(|r|r.timing);
+                                blade[1]=running_card(instruments[1],timing);
                                 // APEX clock seconds and DORIS state share one exact float.
                                 blade[3]=(clock.rem_euclid(86400.) as u32 | c.panel.radio.code()<<17) as f32;
                                 blade[5]=windscreen(&c.panel.sweep);
                                 let e=&c.panel.equipment;
                                 blade[6]=(((e.collector*511.).round() as u32)
                                     | (((e.mist*255.).round() as u32)<<9)) as f32;
-                                blade[7]=equipment_word(&c.panel,instruments[7] as u32,destination);
+                                let to=timing.map_or(destination,|t|usize::from(t.outbound()));
+                                blade[7]=equipment_word(&c.panel,instruments[7] as u32,to);
                             }
                             blade
                         }else if draw==sop_render::tram_service::cab::LEVER {
