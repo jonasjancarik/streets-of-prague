@@ -440,23 +440,38 @@ pub fn shader() -> Result<String> {
     let at = s
         .find("@vertex fn vs_main")
         .context("tram Source vertex seam")?;
-    // Numbers, boards and gaskets lie millimetres off the body.
-    Ok(format!(
-        "{}\n{}\n{}\n{}",
+    // Keep source comments in the repository, and keep each WGSL line
+    // number in diagnostics. The cold shader envelope also has to fit
+    // the generated portable pose reader and shadow filter.
+    let mut shader = format!(
+        "{}\n{}\n{}\n",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
-        concat!(include_str!("tram_service/instruments.wgsl"),"\n",
-            include_str!("tram_service/equipment.wgsl"),"\n",
-            // Air, ferry and funicular share the wear helpers before
-            // fs_tram. Keep the driver's TramOutput functions separate.
-            include_str!("tram_service/glass.wgsl"),"\n",
-            include_str!("tram_service/finish.wgsl"),"\n",
-            include_str!("tram_service/saloon.wgsl"),"\n",include_str!("tram_service.wgsl"))
-    ))
+    );
+    // Air, ferry and funicular share the wear helpers before fs_tram.
+    // Keep functions involving the driver's TramOutput separate.
+    let cab = concat!(
+        include_str!("tram_service/instruments.wgsl"), "\n",
+        include_str!("tram_service/equipment.wgsl"), "\n",
+        include_str!("tram_service/glass.wgsl"), "\n",
+        include_str!("tram_service/finish.wgsl"), "\n",
+        include_str!("tram_service/saloon.wgsl"), "\n",
+        include_str!("tram_service.wgsl")
+    );
+    let lines = cab.lines().map(|line| {
+        line.split_once("//").map_or(line, |(code, _)| code).trim()
+    });
+    let bytes = lines.clone().map(|line|line.len()+1).sum::<usize>();
+    shader.reserve_exact(bytes);
+    for line in lines {
+        shader.push_str(line);
+        shader.push('\n');
+    }
+    Ok(shader)
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
 pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;4]{

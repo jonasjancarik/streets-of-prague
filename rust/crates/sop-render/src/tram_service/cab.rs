@@ -251,10 +251,19 @@ const BELL: Vec3 = vec3(0., 0.195, 0.036);
 // Centreline of the grab at the inside announcement key.
 const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
 const GRAB_TRAVEL: f32 = 0.003;
+const DECK: f32 = -1.160;
+const TREAD: f32 = -0.988;
+const PLATE_HALF: f32 = 0.022;
+const PEDAL_OFFSET: f32 = 0.174;
+const PEDAL_RUN: f32 = 0.759;
 const PEDAL_TOP: f32 = 0.023;
 fn pedal(right: bool) -> (Vec3, Quat) {
     (
-        vec3(0.735, -1.1925, if right { 0.205 } else { -0.205 }),
+        vec3(
+            PEDAL_RUN,
+            TREAD,
+            if right { PEDAL_OFFSET } else { -PEDAL_OFFSET },
+        ),
         Quat::IDENTITY,
     )
 }
@@ -699,7 +708,7 @@ mod tests {
             indices.len()
         );
         assert!(count <= points.len());
-        // Lamps include 90..99, buttons use 100 + an index below 128.
+        // Lamps include 90..94, buttons use 100 + an index below 128.
         // These must never reach the traveller branch in vs_tram.
         let (interior, _) = ranges[3];
         for (index, &id) in active.iter().enumerate() {

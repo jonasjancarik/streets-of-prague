@@ -132,6 +132,15 @@ struct TramOutput {
         }
         var normal=n;
         at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,bitcast<f32>(pose.control));
+        if u32(glow)==95u {
+            // Expected deflection under the current longitudinal effort.
+            // Rotate the bows, blades and tabs together around the shank.
+            let arm=select(vec2f(.592,-.61),vec2f(.581,-.557),p.z>0.);
+            let angle=-.119*o.forward.y;
+            let turn=mat2x2f(cos(angle),sin(angle),-sin(angle),cos(angle));
+            at=vec3f(arm+turn*(p.xy-arm),p.z);
+            normal=vec3f(turn*n.xy,n.z);
+        }
         if u32(glow)>=61u && u32(glow)<=63u && (o.settings.y&48u)!=0u {
             // 20° about the upright of the raked panel. 'opening' is the
             // radius from the pivot, weighted by the gaiter's flexibility.

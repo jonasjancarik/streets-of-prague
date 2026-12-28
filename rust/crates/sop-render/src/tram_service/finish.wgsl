@@ -57,7 +57,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let d=film*2.-1.;
     let r=length(d);
     let pixel=max(.01,length(fwidth(film)));
-    let auxiliary=tag>=90u && tag<100u;
+    let auxiliary=tag>=90u && tag<95u;
     let lens=tag>=20u && tag<=51u || auxiliary;
     let key=tag>=100u;
     if tag==3u || key || lens {
@@ -279,7 +279,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let weave=cos(2390.*(k.x+k.y))*cos(2390.*(k.x-k.y));
         let twill=weave*(1.-smoothstep(.00046,.00174,footprint));
         let lacquer=vec3f(.018,.016,.017)*(1.+grain*.052+.4*twill);
-        let glint=.036*pow(shiny,72.)+.368*stripe+.12*skyline+.041*fresnel;
+        let glint=.036*pow(shiny,72.)+.156*stripe+.055*skyline+.022*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
     }
     if tag==87u || tag==89u {
@@ -312,10 +312,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         yarn=mix(yarn,colours*(.42+.58*edge),print);
         let seam=1.-smoothstep(.0006,.0023,abs(hem));
         yarn*=1.-seam*.65-.23*binding+.41*stripe;
-        let insert=clamp(face+crown*.39,0.,1.);
+        let insert=clamp(face+crown*.48,0.,1.);
         yarn=mix(vec3f(.026,.029,.037),yarn,insert);
         let fuzz=sky*(.01+.038*fresnel+.016*max(n.y,0.));
-        let shade=select(.67+.24*smoothstep(-.15,.88,n.y),
+        let shade=select(.42+.23*smoothstep(-.15,.88,n.y),
             (.55+.45*smoothstep(-.17,.029,p.x))*(1.-.7*smoothstep(.204,.261,abs(u))),pan);
         return room*shade*(yarn*nap+fuzz);
     }
@@ -448,6 +448,38 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let ribs=abs(fract(p.y*196.+p.x*33.)-.5);
         return room*(vec3f(.009)+vec3f(.063)*smoothstep(.15,.43,ribs));
     }
+    if tag==98u {
+        // Speckled anti-slip surface under the adjustable footboard.
+        let m=tram_noise(p.xz*461.)-.5;
+        let grit=m*(1.-smoothstep(.0012,.0042,footprint));
+        let base=vec3f(.194,.198,.203)*(.93+.27*grain+.36*grit);
+        let seat=length(max(abs(p.xz-vec2f(-.053,0.))-vec2f(.199,.211),vec2f(0.)));
+        let plate=length(max(abs(p.xz-vec2f(.621,0.))-vec2f(.277,.325),vec2f(0.)));
+        let ao=.29+.71*smoothstep(0.,.12,min(seat,plate));
+        return base*ao*room*(.63+.34*smoothstep(.03,.61,p.z));
+    }
+    if tag==95u {
+        // Warm brass and cool nickel pick up the shelving and side light.
+        let glint=smoothstep(.018,.19,reflection.y+.6*reflection.z);
+        let edge=pow(shiny,42.);
+        let coat=select(.16,.88,p.z>0.);
+        let metal=i.c*(coat+.92*glint+.29*fresnel+.066*grain);
+        return room*metal+sky*(.27*edge+.08*glint*day);
+    }
+    if tag==99u {
+        let q=p.zy;
+        let recess=length(vec2f(abs(q.x)-.198,q.y+.833));
+        let seam=smoothstep(.26,.316,abs(q.x));
+        let hair=tram_noise(q*vec2f(2361.,32.))-.5;
+        let steel=vec3f(.263,.252,.21)*(1.+hair*.22+grain*.14);
+        let window=.16*(1.-smoothstep(.007,.178,abs(q.x+.162+.24*reflection.y)));
+        let shadow=.43+.53*smoothstep(.0,.041,recess);
+        return room*(steel+window*sky+.14*fresnel)*(.82-.55*seam)*shadow;
+    }
+    if tag==9u && n.y<=.55 {
+        let roll=smoothstep(-1.006,-.989,p.y);
+        return (vec3f(.056,.057,.058)+sky*(.18*fresnel+.13*roll))*room;
+    }
     if tag==9u && n.y>.55 {
         // Four parallel ribs per diamond, with alternate groups turned
         // through a right angle. Filter to the mean beyond the pedals.
@@ -462,13 +494,16 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let high=(1.-smoothstep(.59,.99,rib))*(1.-smoothstep(.223,.26,abs(d.y)));
         let glint=high*(.057-.058*along-.214*across);
         let tread=mix(glint,.006,smoothstep(.0012,.006,footprint));
-        let pedal=length(vec2f(p.x-.735,abs(p.z)-.205));
+        let pedal=length(vec2f(p.x-.759,abs(p.z)-.174));
         let ao=(.24+.76*smoothstep(.021,.069,pedal))*(1.-smoothstep(.242,.36,abs(p.z))*.77)
               *(1.-smoothstep(.731,.921,p.x)*.69);
         let wear=1.-smoothstep(.025,.205,pedal);
         let polish=.55+.65*wear+grain*.061;
-        let base=vec3f(.024,.022,.021)*(1.+grain*.38);
-        return (base+vec3f(max(-.008,tread)*polish))*room*ao;
+        let iron=vec3f(.115,.111,.103)*(1.+grain*.24);
+        let band=.059*exp(-abs(p.z+.127-.089*p.x)*9.);
+        let edge=1.-smoothstep(.001,.006,abs(p.x-.352));
+        let scuff=.039*wear+.086*edge+.013*tram_noise(p.xz*vec2f(51.,231.));
+        return (iron+sky*(band+scuff)+vec3f(max(-.013,tread)*polish*1.93))*room*ao;
     }
     if tag==81u {
         // Toe board, folded edge just above the guides and screw line.

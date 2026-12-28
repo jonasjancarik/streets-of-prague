@@ -197,3 +197,23 @@ fn door_view_of_9326_projects_the_real_controls() {
     eprintln!("{} key centres on 9326, {rms:.2} px RMS", picks.len());
     assert!(rms < 11., "{rms:.2} px RMS");
 }
+
+// The stock plinth reaches 0.70 m above rail. On the lower stops it
+// used to cut through the adjustable footboard and cover the pedal cups.
+#[test]
+fn all_footboard_stops_clear_the_cab_floor() {
+    use super::{DECK, PEDAL_TOP, PLATE_HALF, TREAD, pedal, view};
+    let base = view::datum([3.835, 1.21, -0.34]).y as f32;
+    assert!(base + DECK > 0.70);
+    for notch in 0..=4 {
+        let travel = (notch as f32 - 2.) * 0.026;
+        let board = TREAD + travel;
+        assert!(board - 2. * PLATE_HALF > DECK + 0.06);
+        for right in [true, false] {
+            let (at, _) = pedal(right);
+            assert!(at.x > 0.344 + 0.027 && at.x < 0.898 - 0.027 && at.z.abs() < 0.325 - 0.027);
+            assert!((at.y + travel - board).abs() < 1e-6);
+            assert!(at.y + PEDAL_TOP - 0.008 > TREAD);
+        }
+    }
+}

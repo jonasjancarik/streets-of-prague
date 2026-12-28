@@ -5,6 +5,7 @@ use super::*;
 mod fittings;
 mod grab;
 mod header;
+mod keys;
 mod moulding;
 mod seat;
 mod traveller;
@@ -28,6 +29,9 @@ const LACQUER: u32 = 6;
 const VINYL: u32 = 7;
 const SATIN: u32 = 8;
 const FLOOR: u32 = 9;
+const DECK_FINISH: u32 = 98;
+const KICK: u32 = 99;
+const KEYS: u32 = 95;
 const BLIND: u32 = 11;
 const SCREW: u32 = 13;
 const ARM: u32 = 15;
@@ -118,7 +122,17 @@ impl Mesh<'_> {
         // car several kilometres from the scene origin.
         if matches!(
             tag,
-            SEAL | VINYL | SATIN | TOP | FLOOR | TOEBOARD | ENAMEL | 52 | 60
+            SEAL | VINYL
+                | SATIN
+                | TOP
+                | FLOOR
+                | TOEBOARD
+                | ENAMEL
+                | DECK_FINISH
+                | KICK
+                | KEYS
+                | 52
+                | 60
         ) {
             let start = self.n as u16;
             for k in 0u16..8 {
@@ -675,7 +689,7 @@ impl Mesh<'_> {
             VINYL,
         );
         self.block(
-            vec3(0.705, -0.434, -0.714),
+            vec3(0.705, -0.443, -0.714),
             vec3(0.32, 0.031, 0.211),
             GRAPHITE,
             SATIN,
@@ -738,14 +752,38 @@ impl Mesh<'_> {
 
     fn cabinet(&mut self) {
         self.place(Vec3::ZERO, Quat::IDENTITY);
-        // Knurled footwell plate, rear bulkhead and pale returns under the
-        // controls. Do not fill the space the driver's knees have to occupy.
+        // The donor cab plinth reaches 0.70 m over the rail. Lay fixed
+        // grey flooring on it and a separate, raised chequer plate between
+        // the guides. The five adjustment stops also move the pedal cups.
         self.block(
-            vec3(0.55, -1.228, 0.),
-            vec3(1.04, 0.071, 0.94),
+            vec3(0.203, DECK - 0.024, 0.317),
+            vec3(1.493, 0.048, 2.048),
+            GREY,
+            DECK_FINISH,
+        );
+        self.block(
+            vec3(0.621, TREAD - PLATE_HALF, 0.),
+            vec3(0.554, 2. * PLATE_HALF, 0.650),
             GRAPHITE,
             FLOOR,
         );
+        self.tube(
+            vec3(0.346, TREAD - 0.004, -0.325),
+            vec3(0.346, TREAD - 0.004, 0.325),
+            0.0042,
+            STEEL,
+            FLOOR,
+            12,
+        );
+        // Heel scuff rail and two supports under the moving tread.
+        for z in [-0.27, 0.27] {
+            self.block(
+                vec3(0.642, -1.092, z),
+                vec3(0.363, 0.141, 0.029),
+                BLACK,
+                SEAL,
+            );
+        }
         self.block(
             vec3(0.994, -0.83, 0.),
             vec3(0.156, 0.8, 0.884),
@@ -759,6 +797,7 @@ impl Mesh<'_> {
             VINYL,
         );
         self.fittings();
+        self.keys();
         for s in [-1., 1.] {
             let at = |x, y, z| vec3(x, y, z * s);
             // The right cabinet terminates against the diagonal rack.

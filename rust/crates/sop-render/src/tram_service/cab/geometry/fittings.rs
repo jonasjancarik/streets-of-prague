@@ -69,6 +69,25 @@ impl Mesh<'_> {
             self.face(vec3(0.914, -0.541, z), 0.014, 0.014, STEEL, SCREW);
             self.face(vec3(0.914, -0.661, z), 0.011, 0.011, BLACK, SCREW);
         }
+        // Fixed stainless kick plate with a dark return below it.
+        self.block(
+            vec3(0.906, -0.793, 0.),
+            vec3(0.022, 0.195, 0.63),
+            STEEL,
+            KICK,
+        );
+        self.block(
+            vec3(0.891, -0.884, 0.),
+            vec3(0.01, 0.012, 0.629),
+            DARK,
+            SEAL,
+        );
+        for z in [-0.293, -0.198, 0., 0.198, 0.293] {
+            self.face(vec3(0.894, -0.731, z), 0.015, 0.015, STEEL, SCREW);
+            if z != 0. && z.abs() < 0.26 {
+                self.face(vec3(0.894, -0.833, z), 0.012, 0.012, BLACK, SCREW);
+            }
+        }
         // Left service hatch, quarter-turn latch and dark socket plate.
         for (x, y, z, depth) in [
             (0.477, -0.598, -0.342, 0.009),
