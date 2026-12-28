@@ -362,7 +362,11 @@ impl State {
                         else if c.handle < 0. { hud.text("BRAKE", "BRZDA") }
                         else if v.speed > 0. { hud.text("COAST", "VÝBĚH") }
                         else { hud.text("HOLD", "STÁNÍ") };
-                    let _ = write!(self.rows[0], "   15T   {mode} {:.0}%   {:+.1}%", c.handle.abs()*100., c.grade*100.);
+                    if d.locked {
+                        let _ = write!(self.rows[0], "   15T   {mode}   {:+.1}%", c.grade*100.);
+                    } else {
+                        let _ = write!(self.rows[0], "   15T   {mode} {:.0}%   {:+.1}%", c.handle.abs()*100., c.grade*100.);
+                    }
                 }
                 let junction=crate::native_transit_input::junction(d.junction,d.options.len());
                 hud.tram_controls(&mut self.rows[2],junction,o.passengers.at.is_some(),
