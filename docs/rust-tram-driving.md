@@ -71,7 +71,9 @@ normal position pulls the eye up and back for an overview of both wings,
 similar to the photographs taken over the seat. The switches and controller
 still work. Scroll up to return to the seat. Each direction stops at the
 normal driving position before starting the other movement. A new shift
-starts seated.
+starts seated. The seated sight line is fitted to the
+[ČVUT measurements](tram-15t-references.md#view-over-the-nose).
+Check the space just in front of the tram with camera 5.
 
 * **Left wing.** At takeover the desk is energised and in drive. Change
   the supply only at rest. To simulate a cold start, first select ZAPNUTO

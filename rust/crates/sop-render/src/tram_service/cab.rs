@@ -1,4 +1,4 @@
-//! Praha 15T desk. Metres from the authored eye, X forward, Y up and Z right.
+//! Praha 15T desk. Metres from the desk datum, X forward, Y up and Z right.
 //! See docs/tram-15t-references.md for the service car and build notes.
 use glam::{DMat4, DVec3, Quat, Vec3, dvec3, vec3};
 use sop_world::models::tram_service::Vertex;
@@ -309,7 +309,7 @@ fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
 /// reflecting face part-way inwards, toward the seated driver's eye.
 pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
     let s = if side == 0 { -1. } else { 1. };
-    let middle = dvec3(0.5737, 0.353, 0.34 + s * 1.39);
+    let middle = dvec3(0.5737, 0.353 + view::WINDOW, 0.34 + s * 1.39);
     let toward = (view::SEATED - middle).normalize();
     let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
     let right = DVec3::Y.cross(normal).normalize();
@@ -317,7 +317,7 @@ pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
     middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
 }
 
-const HEADER: Vec3 = vec3(0.454, 0.493, 0.075);
+const HEADER: Vec3 = vec3(0.454, 0.493 + view::WINDOW as f32, 0.075);
 fn header_angle() -> Quat {
     Quat::from_rotation_z(0.47)
 }

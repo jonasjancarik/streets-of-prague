@@ -3,7 +3,17 @@
 //! desk over the seat, as in the two photographs in tram-15t-references.md.
 use super::{DMat4, DVec3, dvec3};
 
-pub const SEATED: DVec3 = dvec3(-0.136, 0., 0.);
+// The outer shell is tied to the stock 15T glazing. The detailed lower
+// desk, footboard and controller sit 112 mm lower than that old datum.
+// See the measured sight line in registration.rs. Both the renderer and
+// the input camera must apply this translation before the bogie transforms.
+pub(crate) const WINDOW: f64 = 0.112;
+pub fn datum(seat: [f64; 3]) -> DVec3 {
+    DVec3::from(seat) + dvec3(0.1, 0.78 - WINDOW, 0.)
+}
+
+pub const SEATED: DVec3 = dvec3(-0.136, 0.180, 0.);
+pub(crate) const DIP: f64 = 0.246;
 const OVERVIEW: DVec3 = dvec3(-0.265, 0.397, 0.);
 const STOP: f64 = 0.64;
 
@@ -32,7 +42,7 @@ pub fn apply(camera: &mut sop_core::Camera, frame: DMat4, zoom: f64, yaw: f64, p
                 .atan()
                 .to_degrees();
     }
-    let pitch = (pitch - 0.102 - 0.394 * blend).clamp(-1.54, 1.54);
+    let pitch = (pitch - DIP - (0.548 - DIP) * blend).clamp(-1.54, 1.54);
     let (s, c) = yaw.sin_cos();
     let forward = dvec3(c * pitch.cos(), pitch.sin(), -s * pitch.cos());
     camera.eye = eye.to_array();

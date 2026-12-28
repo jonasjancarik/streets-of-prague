@@ -461,11 +461,10 @@ impl Pictures {
                         && let Some(seat) = spec.driver
                     {
                         use sop_render::tram_service::cab;
-                        use glam::{DMat4, dvec3};
-                        let eye = rigid * DMat4::from_translation(dvec3(seat[0]+0.1, seat[1]+0.78, seat[2]));
-                        push(cab::DESK, Surface::Cab, eye)?;
-                        push(cab::LEVER, Surface::Cab, eye * cab::lever(control.grip_position(v.speed),control.panel.tilt))?;
-                        push(cab::WIPER, Surface::Cab, eye)?;
+                        let desk = rigid * glam::DMat4::from_translation(cab::view::datum(seat));
+                        push(cab::DESK, Surface::Cab, desk)?;
+                        push(cab::LEVER, Surface::Cab, desk * cab::lever(control.grip_position(v.speed),control.panel.tilt))?;
+                        push(cab::WIPER, Surface::Cab, desk)?;
                     }
                     push(spec.glass, Surface::Glass, rigid)?;
                     for d in &spec.displays {

@@ -85,3 +85,41 @@ fn split_desk_tracks_both_service_car_photos() {
     eprintln!("{count} key centres, {rms:.2} px RMS");
     assert!(rms < 17.5, "{rms:.2} px RMS");
 }
+
+#[test]
+fn forward_view_clears_the_moulding_at_the_measured_heights() {
+    // Intersection of the actual red profile with the driver's vertical
+    // plane. Use triangle edges, including the long faces between mitres.
+    // Front-section dimensions and seat are from the game's 15T bank.
+    use super::{UNIQUE, VERTICES, fill, view};
+    let mut buffer = vec![bytemuck::Zeroable::zeroed(); VERTICES];
+    let (start, count) = fill(&mut buffer)[0];
+    let (points, tail) = buffer.split_at(UNIQUE);
+    let indices: &[u16] = bytemuck::cast_slice(tail);
+    let o = view::datum([3.835, 1.21, -0.34]);
+    let eye = o + view::SEATED;
+    let mut gradient = f64::INFINITY;
+    for t in indices[start as usize..(start + count) as usize].chunks_exact(3) {
+        let v = |n: usize| &points[usize::from(t[n])];
+        if v(0).glow != 6. {
+            continue;
+        }
+        let p = |n: usize| o + glam::Vec3::from(v(n).position).as_dvec3();
+        for j in 0..3 {
+            let (a, b) = (p(j), p((j + 1) % 3));
+            if (a.z > eye.z) == (b.z > eye.z) {
+                continue;
+            }
+            let edge = a.lerp(b, (eye.z - a.z) / (b.z - a.z)) - eye;
+            if edge.x > 0. {
+                gradient = gradient.min(-edge.y / edge.x);
+            }
+        }
+    }
+    // Hájková (2015), table 10 and figure 43. Metres above rail level.
+    for (d, expected) in [(0.05, 1.60), (0.77, 1.40), (1., 1.33), (2., 1.05)] {
+        let boundary = eye.y - gradient * (10.75 / 2. + d - eye.x);
+        eprintln!("cab sight line {d} m ahead, {boundary:.3} m above rail");
+        assert!((boundary - expected).abs() < 0.015, "{d} m: {boundary}");
+    }
+}

@@ -83,6 +83,14 @@ visibility boundary at heights of 1.60, 1.33 and 1.05 m at distances of
 adjustment and posture matter. The often quoted 77 cm is the crossing
 of this line with a 1.40 m target, not the distance to visible pavement.
 
+The default simulated eye is 2.058 m above rail level and 1.576 m
+behind the nominal front of the leading body. These are fitted values.
+The [geometry regression](../rust/crates/sop-render/src/tram_service/cab/registration.rs)
+sections the triangles of the red lip in the driver's vertical plane
+and compares the limiting ray with the three pole readings and the
+1.40 m crossing. Looking down or magnifying the instruments keeps that
+eye fixed. Pulling back over the seat changes the sight line.
+
 Compare the [camera locations on page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9)
 with the 5L symbol at the nose in the [service LCD photo](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg)
 and channel 5 on the [left monitor](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg).

@@ -65,10 +65,10 @@ fn cab_reflection(i:TramOutput,n:vec3f,v:vec3f,sky:f32,dust:f32)->vec3f {
     let frame=1.-.52*(1.-smoothstep(.015,.074,abs(opening.x-.201)));
     let light=vec3f(.745,.844,.987)*sky*(.011+.023*abs(ray.z));
     var image=light*frame*reveal*sky_band*smoothstep(.04,.22,abs(ray.z));
-    if ray.y<-.028 && p.y>-.165 {
+    if ray.y<-.028 && p.y>-.165-CAB_WINDOW_Y {
         // First intersection at the crown, then one correction for the
         // fall towards the ends. Model both sides of the rolled red lip.
-        let ref_y=p.y+.119;
+        let ref_y=p.y+.119+CAB_WINDOW_Y;
         let z0=p.z-ray.z*ref_y/ray.y;
         let fall=.029*smoothstep(.13,.72,abs(z0));
         let t=(ref_y+fall)/-ray.y;

@@ -1,11 +1,13 @@
 // 15T desk materials. Layout and typography live in assets/tram-15t.
 // Only this close surface uses the ink atlas. The existing per-instance pose
 // carries live instrument values, including the two brake latches.
+// Fixed glazing relative to the lowered desk (cab::view::WINDOW).
+const CAB_WINDOW_Y:f32=.112;
 fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     var at=p;
     if tag==11u || tag==17u {
         let travel=f32((state.y>>12u)&255u)*(.532/255.);
-        at.y-=travel*select(clamp((.645-p.y)/.07,0.,1.),1.,tag==17u);
+        at.y-=travel*select(clamp((.645+CAB_WINDOW_Y-p.y)/.07,0.,1.),1.,tag==17u);
     }
     if tag==15u || tag==16u {
         let a=mix(-.797,.797,blade);
@@ -13,6 +15,7 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
         let yz=vec2f(-.769,.34)+crank*1.049*select(p.y,1.,tag==16u)+vec2f(select(0.,p.y,tag==16u),p.z);
         let curve=yz.y-.34;
         at=vec3f(1.285-.206*yz.x-.121*yz.x*yz.x-.237*curve*curve+p.x,yz);
+        at.y+=CAB_WINDOW_Y;
     }
     if tag==52u {
         let travel=f32((state.w>>8u)&255u)/255.;

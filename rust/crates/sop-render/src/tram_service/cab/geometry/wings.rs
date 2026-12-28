@@ -81,9 +81,17 @@ impl Mesh<'_> {
             let z = 0.34 + sign * 1.39;
             let swivel = centre + up * 0.124 - face * 0.037;
             let rings = [
-                (vec3(0.661, 0.565, 0.34 + sign * 1.04), 0., 0.026),
-                (vec3(0.636, 0.565, z - sign * 0.053), 0.18, 0.018),
-                (vec3(swivel.x, 0.536, swivel.z), 1.25, 0.021),
+                (
+                    WINDOW_FRAME + vec3(0.661, 0.565, 0.34 + sign * 1.04),
+                    0.,
+                    0.026,
+                ),
+                (
+                    WINDOW_FRAME + vec3(0.636, 0.565, z - sign * 0.053),
+                    0.18,
+                    0.018,
+                ),
+                (WINDOW_FRAME + vec3(swivel.x, 0.536, swivel.z), 1.25, 0.021),
                 (swivel, FRAC_PI_2, 0.026),
             ];
             let spoke = |ring: usize, j: usize| {

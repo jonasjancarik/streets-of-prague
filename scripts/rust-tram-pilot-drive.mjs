@@ -185,6 +185,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      // Pull back from the detent. Both wings should be clickable without
      // panning, with the original field of view and real parallax.
      const {eye,fov}=s.camera;
+     const seatPitch=s.camera.target.reduce((sum,n,i)=>sum+(n-eye[i])*s.camera.up[i],0);
+     assert(Math.abs(seatPitch+Math.sin(.246))<.001,'default seated pitch');
      const wheel=async delta_y=>assert((await call({op:'pointer',kind:'wheel',delta_y})).pointer_consumed);
      await wheel(500);
      s=await shot('over-seat','eye',0,0);
@@ -207,8 +209,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await lens('instruments',0,-.18,3);
      await lens('door-switches',-.442,-.206,2.85);
      await lens('left-switches',.612,-.188,2.7);
-     await lens('driver-mirror',.976,.372,2.45);
-     await lens('platform-mirror',-1.18,.288,2.45);
+     await lens('driver-mirror',.976,.47,2.45);
+     await lens('platform-mirror',-1.18,.393,2.45);
      await lens('grip',.72,-.36,2.59);
      await lens('line-terminal',-.79,-.14,3);
    }

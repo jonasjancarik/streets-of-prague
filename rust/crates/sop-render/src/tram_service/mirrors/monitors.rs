@@ -38,7 +38,7 @@ pub(crate) struct Plan {
 fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Display> {
     // Compact blind-spot aids only in the normal road view. Do not cover
     // the left controls or mirror pad when reading the LCD close up.
-    if forward > 0.936 && up > -0.21 && fov >= 47. {
+    if forward > 0.936 && up > -(cab::view::DIP + 0.025).sin() && fov >= 47. {
         return Some(Display::Mirrors);
     }
     let side = usize::from(lateral > 0.);
@@ -265,7 +265,7 @@ impl Plan {
                 let [pan, tilt] = self.trim[i];
                 (
                     self.cab,
-                    dvec3(1.05, 0.68, 0.34 + side * 1.72),
+                    dvec3(1.05, 0.68 + cab::view::WINDOW, 0.34 + side * 1.72),
                     dvec3(-1., -0.31 + tilt, side * 0.185 + pan),
                     1.13,
                 )
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn head_checks_follow_the_mounted_mirrors_but_zoom_leaves_the_lcd_clear() {
         assert_eq!(
-            exterior_display(0.995, -0.1, 0., 55.),
+            exterior_display(cab::view::DIP.cos(), -cab::view::DIP.sin(), 0., 55.),
             Some(Display::Mirrors)
         );
         assert_eq!(exterior_display(0.995, -0.1, 0., 22.), None);

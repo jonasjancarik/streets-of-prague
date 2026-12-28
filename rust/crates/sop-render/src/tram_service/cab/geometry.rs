@@ -10,6 +10,7 @@ mod wings;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 type Paint = [f32; 3];
+const WINDOW_FRAME: Vec3 = vec3(0., view::WINDOW as f32, 0.);
 const DARK: Paint = [0.009, 0.011, 0.013];
 const RUBBER: Paint = [0.014, 0.017, 0.019];
 const BLACK: Paint = [0.024, 0.029, 0.034];
@@ -141,33 +142,57 @@ impl Mesh<'_> {
         steps: usize,
     ) {
         let q = Quat::from_rotation_arc(Vec3::X, axis.normalize());
+        let points = (steps + 1).min(segments);
+        let mut last_rim = None;
         for ring in profile.windows(2) {
             let (a, r, c, id) = ring[0];
             let (b, s, _, _) = ring[1];
             let slope = vec3(r - s, b - a, 0.).normalize();
-            // Share the two vertices of each spoke between neighbouring
-            // faces. Keep the rings independent at changes of finish or slope.
-            let spoke = |m: &mut Self, j: usize| {
-                let (sn, cs) = ((j % segments) as f32 * TAU / segments as f32).sin_cos();
-                let d = vec3(0., sn, cs);
-                let n = q * (vec3(slope.x, 0., 0.) + d * slope.y);
-                let uv = [cs * 0.5 + 0.5, 0.5 - sn * 0.5];
-                [(a, r), (b, s)].map(|(ax, radius)| {
-                    let v = vec3(ax, 0., 0.) + d * radius;
-                    m.vertex(origin + q * v, n, c, id, uv, [0.; 3])
-                })
+            // Keep the hard creases and paint boundaries. The shallow
+            // transitions on the grip, push-buttons and lamp collars share
+            // one ring with bisected normals. A flat cap has just one pole.
+            let rim = |m: &mut Self,
+                       axial: f32,
+                       radius: f32,
+                       previous: Option<(u16, Vec3, Paint, u32)>| {
+                let shared = previous.filter(|&(_, normal, colour, tag)| {
+                    tag == id
+                        && colour == c
+                        && normal.dot(slope) > 0.62
+                        && normal.y != 0.
+                        && slope.y != 0.
+                });
+                let first = shared.map_or(m.n as u16, |v| v.0);
+                if radius == 0. && slope.y == 0. {
+                    let p = origin + q * (Vec3::X * axial);
+                    return (m.vertex(p, q * slope, c, id, [0.5; 2], [0.; 3]), 0u16);
+                }
+                for j in 0..points {
+                    let (sn, cs) = (j as f32 * TAU / segments as f32).sin_cos();
+                    let d = vec3(0., sn, cs);
+                    let n = q * (Vec3::X * slope.x + d * slope.y);
+                    if shared.is_some() {
+                        let v = &mut m.out[usize::from(first) + j];
+                        v.normal = (Vec3::from(v.normal) + m.rot * n).normalize().to_array();
+                    } else {
+                        let uv = [cs * 0.5 + 0.5, 0.5 - sn * 0.5];
+                        let p = origin + q * (Vec3::X * axial + d * radius);
+                        m.vertex(p, n, c, id, uv, [0.; 3]);
+                    }
+                }
+                (first, 1)
             };
-            let first = spoke(self, 0);
-            let mut last = first;
-            for j in 1..=steps {
-                let next = if j == segments { first } else { spoke(self, j) };
+            let (lo, l) = rim(self, a, r, last_rim);
+            let (hi, h) = rim(self, b, s, None);
+            last_rim = Some((hi, slope, c, id));
+            for j in 0..steps as u16 {
+                let k = (j + 1) % segments as u16;
                 if s != 0. {
-                    self.emit(&[last[0], last[1], next[1]]);
+                    self.emit(&[lo + j * l, hi + j * h, hi + k * h]);
                 }
                 if r != 0. {
-                    self.emit(&[next[1], next[0], last[0]]);
+                    self.emit(&[hi + k * h, lo + k * l, lo + j * l]);
                 }
-                last = next;
             }
         }
     }
@@ -445,7 +470,7 @@ impl Mesh<'_> {
     }
 
     fn shell(&mut self) {
-        self.place(Vec3::ZERO, Quat::IDENTITY);
+        self.place(WINDOW_FRAME, Quat::IDENTITY);
         // Reveals meet the existing 2.46 m shell. The desk is offset 34 cm
         // toward the left side, so the offside sill is substantially wider.
         for s in [-1., 1.] {
@@ -566,6 +591,7 @@ impl Mesh<'_> {
             STEEL,
             SATIN,
         );
+        self.place(Vec3::ZERO, Quat::IDENTITY);
         // Rounded scuttle. The upper face disappears behind the desk when seated.
         self.block(
             vec3(1.01, -0.414, 0.34),
@@ -646,6 +672,7 @@ impl Mesh<'_> {
             [0., 0., 1., 1.],
         );
         // The inner header, gasket and blind guide cables.
+        self.place(WINDOW_FRAME, Quat::IDENTITY);
         self.block(
             vec3(0.56, 0.745, 0.34),
             vec3(0.19, 0.18, 2.257),
@@ -818,7 +845,7 @@ impl Mesh<'_> {
         }
 
         // Hidden end of the rolling blind and the hand rail on its hem.
-        self.place(Vec3::ZERO, Quat::IDENTITY);
+        self.place(WINDOW_FRAME, Quat::IDENTITY);
         self.tube(
             vec3(0.67, 0.66, -0.665),
             vec3(0.67, 0.66, 1.345),

@@ -253,8 +253,13 @@ impl State {
             let mut support=self.pictures.support(v.id,2).unwrap_or_default();support.track_tram(world,xy[0],xy[1]);
             let hf=support.sample(world,a.x,a.y);let hb=support.sample(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
             let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
-            let fore=if v.manual.as_ref().is_some_and(|d|d.t15.is_some()) {0.1+sop_render::tram_service::cab::view::SEATED.x}else{0.1};
-            return Ok(Some(root*glam::DMat4::from_translation(glam::dvec3(seat[0]+fore,seat[1]+0.78,seat[2]))));
+            let at=if v.manual.as_ref().is_some_and(|d|d.t15.is_some()){
+                use sop_render::tram_service::cab::view;
+                view::datum(seat)+view::SEATED
+            }else{
+                glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2])
+            };
+            return Ok(Some(root*glam::DMat4::from_translation(at)));
         }
         anyhow::bail!("actual canonical tram cab has no authored driver seat")
     }
