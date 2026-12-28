@@ -324,7 +324,8 @@ visible traffic and short turning movements onto the upcoming track.
 It reads both the car and two-wheel pose lists. On an incident it also
 records bodies transferred out of traffic near the three sections. It
 allows for the gradient and controller travel on descents and waits for
-the tail of a turning car to clear the rails. For side streets it looks up
+the tail of a turning car to clear the rails. It eases off when catching
+up with a braking rider on the right. For side streets it looks up
 to 3.2 seconds ahead. An imminent collision inside the estimated service
 braking distance calls for the same space-bar brake available to the
 player, logged as `emergency`. Check the lookahead
@@ -332,7 +333,8 @@ with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers
 approaching an opposing tram use its section heading, including when it
 stands still, to steer away within the available road width. Cars also
 check the next left turn for an approaching tram and wait for its tail
-before crossing the opposite track. From a side street, a driver still
+before crossing either track. The estimate uses the length of the
+diagonal to the nose and allows for slowing into a tight turn. From a side street, a driver still
 outside the rail envelope compares the time needed to cross with the
 arrival and clearance of each moving tram section. The ordinary obstacle
 checks still apply to stopped vehicles.

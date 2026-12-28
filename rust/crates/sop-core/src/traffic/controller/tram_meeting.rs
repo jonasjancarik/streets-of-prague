@@ -54,7 +54,7 @@ impl Approach {
                 speed,
                 length,
                 direction: [chord[0] / length, chord[1] / length],
-                left_turn: self.lane[0] * s - self.lane[1] * c > 0.21,
+                turn: self.lane[0] * s - self.lane[1] * c,
             });
         }
     }
@@ -97,7 +97,7 @@ impl Approach {
         }
         if !self.wait
             && let Some(turn) = &self.path
-            && turn.left_turn
+            && turn.turn > 0.21
         {
             // Orient the chord against the car, on either track. Only
             // oncoming trams need the additional lateral steering below.
@@ -137,7 +137,7 @@ struct Preview {
     speed: f64,
     length: f64,
     direction: Point,
-    left_turn: bool,
+    turn: f64,
 }
 
 impl Preview {
@@ -239,9 +239,13 @@ impl Preview {
         let along = |[x, y]: Point| (x - rail.x) * tx + (y - rail.y) * ty;
         let gap = along(self.car);
         let advance = (gap - along(self.nose)).max(0.);
-        // How long until the rear of the car has left the conflict? Bound
-        // creeping speed so a stationary driver can use a real gap.
-        let duration = ((advance + half_length) / self.speed.max(2.5) + 0.4).min(4.5);
+        // A rider braking into a tight turn can take much longer to
+        // clear the rail than advance / entry speed. Use the chord to
+        // the intended nose (including lateral travel) and a lower mean
+        // speed for sharper turns. Bound the estimate at walking speeds
+        // so that a driver starting from rest can still take a clear gap.
+        let mean = (self.speed * (1. - 0.4 * self.turn)).max(2.5);
+        let duration = ((self.length + half_length) / mean + 0.4).min(4.5);
         let train = rail.vx * tx + rail.vy * ty;
         if train >= 0. {
             return gap >= -half_length - rail.r && gap <= advance + rail.r + train * duration;
@@ -336,6 +340,26 @@ mod tests {
         assert!(!check(-12., 3.07, 2., 6., same));
         assert!(!check(-1., -3.1, 7.97, 6., same));
         assert!(!check(-1., 3.07, 7.97, 6., [0., 7.7]));
+    }
+
+    #[test]
+    fn rider_slowing_into_a_left_turn_before_the_bridge_waits_for_the_tram() {
+        // At the west approach a motorcycle 13.91 m ahead of the cab
+        // slowed from 4.01 to 2.09 m/s in 0.4 seconds. The turn geometry
+        // below is approximate. Test the decision before it reaches us.
+        let wait = |ahead: f64, side: f64, speed: f64, train: f64, angle: f64| {
+            let mut p = Approach::new([0., 0.], [1., 0.], 1.96, 0.84, 21.);
+            p.preview([0., 0.], speed, [6.8, 3.8], angle);
+            let mut tram = circle(-ahead - 1.25, side);
+            tram.vx = train;
+            p.observe(tram, [7.7, 0.]);
+            p.yield_to_tram()
+        };
+        assert!(wait(13.91, 2.68, 4.01, 7.96, 0.86));
+        assert!(wait(11.91, 2.23, 2.09, 7.77, 0.86));
+        assert!(!wait(13.91, 2.68, 4.01, 3.1, 0.86), "clear gap");
+        assert!(!wait(13.91, 2.68, 4.01, 7.96, 0.), "no turn");
+        assert!(!wait(11.91, 1.12, 2.09, 7.77, 0.86), "committed");
     }
 
     #[test]

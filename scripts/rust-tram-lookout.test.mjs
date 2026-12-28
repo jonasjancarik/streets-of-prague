@@ -28,6 +28,21 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
 });
 
+test('ease off before overtaking a braking rider who may turn across the track',()=>{
+  const rider={id:{slot:25,generation:11},kind:'moto',x:19,y:-3.22,h:0,vx:6.4,vy:0,braking:true};
+  const careful=straight(0,8,[rider]);
+  assert(careful.limit<6.4 && !careful.emergency && careful.cars[0].caution);
+  assert(!careful.cars[0].conflicting);
+  for(const clear of [{vx:0},{y:3.2},{y:-5.2},{vy:-.3},{braking:false}]){
+    assert.equal(straight(0,8,[{...rider,...clear}]).limit,Infinity);
+  }
+  const approach={...rider,x:13.91,y:-2.68,h:.16,vx:4.01,vy:1.08};
+  assert(straight(0,7.96,[approach]).cars[0].conflicting);
+  const turn={...rider,x:11.91,y:-2.23,h:.17,vx:2.09,vy:.92,angular_velocity:.24};
+  assert(straight(0,7.77,[turn]).emergency);
+  assert(!straight(0,3.1,[turn]).emergency);
+});
+
 test('a braking estate starts to turn across the track at Arbesovo náměstí',()=>{
   const estate={...car,class:'estate',x:35.48,y:3.1,vx:-4.59,vy:.032,braking:true};
   const careful=straight(0,3.8,[estate]);

@@ -72,9 +72,15 @@ export function lookout(pts){
       const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
       // Approach a braking car on the opposite track at a speed that
       // leaves a margin for a turn. Release once it stops clear of us.
-      const caution=c.braking===true && ahead<39 && left>0 &&
-        left<radius+1.23 && parallel<-.92 && forward<-1.2 && across<.1;
-      if(caution)limit=Math.min(limit,4.35);
+      const oncoming=left>0 && left<radius+1.23 && parallel<-.92 &&
+        forward<-1.2 && across<.1;
+      // The rider ahead on the right can be braking for a turn before
+      // any measurable yaw. Ease off while passing. Let a stopped rider
+      // on a clear parallel lane go, and never demand the rail brake here.
+      const passing=rider && left<0 && -left<radius+2.35 && parallel>.88 &&
+        forward>.45 && across>-.16 && forward<speed+1.5;
+      const caution=c.braking===true && ahead<39 && (oncoming||passing);
+      if(caution)limit=Math.min(limit,passing?Math.max(4.35,forward-.8):4.35);
       if(conflicting){
         // A turning vehicle can stop broadside with its rear still on the
         // tracks. Wait for actual clearance. For a straight leader allow
@@ -93,9 +99,9 @@ export function lookout(pts){
         const margin=gap+extra-1.42-.21*speed-.36*closing;
         if(intrusion && speed>1.1 && margin<speed*speed/(2*hard))emergency=true;
       }
-      if(conflicting || caution || Math.abs(left)<radius+1.16){
+      if(conflicting || caution || Math.abs(left)<radius+(rider?2.45:1.16)){
         cars.push({id:c.id.slot,gen:c.id.generation,kind,
-          ahead,left,parallel,forward,across,yaw,conflicting,sweep,caution});
+          ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution});
       }
     }
     return {limit,cars,emergency};
