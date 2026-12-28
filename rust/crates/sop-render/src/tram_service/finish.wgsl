@@ -245,9 +245,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             return contact*((sky*polished+pin+lower*.45)*(.067+.908*day)+warm*.188*cabin);
         }
         if tag==68u {
-            let frame=1.-smoothstep(.001,.004,abs(p.z+.055+.017*at.y));
+            let frame=1.-smoothstep(.001,.004,abs(p.z+.009+.012*at.y));
             let sunstrip=1.-smoothstep(.022,.196,abs(at.y+.49));
-            let rolled=smoothstep(.0,.004,min(abs(p.z+.079),abs(p.z+.04)));
+            let rolled=smoothstep(.0,.004,min(abs(p.z+.024),abs(p.z-.001)));
             let cloud=.19+.13*window+.048*sunstrip;
             // Under the lip the polished sleeve reflects a narrow pane.
             // Retain a metallic edge in the shade and feather the highlights.
@@ -395,12 +395,12 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     if tag==14u {
         // Contact shadows at the roller, the end of the pen and the sheet.
         let z=abs(p.z);
-        let recess=length(max(abs(p.xz-vec2f(.527,-.396))-vec2f(.077,.037),vec2f(0.)));
+        let recess=length(max(abs(p.xz-vec2f(.588,-.353))-vec2f(.077,.037),vec2f(0.)));
         let pen=p.xz-vec2f(.651,-.535);
         let barrel=dot(pen,vec2f(.739,.674));
         let lateral=dot(pen,vec2f(.674,-.739));
         let cap=length(vec2f(lateral,max(0.,abs(barrel)-.069)));
-        let side=mix(.37,1.,smoothstep(.334,.417,z));
+        let side=mix(.37,1.,smoothstep(.30,.39,z));
         let under=p.x+max(0.,z-.412)*1.09;
         let lip=1.-.911*smoothstep(.596,.876,under);
         let rear=p.x-(.326+(z-.36)*(.15+.704*(z-.36)));

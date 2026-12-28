@@ -94,7 +94,7 @@ impl Mesh<'_> {
         let edge = |z: f32| 0.326 + 0.15 * (z - 0.36) + 0.704 * (z - 0.36).powi(2);
         let mut last: Option<[u16; 5]> = None;
         for i in 0..=20 {
-            let z = 0.351 + i as f32 * (0.726 - 0.351) / 20.;
+            let z = 0.319 + i as f32 * (0.726 - 0.319) / 20.;
             let x = edge(z);
             let slope = 0.15 + 1.408 * (z - 0.36);
             let rear = vec3(-1., 0., -slope).normalize();
@@ -122,7 +122,7 @@ impl Mesh<'_> {
         // screw heads just outside the roller. The wider ring is the
         // underside of the pressed recess, not a second fastener.
         for (x, z, bright) in [
-            (edge(0.367) + 0.013, 0.367, false),
+            (edge(0.338) + 0.013, 0.338, false),
             (edge(0.506) + 0.012, 0.506, false),
             (edge(0.692) + 0.019, 0.692, false),
             (0.436, 0.46, true),

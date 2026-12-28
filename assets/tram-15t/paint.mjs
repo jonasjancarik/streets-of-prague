@@ -359,8 +359,8 @@ export async function paint({font,width,height,stops}){
   button('Emergency',302,172,44);
   buttons.Rescue=[-3,46,171,44,44];
   buttons.Bell=[6,0,0,31,31];
-  buttons.Grip=[6,0,0,103,44];
-  buttons.Flash=[6,0,0,24,31];
+  buttons.Grip=[6,0,0,76,44];
+  buttons.Flash=[6,0,0,20,29];
   buttons.RailAnnounce=[7,0,0,36,26];
   // Fixed right pillar. The symbol belongs to the physical cap, off the film.
   buttons.CabDoorToggle=[8,0,0,38,38];

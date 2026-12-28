@@ -245,6 +245,65 @@ fn door_view_of_9326_projects_the_real_controls() {
     assert!(rms < 11., "{rms:.2} px RMS");
 }
 
+#[test]
+fn parked_controller_matches_both_photos_and_both_ends_remain_live() {
+    use super::{BELL, DMat4, FLASH_Z, Panel, lever, view};
+    for (zoom, size, wanted) in [
+        (view::REAR, [1280., 960.], [[276., 644.], [371., 647.]]),
+        (view::SIDE, [1024., 682.], [[130., 197.], [179., 210.]]),
+    ] {
+        let mut camera = sop_core::Camera {
+            eye: [0.; 3],
+            target: [0.; 3],
+            up: [0.; 3],
+            fov: 55.,
+            near: 0.02,
+        };
+        view::apply(
+            &mut camera,
+            DMat4::from_translation(view::SEATED),
+            zoom,
+            0.,
+            0.,
+        );
+        let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
+        let panel = Panel {
+            switches: Default::default(),
+            clip: p * v,
+            lever: p * v * lever(-1., 0.),
+            size,
+            footrest: 2,
+            dispatch: false,
+            calling: false,
+        };
+        let mut previous = None;
+        let mut sum = 0.;
+        for (z, [u, v]) in [FLASH_Z, BELL.z].into_iter().zip(wanted) {
+            let at = panel
+                .lever
+                .project_point3(glam::dvec3(0., BELL.y.into(), z.into()));
+            let x = (1. + at.x) * size[0] * 0.5;
+            let y = (1. - at.y) * size[1] * 0.5;
+            let error = (x - u).hypot(y - v);
+            assert!(
+                error < 19.,
+                "parked controller at {x:.1}, {y:.1}: {error:.1} px"
+            );
+            sum += error * error;
+        }
+        let rms = (sum * 0.5).sqrt();
+        eprintln!("parked grip at {} x {}, {rms:.2} px RMS", size[0], size[1]);
+        for key in [Button::Flash, Button::Grip, Button::Bell] {
+            let [x, y] = panel.centre(key).unwrap();
+            assert_eq!(panel.hit(x, y), Some(key));
+            if let Some(a) = previous {
+                assert!(x > a + 10.);
+            }
+            previous = Some(x);
+        }
+    }
+}
+
 // The stock plinth reaches 0.70 m above rail. On the lower stops it
 // used to cut through the adjustable footboard and cover the pedal cups.
 #[test]

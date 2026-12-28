@@ -37,7 +37,12 @@ The thin pale inscription looks like Alfa Union. See the manufacturer's
 for context. The game uses a small typeset mark. No model number or
 drawing of this exact part was available. Compare the [shaft in profile](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg)
 and [tapered handle](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg)
-before judging the shape from just one direction.
+before judging the shape from just one direction. For a parked controller,
+the approximate end points from left to right are (276, 644) and (371, 647)
+in the 1280 × 960 seatback photograph and (130, 197) and (179, 210) in
+the 1024 × 682 door view. The test checks the actual 3D ends and hit
+planes for the grip, headlight flash and bell. Grip width, stem inclination
+and the 33.5° parked angle are visual estimates.
 
 The left edge of the [blind above the desk](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg)
 shows the guide continuing below the hem, bending toward a fitting on the

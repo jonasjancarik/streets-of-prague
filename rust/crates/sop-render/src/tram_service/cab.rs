@@ -283,8 +283,10 @@ pub fn stop_index(name: &str) -> u32 {
 }
 
 const CENTRE: Vec3 = vec3(0.879, -0.293, 0.);
-const PIVOT: Vec3 = vec3(0.527, -0.454, -0.396);
-const BELL: Vec3 = vec3(0., 0.195, 0.036);
+// Parked position fitted jointly to the end switches in U7 and 9326.
+const PIVOT: Vec3 = vec3(0.588, -0.454, -0.353);
+const BELL: Vec3 = vec3(0., 0.200, 0.058);
+const FLASH_Z: f32 = -0.056;
 // Centreline of the grab at the inside announcement key.
 const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
 const GRAB_TRAVEL: f32 = 0.003;
@@ -400,7 +402,7 @@ pub fn lever(demand: f64, side: f32) -> DMat4 {
     let tilt = (std::f64::consts::PI * f64::from(side) / 0.36).sin() * 0.16;
     DMat4::from_translation(PIVOT.as_dvec3())
         * DMat4::from_rotation_x(tilt)
-        * DMat4::from_rotation_z(-demand * if demand < 0. { 0.705 } else { 0.55 })
+        * DMat4::from_rotation_z(-demand * if demand < 0. { 0.585 } else { 0.55 })
 }
 
 /// Visual pose only. Leave the simulation values untouched. Three bits
@@ -511,9 +513,9 @@ impl Panel {
         // the grip are picked on the driver-facing tangent of the barrel.
         if matches!(key, Button::Grip | Button::Flash) {
             let at = if key == Button::Grip {
-                vec3(-0.024, BELL.y, -0.039)
+                vec3(-0.024, BELL.y, 0.004)
             } else {
-                vec3(-0.016, BELL.y, -0.114 + travel)
+                vec3(-0.013, BELL.y, FLASH_Z + 0.009 + travel)
             };
             return self.lever * DMat4::from_translation(at.as_dvec3());
         }

@@ -754,6 +754,8 @@ impl Mesh<'_> {
             let top = if s > 0. { -0.468 } else { -0.425 };
             let floor = -1.232;
             let ceiling = top - 0.047;
+            // Rounded leading edge projects into the footwell under the quadrant.
+            let overhang = if s > 0. { 0. } else { 0.032 };
             self.block(
                 at(mid, (ceiling + floor) * 0.5, 0.58),
                 vec3(len, ceiling - floor, 0.455),
@@ -761,22 +763,22 @@ impl Mesh<'_> {
                 ENAMEL,
             );
             self.block(
-                at(mid, top - 0.032, 0.585),
-                vec3(len, 0.041, 0.485),
+                at(mid, top - 0.032, 0.585 - 0.5 * overhang),
+                vec3(len, 0.041, 0.485 + overhang),
                 BLACK,
                 VINYL,
             );
             self.tube(
-                at(start, top - 0.022, 0.342),
-                at(0.894, top - 0.022, 0.342),
+                at(start, top - 0.022, 0.342 - overhang),
+                at(0.894, top - 0.022, 0.342 - overhang),
                 0.016,
                 GRAPHITE,
                 VINYL,
                 16,
             );
             self.block(
-                at(mid, top - 0.008, 0.578),
-                vec3(len - 0.007, 0.016, 0.456),
+                at(mid, top - 0.008, 0.578 - 0.5 * overhang),
+                vec3(len - 0.007, 0.016, 0.456 + overhang),
                 GRAPHITE,
                 TOP,
             );
@@ -910,15 +912,15 @@ impl Mesh<'_> {
         // quadrant. Its pivot and both end switches are shared with Panel.
         self.turned(
             Vec3::ZERO,
-            Vec3::Y,
+            vec3(0., 1., 0.102),
             &[
                 (0.051, 0.022, BLACK, VINYL),
                 (0.069, 0.022, BLACK, VINYL),
                 (0.071, 0.019, DARK, GRIP),
                 (0.072, 0.014, STEEL, STEM),
-                (0.165, 0.014, STEEL, CHROME),
-                (0.168, 0.016, BLACK, GRIP),
-                (0.179, 0.017, BLACK, GRIP),
+                (0.169, 0.014, STEEL, CHROME),
+                (0.171, 0.016, BLACK, GRIP),
+                (0.182, 0.017, BLACK, GRIP),
             ],
             28,
         );
@@ -929,28 +931,29 @@ impl Mesh<'_> {
             vec3(0., BELL.y, 0.),
             Vec3::Z,
             &[
-                (-0.128, 0., DARK, GRIP_END),
-                (-0.128, 0.011, BLACK, GRIP_END),
-                (-0.127, 0.013, GRAPHITE, GRIP_END),
-                (-0.121, 0.013, BLACK, SEAL),
-                (-0.120, 0.016, BLACK, GRIP),
-                (-0.117, 0.018, BLACK, GRIP),
-                (-0.082, 0.020, BLACK, GRIP),
-                (-0.079, 0.022, STEEL, SLEEVE),
-                (-0.078, 0.023, STEEL, SLEEVE),
-                (-0.042, 0.027, STEEL, SLEEVE),
-                (-0.040, 0.027, BLACK, GRIP),
-                (-0.038, 0.0275, BLACK, GRIP),
-                (-0.035, 0.0275, BLACK, GRIP),
-                (0.016, 0.023, BLACK, GRIP),
-                (0.020, 0.022, BLACK, GRIP),
-                (0.023, 0.019, GRAPHITE, GRIP),
-                (0.023, 0.018, DARK, SEAL),
-                (0.025, 0.017, BLACK, GRIP),
-                (0.028, 0.017, BLACK, GRIP),
-                (0.030, 0.015, DARK, SEAL),
-                (0.030, 0.012, BLACK, GRIP_END),
-                (0.034, 0.012, BLACK, GRIP_END),
+                (FLASH_Z, 0., DARK, GRIP_END),
+                (FLASH_Z, 0.009, BLACK, GRIP_END),
+                (-0.055, 0.0105, GRAPHITE, GRIP_END),
+                (-0.050, 0.0105, DARK, SEAL),
+                (-0.049, 0.013, BLACK, GRIP),
+                (-0.046, 0.015, BLACK, GRIP),
+                (-0.027, 0.019, BLACK, GRIP),
+                (-0.024, 0.0195, STEEL, SLEEVE),
+                (-0.023, 0.021, STEEL, SLEEVE),
+                (-0.001, 0.024, STEEL, SLEEVE),
+                (0.001, 0.024, BLACK, GRIP),
+                (0.003, 0.026, BLACK, GRIP),
+                (0.020, 0.0257, BLACK, GRIP),
+                (0.036, 0.022, BLACK, GRIP),
+                (0.041, 0.020, BLACK, GRIP),
+                (0.044, 0.017, BLACK, GRIP),
+                (0.045, 0.016, DARK, SEAL),
+                (0.047, 0.016, GRAPHITE, GRIP),
+                (0.048, 0.017, BLACK, GRIP),
+                (0.051, 0.017, BLACK, GRIP),
+                (0.052, 0.014, DARK, SEAL),
+                (0.052, 0.012, BLACK, GRIP_END),
+                (0.056, 0.012, BLACK, GRIP_END),
                 (BELL.z, 0.011, BLACK, 0),
             ],
             32,
@@ -964,12 +967,12 @@ impl Mesh<'_> {
             let (button, travel) = if z < 0. {
                 (
                     Button::Flash,
-                    FLASH_TRAVEL * ((-0.121 - z) / 0.006).clamp(0., 1.),
+                    FLASH_TRAVEL * ((-0.050 - z) / 0.005).clamp(0., 1.),
                 )
             } else {
                 (
                     Button::Bell,
-                    -BELL_TRAVEL * ((z - 0.030) / 0.004).clamp(0., 1.),
+                    -BELL_TRAVEL * ((z - 0.052) / 0.004).clamp(0., 1.),
                 )
             };
             v.opening = [0., travel, (button as u32 + 1) as f32];
