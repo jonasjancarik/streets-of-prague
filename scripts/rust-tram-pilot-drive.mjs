@@ -248,6 +248,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await lens('driver-mirror',.976,.47,2.45);
      await lens('platform-mirror',-1.18,.393,2.45);
      await lens('grip',.72,-.36,2.59);
+     await lens('controller-plate',.73,-.462,2.8);
      await lens('line-terminal',-.79,-.14,3);
    }
 
@@ -379,7 +380,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    s=await shot('receiver-up','eye',-.86,-.69);
    const raised=s.pointer_ui.tram_panel[handset];
    assert.equal(panel().intercom.travel,1);
-   assert(raised && Math.hypot(raised[0]-resting[0],raised[1]-resting[1])>5);
+   assert(raised && Math.hypot(raised[0]-resting[0],raised[1]-resting[1])>47);
    await click('Intercom');
    await advance({},21);
    assert(!panel().intercom.lifted && panel().intercom.travel===0);

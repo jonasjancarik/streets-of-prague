@@ -6,8 +6,9 @@ const CAB_WINDOW_Y:f32=.112;
 fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:vec4u,blade:f32)->vec3f {
     var at=p;
     if tag==11u || tag==17u {
-        let travel=f32((state.y>>12u)&255u)*(.532/255.);
-        at.y-=travel*select(clamp((.645+CAB_WINDOW_Y-p.y)/.07,0.,1.),1.,tag==17u);
+        let length=f32((state.y>>12u)&255u)*(.504/255.);
+        let travel=length*select(clamp((.645+CAB_WINDOW_Y-p.y)/.07,0.,1.),1.,tag==17u);
+        at+=vec3f(.311,-1.,0.)*travel;
     }
     if tag==15u || tag==16u {
         let a=mix(-.797,.797,blade);

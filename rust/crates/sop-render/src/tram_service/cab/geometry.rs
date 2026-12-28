@@ -694,16 +694,7 @@ impl Mesh<'_> {
             GREY,
             VINYL,
         );
-        for z in [-0.661, 1.343] {
-            self.tube(
-                vec3(0.655, -0.046, z),
-                vec3(0.655, 0.61, z),
-                0.0025,
-                BLACK,
-                SEAL,
-                6,
-            );
-        }
+        self.blind_guides();
     }
 
     fn cabinet(&mut self) {
@@ -826,13 +817,12 @@ impl Mesh<'_> {
                     ENAMEL,
                 );
             }
-            for z in [0.382, 0.728] {
-                for x in [0.225, 0.702] {
-                    if x < start {
-                        continue;
-                    }
+            if s < 0. {
+                self.controller_cover(top);
+            } else {
+                for z in [0.382, 0.728] {
                     self.card(
-                        at(x, top + 0.001, z),
+                        at(0.702, top + 0.001, z),
                         Vec3::Z * 0.014,
                         Vec3::X * 0.014,
                         STEEL,
@@ -880,27 +870,11 @@ impl Mesh<'_> {
 
         // Hidden end of the rolling blind and the hand rail on its hem.
         self.place(WINDOW_FRAME, Quat::IDENTITY);
-        self.tube(
-            vec3(0.67, 0.66, -0.665),
-            vec3(0.67, 0.66, 1.345),
-            0.043,
-            GRAPHITE,
-            VINYL,
-            16,
-        );
-        self.face(vec3(0.655, 0.61, 0.34), 2.00, 0.07, GRAPHITE, BLIND);
-        self.tube(
-            vec3(0.655, 0.575, -0.663),
-            vec3(0.655, 0.575, 1.343),
-            0.009,
-            BLACK,
-            RAIL,
-            12,
-        );
+        self.sunblind();
         self.pen();
         // Quadrant and fixed escutcheon of the master controller.
         self.place(PIVOT, Quat::IDENTITY);
-        self.block(vec3(0., 0.029, 0.), vec3(0.178, 0.006, 0.081), DARK, SEAL);
+        self.block(vec3(0., 0.029, 0.), vec3(0.156, 0.006, 0.081), DARK, SEAL);
         self.arc(
             Vec3::ZERO,
             Vec3::Z,

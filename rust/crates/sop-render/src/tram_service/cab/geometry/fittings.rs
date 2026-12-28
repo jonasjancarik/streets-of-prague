@@ -3,10 +3,149 @@
 use super::*;
 
 impl Mesh<'_> {
+    /// The two tensioned guides run outboard of the fabric and return to
+    /// small ferrules on the posts. Keep the hem on this incline in cab_motion.
+    pub(super) fn blind_guides(&mut self) {
+        for s in [-1., 1.] {
+            let at = |y| vec3(0.620 + 0.311 * (0.610 - y), y, 0.34 + s * 0.963);
+            let stop = at(-0.079);
+            let elbow = at(-0.088) + Vec3::Z * s * 0.003;
+            let eye = vec3(0.837, -0.135, 0.34 + s * 1.003);
+            self.tube(at(0.652), stop, 0.00158, BLACK, SEAL, 8);
+            self.tube(stop, elbow, 0.00166, BLACK, SEAL, 8);
+            self.tube(elbow, eye, 0.00166, BLACK, SEAL, 8);
+            self.turned(
+                eye,
+                Vec3::Z * s,
+                &[
+                    (-0.006, 0., BLACK, SEAL),
+                    (-0.006, 0.0051, GRAPHITE, VINYL),
+                    (-0.003, 0.0078, BLACK, VINYL),
+                    (0.006, 0.0078, BLACK, SEAL),
+                    (0.009, 0.0038, STEEL, SATIN),
+                    (0.017, 0.0038, GREY, SATIN),
+                    (0.019, 0.011, BLACK, VINYL),
+                    (0.038, 0.011, BLACK, SEAL),
+                ],
+                10,
+            );
+            self.card(
+                eye - Vec3::Z * s * 0.0062,
+                Vec3::X * (0.008 * s),
+                Vec3::Y * 0.008,
+                STEEL,
+                SCREW,
+                [0., 0., 1., 1.],
+            );
+        }
+    }
+
+    pub(super) fn sunblind(&mut self) {
+        let bar = vec3(0.630885, 0.575, 0.34);
+        self.tube(
+            vec3(0.647, 0.66, -0.626),
+            vec3(0.647, 0.66, 1.306),
+            0.043,
+            GRAPHITE,
+            VINYL,
+            16,
+        );
+        let rise = vec3(-0.311, 1., 0.) * 0.07;
+        self.card(
+            bar + rise * 0.5,
+            Vec3::Z * 1.862,
+            rise,
+            BLACK,
+            BLIND,
+            [0., 0., 1., 1.],
+        );
+        self.tube(
+            bar - Vec3::Z * 0.937,
+            bar + Vec3::Z * 0.937,
+            0.0054,
+            DARK,
+            RAIL,
+            12,
+        );
+        for s in [-1., 1.] {
+            self.turned(
+                bar,
+                Vec3::Z * s,
+                &[
+                    (0.928, 0.0058, DARK, RAIL),
+                    (0.931, 0.0064, BLACK, RAIL),
+                    (0.937, 0.0064, BLACK, RAIL),
+                    (0.939, 0.0021, BLACK, RAIL),
+                    (0.959, 0.0021, BLACK, RAIL),
+                    (0.960, 0.0038, GRAPHITE, RAIL),
+                    (0.967, 0.0038, BLACK, RAIL),
+                    (0.968, 0., DARK, RAIL),
+                ],
+                8,
+            );
+        }
+    }
+
+    /// Removable controller cover. Two camera angles show the fasteners,
+    /// curved rear edge and thin bright bevel. The back edge is a fit in
+    /// metres to U7 and the side view of 9326. The front hides under the desk.
+    pub(super) fn controller_cover(&mut self, top: f32) {
+        let y = top + 0.0018;
+        let edge = |z: f32| 0.326 + 0.15 * (z - 0.36) + 0.704 * (z - 0.36).powi(2);
+        let mut last: Option<[u16; 5]> = None;
+        for i in 0..=20 {
+            let z = 0.351 + i as f32 * (0.726 - 0.351) / 20.;
+            let x = edge(z);
+            let slope = 0.15 + 1.408 * (z - 0.36);
+            let rear = vec3(-1., 0., -slope).normalize();
+            let lip = vec3(x, y, -z);
+            let station = [
+                (
+                    vec3(0.872 - 1.09 * (z - 0.412).max(0.), y, -z),
+                    Vec3::Y,
+                    BLACK,
+                    TOP,
+                ),
+                (lip, Vec3::Y, BLACK, TOP),
+                (lip, (rear + Vec3::Y).normalize(), GREY, SATIN),
+                (lip + rear * 0.001 - Vec3::Y * 0.0006, rear, GRAPHITE, SATIN),
+                (lip + rear * 0.001 - Vec3::Y * 0.002, rear, DARK, SATIN),
+            ]
+            .map(|(p, n, c, tag)| self.vertex(p, n, c, tag, [0.; 2], [0.; 3]));
+            if let Some([a, b, c, d, e]) = last {
+                let [f, g, h, j, k] = station;
+                self.emit(&[a, f, b, b, f, g, c, h, d, d, h, j, d, j, e, e, j, k]);
+            }
+            last = Some(station);
+        }
+        // Three dark countersinks along the arc and the pair of bright
+        // screw heads just outside the roller. The wider ring is the
+        // underside of the pressed recess, not a second fastener.
+        for (x, z, bright) in [
+            (edge(0.367) + 0.013, 0.367, false),
+            (edge(0.506) + 0.012, 0.506, false),
+            (edge(0.692) + 0.019, 0.692, false),
+            (0.436, 0.46, true),
+            (0.436, 0.422, true),
+            (0.62, 0.45, false),
+            (0.614, 0.585, false),
+        ] {
+            let paint = if bright { IVORY } else { GREY };
+            self.card(
+                vec3(x, y + 0.00052, -z),
+                Vec3::Z * 0.016,
+                Vec3::X * 0.016,
+                paint,
+                SCREW,
+                [0., 0., 1., 1.],
+            );
+        }
+    }
+
     /// Origin and shadow centre are shared with the left shelf in finish.wgsl.
     pub(super) fn pen(&mut self) {
         self.place(
-            vec3(0.651, -0.4198, -0.535),
+            vec3(0.651, -0.418, -0.535),
             Quat::from_rotation_y(facet(-2).1),
         );
         // Clip at the left, gently tapered barrel on the right.

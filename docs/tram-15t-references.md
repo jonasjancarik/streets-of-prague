@@ -26,6 +26,25 @@ the tram ahead. It does not identify the cab being photographed.
 | [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
 | [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Two four-way screens, numbered from the centre cross. Left 4/1 over 5/6, right 2/3 over 7/8. Track in front on 5 and three saloons on 6–8 |
 
+### Controller and blind details
+
+The [over-seat view, lower left](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+and [9326 from the door](https://k-report.net/foto/i012703.jpg) both show the
+curved removable lid under the controller. In the first picture scaled to
+1280 × 960 the two bright screw centres are near (231, 757) and (263, 758).
+The thin pale inscription looks like Alfa Union. See the manufacturer's
+[controller range](https://www.alfaunion.cz/produkty-ridici-a-brzdove-kontrolery-detail-9)
+for context. The game uses a small typeset mark. No model number or
+drawing of this exact part was available. Compare the [shaft in profile](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg)
+and [tapered handle](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg)
+before judging the shape from just one direction.
+
+The left edge of the [blind above the desk](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg)
+shows the guide continuing below the hem, bending toward a fitting on the
+window post. At 1280 × 960 in the over-seat view it runs past (40, 20)
+and (147, 275) to the ferrule near (126, 316). The guide on the other
+side, the inclination, fabric density and travel are estimates.
+
 ### Matching the photographed desk
 
 The [over-seat photograph with 9428 ahead](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
