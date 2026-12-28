@@ -116,13 +116,11 @@ if(pilot){
  const [station,name,letter]=stops[0];
  const [west,south,east,north]=JSON.parse(readFileSync(join(data,'index.json'))).bbox_wgs84;
  const projection='+proj=tmerc +lat_0='+(south+north)/2+' +lon_0='+(west+east)/2+' +k=1 +ellps=WGS84 +units=m +x_0=0 +y_0=0';
- // Middle section at the outbound Anděl A sign, 2.6 metres to the right.
- const point=ujezd?null:[-4451.65,1366.08];
- if(ujezd)copyFileSync(seed,dest);
- else {
+ // Start the isolated player on the platform at a measured boarding
+ // position. Leave the live vehicle, timetable and pedestrian flow intact.
+ const point=ujezd?[-4360.46,2317.59]:[-4451.65,1366.08];
  const [lon,lat]=proj4(projection,'EPSG:4326',point);
  writeFileSync(dest,JSON.stringify({...JSON.parse(readFileSync(seed)),lon,lat,street:null}));
- }
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);

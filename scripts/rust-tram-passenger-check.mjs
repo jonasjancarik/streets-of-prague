@@ -67,7 +67,7 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
    if(a?.pictured&&a.dwell>0){
      assert(doorAttempts.length<6,'bounded genuine arrival attempts exhausted');
      const spot=boardingPoint(a,[s.game.walker.x,s.game.walker.y]),attempt={id:a.id,route:a.line,kind:a.kind,start_clock:s.progress.clock,dwell:a.dwell,from:[s.game.walker.x,s.game.walker.y],...spot};doorAttempts.push(attempt);
-     const walked=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:spot.goal,label:'tram-door',endpointGap:3,pace:'run',arrived:s=>s.trams.boardable!==null,interrupted:s=>doorInterrupted(s,a.id),guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=walked.steps;
+     const walked=await walkSourceRoute({call,step,mark,recordWalkRoute},{onObstruction,goal:spot.goal,label:'tram-door',endpointGap:3,pace:'run',arrived:s=>s.trams.boardable!==null,interrupted:s=>doorInterrupted(s,a.id),guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=walked.steps;
      s=await step({},1);ticks++;Object.assign(attempt,{outcome:walked.interrupted??'source_boardable',end_clock:s.progress.clock,at:[s.game.walker.x,s.game.walker.y],boardable:s.trams.boardable,actual_dwell:s.trams.runtime.actors.find(v=>v.id===a.id)?.dwell??null});
      mark('actual-tram-door-attempt',{...s,tram_wait:{attempt}});
      if(walked.interrupted&&Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])>=10){const back=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:point,label:'tram-platform-return',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=back.steps;s=await call({op:'status'});}

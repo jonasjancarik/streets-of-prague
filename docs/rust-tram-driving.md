@@ -91,7 +91,7 @@ pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-for a shorter test of all 28 controls and handover at Újezd, or combine
+to position the isolated foot save at Újezd for a shorter test of all 28 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl.
 
 ## Free driving
