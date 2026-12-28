@@ -10,8 +10,11 @@ export function lookout(pts){
     segments.push({start:length,x,y,fx:(u-x)/d,fy:(v-y)/d,d});
     length+=d;
   }
-  return (front,speed,traffic)=>{
+  return (front,speed,traffic,grade=0)=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+60);
+    // Leave half a second for the next observation and handle travel.
+    // On a descent the train needs more room even at the same speed.
+    const brake=Math.min(1,Math.max(.54,1.33+9.81*grade));
     const cars=[];
     let limit=Infinity;
     for(const c of traffic){
@@ -45,7 +48,7 @@ export function lookout(pts){
       // Bound the short extrapolation to the next part of the manoeuvre.
       const yaw=c.angular_velocity??0;
       const horizon=Math.min(1.35,meeting);
-      const turnIn=parallel<-.80 && left*yaw>0 && left*across<0 &&
+      const turnIn=Math.abs(parallel)>.80 && left*forward*yaw<0 && left*across<0 &&
         Math.abs(yaw)>.08 && Math.abs(left)<radius+1.6;
       const predicted=left+horizon*(across+.5*forward*yaw*horizon);
       const sweep=turnIn && (predicted*left<=0 ||
@@ -57,16 +60,15 @@ export function lookout(pts){
         left<radius+1.23 && parallel<-.92 && forward<-1.2 && across<.1;
       if(caution)limit=Math.min(limit,4.35);
       if(conflicting){
-        // Brake for occupied track. Give an oncoming car time and space
-        // to steer clear. A car already leaving the rails can roll clear.
-        const leaving=left*across>0 && Math.abs(across)>.35 && Math.abs(side)>radius+.42;
-        if(!leaving){
-          const remaining=Math.max(0,gap-2.7);
-          const vmax=parallel<-.7
-            ? Math.sqrt(1.7*remaining+Math.min(0,forward)**2)+Math.min(0,forward)
-            : Math.sqrt(1.7*remaining+Math.max(0,forward)**2);
-          limit=Math.min(limit,vmax);
-        }
+        // A turning vehicle can stop broadside with its rear still on the
+        // tracks. Wait for actual clearance. For a straight leader allow
+        // only the distance it needs to stop under hard braking (4.5 m/s²).
+        const following=parallel>.92 && Math.abs(across)<.35 && Math.abs(yaw)<.14;
+        const extra=following ? Math.max(0,forward)**2/9 : 0;
+        const remaining=Math.max(0,gap-2.7-.5*speed+extra);
+        const closing=parallel<-.7 ? Math.max(0,-forward) : 0;
+        const vmax=Math.sqrt(2*brake*remaining+closing**2)-closing;
+        limit=Math.min(limit,vmax);
       }
       if(conflicting || caution || Math.abs(left)<radius+1.16){
         cars.push({id:c.id.slot,gen:c.id.generation,kind:c.class,
@@ -75,4 +77,28 @@ export function lookout(pts){
     }
     return {limit,cars};
   };
+}
+
+// One decision for the diagnostic driver. Nothing here changes the speed,
+// timetable or contact response in the game. Speeds are in m/s.
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting}){
+  let cruise=8;
+  for(const [at,kmh] of limits){
+    if(at<=front)cruise=Math.min(8,kmh/3.6-.42);
+    else if(at-front<55)cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.55)**2+1.6*Math.max(0,at-front-8)));
+    else break;
+  }
+  const platform=Math.sqrt(1.48*Math.max(0,distance-1.25));
+  const target=Math.min(cruise,road,platform);
+  const fine=cruise<7 || grade<-.012 || distance<50 || road<cruise;
+  const ticks=speed===0 && (waiting || target<.2) ? 60 : distance<6 ? 6 : fine ? 12 : 30;
+  // Anticipate gravity during the input AND the time it takes a powered
+  // handle to return to neutral. Avoid jumping straight to W on a descent.
+  const dt=ticks/60,gravity=-9.81*grade-.03;
+  const h0=Math.max(0,handle),h1=Math.min(1,h0+1.4*dt);
+  const coast=speed+gravity*(dt+.22)+.18*h0**2;
+  const powered=speed+gravity*(dt+.22)+1.21*dt*(h0+h1)/2+.18*h1**2;
+  const throttle=coast>target+.07 || target<.2 ? -1
+    : speed<target-.20 && powered<target+.1 ? 1 : 0;
+  return {throttle,ticks};
 }

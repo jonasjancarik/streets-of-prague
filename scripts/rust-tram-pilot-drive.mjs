@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {lookout} from './rust-tram-lookout.mjs';
+import {lookout,driverStep} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -553,7 +553,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
        const {grade,handle,acceleration}=manual().t15;
-       const sight=scan(a.station+15.55,a.speed,s.traffic.poses);
+       const front=a.station+15.55;
+       const sight=scan(front,a.speed,s.traffic.poses,grade);
        const sample={name,distance,speed:a.speed,grade,handle,acceleration,time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
@@ -569,17 +570,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        still=a.speed===0?still+1:0;
        if(still===25)await capture('waiting-'+i);
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
-       // Moderate cruise through mixed traffic, anticipate each limit drop.
-       const front=a.station+15.55;
-       let cruise=8;
-       for(const [at,kmh] of limits){
-         if(at<=front)cruise=Math.min(8,kmh/3.6-.4);
-         else if(at-front<55)cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.5)**2+1.6*Math.max(0,at-front-7)));
-         else break;
-       }
-       const target=Math.min(cruise,sight.limit,Math.sqrt(Math.max(0,1.5*(distance-3))));
-       const throttle=a.speed>target+.1||distance<=3||target<.2?-1:a.speed<target-.3?1:0;
-       await advance({throttle},a.speed===0&&(waiting || target<.2)?60:distance<50||sight.limit<cruise?12:30);
+       const {throttle,ticks}=driverStep({front,distance,speed:a.speed,handle,grade,limits,road:sight.limit,waiting});
+       await advance({throttle},ticks);
      }
    }
    assert.equal(actor().speed,0);
@@ -632,7 +624,6 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(!manual().locked,'door lock '+JSON.stringify(run()));
    assert.equal(run().served,i+1);
    assert.equal(run().missed,0);
-   if(routeOnly)assert.equal(run().overspeed_s,0,'speeding at '+name);
    trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
@@ -675,6 +666,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  else assert.deepEqual([...layout].filter(k=>!clicked.has(k)),[]);
  assert.equal(panel().sweep.phase,0);
  assert.equal(panel().sweep.washes,0);
+ const overspeed=run().overspeed_s;
  await capture('finished');
  s=await call({op:'tram',key:'interact'});
  for(let i=0;s.trams.runtime.active&&i<30;i++)await advance({},6);
@@ -684,7 +676,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert(!returned[0].rider);
  assert.equal(s.trams.runtime.takeovers,0);
  await capture('handover');
- trace('handed-back',{id,controls:clicked.size,incidents,time:s.progress.clock});
- if(routeOnly)assert.deepEqual(incidents,[],'reported incident during passenger service');
+ trace('handed-back',{id,controls:clicked.size,incidents,overspeed,time:s.progress.clock});
+ if(routeOnly){
+   assert.deepEqual(incidents,[],'reported incident during passenger service');
+   assert.equal(overspeed,0,'speeding during passenger service');
+ }
  console.log('Pilot passed, handed back',id,'controls',clicked.size,'incidents',incidents);
 }

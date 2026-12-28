@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lookout} from './rust-tram-lookout.mjs';
+import {lookout,driverStep} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
 const straight=lookout([[0,0],[12,0],[38,0],[60,0]]);
@@ -35,7 +35,7 @@ test('check both directions of crossing traffic and a departing lane',()=>{
     assert(straight(0,7,[cut]).limit < 7);
     assert.equal(straight(0,7,[{...cut,vy:3.5*sign}]).limit,Infinity);
   }
-  assert.equal(straight(0,7,[{...car,h:0,vx:9}]).limit>7,true);
+  assert(straight(0,7,[{...car,x:28,h:0,vx:9}]).limit>7);
 });
 
 test('follow the rails round a corner and ignore cars on their tangent',()=>{
@@ -46,4 +46,56 @@ test('follow the rails round a corner and ignore cars on their tangent',()=>{
   assert.equal(result.cars[0].ahead,17);
   assert(result.limit < 7);
   assert.equal(turn(7,7,[]).limit,Infinity);
+});
+
+test('a left turn can come to a halt before the tail clears the east end of the bridge',()=>{
+  const samples=[
+    // Measured front gap, lateral offset, heading cosine, along/across speeds, yaw rate.
+    [10.33,-3.97,.99,4.31,.90,.33],
+    [10.38,-2.01,.84,3.24,3.05,.59],
+    [9.34,.54,.55,1.78,4.06,.56],
+    [8.03,2.13,.40,.66,1.90,.12],
+    [6.18,2.42,.39,0,0,0],
+  ];
+  for(const [x,y,cos,vx,vy,angular_velocity] of samples){
+    const suv={...car,class:'suv',x,y,h:Math.acos(cos),vx,vy,angular_velocity};
+    const normal=straight(0,3.7,[suv]);
+    const hill=straight(0,3.7,[suv],-.055);
+    assert(hill.cars[0].conflicting);
+    assert(hill.limit<3.7 && hill.limit<=normal.limit);
+    assert.equal(straight(0,3.7,[{...suv,y:4.7}]).limit,Infinity);
+  }
+});
+
+// Dry low-speed approximation. Decisions must work across many input
+// intervals, including a restart while the lever is still in full brake.
+function approach(grade,speed,handle,distance,limits){
+  let peak=0,front=0;
+  for(let n=0;n<550;n++){
+    const {throttle,ticks}=driverStep({front,distance,speed,handle,grade,limits,road:Infinity});
+    for(let i=0;i<ticks;i++){
+      const delta=(throttle===0 || handle*throttle<0 ? 3.5 : 1.4)/60;
+      handle+=Math.min(delta,Math.max(-delta,throttle-handle));
+      const accel=(handle*(handle>0 ? 58000 : 68000)-1500-5*speed**2)/48000-9.81*grade;
+      if(speed>0 || handle>0)speed=Math.max(0,speed+accel/60);
+      front+=speed/60;
+      distance-=speed/60;
+      if(front>=limits.at(-1)[0])peak=Math.max(peak,speed*3.6);
+    }
+    if(speed===0 && distance<8)return {peak,distance};
+  }
+  assert.fail('driver stopped short or failed to brake');
+}
+
+test('observe the 15 km/h restriction through steep descents and rolling restarts',()=>{
+  for(const grade of [-.061,-.053,-.035,-.012,0,.033]){
+    const {peak,distance}=approach(grade,2.68,-1,134.8,[[0,15]]);
+    assert(peak>12 && peak<15,`peak ${peak} km/h at grade ${grade}`);
+    assert(Math.abs(distance)<2.1,`gap ${distance} at grade ${grade}`);
+  }
+});
+
+test('anticipate the drop to 15 km/h before a curve and settle at the platform',()=>{
+  const {peak,distance}=approach(-.035,8,0,124,[[0,50],[48,15]]);
+  assert(peak<15 && Math.abs(distance)<2.1);
 });
