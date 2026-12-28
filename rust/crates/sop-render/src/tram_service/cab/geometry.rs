@@ -3,6 +3,7 @@
 use super::*;
 
 mod fittings;
+mod grab;
 mod header;
 mod moulding;
 mod wings;
@@ -34,6 +35,7 @@ const GRILLE: u32 = 19;
 const PEDAL: u32 = 12;
 const TOP: u32 = 14;
 const LIGHT: u32 = 20;
+const AUX_LIGHT: u32 = 90;
 const STALK: u32 = 61;
 const PIN: u32 = 62;
 const BOOT: u32 = 63;
@@ -295,6 +297,7 @@ impl Mesh<'_> {
                 self.face(local(0, 162, 130, 0.0015), 0.228, 0.171, BLACK, 1);
             }
         }
+        self.grab_handle();
         // Separate lens faces carry the mask from the real printed sheet.
         for &(side, x, y, w, id) in LIGHTS {
             (self.base, self.rot) = plate(side);
@@ -309,7 +312,11 @@ impl Mesh<'_> {
                 } else {
                     0.0014
                 },
-                LIGHT + id,
+                if id < 32 {
+                    LIGHT + id
+                } else {
+                    AUX_LIGHT + id - 32
+                },
             );
         }
         for &button in BUTTONS {
@@ -317,6 +324,7 @@ impl Mesh<'_> {
             if matches!(
                 button,
                 Bell | Grip
+                    | RailAnnounce
                     | Flash
                     | TurnLeft
                     | TurnRight
@@ -386,7 +394,7 @@ impl Mesh<'_> {
                             (-0.008, 0.0178, BLACK, SEAL),
                             (0., 0.0178, DARK, 0),
                         ],
-                        36,
+                        28,
                     );
                     self.panel_ink(side, x as f32, y as f32, 27., 27., button.depth(), KEY + id);
                 }

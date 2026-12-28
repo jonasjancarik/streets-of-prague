@@ -67,7 +67,8 @@ starts seated.
 * **Door cluster** on the right, top row. Green opens all doors at a stop
   or cancels an active warning. Red warns and closes. On the lower row,
   green selects just the first passenger door and yellow releases doors
-  on demand. In scheduled service, waiting people use their nearest entrance.
+  on demand. The unlabelled button under the mirror controls also releases
+  doors on demand. In scheduled service, waiting people use their nearest entrance.
   The game distributes alighters across the sections because it does not
   track individual seats. With automatic mode enabled each released door
   waits for its own passengers, gives a warning and closes independently.
@@ -113,6 +114,9 @@ starts seated.
   Look out each side window to see the image on its arm. At a normal
   forward field of view two additional edge insets help with blind spots.
   Looking down or zooming into the controls clears these insets.
+* **Grab handle.** Click the upper lip near the left end of the right
+  grab to press the duplicate announcement key inside the opening. It
+  shares the stop and power logic of the speaker button on the panel.
 * **CCTV.** Look up to see the two monitors above the windscreen. The
   initial view is AUTO4, with eight feeds split across two screens. The
   door-side views (1–3) and saloon views (6–8) follow the individual cars.
@@ -182,7 +186,7 @@ starts seated.
 * **APEX.** Tap the next stop or Menu for the following stops in this
   direction. Tap the destination for a larger sign. Tap the same field
   again to return. The number matches the exterior fleet number. Vyhlaš
-  and the separate announcement key both show a visual cue and give a
+  and both physical announcement keys show a visual cue and give a
   short confirmation tone. Route fields stay linked to the active duty.
 * **Journey times.** On line 9 the duty card and APEX show the planned
   local minute at the current platform. The clock on the right shows
@@ -296,7 +300,7 @@ runs lines 9, 10 and 15 on their mapped track through Anděl at 60 Hz.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 101 controls using
+settings. It waits for the scheduled 15T, exercises all 103 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors, departure times, vehicles beside
@@ -309,7 +313,7 @@ the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 101
+to position the isolated foot save at Újezd for a shorter test of all 103
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
 captures and `--clean` to omit the HUD from the PNGs only. For a separate

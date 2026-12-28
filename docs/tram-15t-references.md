@@ -120,7 +120,11 @@ and estimated physics are documented separately and are not operating instructio
   and default channel pairs in AUTO1–3 are estimates. The same page
   reserves CCTV brightness and switch-off for the F menu. The four
   levels and the use of keys 7 and 8 in the camera submenu are adaptations.
-* [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
+* [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) shows the second door release below the mirror controls and the additional
+  announcement key inside the grab. In the [full-size right wing photograph](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg)
+  the small grey rim is just visible along the lower edge, left of the
+  centre of the opening. The diameter, angle and stroke are estimates.
+  The page also covers mirror adjustment and the emergency brake display.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the microphone, seven cab
   climate keys, saloon ventilation, lighting and collector controls.

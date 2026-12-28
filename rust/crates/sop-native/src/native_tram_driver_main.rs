@@ -255,7 +255,7 @@ impl App {
         if p.supply==Supply::Disconnected &&
            !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
         if !p.apex_powered() && matches!(button,
-            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
+            Announce|RailAnnounce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
             Distress|ApexTraffic|ApexVehicle|ApexOperations) {
             return Ok(());
         }
@@ -366,7 +366,7 @@ impl App {
                 let side=if button==TurnLeft {-1}else{1};
                 p.turn=if p.turn==side {0}else{side};
             }
-            Announce | ApexAnnounce => {if d.duty.is_some(){p.announcement=4.;}}
+            Announce | RailAnnounce | ApexAnnounce => {if d.duty.is_some(){p.announcement=4.;}}
             Distress => p.request_channel(Channel::Priority),
             ApexTraffic => p.request_channel(Channel::Traffic),
             ApexVehicle => p.request_channel(Channel::Vehicle),
@@ -390,7 +390,7 @@ impl App {
             }
             // Door commands are directional. A second click on Open must
             // never start the warning while a passenger is still entering.
-            Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
+            Open | First | Release | MirrorRelease if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
                 return self.tram_door_command(button);
             }
             Close if d.duty.as_ref().is_some_and(|r|r.held!=0) => {
@@ -407,7 +407,7 @@ impl App {
                     run.begin_exchange();
                 }
             }
-            Open | First | Release | Close => {}
+            Open | First | Release | MirrorRelease | Close => {}
         }
         Ok(())
     }
@@ -433,7 +433,7 @@ impl App {
                     if button!=Button::Open || !run.exchanged {return Ok(());}
                 }
                 run.released=u8::from(button==Button::First);
-                run.demand=button==Button::Release;
+                run.demand=matches!(button,Button::Release|Button::MirrorRelease);
             }
             owner.passengers.open(&mut owner.service,id,crowd,&mut || self.random.draw())?;
         }

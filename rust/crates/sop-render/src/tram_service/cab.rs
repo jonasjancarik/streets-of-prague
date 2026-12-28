@@ -236,6 +236,9 @@ pub fn stop_index(name: &str) -> u32 {
 const CENTRE: Vec3 = vec3(0.879, -0.293, 0.);
 const PIVOT: Vec3 = vec3(0.527, -0.454, -0.396);
 const BELL: Vec3 = vec3(0., 0.195, 0.036);
+// Centreline of the grab at the inside announcement key.
+const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
+const GRAB_TRAVEL: f32 = 0.003;
 const PEDAL_TOP: f32 = 0.023;
 fn pedal(right: bool) -> (Vec3, Quat) {
     (
@@ -385,6 +388,7 @@ impl Switches {
             * match key {
                 Bell => BELL_TRAVEL,
                 Flash => FLASH_TRAVEL,
+                RailAnnounce => GRAB_TRAVEL,
                 SandPedal | BellPedal => 0.008,
                 Open | First | Close | Release => 0.0028,
                 Emergency | Rescue | Grip | TurnLeft | TurnRight | ApexDispatch | ApexMenu
@@ -452,6 +456,15 @@ impl Panel {
             return self.lever
                 * DMat4::from_translation((BELL - Vec3::Z * travel).as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        }
+        if key == Button::RailAnnounce {
+            // The hand wraps over the top of the grab. Pick the near
+            // lip directly in front of the small button on its inside.
+            let (origin, q) = plate(2);
+            let at = GRAB + vec3(-0.008 - travel * 0.8, 0.012 - travel * 0.6, 0.);
+            let tilt = q * Quat::from_rotation_z(-0.47);
+            return self.clip
+                * DMat4::from_rotation_translation(tilt.as_dquat(), (origin + q * at).as_dvec3());
         }
         if matches!(key, Button::SandPedal | Button::BellPedal) {
             let (mut pos, q) = pedal(key == Button::BellPedal);

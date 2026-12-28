@@ -101,6 +101,8 @@ define_controls! {
     ApexTraffic = (3, 145, 71, 169, 22),
     ApexVehicle = (3, 145, 96, 169, 22),
     ApexOperations = (3, 145, 121, 169, 22),
+    MirrorRelease = (1, 39, 227, 19, 19),
+    RailAnnounce = (7, 0, 0, 36, 26),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 7] = [
@@ -142,7 +144,7 @@ pub(super) const LIGHTS: &[(i32, i32, i32, i32, u32)] = &[
     (1, 99, 68, 20, 11), // relief
     (1, 34, 107, 5, 15), // spare
     (1, 92, 107, 5, 16), // spare
-    (1, 39, 203, 19, 14), // spare
+    (1, 39, 203, 19, 32), // spare
     (-2, 81, 79, 20, 17), // battery
     (-2, 81, 105, 20, 13), // battery
     (-2, 112, 179, 4, 18), // spare

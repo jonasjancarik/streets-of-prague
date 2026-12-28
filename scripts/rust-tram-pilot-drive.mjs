@@ -64,7 +64,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- if(!routeOnly)assert.equal(layout.length,101);
+ if(!routeOnly)assert.equal(layout.length,103);
  const panel=()=>manual().t15.panel;
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
@@ -210,6 +210,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().supply,'Disconnected');
    await click('Distress');
    assert.equal(panel().radio.channel,'Idle');
+   await click('RailAnnounce');
+   assert.equal(panel().announcement,0);
+   await click('MirrorRelease');
+   assert(!manual().locked && !run().demand);
    await capture('battery-cut');
    s=await shot('battery','eye',.58,-.16);
    await click('Traction');
@@ -502,8 +506,13 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().rail_stage,1);
    await click('RailTwo');
    assert.equal(panel().rail_stage,2);
-   await click('Announce');
+   await click('RailAnnounce');
    assert(panel().announcement>0);
+   if(deskOnly)await lens('grab-announcement',-.404,-.26,3,5);
+   await advance({},13);
+   const fromGrab=panel().announcement;
+   await click('Announce');
+   assert(panel().announcement>fromGrab);
    await capture('sweep');
    await click('WiperOff');
    await click('Beam');
@@ -705,6 +714,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(s.trams.runtime.passengers.off,off);
      await click('Automatic');
      assert(run().automatic);
+     // The second release lives under the mirror controls. Both routes
+     // must select the very same per-door demand logic.
+     await click('MirrorRelease');
+     assert(run().demand);
+     await awaitClosure(90);
+     assert(!manual().locked);
      await click('Release');
      assert(run().demand);
      await advance({},45);

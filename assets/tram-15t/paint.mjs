@@ -275,7 +275,7 @@ export async function paint({font,width,height,stops}){
     lamp('',x,107,id==='Left'?15:16,5);
   }
   label('ZRCÁTKA',553,180,5.8);
-  capsule(529,215);lamp('',529,203,14,19);tactile(null,529,227);
+  capsule(529,215);lamp('',529,203,32,19);tactile('MirrorRelease',529,227);
   capsule(576,215);tactile('ShadeUp',576,203,'shadeup');tactile('ShadeDown',576,227,'shadedown');
   label('SLUNEČNÍ CLONA',570,250,5.5,61);
 
@@ -359,6 +359,7 @@ export async function paint({font,width,height,stops}){
   buttons.Bell=[6,0,0,31,31];
   buttons.Grip=[6,0,0,103,44];
   buttons.Flash=[6,0,0,24,31];
+  buttons.RailAnnounce=[7,0,0,36,26];
   buttons.SandPedal=[4,0,0,58,58];
   buttons.BellPedal=[4,0,0,58,58];
 

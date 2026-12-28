@@ -38,6 +38,7 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
     if (tag==18u && brake) || (tag==88u && rescue){at-=n*.008;}
     if tag==79u && select(brake,rescue,p.z<0.) {at+=travel;}
     if tag==80u && u32(travel.z)==press {at.z+=pressure*travel.y;}
+    if tag==86u && press==103u {at+=pressure*travel;}
     return at;
 }
 
@@ -678,7 +679,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
         // Green on Opening proves closed. Red on Closing means open.
         case 22u:{return ((settings>>9u)&63u)==0u;}
         case 23u:{return ((settings>>9u)&63u)!=0u && ((flags&2u)==0u||flash);}
-        case 24u:{return (i.settings.w&4194304u)!=0u && ((settings>>9u)&63u)!=0u;}
+        case 24u,32u:{return (i.settings.w&4194304u)!=0u && ((settings>>9u)&63u)!=0u;}
         case 25u:{return supply==2u;}
         case 26u:{return supply==1u;}
         case 27u,28u,29u:{return (i.settings.w&(4u<<(id-27u)))!=0u;}

@@ -47,7 +47,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let d=film*2.-1.;
     let r=length(d);
     let pixel=max(.01,length(fwidth(film)));
-    let lens=tag>=20u && tag<=51u;
+    let auxiliary=tag>=90u && tag<100u;
+    let lens=tag>=20u && tag<=51u || auxiliary;
     let key=tag>=100u;
     if tag==3u || key || lens {
         // The unmarked corner above the switch controls doubles as the
@@ -115,7 +116,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let bevel=smoothstep(.73,.94,r);
                 return room*i.c*(.53+.41*bevel)+sky*day*(band+.063*bevel*max(0.,-d.y));
             }
-            let id=select(select(14u,12u,k==6u),tag-20u,lens);
+            let lens_id=select(tag-20u,tag-90u+32u,auxiliary);
+            let id=select(select(14u,12u,k==6u),lens_id,lens);
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
             let on=select(pushed,cab_lamp(id,i),lens);
             let row=id==10u;
@@ -269,6 +271,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let lacquer=vec3f(.018,.016,.017)*(1.+grain*.052+.4*twill);
         let glint=.036*pow(shiny,72.)+.368*stripe+.12*skyline+.041*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
+    }
+    if tag==86u {
+        // Small satin plunger inset into the back of the right grab.
+        let glint=pow(shiny,38.)*.15+.31*fresnel+.55*max(n.y,0.);
+        return room*(.39+glint)*(vec3f(.207,.22,.236)+.42*i.c);
     }
     if tag==53u || tag==72u {
         let sheen=smoothstep(.04,.44,reflection.y);
