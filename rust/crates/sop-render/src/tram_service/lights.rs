@@ -254,6 +254,20 @@ mod tests {
                 let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];
                 assert_eq!(f32::from_bits(arm.control),blade.opening);
                 assert_eq!(arm.aft,0xabcdef);
+                crate::tram_service::saloon::check_bases(&source);
+                // No phantom boardings from a partial car. Store exactly one
+                // extra range on the full articulated picture, with no realloc.
+                assert_eq!(frame.status.saloon_figures,0);
+                let mut train=rows.clone();
+                train.extend([desk,blade,lever]);
+                for load in [56u32,200,112,0] {
+                    train.last_mut().unwrap().cab_indications=load<<21;
+                    assert!(frame.prepare(&source,&train)?);
+                    assert_eq!(frame.status.saloon_figures,load as usize);
+                    assert_eq!(frame.rows.len(),train.len()+load as usize);
+                    assert_eq!(frame.rows.capacity(),crate::tram_service::MAX_INSTANCES);
+                    assert_eq!(frame.status.actors,1);
+                }
             }
             for r in &mut rows {
                 r.surface = Surface::Compact;

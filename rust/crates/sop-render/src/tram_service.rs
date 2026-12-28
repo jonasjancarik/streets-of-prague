@@ -13,9 +13,11 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 pub mod cab;
 pub(crate) mod mirrors;
 mod lights;
+mod saloon;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = cab::WIPER + 1;
+const SALOON: usize = cab::WIPER + 1;
+const DRAWS: usize = SALOON + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
@@ -102,6 +104,7 @@ fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQ
 pub struct Status {
     pub instances: usize,
     pub actors: usize,
+    pub saloon_figures: usize,
     pub draws: usize,
     pub buffer_bytes: u64,
     pub texture_bytes: u64,
@@ -182,7 +185,7 @@ impl Frame {
                         && s.driver.is_some()
                         && i.draw == source.metadata.driver_draws[(i.id % 2) as usize]
                 }
-                Surface::Cab => i.part == 0 && i.kind == 0 && (cab::DESK..DRAWS).contains(&i.draw),
+                Surface::Cab => i.part == 0 && i.kind == 0 && (cab::DESK..SALOON).contains(&i.draw),
                 Surface::Roof => i.part == 0 && i.draw == source.metadata.roof_draw,
             };
             ensure!(draw && i.draw < DRAWS, "tram Source geometry/material ownership");
@@ -213,6 +216,7 @@ impl Frame {
         let blade=input.iter().find(|r|r.draw==cab::WIPER);
         let (feeds,counters)=driver.and_then(|desk|input.iter().find(|r|r.draw==cab::LEVER && r.id==desk.id))
             .map_or((0,0),|r|(mirrors::camera_mask(r.instruments[5] as u32),r.instruments[7] as u32));
+        let load=driver.and_then(|desk|saloon::Load::from_desk(input,desk));
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
@@ -229,10 +233,13 @@ impl Frame {
                 let signals=if i.draw==cab::WIPER {i.opening.to_bits()}else{i.instruments[6] as u32};
                 (signals|(more<<24),i.instruments[7] as u32|((more>>8)<<24))
             }else{(i.opening.to_bits(),i.aft_opening.to_bits())};
+            let interior=if i.surface==Surface::Body && driver.is_some_and(|d|d.id==i.id) {
+                load.map_or(0,|l|1|(u32::from(l.lamps)<<1))
+            }else{0};
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
                 control,
-                surface: i.surface as u32 | (i.cab_indications<<3),
+                surface: i.surface as u32 | ((i.cab_indications|interior)<<3),
                 caption: match i.surface {
                     Surface::Cab => {
                         let mask=if i.draw==cab::DESK {feeds}else{0};
@@ -278,6 +285,12 @@ impl Frame {
             };
             range.end += 1;
         }
+        if let Some(load)=load {
+            load.append(&mut self.rows);
+            self.surfaces[SALOON]=Surface::Cab;
+            self.ranges[SALOON]=input.len() as u32..self.rows.len() as u32;
+        }
+        self.status.saloon_figures=self.rows.len()-input.len();
         self.input.clear();
         self.input.extend_from_slice(input);
         self.status.sequence += 1;
@@ -377,7 +390,7 @@ impl ReadyTrams {
                 }
                 let (first, count) = self.geometry[d];
                 if d>=cab::DESK {
-                    // The last three draws use cab-relative indices. Rebase
+                    // The last four draws use cab-relative indices. Rebase
                     // the slice so the portable path needs no baseVertex.
                     if !indexed {
                         let split=body+cab::INDEX_OFFSET;
@@ -438,7 +451,8 @@ pub fn shader() -> Result<String> {
             // Air, ferry and funicular share the wear helpers before
             // fs_tram. Keep the driver's TramOutput functions separate.
             include_str!("tram_service/glass.wgsl"),"\n",
-            include_str!("tram_service/finish.wgsl"),"\n",include_str!("tram_service.wgsl"))
+            include_str!("tram_service/finish.wgsl"),"\n",
+            include_str!("tram_service/saloon.wgsl"),"\n",include_str!("tram_service.wgsl"))
     ))
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}

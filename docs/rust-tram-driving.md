@@ -150,10 +150,13 @@ Check the space just in front of the tram with camera 5.
   door-side views (1–3) and saloon views (6–8) follow the individual cars.
   Camera 4 shows the left flank. Camera 5 looks down just ahead of
   the nose. To check the blind area on both screens, select 5 on each
-  with the L and P keys. The render targets are shared with the mirrors. The split updates one pair
-  per frame, so all eight views refresh over four frames. The cameras show
-  the current reduced-detail scene including platform traffic. They do
-  not add a separate population inside the model.
+  with the L and P keys. The render targets are shared with the mirrors.
+  The split updates one pair per frame, so all eight views refresh over four
+  frames. Channels 6–8 look along the three aisles. Each figure belongs to
+  one moving section. The number in `trams.render.saloon_figures` follows
+  `load.aboard`, including exchanges at the doors. Seating, coats and
+  postures are representative. The game tracks a headcount on board and
+  keeps pedestrian identities on the platform.
 * **Camera keys.** At up to 5 km/h, key 7 cycles AUTO1 through AUTO4.
   AUTO1 and AUTO2 choose a pair based on speed and door state. AUTO3
   remembers separate choices when stopped, serving passengers, leaving

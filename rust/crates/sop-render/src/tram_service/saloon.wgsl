@@ -1,0 +1,76 @@
+// The stationary saloon travels with its own articulated body. The camera
+// and passengers see the same seats, lighting and six moving door portals.
+fn saloon_normal(uv:vec2f)->vec3f {
+    let q=vec3f(uv,1.-dot(abs(uv),vec2f(1.)));
+    return normalize(vec3f(q.xy+select(vec2f(-1.),vec2f(1.),q.xy<vec2f(0.))*max(0.,-q.z),q.z));
+}
+fn saloon_rgb(bits:u32)->vec3f {
+    let a=vec3f(vec3u(bits>>16u,bits>>8u,bits)&vec3u(255u))*(1./255.);
+    return a*a*(.77+.23*a);
+}
+fn saloon_cloth(pose:TramPose,item:u32)->vec3f {
+    let shirt=saloon_rgb(pose.control);
+    if item==0u {return shirt;}
+    if item==1u {return select(vec3f(.031,.050,.078),vec3f(.025,.023,.024),(pose.caption&1u)!=0u);}
+    if item==2u {return select(vec3f(.019,.013,.012),vec3f(.045,.054,.062),(pose.control&1u)!=0u);}
+    if item==5u {return shirt*.5+select(vec3f(.026,.019,.016),vec3f(.117,.109,.099),(pose.control&8u)!=0u);}
+    return saloon_rgb(pose.aft);
+}
+fn saloon_light(n:vec3f,lamps:bool)->vec3f {
+    // Skylight from the tall side windows and the two linear ceiling strips.
+    let ambient=mix(.63,.095,clamp(lamp_frame.control.y,0.,1.));
+    let side=ambient*(.50+.32*abs(n.z)+.18*n.y)*vec3f(.87,.93,1.);
+    let fill=select(.01,.34,lamps)*(.59+.41*n.y)*vec3f(1.,.914,.814);
+    return side+fill;
+}
+fn saloon_passenger(i:TramOutput,v:vec3f)->vec3f {
+    let n=normalize(i.local_n);
+    let p=i.local;
+    let item=i.settings.w;
+    var c=i.c;
+    if item==4u {
+        // Both poses use the same head coordinates for the hairline and
+        // brow. Local shading keeps the face legible at monitor resolution.
+        let side=abs(p.z);
+        let forehead=smoothstep(-.044,.05,p.x);
+        let cut=select(.69,.60,(i.settings.z&2u)!=0u);
+        let edge=mix(cut,.783,forehead)-.032*smoothstep(.052,.09,side);
+        let hair=saloon_rgb(i.settings.z);
+        let eye=length((vec2f(side,p.y)-vec2f(.034,.744))*vec2f(50.,110.));
+        let nose=length((vec2f(side,p.y)-vec2f(0.,.726))*vec2f(66.,44.));
+        let lip=length((vec2f(side,p.y)-vec2f(0.,.69))*vec2f(30.,112.));
+        c*=1.+forehead*(.16*(1.-smoothstep(.45,1.2,nose))-.79*(1.-smoothstep(.4,1.3,eye))-.50*(1.-smoothstep(.27,1.,lip)));
+        c=mix(c,hair,smoothstep(edge-.007,edge+.005,p.y));
+    }else if item==0u {
+        let zip=1.-smoothstep(.002,.006,abs(p.z));
+        c=mix(c,vec3f(.024,.024,.021),zip*select(.0,.54,p.x>.015));
+    }
+    let lit=saloon_light(n,(i.settings.x&33554432u)!=0u);
+    let rim=pow(clamp(1.-abs(dot(v,normalize(tram_turn(i.forward,n)))),0.,1.),3.);
+    return (c+rim*.052*max(.15,n.y+.3))*lit;
+}
+fn saloon_fitting(i:TramOutput,v:vec3f)->vec4f {
+    let p=i.local;
+    let n=normalize(i.local_n);
+    let id=u32(round(i.glow*100.));
+    let lamps=(i.settings.w&2u)!=0u;
+    var c=i.c;
+    let s=saloon_light(n,lamps);
+    if id==27u && p.y<.41 {
+        // Slip-resistant floor. Soft contact bands under the seats.
+        let under=smoothstep(.34,.91,abs(p.z));
+        let seam=smoothstep(.483,.497,abs(fract(p.x*.62)-.5));
+        c=vec3f(.149,.142,.135)*(.91-.37*under-.21*seam);
+    }else if id==57u || id==34u {
+        let line=sin(p.z*170.+4.*p.y+sin(p.x*11.)*2.)*.034;
+        c=vec3f(.532,.301,.141)*(.97+line);
+    }else if id==44u || id==25u || id==24u || id==36u {
+        c*=.81;
+    }else if id==48u || id==50u {
+        let gloss=1.-abs(dot(v,normalize(tram_turn(i.forward,n))));
+        c=vec3f(.214,.239,.252)+.62*gloss*gloss;
+    }else if id==120u {
+        return vec4f(select(vec3f(.13,.129,.114),vec3f(1.17,1.09,.94),lamps),1.);
+    }else if id!=43u {return vec4f(0.);}
+    return vec4f(c*s,1.);
+}

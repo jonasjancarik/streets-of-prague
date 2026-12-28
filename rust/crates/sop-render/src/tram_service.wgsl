@@ -37,6 +37,7 @@ struct TramOutput {
     if o.surface!=7u {
         at+=opening*bitcast<f32>(select(pose.control,pose.aft,p.x<0.));
     }
+    if o.surface==1u { o.settings.w=pose.surface>>3u; }
     if o.surface==1u && uv0.x<=-778. {
         o.uv.x=0.;
         if pose.text.y>0. && pose.text.w<511. {
@@ -83,6 +84,24 @@ struct TramOutput {
     }
     if o.surface==2u && pose.text.y>0. {
         o.settings=vec4u(1u+u32(pose.text.x*60.),u32(pose.text.y)-1u,u32(pose.text.z),u32(pose.text.w));
+    }
+    if o.surface==7u && glow==256. {
+        o.surface=8u;
+        let seated=(pose.control&16777216u)!=0u;
+        at=select(opening,p,seated);
+        let width=pose.text.y;
+        let height=pose.text.x;
+        // Feet stay at floor level in both postures. A seated traveller's
+        // pelvis stays on the base, including when their height changes.
+        at*=vec3f(width,select(height,1.,seated && p.y<0.),width);
+        let lean=select(smoothstep(.86,1.81,at.y),smoothstep(.08,.78,at.y),seated);
+        let sway=sin(pose.text.z*1.27)+.48*sin(pose.text.z*2.7);
+        let hand=select(1.,.36,seated);
+        at.x+=lean*hand*(.006*sway-pose.text.w*.036);
+        at.z+=lean*hand*.011*cos(pose.text.z*1.36);
+        o.local_n=select(saloon_normal(uv0),n,seated);
+        o.settings=vec4u(pose.control,pose.aft,pose.caption,u32(c.x));
+        o.c=saloon_cloth(pose,u32(c.x))*c.y;
     }
     if o.surface==7u {
         o.caption=u32(pose.text.z)|(pose.caption&0xff000000u);
@@ -143,6 +162,14 @@ fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.
 @fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;
 if i.surface==7u {
     return vec4f(cab_finish(i,v),1.);
+}
+if i.surface==8u {
+    return source_apply_fog(vec4f(saloon_passenger(i,v),1.),i.depth);
+}
+if i.surface==1u && i.settings.w!=0u && i.local.y<3.01 &&
+    i.local.y>.38 && abs(i.local.z)<1.198 && i.glow>0. {
+    let lightness=saloon_fitting(i,v);
+    if lightness.a>0. {return source_apply_fog(lightness,i.depth);}
 }
 // The standard shell has a single continuous side pane. Clear only the
 // driver's right-hand doorway, between the first passenger door and mirror.

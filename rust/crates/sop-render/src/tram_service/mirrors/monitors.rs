@@ -278,12 +278,14 @@ impl Plan {
             ),
             6..=8 => {
                 let part = channel as usize - 6;
-                let x = [3.14, 4.17, 4.71][part];
+                // Stay between the two ceiling strips, above the aisle.
+                // All three lenses point down their own articulated section.
+                let x = [3.15, 4.17, 4.71][part];
                 (
                     self.parts[part],
-                    dvec3(x, 2.49, -0.72),
-                    dvec3(-1., -0.54, 0.24),
-                    1.29,
+                    dvec3(x, 2.78, 0.12),
+                    dvec3(-1., -0.50, -0.012),
+                    1.17,
                 )
             }
             _ => {
@@ -434,6 +436,42 @@ mod tests {
                     assert!(
                         h.w > 0. && h.x.abs() < h.w && h.y.abs() < h.w && h.z > 0. && h.z < h.w,
                         "{d} {y} {z} {h:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn saloon_previews_keep_both_banks_and_the_aisle_in_each_car() {
+        let start = DMat4::from_translation(dvec3(-4380., 9., -1380.));
+        let parts = std::array::from_fn(|i| {
+            start
+                * DMat4::from_rotation_y(0.39 * i as f64)
+                * DMat4::from_translation(dvec3(i as f64 * -10.0, 0., 0.))
+                * DMat4::from_rotation_z(0.036 * i as f64)
+        });
+        let origin = start.w_axis.truncate();
+        let mut plan = Plan {
+            display: Display::Desk(6),
+            car: 7,
+            cab: start,
+            parts,
+            trim: [[0.; 2]; 2],
+            controls: 0,
+            heated: false,
+        };
+        for (i, section) in parts.iter().enumerate() {
+            plan.display = Display::Desk(6 + i as u32);
+            let f = plan.project(origin.to_array(), 0, None);
+            let vp = glam::Mat4::from_cols_array_2d(&f.relative).as_dmat4();
+            for x in [-3.5, 0., 1.] {
+                for (y, z) in [(0.4, 0.), (1.66, -0.94), (1.68, 0.94), (2.16, 0.)] {
+                    let p = section.transform_point3(dvec3(x, y, z)) - origin;
+                    let h = vp * p.extend(1.);
+                    assert!(
+                        h.w > 0. && h.x.abs() < h.w && h.y.abs() < h.w && h.z > 0. && h.z < h.w,
+                        "car {i} {x} {y} {z} {h:?}"
                     );
                 }
             }

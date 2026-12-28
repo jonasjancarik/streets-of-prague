@@ -16,15 +16,15 @@ pub const WIPER: usize = DESK + 2;
 // One mapped buffer, no replacement of the shared street-vehicle format.
 pub(super) const VERTICES: usize = 14_154;
 pub(super) const BYTES: u64 = (VERTICES * size_of::<Vertex>()) as u64;
-// The last 1,354 slots hold up to 40,620 packed indices.
-const UNIQUE: usize = VERTICES - 1_354;
+// The last 1,444 slots hold up to 43,320 packed indices.
+const UNIQUE: usize = VERTICES - 1_444;
 pub(super) const INDEX_OFFSET: u64 = (UNIQUE * size_of::<Vertex>()) as u64;
 const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
 const _: () = assert!(
     VERTICES * size_of::<Vertex>() + mask::BYTES + super::mirrors::SCREEN_BYTES as usize
         <= 36_000 * 60
 );
-pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
+pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
     geometry::fill(vertices)
 }
 
@@ -687,6 +687,12 @@ mod tests {
             indices.len()
         );
         assert!(count <= points.len());
+        // Lamps include 90..99, buttons use 100 + an index below 128.
+        // These must never reach the traveller branch in vs_tram.
+        let (interior, _) = ranges[3];
+        for (index, &id) in active.iter().enumerate() {
+            assert_eq!(points[usize::from(id)].glow == 256., index >= interior as usize);
+        }
         for tri in active.chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| &points[i as usize]);
             assert_eq!(a.glow, b.glow);

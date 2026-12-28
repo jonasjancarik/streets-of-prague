@@ -45,6 +45,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    const load=manual().t15.load;
    assert(aboard>=0 && aboard<=200,'15T occupancy outside design load');
    assert.deepEqual(load,{aboard,mass_kg:43800+aboard*75},'rider accounting at the doors');
+   assert.equal(s.trams.render?.saloon_figures,aboard,'articulated saloon at the doors');
    return load;
  };
  checkLoad();
@@ -528,6 +529,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      }
      s=await shot('monitors-off','eye',-.11,.8);
      await lens('monitor-controls',0,-.17,3);
+     // Even with the header dark the central preview follows the selected
+     // articulated car and the in-car load is still present.
+     await click('PageUp');
+     assert.equal(panel().camera_lcd,7);
+     checkLoad();
+     await lens('middle-saloon',0,-.17,3);
+     await click('PageUp');
+     assert.equal(panel().camera_lcd,6);
+     await lens('first-saloon',0,-.17,3);
+     await click('PageDown');
+     await click('PageDown');
+     assert.equal(panel().camera_lcd,8);
      // A change of viewing direction has no effect on the F menu.
      for(const level of [1,2,3,4,4]){
        await click('Plus');

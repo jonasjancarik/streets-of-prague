@@ -7,6 +7,7 @@ mod grab;
 mod header;
 mod moulding;
 mod seat;
+mod traveller;
 mod wings;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -1119,7 +1120,7 @@ impl Mesh<'_> {
         );
     }
 }
-pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
+pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
     let (out, tail) = vertices.split_at_mut(UNIQUE);
     let mut m = Mesh {
         out,
@@ -1148,9 +1149,12 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         SEAL,
     );
     m.face(local(3, 145, 124, 0.0045), 0.180, 0.132, BLACK, 2);
+    let traveller=m.count as u32;
+    m.traveller();
     [
         (0, lever),
         (lever, blade - lever),
-        (blade, m.count as u32 - blade),
+        (blade, traveller - blade),
+        (traveller, m.count as u32 - traveller),
     ]
 }

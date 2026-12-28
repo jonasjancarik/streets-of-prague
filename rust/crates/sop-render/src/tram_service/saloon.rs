@@ -1,0 +1,241 @@
+//! A stable, per-carriage picture of the load. The platform owns the
+//! travelling people. These much smaller figures are only their in-car
+//! representation and never create another boarding, actor or fare.
+use super::{Instance, Packed, Surface, cab};
+use glam::{DMat4, Vec3, vec3};
+
+const SEATS: usize = 61;
+const PLACES: usize = SEATS + 139;
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    part: usize,
+    at: Vec3,
+    seated: bool,
+}
+
+// Row pitches and side offsets from the three actual body draws. The bank
+// has extra wooden shells, notably at the cab. Only use 61 of them. The
+// ignored test with the published bank checks each base against that draw.
+const fn layout() -> [Place; PLACES] {
+    let mut places = [Place {
+        part: 0,
+        at: Vec3::ZERO,
+        seated: false,
+    }; PLACES];
+    let mut n = 0;
+    let mut car = 0;
+    while car < 3 {
+        let (start, pitch, rows, left_pair, right) = [
+            (-4.481, 0.8611, 9, 0b101101101u16, 0b011111001u16),
+            (-3.755, 0.8500, 9, 0b101101101, 0b100010001),
+            (-4.481, 0.8274, 10, 0b1101101101, 0b0011110001),
+        ][car];
+        let mut row = 0;
+        while row < rows {
+            let x = start + pitch * row as f32;
+            let mut j = 0;
+            while j < 3 {
+                if j == 0 || (if j == 1 { left_pair } else { right }) & (1 << row) != 0 {
+                    places[n] = Place {
+                        part: car,
+                        at: vec3(x, 0.812, [-0.94, -0.51, 0.94][j]),
+                        seated: true,
+                    };
+                    n += 1;
+                }
+                j += 1;
+            }
+            row += 1;
+        }
+        car += 1;
+    }
+    assert!(n == SEATS);
+    car = 0;
+    while car < 3 {
+        // Two files along the aisle. Stainless posts are at z=0.95
+        // on the edges of the doorways, clear of the pockets below.
+        let (x0, step, rows, doors) = [
+            (-4.42, 0.378, 20, [-2.95, 2.85]),
+            (-4.02, 0.398, 21, [-1.95, 1.55]),
+            (-4.49, 0.398, 23, [-2.95, 2.85]),
+        ][car];
+        let mut j = 0;
+        while j < 2 * rows + 4 - (car == 2) as usize {
+            let (x, z) = if j < 2 * rows {
+                (x0 + (j / 2) as f32 * step, [-0.079, 0.362][j % 2])
+            } else {
+                (doors[(j - 2 * rows) / 2] + [-0.216, 0.216][j % 2], 0.849)
+            };
+            places[n] = Place {
+                part: car,
+                at: vec3(x, 0.39, z),
+                seated: false,
+            };
+            n += 1;
+            j += 1;
+        }
+        car += 1;
+    }
+    assert!(n == PLACES);
+    places
+}
+const LAYOUT: [Place; PLACES] = layout();
+
+fn place(n: usize) -> Place {
+    // At moderate load some travellers prefer to stand. Coprime strides
+    // spread both groups across the train. Every prefix is stable.
+    let standing = if n < 28 { 0 } else { (n - 28) / 4 };
+    let slot = if n - standing >= SEATS || (n >= 28 && n % 4 == 3) {
+        SEATS + ((n.saturating_sub(SEATS).max(standing) * 53 + 9) % (PLACES - SEATS))
+    } else {
+        ((n - standing) * 23 + 5) % SEATS
+    };
+    LAYOUT[slot]
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Load {
+    parts: [DMat4; 3],
+    count: usize,
+    seed: u32,
+    time: f32,
+    effort: f32,
+    pub lamps: bool,
+}
+impl Load {
+    pub fn from_desk(input: &[Instance], desk: &Instance) -> Option<Self> {
+        let row = |draw| input.iter().find(|r| r.id == desk.id && r.draw == draw);
+        let lever = row(cab::LEVER)?;
+        let count = (lever.cab_indications >> 21) as usize;
+        let mut parts = [DMat4::IDENTITY; 3];
+        for (i, p) in parts.iter_mut().enumerate() {
+            let body = input
+                .iter()
+                .find(|r| r.id == desk.id && r.part == i && r.surface == Surface::Body)?;
+            *p = DMat4::from_cols_array_2d(&body.model);
+        }
+        let powered = desk.instruments[1] as u32 & 3;
+        let backup = row(cab::WIPER).is_some_and(|r| r.instruments[7] as u32 & (1 << 22) != 0);
+        Some(Self {
+            parts,
+            count: count.min(PLACES),
+            seed: desk.id as u32,
+            time: desk.instruments[3],
+            effort: ((desk.instruments[0] as u32 >> 11) & 1023) as f32 * 0.002 - 1.,
+            lamps: powered >= 2 || powered == 1 && backup,
+        })
+    }
+
+    pub fn append(self, rows: &mut Vec<Packed>) {
+        // A single instanced draw in the existing bank, with ample slack at
+        // 32 poses per tram. Never grow the reservation for a custom bank.
+        let len = self.count.min(super::MAX_INSTANCES - rows.len());
+        for i in 0..len {
+            let Place { part, at, seated } = place(i);
+            let mut key = self.seed.wrapping_mul(0x9e3779b9) ^ (i as u32).wrapping_mul(0x3c6ef35f);
+            key = (key ^ (key >> 16)).wrapping_mul(0x21f0aaad);
+            key = (key ^ (key >> 15)).wrapping_mul(0x735a2d97);
+            key ^= key >> 15;
+            let unit = |shift: u32| ((key >> shift) & 255) as f32 / 255.;
+            let yaw = if seated {
+                0.
+            } else {
+                f64::from(unit(8) - 0.5) * 0.4
+                    + if key & 1 != 0 {
+                        std::f64::consts::PI
+                    } else {
+                        0.
+                    }
+            };
+            let body = self.parts[part]
+                * DMat4::from_rotation_translation(
+                    glam::DQuat::from_rotation_y(yaw),
+                    at.as_dvec3(),
+                );
+            // RGB values are sRGB bytes, converted once in the vertex shader.
+            const COATS: [u32; 16] = [
+                0x293443, 0x535863, 0xc17a42, 0x722333, 0x3f5154, 0x2d2935, 0x344c73, 0x9a8673,
+                0xa92e30, 0x2e3332, 0x5b4558, 0x376f74, 0x263542, 0x797267, 0x424635, 0x4d565f,
+            ];
+            const HAIR: [u32; 8] = [
+                0x493227, 0x262225, 0xb18a5d, 0x322929, 0x7d5034, 0x473b38, 0x958c82, 0x553832,
+            ];
+            const SKIN: [u32; 8] = [
+                0xe9b290, 0xc2896a, 0xe8b898, 0xd9987a, 0xdbab8c, 0x915c43, 0xf0c39d, 0xb67c63,
+            ];
+            rows.push(Packed {
+                model: body.as_mat4().to_cols_array_2d(),
+                control: COATS[(key & 15) as usize]
+                    | (u32::from(seated) << 24)
+                    | (u32::from(self.lamps) << 25),
+                surface: Surface::Cab as u32,
+                caption: HAIR[(key as usize >> 5) & 7],
+                aft: SKIN[(key as usize >> 8) & 7],
+                text: [
+                    0.904 + 0.157 * unit(16),
+                    0.859 + 0.142 * unit(24),
+                    self.time + (key & 15) as f32 * 0.5,
+                    self.effort,
+                ],
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stable_load_fills_each_place_once_and_keeps_door_posts_clear() {
+        let mut total = [0; 3];
+        let mut seats = [0; 3];
+        for i in 0..PLACES {
+            let p = place(i);
+            total[p.part] += 1;
+            seats[p.part] += usize::from(p.seated);
+            if !p.seated && p.at.z > 0.6 {
+                for door in [[-2.95, 2.85], [-1.95, 1.55], [-2.95, 2.85]][p.part] {
+                    assert!(((p.at.x - door).abs() - 0.65).abs() > 0.29);
+                }
+            }
+            for j in 0..i {
+                let q = place(j);
+                if p.part == q.part {
+                    let delta = p.at - q.at;
+                    assert!(delta.x.hypot(delta.z) > 0.37, "{i} {p:?} and {j} {q:?}");
+                }
+            }
+        }
+        assert_eq!(seats, [21, 18, 22]);
+        assert_eq!(total, [65, 64, 71]);
+        assert_eq!((0..56).filter(|i| !place(*i).seated).count(), 7);
+    }
+
+    pub(crate) fn check_bases(source: &super::super::PreparedTrams) {
+        for p in LAYOUT.iter().filter(|p| p.seated) {
+            let body = source.metadata.kinds[0].sections[p.part].body;
+            let d = &source.metadata.draws[body];
+            let base = &source.vertices[d.first as usize..(d.first + d.count) as usize];
+            let found = base.windows(36).any(|vertices| {
+                if (vertices[0].glow - 0.34).abs() > 0.001 {
+                    return false;
+                }
+                let mut lo = Vec3::splat(f32::MAX);
+                let mut hi = -lo;
+                for v in vertices {
+                    if (v.glow - 0.34).abs() > 0.001 {
+                        return false;
+                    }
+                    let a = Vec3::from(v.position);
+                    lo = lo.min(a);
+                    hi = hi.max(a);
+                }
+                let d = (lo + hi) * 0.5 - p.at;
+                (hi.x - lo.x) < 0.48 && d.x.hypot(d.z) < 0.007
+            });
+            assert!(found, "no wooden base at {p:?}");
+        }
+    }
+}
+#[cfg(test)]
+pub(super) use tests::check_bases;

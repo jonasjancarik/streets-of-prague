@@ -418,9 +418,13 @@ impl Pictures {
                                     | (u32::from(if p.page==sop_core::trams::t15::Page::Gauges {
                                         p.drives.isolated()!=0
                                     }else{p.equipment.salon_auto})<<20)
-                                    | (u32::from(if draw==sop_render::tram_service::cab::DESK {
-                                        p.electrical.meters()
-                                    }else{0})<<21)
+                                    | (match draw {
+                                        sop_render::tram_service::cab::DESK=>u32::from(p.electrical.meters()),
+                                        // Only the desk reads the meter byte. Pass the
+                                        // load to the saloon draw on the controller.
+                                        sop_render::tram_service::cab::LEVER=>ctl.load.aboard() as u32,
+                                        _=>0,
+                                    }<<21)
                             })
                         }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {

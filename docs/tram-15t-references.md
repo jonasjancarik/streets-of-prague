@@ -97,6 +97,24 @@ and channel 5 on the [left monitor](https://www.usporne.info/wp-content/uploads/
 The game uses a wide downward lens on the leading car. A projection test
 checks both monitors and the LCD against all three measured positions.
 
+### Saloon views on channels 6 to 8
+
+* [Ralf Roletschek, Prague tram interior, 31 May 2011](https://commons.wikimedia.org/wiki/File:11-05-31-praha-tram-by-RalfR-02.jpg)
+  shows the wooden seat shells, black grips, bright metal stanchions and
+  grey aisle in daylight. See also the [DPP article on seat selection,
+  July–August 2010](https://www.dpp.cz/data/leaflets/documents/2020-04-17-11-24-46_07-Cervenec-Srpen.pdf#page=24).
+* Jan Švandrlík's [view down the aisle](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-interier2.jpg)
+  and [end seats](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-interier.jpg)
+  show the strip lighting, joint and changes in seat height. This particular
+  car has red seats and seasonal decorations. The game keeps the wooden
+  version in the existing model.
+
+The model has 23, 21 and 26 seat bases in its three sections. Passenger
+positions use a subset of 21, 18 and 22, checked against the actual meshes.
+The sum follows the [DPP capacity table on page 2](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2).
+The distribution, stance, camera calibration and saloon lighting are
+estimates for this model. The photographs give no measured seating plan.
+
 ## Electronic map and the main display
 
 [Main display and its nine upper and five right keys, DPP page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9)
