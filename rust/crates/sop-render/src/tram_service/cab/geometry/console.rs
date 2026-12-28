@@ -16,10 +16,10 @@ impl Mesh<'_> {
             (-1.145, 0.759, 0.869, -0.167),
             (-1.086, 0.769, 0.953, -0.162),
             (-1.051, 0.803, 0.985, -0.16),
-            (-0.77, 0.84, 0.985, -0.16),
-            (-0.70, 0.879, 1.036, -0.185),
-            (-0.50, 0.906, 1.083, -0.216),
-            (0.50, 0.906, 1.083, -0.216),
+            (-0.77, 0.86, 0.985, -0.16),
+            (-0.70, 0.905, 1.036, -0.185),
+            (-0.50, 0.926, 1.083, -0.216),
+            (0.50, 0.926, 1.083, -0.216),
             (0.70, 0.879, 1.036, -0.185),
             (0.77, 0.84, 0.985, -0.16),
             (1.051, 0.803, 0.985, -0.16),
@@ -28,7 +28,7 @@ impl Mesh<'_> {
         ] {
             let at = |x, h| vec3(x, h, 0.34 + z);
             let strip = [
-                (at(rear - 0.073, -0.503), -Vec3::X),
+                (at(rear - 0.011, -0.503), -Vec3::X),
                 (at(rear - 0.018, y - 0.033), vec3(-1., 0.216, 0.)),
                 (at(rear - 0.013, y - 0.014), vec3(-1., 0.44, 0.)),
                 (at(rear - 0.006, y - 0.005), vec3(-0.72, 0.87, 0.)),
@@ -141,14 +141,8 @@ impl Mesh<'_> {
 
         // Form one top skin across the shoulder, not overlapping lids
         // from the longitudinal and diagonal cabinets.
-        let mid = self.vertex(
-            vec3(0.841, -0.455, 0.885),
-            Vec3::Y,
-            GREY,
-            TRAY,
-            [0.; 2],
-            [0.; 3],
-        );
+        // The break at the footwell is concave. Use parallel strips
+        // all the way to the glazing, including the return at the rack.
         let mut last = None;
         for (j, p) in cap.into_iter().enumerate() {
             let across = cap[(j + 1).min(cap.len() - 1)] - cap[j.saturating_sub(1)];
@@ -172,7 +166,16 @@ impl Mesh<'_> {
                     [0.; 3],
                 )
             });
-            if let Some(prev) = last {
+            let lip = Vec3::from(self.out[usize::from(strip[5])].position);
+            let back = self.vertex(
+                vec3(0.963, lip.y, lip.z),
+                Vec3::Y,
+                GREY,
+                TRAY,
+                [0.; 2],
+                [0.; 3],
+            );
+            if let Some((prev, rear)) = last {
                 let prev: [u16; 6] = prev;
                 for k in 1..strip.len() {
                     self.emit(&[
@@ -184,20 +187,9 @@ impl Mesh<'_> {
                         prev[k - 1],
                     ]);
                 }
-                self.emit(&[mid, prev[5], strip[5]]);
+                self.emit(&[rear, prev[5], strip[5], strip[5], back, rear]);
             }
-            last = Some(strip);
-        }
-        for side in [0, 1] {
-            let k = if side == 0 { 0 } else { cap.len() - 1 };
-            let a = cap[k];
-            let [b, c, d] = [
-                vec3(a.x, -0.455, a.z),
-                vec3(0.963, -0.455, a.z),
-                vec3(0.963, -0.455, 0.885),
-            ]
-            .map(|p| self.vertex(p, Vec3::Y, GREY, TRAY, [0.; 2], [0.; 3]));
-            self.emit(&[mid, b, c, c, d, mid]);
+            last = Some((strip, back));
         }
         // Nickel latch and recessed black plug above the step.
         for (z, c) in [(0.861, STEEL), (0.934, DARK)] {
@@ -220,6 +212,65 @@ impl Mesh<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scuttle_clears_the_entire_desk_from_the_driver_and_inspection_views() {
+        let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];
+        let (first, n) = super::super::fill(&mut vertices)[0];
+        let (points, tail) = vertices.split_at(UNIQUE);
+        let all: &[u16] = bytemuck::cast_slice(tail);
+        let cover: Vec<_> = all[first as usize..(first + n) as usize]
+            .chunks_exact(3)
+            .filter(|t| matches!(points[t[0] as usize].glow as u32, COAMING | TRAY))
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(points[t[i] as usize].position));
+                (a, b - a, c - a)
+            })
+            .collect();
+        for zoom in [1., 0.64, view::REAR, view::SIDE] {
+            let mut camera = sop_core::Camera {
+                eye: [0.; 3],
+                target: [0.; 3],
+                up: [0.; 3],
+                fov: 55.,
+                near: 0.02,
+            };
+            view::apply(
+                &mut camera,
+                DMat4::from_translation(view::SEATED),
+                zoom,
+                0.,
+                0.,
+            );
+            let eye = DVec3::from(camera.eye).as_vec3();
+            for side in -3..=3 {
+                let (base, q) = plate(side);
+                for i in 0..=12 {
+                    for j in 0..=10 {
+                        // Include the film edges and the lower row of keys.
+                        let target = base + q * local(side, width(side) * i / 12, 26 * j, 0.);
+                        let ray = target - eye;
+                        for &(a, b, c) in &cover {
+                            let h = ray.cross(c);
+                            let det = b.dot(h);
+                            if det.abs() < 1e-8 {
+                                continue;
+                            }
+                            let from = eye - a;
+                            let u = from.dot(h) / det;
+                            let v = ray.dot(from.cross(b)) / det;
+                            let t = c.dot(from.cross(b)) / det;
+                            assert!(
+                                u < 0. || v < 0. || u + v > 1. || !(0. ..=1.).contains(&t),
+                                "covered panel {side} at {target:?}, eye {zoom}, hit {:?}",
+                                eye + t * ray
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn both_demister_outlets_and_windscreen_posts_land_on_the_scuttle() {
         let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];
