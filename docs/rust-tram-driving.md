@@ -61,9 +61,21 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   The simulation uses three quiet seconds and three warning seconds.
   On a second release at the same stop unused doors remain shut.
   Free driving keeps the original grouped door behaviour.
-* **Master controller** on the left. The inboard end of its grip rings the
-  bell. The handle sits back when parked and returns to a vertical coast
-  position while rolling. The amber wheel symbol on the right wing lights
+* **Master controller** on the left. Press the right end for the bell.
+  The left end flashes the headlamps or cancels an active high beam.
+  Drag the barrel forward (up the screen) for power and back for braking.
+  Release to coast. The lever sits back in park. A small forward movement
+  holds the intermediate position. This powers up to 5 km/h or maintains
+  the speed on entry above 5 km/h, with coasting on descents. The LCD
+  speed selector can also brake on a descent. A short pull back applies
+  just enough brake to hold speed downhill. A full pull is the service
+  brake. Pull past it to apply the two stages of track brakes.
+  A flick to the right
+  acknowledges an active vigilance warning, cancels the speed selection
+  in motion, closes open doors at rest or releases the hold on a
+  descending grade. Each gesture does one of these. Keyboard braking,
+  loss of focus and changing vehicles drop the pointer command.
+  The amber wheel symbol on the right wing lights
   when the simulated adhesion limit is reached. The right pedal also
   rings the bell. Press SKLUZ or the left pedal for a short sand pulse.
   A braking slide can start the sanders automatically. Yellow effort bars
@@ -85,6 +97,9 @@ and back down for the full windscreen. A new shift starts at normal zoom.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
   Each mirror follows the front car and keeps its horizontal and vertical
   adjustment when the driver looks away or switches camera programmes.
+  Look out each side window to see the image on its arm. At a normal
+  forward field of view two additional edge insets help with blind spots.
+  Looking down or zooming into the controls clears these insets.
 * **CCTV.** Look up to see the two monitors above the windscreen. The
   initial view is AUTO4, with eight feeds split across two screens. The
   three door-side views and three saloon views follow the individual cars.
@@ -142,7 +157,8 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   column or change to the exterior view. RESET OIS briefly restarts
   the APEX without changing the route, traction or passenger count.
 * **Sound.** The driver's switches, treadles, turn relay, warning pulses,
-  sand and wiper motor are generated in the native Trams mixer. The desk
+  sand, wiper motor and cab blower are generated in the native Trams mixer.
+  The blower follows the simulated fan speed, including its run-down. The desk
   volume key controls electronic alerts. The passenger door signal and
   mechanical sounds remain on the main Trams fader. The swish follows the
   blade across the windscreen. These are designed effects, independent
@@ -187,9 +203,13 @@ copies it to a new profile, takes the benchmark lease via game-lock.mjs,
 walks to the platform and waits for a scheduled 15T. Screenshots, logs
 and the isolated save go to docs/evidence/tram-duty.
 
-For the whole route, append `--pilot` instead. The runner sets the starting
+For a normal passenger run, append `--route`. The driver uses the door
+keys at all six stops, observes the speed profile and returns the same
+vehicle at Národní třída. The trace also records police heat and takeovers.
+
+To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 95 controls using
+settings. It waits for the scheduled 15T, exercises all 97 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
@@ -198,7 +218,7 @@ opportunities, and the number of pedestrian steps yielding to a tram.
 Walkers use the same path samples as the train's braking queries, including
 the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 95
+to position the isolated foot save at Újezd for a shorter test of all 97
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 

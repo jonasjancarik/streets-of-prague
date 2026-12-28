@@ -1,4 +1,4 @@
-// Real line 9 relief. --pilot relocates only the isolated foot save to Anděl. Requires a native build, a matching bank and an ordinary Újezd foot save.
+// Real line 9 relief. --pilot or --route relocates only the isolated foot save to Anděl. Requires a native build, a matching bank and an ordinary Újezd foot save.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -31,7 +31,7 @@ async function relief({call,step,shot,id,before}){
  assert.equal(start,passenger(prior,id).station);
  s=await shot('cab','eye');
  check(s);
- if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly});
+ if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly,routeOnly});
  await key('doors');
  s=await step({},60);
  check(s);
@@ -94,9 +94,11 @@ async function relief({call,step,shot,id,before}){
 const root=resolve(import.meta.dirname,'..');
 const deskOnly=process.argv.includes('--desk');
 const hd=process.argv.includes('--hd');
-const pilot=deskOnly||process.argv.includes('--pilot');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--hd'&&a!=='--next-stop'&&a!=='--pilot'&&a!=='--desk');
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--desk] [--hd]');
+const routeOnly=process.argv.includes('--route');
+assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'Use --route on its own or with --hd');
+const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--hd'&&a!=='--next-stop'&&a!=='--pilot'&&a!=='--route'&&a!=='--desk');
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
@@ -125,7 +127,7 @@ if(pilot){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench','Native line 9 service and 15T cab');
+const lease=await checkIn('bench',routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
 let child,done,timer,log='';
 const stop=()=>child?.kill();
 try{

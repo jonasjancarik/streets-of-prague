@@ -44,7 +44,10 @@ and estimated physics are documented separately and are not operating instructio
 
 * [Pages 3–4](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=3) cover the left controller, its end buttons, the speed
   selector, vigilance timing and braking. The bell is on the right end of the handle and the
-  right pedal. The slip indicator is on the panel.
+  right pedal. The left end flashes the lights. The four functions of the
+  lateral movement and the power-only intermediate position are on page 3.
+  The drag distance, flash time, holding force and grip angles are estimates.
+  The slip indicator is on the panel.
 * [Page 5](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=5)
   covers the left pedal and SKLUZ key, automatic sanding under braking,
   the three pairs of sanders and yellow drive bars during slip control.
