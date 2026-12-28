@@ -45,7 +45,7 @@ fn equipment_word(p:&sop_core::trams::t15::Panel,stop:u32,destination:usize)->f3
 /// Cab pose rows use integer fields exactly representable in f32 (24 bits).
 /// These match cab_motion/cab_finish in sop-render's instruments.wgsl. Clock,
 /// SI motion, door animations and the timetable all come from this same frame.
-fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64,destination:usize,clock:f64)->[f32;8]{
+fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64,clock:f64)->[f32;8]{
     let Some(d)=v.manual.as_ref() else {return [0.;8]};
     let Some(ctl)=d.t15.as_ref() else {return [0.;8]};
     let run=d.duty.as_ref();
@@ -86,10 +86,13 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | ((u32::from(u8::from(panel.page))&3)<<10)
         | (((panel.shade*255.).round() as u32)<<12)
         | (u32::from(ctl.rail_stage())<<20)
-        | ((destination as u32)<<22)
+        | (u32::from(ctl.ema.is_some_and(|map|matches!(map.intervention,
+            sop_core::trams::t15::Intervention::Dynamic | sop_core::trams::t15::Intervention::Holding)))<<22)
         | (u32::from(panel.camera_auto!=0)<<23);
     let stop=run.map_or(37,|_|sop_render::tram_service::cab::stop_index(&line.halts[v.halt].name));
-    let limit=(line.speed_limit(front)*3.6).round().clamp(0.,63.) as u32;
+    let limit=if ctl.map_online() {
+        (line.consist_limit(front)*3.6).round().clamp(0.,63.) as u32
+    }else{0};
     let trip=((panel.trip_m/10.) as u32)%4096;
     // The stationary saloon sheet uses the two project-specific counters
     // for measured saloon and cab temperatures. Keep the APEX stop bits.
@@ -104,7 +107,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
             |(u32::from(panel.drives.selected())<<20)
     }else{stop|(limit<<6)|(trip<<12)};
     // The cab shader and the picking planes read this same quantised stroke.
-    let motion=sop_render::tram_service::cab::motion(v.speed,ctl.handle,ctl.key_pressure()) as u32;
+    let motion=sop_render::tram_service::cab::motion(v.speed,f64::from(ctl.effort),ctl.key_pressure()) as u32;
     let aux=panel.supply as u32
         | (u32::from(panel.heaters[0]>0.)<<2)
         | (u32::from(panel.heaters[1]>0.)<<3)
@@ -307,7 +310,7 @@ impl Pictures {
             };
             row.detailed = detailed;
             let destination = usize::from(!v.scheduled()||line.headsign(service.front(v)) == line.to);
-            let instruments=desk_readings(v,line,service.front(v),destination,clock);
+            let instruments=desk_readings(v,line,service.front(v),clock);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
                 let a = service.path_at(v,c + spec.pivot);

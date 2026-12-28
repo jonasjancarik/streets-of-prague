@@ -455,7 +455,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             return select(vec3f(.036,.056,.075),select(cab_green,cab_red,volume==0u),lit);
         }
     }
-    // A selected maximum and the vehicle limit are separate indications.
+    // A selected maximum and the vehicle and map limits are separate indications.
+    let mapped=(extra>>6u)&63u;
+    let ema=mapped>0u && (page==0u || page==9u);
     let q=p-vec2f(214.,130.);
     let r=length(q);
     if r<37. {
@@ -471,7 +473,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if r<94. {
         if cab_marker(q,60.,3.2){return cab_red;}
         if selected!=0u && cab_marker(q,f32(selected),3.2){return cab_yellow;}
-        if cab_marker(q,f32((extra>>6u)&63u),2.3){return cab_blue;}
+        if ema && cab_marker(q,f32(mapped),2.85){return cab_blue;}
         let a=(i.forward.x-40.)*.058;
         let axis=vec2f(sin(a),-cos(a));
         if dot(q,axis)>36. && dot(q,axis)<88. && abs(dot(q,vec2f(-axis.y,axis.x)))<1.6 {
@@ -549,9 +551,26 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         let d=vec2f(abs(p.x-319.),p.y-104.);
         if (d.y<18. && d.x<d.y*.59) || (d.y>14. && d.y<28. && d.x<4.) {return cab_green*.6;}
     }
-    if cab_inside(p,vec2f(307.,198.),vec2f(27.,15.)) && selected>0u{
-        let value=cab_number(p,selected,2u,vec2f(307.,198.),29.,lod);
-        return mix(paper,cab_blue,min(1.,value*1.52));
+    // DP kontakt 1/2018, p.14. A blue EMA badge means a known
+    // map position. The adjacent number belongs to the driver's key.
+    let blue=select(vec3f(.019,.065,.339),vec3f(.021,.162,.756),dark);
+    let badge=p-vec2f(307.,211.);
+    if ema && all(abs(badge)<vec2f(15.,14.)) {
+        let radius=length(max(abs(badge)-vec2f(12.,11.),vec2f(0.)));
+        let letter=cab_tile(vec2f(639.,451.),badge*vec2f(1.,.84)+vec2f(15.,10.5),vec2f(30.,21.),lod);
+        let rim=select(blue,vec3f(.058,.747,1.),(signals&4194304u)!=0u);
+        let panel=mix(blue,rim,smoothstep(.15,1.9,radius));
+        return mix(mix(panel,cab_white,min(1.,letter*1.51)),paper,smoothstep(2.2,3.1,radius));
+    }
+    if selected>0u && p.x>256. && p.x<323. {
+        if p.x<291. && abs(p.y-210.)<17. {
+            let value=cab_number(p,selected,select(1u,2u,selected>9u),vec2f(273.5,210.),30.,lod);
+            return mix(paper,blue,min(1.,value*1.52));
+        }
+        if abs(p.y-190.)<3.8 {
+            let bar=p.x<258. || p.x>321. || abs(p.y-190.)>2.6;
+            return select(paper,blue,bar || p.x<258.+63.*min(1.,i.forward.x/f32(selected)));
+        }
     }
     if cab_inside(p,vec2f(208.,259.),vec2f(112.,29.)){
         let stop=extra&63u;

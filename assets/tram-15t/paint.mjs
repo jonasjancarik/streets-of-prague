@@ -484,7 +484,8 @@ export async function paint({font,width,height,stops}){
   // The live speed readout is opaque inside r=37. These two small
   // runs fit in the otherwise unused centre of the printed scale.
   displayType('Kvad',214,121,48,18,16,600);
-  displayType('EMA',214,139,32,14,12,620);
+  displayType('EMA',214,136,30,11,11,620);
+  displayType('zap',214,146.5,30,10,10.5,635);
   box(214,184,60,14,1,null,ink);box(214,200,43,13,1,null,ink);
   for(let j=1;j<7;j++)path('M'+(184+60*j/7)+' 177v14',ink,.6);
   for(let j=1;j<5;j++)path('M'+(192.5+43*j/5)+' 194v12',ink,.6);

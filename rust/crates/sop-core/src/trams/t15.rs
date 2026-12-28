@@ -3,18 +3,24 @@ mod assistance;
 mod dispatch;
 mod display;
 mod drives;
+mod ema;
 mod equipment;
 mod lever;
 pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
 pub use drives::Drives;
+pub use ema::{Ema, Intervention};
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
     pub handle: f64,
+    /// A known position on the booked route. Free driving may branch off it.
+    pub ema: Option<Ema>,
+    /// Signed command sent to the drive groups after map supervision.
+    pub effort: f32,
     /// Speed captured by the driver's intermediate detent, in km/h.
     pub cruise: Option<f64>,
     pub small_brake: Option<f64>,
@@ -323,6 +329,8 @@ impl Default for Controller {
     fn default() -> Self {
         Self {
             handle: 0.,
+            ema: None,
+            effort: 0.,
             cruise: None,
             small_brake: None,
             lever_rail: 0,
@@ -398,6 +406,7 @@ impl Controller {
     pub fn park(&mut self) {
         *self = Self {
             panel: self.panel,
+            ema: self.ema,
             brightness: self.brightness,
             emergency_latched: self.emergency_latched,
             rescue_latched: self.rescue_latched,
@@ -487,15 +496,17 @@ impl Controller {
         };
         // Representative loaded mass, constant force followed by a power limit.
         let mass = Self::MASS;
-        let traction = self.handle.max(0.) * self.available(speed);
-        let demand = (-self.handle).max(0.) * 68_000.;
         // Wheel/rail force saturates on wet rail. Magnetic track brakes don't
         // transmit force through the driven wheels.
         let wet = self.wet.clamp(0., 1.);
         let raw = mass * 9.81 * (0.20 - 0.10 * wet);
+        let (command, support) = self.governed_effort(speed, raw);
+        self.effort = command as f32;
+        let traction = command.max(0.) * self.available(speed);
+        let demand = (-command).max(0.) * 68_000.;
         let manual = self.panel.sand.manual > 0.;
         let enabled = self.panel.supply == Supply::Traction && !self.rescue_latched;
-        let skid = speed > 0. && demand > raw;
+        let skid = speed > 0. && demand + support > raw;
         let boost = self.panel.sand.flow(dt as f32, skid, enabled);
         let limit = raw + mass * 9.81 * 0.032 * wet * boost;
         // SKLUZ overrides powered slip control, never slide protection.
@@ -503,6 +514,14 @@ impl Controller {
         let drive_limit = limit * drives.powered_share();
         self.adhesion_limited = enabled && (skid || (!manual && traction > drive_limit));
         (self.electric_n, self.mechanical_n) = drives.brake(demand, limit, speed, emergency);
+        if support > 0. {
+            // Reserve adhesion for the electric contribution first. The
+            // existing disc blend already fulfils part of this request.
+            self.mechanical_n = self
+                .mechanical_n
+                .max(support)
+                .min((limit - self.electric_n).max(0.));
+        }
         if self.rescue_latched {
             // Independent rescue circuit, no electric blending.
             self.mechanical_n = demand.min(limit);

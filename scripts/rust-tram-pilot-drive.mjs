@@ -40,7 +40,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(label==='instruments'){
      await click('Ten');
      assert.equal(panel().limit,10);
-     await capture('selected-ten');
+     s=await shot('selected-ten','eye',yaw,pitch);
      await click('Ten');
      assert.equal(panel().limit,0);
    }
@@ -583,10 +583,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const a=actor(),distance=gap(station);
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
-       const {grade,handle,acceleration}=manual().t15;
+       const {grade,handle,acceleration,effort,ema}=manual().t15;
+       assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
        const sight=scan(front,a.speed,s.traffic.poses,grade);
-       const sample={name,distance,speed:a.speed,grade,handle,acceleration,time:s.progress.clock,
+       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);

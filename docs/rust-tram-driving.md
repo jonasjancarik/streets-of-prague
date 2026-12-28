@@ -34,7 +34,10 @@ under emergency demand. The native physics snapshots provide the rise
 between the rear and front sections. Without both heights the track is
 assumed level. The existing speed ceiling and gap protection still apply.
 Inspect `trams.runtime.manual.t15` in diagnostics for the handle, force
-components in newtons, grade as a ratio and adhesion limit flag.
+components in newtons, grade as a ratio and adhesion limit flag. On duty,
+`ema` reports limit, target and approach ceiling in m/s, distance to that
+restriction in metres and the active intervention. Compare `handle` with
+`effort` for the difference between lever demand and the commanded force ratio.
 Acceleration there is the drive model output before obstacle correction.
 
 ### 15T desk
@@ -138,6 +141,20 @@ starts seated.
   step the selection up and down by 5 km/h within 5–55. The governor can
   brake above the selection and never requests power. Yellow marks the
   selection, blue the route limit and red the 60 km/h vehicle ceiling.
+* **Electronic map (EMA).** On duty the blue badge means the cab has a
+  position on the booked route. The blue tick is the lowest fixed limit
+  under the entire 31.1 m tram. It moves to a higher limit when the tail
+  has cleared the restriction. The yellow tick remains your own selection.
+  The map can trim traction or brake before a lower limit. It never
+  accelerates for you. The light edge on the badge during a brake command
+  is a game cue. Free driving can branch off the line and has no map lock.
+  See [the DPP article](tram-15t-references.md#electronic-map-and-the-main-display).
+  The simulation uses the game's track coordinate and speed profile.
+  It estimates a braking curve from grade, adhesion and available drives.
+  It can request additional mechanical braking if the predicted entry
+  speed under full electric braking still exceeds the limit by more than
+  5 km/h. Neither the service log nor the map grants extra stopping power.
+  The model excludes RFID readers, temporary restrictions and track lubrication.
 * **Display.** The first top key inverts the LCD. The next two display
   and adjust the alert level and toggle the information page. Keys 7 and 8 above the
   glass cycle backlight level and toggle automatic brightness. At rest,

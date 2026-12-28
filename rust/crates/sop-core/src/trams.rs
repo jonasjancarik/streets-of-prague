@@ -556,7 +556,10 @@ impl Service {
         if !self.can_start_duty(id) {
             return Err(NetworkError::Invalid("line 9 relief requires a stopped 15T"));
         }
-        drive.t15 = Some(t15::Controller::default());
+        let mut controller = t15::Controller::default();
+        let car = self.actor(id).unwrap();
+        controller.locate(self.line_for(car), self.front(car), 0.);
+        drive.t15 = Some(controller);
         drive.duty = Some(manual::Duty::default());
         drive.options.clear();
         drive.junction = f64::INFINITY;
@@ -669,6 +672,11 @@ impl Service {
             .manual
             .as_mut()
             .ok_or(NetworkError::Invalid("actual private tram track"))?;
+        // Only a booked duty follows the line coordinate past junctions.
+        // Free driving has its own rail path and cannot use this map.
+        if duty && let Some(c) = &mut drive.t15 {
+            c.locate(line, v.station + HALF, ctl.wet);
+        }
         let gap_wait = drive.update(
             (&mut v.station, &mut v.speed),
             v.parts[0].angle,
@@ -710,7 +718,7 @@ impl Service {
         if let Some(run) = &mut drive.duty {
             v.station = line.wrap(v.station);
             let front = v.station + HALF;
-            if v.speed > line.speed_limit(front) + 0.28 { run.overspeed_s += dt; }
+            if v.speed > line.consist_limit(front) + 0.28 { run.overspeed_s += dt; }
             let distance = line.ahead(front, line.halts[v.halt].station);
             // The first notch may only align a doorway or close a short
             // gap. Keep this platform and its single passenger exchange until

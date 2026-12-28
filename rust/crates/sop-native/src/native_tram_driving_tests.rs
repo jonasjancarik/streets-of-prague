@@ -48,6 +48,9 @@ fn actual_driver(){
     assert!(!owner.service.offers_duty(owner.service.actor(id).unwrap()));
     let staffed = owner.service.actor(id).unwrap();
     assert!(staffed.on_duty() && staffed.scheduled());
+    assert!(staffed.manual.as_ref().unwrap().t15.unwrap().map_online());
+    let mut automatic_braking=false;
+    let mut tail_protected=false;
     assert_eq!((staffed.station, staffed.late), (station, late));
     let expected = owner.service.line_for(staffed).at(station+420.);
     let actual = owner.service.path_at(staffed, station+420.);
@@ -90,12 +93,21 @@ fn actual_driver(){
         for _ in 0..12000 {
             let v=owner.service.actor(id).unwrap();
             let gap = marker-v.station-sop_core::trams::HALF;
+            let ctl=v.manual.as_ref().unwrap().t15.unwrap();
+            let map=ctl.ema.unwrap();
+            let front=v.station+sop_core::trams::HALF;
+            let limit=route.consist_limit(front);
+            tail_protected |= route.speed_limit(front)>limit;
+            automatic_braking |= map.intervention==sop_core::trams::t15::Intervention::Dynamic;
+            assert!(v.speed<=limit+0.28,"actual profile {front} speed {} limit {limit} {map:?}",v.speed);
             if gap<8. && v.speed==0. {break;}
             let target=(1.5*(gap-3.)).max(0.).sqrt().min(8.);
             let movement=if v.speed>target || gap<=3. {-1.} else {1.};
             owner.service.drive_steps(1./60.,Some(id),sop_core::trams::manual::Controls{movement,..Default::default()},&owner.net).unwrap();
         }
     }
+    assert!(automatic_braking && tail_protected);
+    assert_eq!(owner.service.actor(id).unwrap().manual.as_ref().unwrap().duty.as_ref().unwrap().overspeed_s,0.);
     owner.service.leave_manual(id).unwrap();
     assert_eq!(owner.service.actors().len(), count);
     let v = owner.service.actor_mut(id).unwrap();
@@ -106,7 +118,7 @@ fn actual_driver(){
     let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);
     for (a,b) in before.into_iter().zip(after.parts){assert!((a.x-b.x).hypot(a.y-b.y)<1e-8);assert!((a.angle-b.angle).sin().abs()<1e-8);}
     let frame=owner.driver_frame(&Flat).unwrap().unwrap();assert!(frame.is_finite() && (frame.determinant()-1.).abs()<1e-8);
-    assert!(after.manual.as_ref().unwrap().t15.is_some());
+    assert!(after.manual.as_ref().unwrap().t15.is_some_and(|c|c.ema.is_none()));
     let initial=after.station;let fixed=1./60.;let mut switches=0;
     // At a platform a prior wait remains visible to the other tram until
     // gapToTram actually runs again. Use real IDs and unmodified track poses.
