@@ -378,7 +378,11 @@ impl Pictures {
                                     | (u32::from(!p.equipment.powered())<<14)
                                     | (u32::from(p.drives.hp_enabled())<<15)
                                     | ((u32::from(u8::from(p.page))>>2)<<16)
-                                    | (u32::from(p.equipment.in_salon(p.supply))<<18)
+                                    // The saloon page uses these two bits for heating mode.
+                                    // The gauges show AUTO1/2/3 or Kvad on the seventh key.
+                                    | (if p.page==sop_core::trams::t15::Page::Salon {
+                                        u32::from(p.equipment.in_salon(p.supply))
+                                    }else{u32::from(p.camera_auto.saturating_sub(1))}<<18)
                                     | (u32::from(if p.page==sop_core::trams::t15::Page::Gauges {
                                         p.drives.isolated()!=0
                                     }else{p.equipment.salon_auto})<<20)
@@ -397,8 +401,8 @@ impl Pictures {
                             }
                             blade
                         }else if draw==sop_render::tram_service::cab::LEVER {
-                            // This word is only needed on the CPU to choose the two
-                            // auxiliary projections. The hand lever never reads it.
+                            // The renderer uses the same programme for the two
+                            // overhead monitors and the active feeds on the LCD.
                             let mut lever = instruments;
                             if let Some(d)=v.manual.as_ref() && let Some(c)=d.t15.as_ref() {
                                 let [l,r]=c.panel.camera_pair(v.speed*3.6,d.doors||d.locked);

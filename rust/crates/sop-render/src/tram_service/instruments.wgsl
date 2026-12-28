@@ -369,6 +369,45 @@ fn desk_page(p:vec2f,page:u32,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f)->vec3f
     }
     return mix(field,pen,min(1.,t*1.25));
 }
+// Camera labels on the schematic belong to the eight CCTV heads. Light
+// the symbols from the actual header selection, independently of DISP.
+fn cab_camera_ink(p:vec2f,paper:vec3f,ink:vec3f,feeds:u32)->vec3f {
+    // Same 1L, 2P, 3P, 4L, 5L, 6L, 7PD and 8P positions as paint.mjs.
+    // Pick the nearest column before the row. This avoids an eight-head
+    // loop on every pixel of the plan.
+    if p.x<335. || p.y>216. || p.y<10. {return ink;}
+    var centre=vec2f(379.,15.);
+    var id=5u;
+    if p.x>401. {
+        id=1u+u32(p.y>81.)+u32(p.y>160.);
+        centre=vec2f(408.,array<f32,3>(48.,122.,198.)[id-1u]);
+    } else if p.x<350. {
+        id=4u;
+        centre=vec2f(342.,48.);
+    } else if p.y>54. {
+        id=6u+u32(p.y>101.)+u32(p.y>173.);
+        centre=vec2f(select(364.,366.,id==7u),array<f32,3>(66.,135.,210.)[id-6u]);
+    }
+    let q=p-centre;
+    if abs(q.x)>6.6 || abs(q.y)>4.4 {return ink;}
+    let lit=(feeds&(1u<<(id-1u)))!=0u;
+    let body=select(q.x,-q.x,id==4u)< -2.;
+    return select(mix(ink,paper,.64),select(cab_yellow,cab_blue,body),lit);
+}
+fn cab_camera_key(p:vec2f,uv:vec2f,signals:u32,lod:f32)->f32{
+    let programme=1u+((signals>>26u)&3u);
+    if (signals&8388608u)==0u {
+        return cab_tile(vec2f(1248.,320.),uv*vec2f(60.,48.),vec2f(60.,48.),lod+.65);
+    }
+    if programme==4u {
+        return cab_tile(vec2f(630.,432.),uv*vec2f(48.,18.),vec2f(48.,18.),lod+.15);
+    }
+    let size=vec2f(60.,48.);
+    let label=cab_tile(vec2f(1248.,320.),uv*size*vec2f(1.26,1.),size,lod+.62);
+    let num=cab_number(p,programme,1u,vec2f(288.,305.),13.,lod);
+    return label+num;
+}
+
 fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let flags=i.caption;
     let settings=i.settings.x;
@@ -389,7 +428,9 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let reduced=page==0u && (signals&268435456u)!=0u;
     let isolated=select(0u,(extra>>12u)&255u,reduced);
     let white=cab_tex(vec2f(440.,320.)+p,lod);
-    var col=mix(paper,ink,min(1.,white*1.10));
+    var brush=ink;
+    if p.x>335. && white>.01 {brush=cab_camera_ink(p,paper,ink,flags>>24u);}
+    var col=mix(paper,brush,min(1.,white*1.10));
     if p.y<30.{
         let t=cab_clock(p,u32(i.forward.z),vec2f(214.,18.),23.,lod);
         return mix(col,ink,min(1.,t*1.46));
@@ -420,10 +461,11 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if r<37. {
         let held=(flags&16u)!=0u;
         let ring=select(cab_green,cab_red,held);
-        let centre=select(vec3f(.099,.38,.012),cab_red,(flags&4u)!=0u);
+        let green=select(vec3f(.014,.239,.062),vec3f(.095,.36,.016),dark);
+        let centre=select(green,cab_red,(flags&4u)!=0u);
         let value=cab_number(p,speed,select(1u,2u,speed>9u),vec2f(214.,130.),47.,lod);
         col=mix(centre,ring,smoothstep(29.,31.,r));
-        col=mix(col,cab_white,min(1.,1.31*value));
+        col=mix(col,select(ink,cab_white,dark),min(1.,1.31*value));
         return mix(col,paper,smoothstep(35.,37.,r));
     }
     if r<94. {
@@ -478,7 +520,7 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         // Three pairs of sanders, ahead of the first three bogies.
         let sand=(settings>>24u)&127u;
         let sanding=(settings&2147483648u)!=0u;
-        if abs(abs(p.x-375.)-20.)<4. && (abs(p.y-42.)<4. ||
+        if abs(abs(p.x-375.)-18.)<3.6 && (abs(p.y-42.)<4. ||
             abs(p.y-101.)<4. || abs(p.y-177.)<4.) {
             return select(select(select(ink,cab_green,sanding),cab_yellow,sand<10u),cab_red,sand==0u);
         }
@@ -495,7 +537,10 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
             let bogie=u32(p.y>83.)+u32(p.y>150.)+u32(p.y>220.);
             let which=2u*bogie+u32(p.y>array<f32,4>(54.,112.,188.,253.)[bogie]);
             if (isolated&(1u<<which))!=0u {return cab_red;}
-            return select(cab_green*.18,cab_yellow,(signals&3145728u)!=0u);
+            if (signals&3145728u)!=0u {return cab_yellow;}
+            // Four small green axle blocks, with a much darker middle.
+            let ends=abs(p.x-375.)>17.;
+            return select(mix(paper,ink,.053),cab_green*.32,ends);
         }
     }
     // Direction arrow to the right of the scale. Both ends of the route
@@ -538,8 +583,11 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
         if (key==6u || key==7u) && abs(x%42.-21.)<18. && abs(p.y-305.)<9.{
             let glyph=(key-6u)+select(0u,2u,i.forward.x>5.);
             let uv=vec2f((x%42.-3.)/36.,(p.y-296.)/18.);
-            let mask=cab_tex(vec2f(1248.+60.*f32(glyph),320.)+uv*vec2f(60.,48.),lod+.65);
-            let tint=select(ink,cab_green,key==6u && (signals&8388608u)!=0u);
+            var mask=0.;
+            if glyph==0u {mask=cab_camera_key(p,uv,signals,lod);}
+            else {mask=cab_tile(vec2f(1248.+60.*f32(glyph),320.),uv*vec2f(60.,48.),vec2f(60.,48.),lod+.65);}
+            let green=select(vec3f(.006,.21,.036),cab_green,dark);
+            let tint=select(ink,green,glyph==0u && (signals&8388608u)!=0u);
             return mix(paper,tint,min(1.,mask*1.68));
         }
     }

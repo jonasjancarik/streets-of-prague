@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::Result;
 mod monitors;
+pub(super) use monitors::camera_mask;
 pub(crate) use monitors::{Display, SCREEN_BYTES, Strip};
 use std::sync::{Mutex, MutexGuard};
 

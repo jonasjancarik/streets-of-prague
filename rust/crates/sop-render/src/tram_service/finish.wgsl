@@ -81,7 +81,16 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let soft=.0015+.007*rake*(1.-film.y)+.022*fresnel+.013*pow(shiny,24.);
             let lip=vec3f(.074,.019,.009)*pow(max(0.,1.-12.*film.y),2.);
             let spill=sky*(.019*side+.002*grain+.010*chamfer)+lip;
-            return (surface+day*(spill+sky*soft))*seam*falloff;
+            // Soft red spill from the four bulbs over the adjacent
+            // silkscreen. Stay on the narrow brake plate (tile 1).
+            var glow=vec3f(0.);
+            if i.uv.x>=580. && i.uv.x<=796. && i.uv.y<85. && cab_lamp(10u,i) {
+                let b=(i.uv-vec2f(688.,49.23))/vec2f(20.57,14.77);
+                let rim=length(vec2f(max(0.,abs(b.x)-3.),b.y));
+                let halo=1.-smoothstep(.72,2.18,rim);
+                glow=vec3f(.118,.002,.003)*halo*lamp_power;
+            }
+            return (surface+day*(spill+sky*soft)+glow)*seam*falloff;
         }
         let k=tag-100u;
         let pushed=key && slot==k+1u;
@@ -89,7 +98,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let door=k==4u || k==5u || k==6u || k==8u;
         if lens || door || k==2u {
             let brake=tag==30u||tag==31u;
-            let shape=select(r,max(abs(d.x),abs(d.y)),brake);
+            // The symbols are screen printed on square inserts with
+            // rounded corners. Round bulbs sit behind the red row.
+            let round_box=length(max(abs(d)-vec2f(.78),vec2f(0.)))+.78;
+            let shape=select(r,round_box,brake);
             if shape>1.{discard;}
             let symbol=smoothstep(.074,.826,mask);
             let band=.039*smoothstep(.69,.98,-d.y)+.014*pow(shape,6.);
@@ -100,29 +112,32 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let id=select(select(14u,12u,k==6u),tag-20u,lens);
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
             let on=select(pushed,cab_lamp(id,i),lens);
-            // The common rectangular strip is lit by four round emitters.
             let row=id==10u;
-            let spread=select(1.,.53+.47*(1.-smoothstep(.72,.99,r)),brake);
-            // The four park lights share one red cover. The printed
-            // symbols are visible through it, not opaque black cut-outs.
-            let transmission=select(0.,select(.40,.77,on),row);
-            let area=select(shape,abs(d.y),row);
-            let face=mix(.039+.961*symbol,1.,transmission);
-            let rim=1.-.41*smoothstep(.77,1.,area);
-            let dome=.963-.17*d.y+.074*max(0.,1.-shape*shape);
-            let shell=room*(colour*select(.326,.72,door)+vec3f(.021))*rim*dome*face;
-            // Small surface-mounted LEDs are brightest at the centre.
-            // Behind the rectangular brake lenses the emitter is round.
-            let miniature=id==9u || (id>=15u && id<=18u && id!=17u) || id>=22u && id<=26u;
-            let hotspot=1.-smoothstep(.08,.99,r);
-            let amber=id==24u || id==25u;
-            let scatter=select(.038,.19,miniature||amber);
-            let source=mix(colour,vec3f(1.),scatter*hotspot);
-            let strength=select(1.47,2.17,miniature);
-            let halo=select(.33+.89*hotspot,.54+.68*hotspot,row);
-            let bloom=source*lamp_power*select(0.,strength,on)*halo;
+            let miniature=id==9u || id==15u || id==16u || id==18u || (id>=22u && id<=26u);
+            let transmission=select(.025,select(.145,.26,on),row);
+            let face=mix(.022+.978*symbol,1.,transmission);
+            let rim=1.-.39*smoothstep(.78,1.,shape);
+            let dome=.91-.14*d.y+.121*max(0.,1.-r*r);
+            let pigment=select(.285,.55,door);
+            let shell=room*(colour*pigment+vec3f(.016))*rim*dome*face;
             let edge_light=sky*(band+.002+grain*.003)*(.16+.84*day);
-            return shell+spread*face*bloom+edge_light;
+            if !on {return shell+edge_light;}
+            if row {
+                let core=1.-smoothstep(.036,.395,r);
+                let ring=1.-smoothstep(.747,.966,r);
+                let bulb=vec3f(.97,.002,.009)*(.144+.68*ring+.15*(1.-min(r,1.)));
+                let light=bulb*face+vec3f(1.13,.648,.355)*core;
+                return shell*.45+light*lamp_power+edge_light;
+            }
+            // Narrow white emitter visible through the translucent
+            // lens. Inactive inserts keep the colour of the plastic.
+            let hotspot=1.-smoothstep(.054,.779,r);
+            let amber=id==24u || id==25u;
+            let scatter=select(.126,.56,miniature||amber);
+            let source=mix(colour,vec3f(1.),scatter*hotspot);
+            let strength=select(1.51,2.62,miniature);
+            let halo=.33+.52*hotspot+.22*(1.-smoothstep(.69,.94,r));
+            return shell+source*(lamp_power*halo*face*strength)+edge_light;
         }
         let pad=k>=14u && k<=19u;
         let selector=(k>=32u && k<=34u)||(k>=38u && k<=41u)||

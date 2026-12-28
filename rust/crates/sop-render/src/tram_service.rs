@@ -66,7 +66,11 @@ pub struct Instance {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
     model: [[f32; 4]; 4],
-    control: [f32; 4],
+    control: [f32; 2],
+    // Integer throughout. The desk carries 24 switch bits and an
+    // eight-bit CCTV mask. Vehicle labels use the same word.
+    caption: u32,
+    aft: f32,
     text: [f32; 4],
 }
 const _:()=assert!(size_of::<Packed>()==96);
@@ -206,6 +210,8 @@ impl Frame {
         }
         let driver=input.iter().find(|r|r.draw==cab::DESK);
         let blade=input.iter().find(|r|r.draw==cab::WIPER);
+        let feeds=driver.and_then(|desk|input.iter().find(|r|r.draw==cab::LEVER && r.id==desk.id))
+            .map_or(0,|r|mirrors::camera_mask(r.instruments[5] as u32));
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
@@ -219,20 +225,21 @@ impl Frame {
                 control: [
                     if i.surface==Surface::Cab && i.draw!=cab::WIPER {i.instruments[6]}else{i.opening},
                     (i.surface as u32 | (i.cab_indications<<3)) as f32,
-                    match i.surface {
-                        Surface::Cab => i.instruments[4] as usize,
-                        Surface::Roof => source.metadata.labels[i.route].roof,
-                        Surface::Fleet => source.metadata.fleet.unwrap(),
-                        _ => {
-                            if i.kind == 1 {
-                                source.metadata.labels[i.route].classic[i.destination]
-                            } else {
-                                source.metadata.labels[i.route].modern[i.destination]
-                            }
-                        }
-                    } as f32,
-                    if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
                 ],
+                caption: match i.surface {
+                    Surface::Cab => {
+                        let mask=if i.draw==cab::DESK {feeds}else{0};
+                        i.instruments[4] as u32 | (mask<<24)
+                    }
+                    Surface::Roof => source.metadata.labels[i.route].roof as u32,
+                    Surface::Fleet => source.metadata.fleet.unwrap() as u32,
+                    _ => {
+                        let labels=&source.metadata.labels[i.route];
+                        (if i.kind==1 {labels.classic[i.destination]}
+                            else {labels.modern[i.destination]}) as u32
+                    }
+                },
+                aft: if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
                 text: if i.surface==Surface::Cab {
                         let mut text:[f32;4]=i.instruments[..4].try_into().unwrap();
                         // The fixed terminal and blade have no use for the
@@ -420,6 +427,9 @@ pub fn shader() -> Result<String> {
         crate::car_environment::frame::rail_wgsl(),
         concat!(include_str!("tram_service/instruments.wgsl"),"\n",
             include_str!("tram_service/equipment.wgsl"),"\n",
+            // Air, ferry and funicular share the wear helpers before
+            // fs_tram. Keep the driver's TramOutput functions separate.
+            include_str!("tram_service/glass.wgsl"),"\n",
             include_str!("tram_service/finish.wgsl"),"\n",include_str!("tram_service.wgsl"))
     ))
 }

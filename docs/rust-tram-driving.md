@@ -123,6 +123,9 @@ starts seated.
   remembers separate choices when stopped, serving passengers, leaving
   at up to 2 km/h and running. Use 9 (L) or 0 (P) to advance the channel
   on the corresponding monitor. Outside AUTO3 this switches to manual.
+  The LCD shows the programme on key 7 (Kvad for the eight-way split)
+  and lights each active camera symbol on the vehicle outline. Switching
+  off the overhead monitors also extinguishes those symbols.
   At rest, 8 (DISP) cycles cameras on the driving display. C, a departure
   command or another camera selection restores the instruments. The
   programme defaults, lens positions and fields of view are estimates.

@@ -40,6 +40,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(label==='instruments'){
      await click('Ten');
      assert.equal(panel().limit,10);
+     await capture('selected-ten');
      await click('Ten');
      assert.equal(panel().limit,0);
    }
@@ -338,6 +339,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    await click('Plus');
    assert.equal(panel().camera_auto,1);
+   if(deskOnly)await lens('auto-one',0,-.18,3);
    assert.equal(panel().limit,0);
    await click('Minus');
    assert.equal(panel().camera_lcd,1);
@@ -349,6 +351,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().camera_auto,0);
    assert.equal(panel().camera_lcd,0);
    assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
+   if(deskOnly)await lens('manual-six-eight',0,-.18,3);
    if(deskOnly)s=await shot('rear-and-doors','eye',-.11,.8);
    await capture('road-mirrors');
    for(let i=1;i<=3;i++){

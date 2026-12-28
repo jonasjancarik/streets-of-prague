@@ -72,6 +72,25 @@ Compare the lower step, exterior mirror height, window mullions and blade
 position. [The later left side](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-zvenku.jpg)
 shows 9401 in a special livery. Use it for geometry only.
 
+## Electronic map and the main display
+
+Rostislav Horňák, *EMA umí mazat či omezit rychlost*, DP kontakt 1/2018,
+[printed pages 12–13](https://www.dpp.cz/data/leaflets/documents/2019-12-03-10-44-08_DPK-1-2018-web.pdf#page=7)
+and [page 14 with the driver's display](https://www.dpp.cz/data/leaflets/documents/2019-12-03-10-44-08_DPK-1-2018-web.pdf#page=8).
+The account postdates the 2012 handbook. It names line 9 as the first
+planned rollout on facelift cars on 1 February 2018. It describes odometry
+between calibration points, fixed restrictions including tight curves and
+switches, dynamic braking with additional holding brake when needed, and
+keeping the restriction until the entire vehicle clears it. The blue badge
+indicates a known map position. The blue tick marks the current map limit.
+Temporary restrictions are outside that system.
+
+Compare the light display on page 14 with the [dark display in service](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg).
+The first shows Auto1 and a subset of cameras. The second shows Kvad,
+all eight active heads and a separate yellow 15 km/h selection. The icon
+letters come from the latter photograph. Camera switching in the game
+uses the same channel numbers on the LCD and the two overhead screens.
+
 ## Control functions
 
 Dopravní podnik hl. m. Prahy, training department, *Tramvaj 15T*, July 2012,

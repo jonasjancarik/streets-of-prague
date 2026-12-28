@@ -58,6 +58,16 @@ export async function paint({font,width,height,stops}){
     const line=d=>path(d,c,1.3);
     const solid=d=>path(d,null,0,c);
     switch(id){
+      case 'day':
+        box(-4,0,6.6,6.6,3.3,c);box(4,0,6.6,6.6,3.3,null,c,1.66);break;
+      case 'voice':
+        line('M6 -8Q0 -4 3 -2L0 1L3 2Q1 7 6 7M-2 -2Q-4 0 -2 2M-4 -4Q-7 0 -4 4M-6 -5Q-10 0 -6 5');
+        box(5,-3,1.6,1.6,.8,c);break;
+      case 'doorA':
+        box(0,0,7,13,1.7,null,c,.92);box(0,-2.8,4.4,4.4,.4,null,c,.87);
+        label('A',0,3.3,6,6,c);break;
+      case 'HP':
+        label('HP',0,-4,6.2,10,c);symbol('tram',0,2.4,.63,c);break;
       case 'rail1':case 'rail2':
         box(-6,3,4,4,2,null,c);box(6,3,4,4,2,null,c);
         line('M-3 2H3V5H-3Z');
@@ -67,11 +77,12 @@ export async function paint({font,width,height,stops}){
         label('K',0,4,7,6,c);solid(id==='keyOpen'?'M6 -3L9 0L6 3Z':'M9 -3L6 0L9 3Z');break;
       case 'brake':case 'relief':
         box(0,0,9,9,4.5,null,c,.92);
-        line('M-6 -4Q-9 0 -6 4M6 -4Q9 0 6 4M-11 0H-7M7 0H11');
+        path('M-6 -4Q-9 0 -6 4M6 -4Q9 0 6 4M-12 0H-7M7 0H12',c,.76);
+        solid('M-11 -1.6L-8 0L-11 1.6ZM11 -1.6L8 0L11 1.6Z');
         if(id==='relief')label('N',0,0,7,6,c);break;
       case 'switch0':case 'switch1':
-        line('M-6 2H6L-6 6ZM-6 -2H6L6 -6Z');
-        if(id==='switch0')line('M-8 -7L8 7');break;
+        line('M-6 1L6 3.6L-6 6ZM6 -6L-6 -3.4L6 -1Z');
+        if(id==='switch0')line('M-8 -7L8 7M-8 7L8 -7');break;
       case 'ledtest':line('M-9 0H-4M4 0H9M-2.7 -2.7L2.7 2.7M-2.7 2.7L2.7 -2.7');
         box(0,0,8,8,4,null,c);break;
       case 'sun':
@@ -102,9 +113,14 @@ export async function paint({font,width,height,stops}){
       case 'tram':case 'lock':
         box(0,0,11,11,2,null,c);line('M-4 6L-7 8M4 6L7 8M-5 1H5M-4 -7H4');
         if(id==='lock')line('M-8 -8L8 8M-8 8L8 -8');break;
-      case 'glass':case 'mirror':
-        box(0,0,id==='glass'?15:11,13,2,null,c);
-        for(let i=-3;i<=3;i+=3)line('M'+i+' 4q2 -2 0 -4t0 -4');break;
+      case 'glass':
+        line('M-8 6V-4Q-8 -6 -6 -6H6Q8 -6 8 -4V6M-8 3H8M-5 0L-3 -3L0 0L3 -3L5 0');break;
+      case 'mirror':
+        line('M-6 6V-4H3V6');
+        line('M-6 6H3M-1 -4V-7H6V6M-3 -2L0 0L-3 2L0 4');break;
+      case 'foot':
+        solid('M-9 -4L-6 -7L-3 -3L5 -8L8 -6L6 -3L-2 2L-3 4Z');
+        line('M-1 6L1 3L3 6L5 3L7 6');break;
       case 'shadeup':case 'shadedown':
         line('M-7 -7H7V6H-7Z');solid('M-6 -6H6V-2H-6Z');symbol(id==='shadeup'?'up':'down',0,2,.48,c);break;
       case 'knob':line('M-7 -2H-3L3 -6L7 -3L-3 3L-7 2Z');break;
@@ -153,12 +169,25 @@ export async function paint({font,width,height,stops}){
     const count=keys.length,da=2.58/count,outer=h*.78,inner=h*.4;
     g.save();g.translate(x,y+h*.32);
     keys.forEach(([id,mark],i)=>{
-      const a=da*(i-(count-1)/2),b=da*.45;
-      g.save();g.rotate(a);g.beginPath();g.arc(0,0,outer,-Math.PI/2-b,-Math.PI/2+b);
-      g.arc(0,0,inner,-Math.PI/2+b,-Math.PI/2-b,true);
-      g.closePath();g.fillStyle=key;g.fill();g.strokeStyle=ink;g.lineWidth=1;g.stroke();
+      const a=da*(i-(count-1)/2);
+      // Filleted keystones. The gap stays the same width along the
+      // full length of a spoke, including around the washer button.
+      const half=da*.5, gap=1.48, fillet=2.15;
+      const outside=half-gap/outer,inside=half-gap/inner;
+      const side=(r,b)=>[r*Math.sin(b),-r*Math.cos(b)];
+      const left=(r,b)=>side(r,-b);
+      g.save();g.rotate(a);g.beginPath();
+      g.arc(0,0,outer,-Math.PI/2-outside+fillet/outer,-Math.PI/2+outside-fillet/outer);
+      g.quadraticCurveTo(...side(outer,outside),...side(outer-fillet,outside));
+      g.lineTo(...side(inner+fillet,inside));
+      g.quadraticCurveTo(...side(inner,inside),...side(inner,inside-fillet/inner));
+      g.arc(0,0,inner,-Math.PI/2+inside-fillet/inner,-Math.PI/2-inside+fillet/inner,true);
+      g.quadraticCurveTo(...left(inner,inside),...left(inner+fillet,inside));
+      g.lineTo(...left(outer-fillet,outside));
+      g.quadraticCurveTo(...left(outer,outside),...left(outer,outside-fillet/outer));
+      g.closePath();g.fillStyle=key;g.fill();g.strokeStyle=ink;g.lineWidth=1.27;g.stroke();
       const r=(outer+inner)*.5;
-      if(mark.length<3)symbol(mark,0,-r,.65);
+      if(mark.length<3)symbol(mark,0,-r,count===5 ? .53 : .63);
       else label(mark,0,-r,5.2,da*r*.76);
       if(id)button(id,Math.round(x+Math.sin(a)*r),Math.round(y+h*.32-Math.cos(a)*r),Math.floor(da*r*.89),Math.round(outer-inner));
       g.restore();
@@ -208,11 +237,18 @@ export async function paint({font,width,height,stops}){
   box(324,130,285,236,4,'#474747',black,1.8);
   box(317,130,232,174,3,black,'#252525',3);
   for(let i=0;i<12;i++)box(208+i*21,7,17,3,1.4,black);
-  const upper=[['Day','moon'],['Volume','speaker'],['Help','i'],[null,'△'],[null,'V>0'],[null,'V=0'],['Brightness','sun'],['AutoBrightness','◐'],['Functions','F']];
-  upper.forEach(([id,mark],i)=>soft(id,218+26*i,28,mark,22,18));
-  [[64,'Reset','C'],[96,'PageUp','up'],[126,'PageDown','down'],[164,'Enter','E'],[202,'Trip','•']].forEach(([y,id,mark])=>soft(id,449,y,mark,19,id==='Enter'?40:23));
+  // U11. The wide identification key occupies two pitches. The three
+  // inactive positions are printed but have no controller binding.
+  const upper=[['Day','day'],['Volume','voice'],['Help','i'],[null,''],[null,'V>0'],[null,'V=0'],['Brightness','sun'],['AutoBrightness','◐'],['Functions','F']];
+  upper.forEach(([id,mark],i)=>{
+    const x=217+23*i+(i>3?23:i===3?11.5:0);
+    soft(id,x,28,mark,i===3?40:17,17);
+    if(i===3){symbol('△',x-9,28,.94);box(x+13,28,1.3,1.3,.65,ink);}
+  });
+  [[64,'Reset','C'],[96,'PageUp','up'],[126,'PageDown','down'],[164,'Enter',''],[202,'Trip','•']].forEach(([y,id,mark])=>soft(id,449,y,mark,19,id==='Enter'?40:23));
+  label('E',449,153,9);box(449,175,1.3,1.3,.65,ink);
   ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
-  label('ČIDLO',191,65,4.3,14);lamp('',191,199,9,4);
+  label('Light|sensor',191,65,4.3,14);lamp('',191,199,9,4);
 
   plate(1,126,-490);
   label('MECHANICKÁ BRZDA',553,18,6.1,98);
@@ -221,20 +257,20 @@ export async function paint({font,width,height,stops}){
   for(let i=0;i<4;i++){
     const x=517+24*i;
     label('ABCD'[i],x,24,5.9);label('ABCD'[i],x,82,5.9);
-    lamp('brake',x,40,10,24);lamp('relief',x,68,11,21);
+    lamp('brake',x,40,10,22);lamp('relief',x,68,11,20);
   }
   // Mirror directional pad, with separate selection LEDs.
   for(const [i,id] of ['West','Up','East','Down'].entries()){
     const a=(i-1)*Math.PI/2;
     g.save();g.translate(553,137);g.rotate(a);
-    path('M-13 -21L-2 -34Q0 -36 2 -34L13 -21V-14H-13Z',ink,1.2,key);
+    path('M-13.6 -21.2L-1.6 -34Q0 -35.6 1.6 -34L13.6 -21.2Q15.1 -19.3 13 -17.9L11 -16.3Q10.4 -15.6 9 -15.6H-9Q-10.4 -15.6 -11 -16.3L-13 -17.9Q-15.1 -19.3 -13.6 -21.2Z',ink,1.25,key);
     g.restore();
     button(id,Math.round(553+24*Math.sin(a)),Math.round(137-24*Math.cos(a)),20,20);
   }
-  box(553,137,9,14,2,null,ink);path('M559 141V130L564 127',ink);
+  box(551,138,8,11,1.5,null,ink);path('M551 132V130H558V143M558 130V128',ink);
   for(const [x,id,mark] of [[524,'Left','L'],[582,'Right','P']]){
     g.save();g.translate(x,166);g.scale(id==='Left'?1:-1,1);
-    path('M-9 -16Q-9 -19 -6 -16L13 5Q15 7 11 7H-7Q-9 7 -9 5Z',ink,1.3,key);
+    path('M-9 -16Q-9 -19 -6 -16L13 4Q15.5 7 11 7H-7Q-9 7 -9 5Z',ink,1.3,key);
     g.restore();symbol(mark,x,165,.72);button(id,x,166,19);
     lamp('',x,107,id==='Left'?15:16,5);
   }
@@ -252,12 +288,14 @@ export async function paint({font,width,height,stops}){
   label('BATERIE',67,56,6.6);label('BATERIE',53,128,5.4,28);label('PODPĚTÍ',81,128,5.4,28);
   selector(71,184,[['SystemOff','VYPNUTO'],['Standby','ZAPNUTO'],['Traction','TRAKCE']],'ŘÍZENÍ',112,69);
   lamp('',112,179,18,4);lamp('',48,157,25,4);lamp('',26,210,26,4);
-  capsule(155,92,29,59);label('SOS',155,73,7);label('(( • ))',155,81,6);
+  capsule(155,92,29,59);label('SOS',155,73,6.2);
+  path('M155 80V85M153 79Q152 81 153 83M157 79Q158 81 157 83M151 78Q149.7 81 151 84M159 78Q160.3 81 159 84M149 77Q147.4 81 149 85M161 77Q162.6 81 161 85',ink,.85);
+  box(155,80,2.2,2.2,1.1,ink);
   tactile('Distress',155,105);label('TÍSEŇ',155,128,6.2);
   capsule(207,92);lamp('',207,80,13);tactile(null,207,104);
   selector(305,87,[['CabOff','0'],['CabHalf','1/2'],['CabFull','2/2'],['CabReading','ULIČKA']],'OSVĚTLENÍ KABINY',102,64);
   symbol('sun',305,99,.8);
-  for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',27],[234,'mirror','TOPENÍ|ZRCÁTEK',28],[288,'air','TOPENÍ|PODNOŽKY',29]]){
+  for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',27],[234,'mirror','TOPENÍ|ZRCÁTEK',28],[288,'foot','TOPENÍ|PODNOŽKY',29]]){
     capsule(x,180);lamp(mark,x,168,id);tactile(({207:"HeatGlass",234:"HeatMirrors",288:"HeatFoot"})[x],x,192);label(t,x,219,5.5,23.5);
   }
   capsule(315,180);tactile('FootUp',315,168,'knob');tactile('FootDown',315,192,'knob');
@@ -296,7 +334,7 @@ export async function paint({font,width,height,stops}){
     label(t,x,y+23,5.9,54);
   }
   label('DVEŘE',129,168,7.5);
-  capsule(218,130);lamp('A',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166,5.9);
+  capsule(218,130);lamp('doorA',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166,5.9);
   label('VYPNUTÍ|REKUPERACE',277,86,5.6);
   for(const [x,j] of [[277,0],[304,1]]){
     capsule(x,124);lamp('switch'+j,x,112,j+30);tactile(j?'PointThrow':'PointCoast',x,136);
@@ -443,17 +481,29 @@ export async function paint({font,width,height,stops}){
     if(n%2===0)label(String(n*5),Math.sin(a)*58,-Math.cos(a)*58,13,24,ink,575);
   }
   g.restore();
+  // The live speed readout is opaque inside r=37. These two small
+  // runs fit in the otherwise unused centre of the printed scale.
+  displayType('Kvad',214,121,48,18,16,600);
+  displayType('EMA',214,139,32,14,12,620);
   box(214,184,60,14,1,null,ink);box(214,200,43,13,1,null,ink);
   for(let j=1;j<7;j++)path('M'+(184+60*j/7)+' 177v14',ink,.6);
   for(let j=1;j<5;j++)path('M'+(192.5+43*j/5)+' 194v12',ink,.6);
   box(208,259,227,61,1,null,ink,1.2);
-  // Roof plan of the three-section vehicle.
-  box(375,155,50,253,17,null,ink,1.45);
-  for(const l of [54,112,188,253])box(375,l,48,13,1,null,ink,1.5);
-  for(const l of [116,192])box(375,l,52,5,1,null,ink,1);
-  [66,93,135,162,210,239].forEach((t,i)=>{
-    box(394,t,10,22,1,null,ink,1.4);label(String(i+1),409,t,9.8);
-  });
+  // U11. The small numbers refer to the CCTV heads, separate from
+  // the six door leaves on the right. 7PD points out of the doorway.
+  box(375,155,46,253,16,null,ink,1.2);
+  for(const l of [54,112,188,253])box(375,l,44,13,1,null,ink,1.15);
+  for(const l of [116,192])box(375,l,46,5,1,null,ink,.91);
+  for(const t of [66,93,135,162,210,239])box(394,t,10,22,1,null,ink,1.38);
+  for(const [name,x,y] of [['1L',408,48],['2P',408,122],['3P',408,198],
+                            ['4L',342,48],['5L',379,15],['6L',364,66],
+                            ['7PD',366,135],['8P',364,210]]){
+    label(name,x,y+9,8.2,21,ink,600);
+    g.save();g.translate(x,y);
+    if(name==='4L')g.scale(-1,1);
+    path('M-3 -3Q-7 -4 -6 -1L-4 0M-3 -3L4 0L0 4Z',ink,1,ink);
+    g.restore();
+  }
   for(let i=0;i<10;i++){
     box(23+42*i,305,38,19,1,null,ink,1.3);
     if(i<6)label(String([10,15,20,30,40,50][i]),23+42*i,305,13);
@@ -464,7 +514,7 @@ export async function paint({font,width,height,stops}){
   g.setTransform(s,0,0,s,864*s,320*s);
   g.fillStyle='black';g.fillRect(0,0,672,320);
   [...'0123456789:−'].forEach((n,i)=>displayType(n,16+32*i,24,32,48,42,680));
-  ['AUTO','DISP','+5','−5'].forEach((n,i)=>label(n,414+60*i,25,19,55));
+  ['AUTO','Disp','+5','−5'].forEach((n,i)=>label(n,414+60*i,25,19,55));
   // Three curved STOP legends around each red mushroom.
   g.save();g.translate(648,24);
   for(let i=0;i<3;i++){

@@ -62,6 +62,19 @@ fn overhead(channels: u32) -> Option<Display> {
     }
 }
 
+/// U11. The camera symbols on the schematic indicate the current
+/// overhead programme even when the player looks down at the gauges.
+pub(crate) fn camera_mask(channels: u32) -> u32 {
+    match overhead(channels) {
+        Some(Display::Quad) => 0xff,
+        Some(Display::Pair(pair)) => pair
+            .into_iter()
+            .filter(|c| (1..=8).contains(c))
+            .fold(0, |mask, c| mask | (1 << (c - 1))),
+        _ => 0,
+    }
+}
+
 impl ReadyTrams {
     pub(crate) fn cab_plan(&self, cab: DMat4, look: DVec3, fov: f64) -> Option<Plan> {
         let forward = cab.x_axis.truncate().dot(look);
@@ -305,6 +318,25 @@ mod tests {
             assert!(wing(side, 0., 0.).y > wing(side, 0., 1.).y);
             assert!(wing(side, 0., 0.).z < wing(side, 1., 0.).z);
         }
+    }
+
+    #[test]
+    fn schematic_marks_the_same_feeds_as_the_live_monitors() {
+        let half = 2 << 11;
+        for l in 1..=8 {
+            for r in 1..=8 {
+                let plan = l | r << 4;
+                assert_eq!(camera_mask(plan), 0);
+                assert_eq!(camera_mask(plan | half | (4 << 8)), 0xff);
+                for m in 0..=3 {
+                    let visible = camera_mask(plan | half | (m << 8));
+                    for i in 1..=8 {
+                        assert_eq!(visible & (1 << (i - 1)) != 0, i == r || i == l);
+                    }
+                }
+            }
+        }
+        assert_eq!(camera_mask(half), 0);
     }
 
     #[test]

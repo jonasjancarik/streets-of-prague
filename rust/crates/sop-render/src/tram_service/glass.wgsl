@@ -1,0 +1,80 @@
+// The outer shell takes street reflections. Viewed through the driver's
+// windscreen, the reflection is the dim inside of the cab. Work in metres
+// on the pane, with a history derived from the exact crank phase rather
+// than accumulating screen-space streaks as the vehicle moves.
+fn cab_wipe(p:vec2f, state:vec4u)->vec3f {
+    let history=state.w;
+    let phase=f32(history&1023u)/1023.;
+    let previous=(history&1024u)!=0u;
+    let idle=f32((history>>11u)&63u)*.1;
+    let period=select(1.55,.92,((state.y>>7u)&3u)==3u);
+    let at=clamp(p.x/1.049,-.716,.716);
+    let crossing=acos(clamp(-asin(at)/.797,-1.,1.))*.15915494;
+    let track=p.y-1.221-1.049*sqrt(1.-at*at);
+    let blade=max(abs(p.x)-.751,abs(track)-.519);
+    let zone=1.-smoothstep(-.006,.006,blade);
+    var age=select(10.,idle+period*(crossing+phase),previous);
+    if phase>=crossing && phase>0. {
+        age=period*(phase-select(crossing,1.-crossing,phase>=1.-crossing));
+    }
+    let clear=zone*(1.-smoothstep(.06,3.8,age));
+    let lip=zone*(1.-smoothstep(.0,.034,age));
+    return vec3f(clear,lip,track);
+}
+
+// Each cell carries a stationary, slowly swelling bead. An occasional run
+// slides down the pane. Luminance changes across the meniscus with skylight.
+fn cab_beads(p:vec2f, time:f32, water:f32, pixel:f32)->vec2f {
+    let col=floor(p.x);
+    let slip=tram_hash(vec2f(col,13.3));
+    let fall=smoothstep(.87,.99,slip)*time*.56;
+    let q=p+vec2f(0.,fall);
+    let tile=floor(q);
+    let seed=tram_hash(tile);
+    let drift=tram_hash(tile+3.1);
+    let centre=vec2f(.23+.54*drift,.22+.56*tram_hash(tile-8.5));
+    let offset=(fract(q)-centre)*vec2f(1.,.84-.35*smoothstep(.87,.99,slip));
+    let growth=.8+.2*sin(time*(.5+drift)+32.*seed);
+    let density=smoothstep(seed,seed+.19,water);
+    let radius=(.041+.099*drift)*growth;
+    let edge=length(offset)-radius;
+    let blur=clamp(pixel,.014,.15);
+    let ball=(1.-smoothstep(-blur,blur,edge))*density;
+    let ray=dot(offset,vec2f(-.37,-.92))/radius;
+    return vec2f(ball,ball*(.19+.78*smoothstep(-.2,.95,ray)));
+}
+
+fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
+    let p=i.local.zy;
+    let windshield=i.local.x>4.5;
+    let time=f32(i.settings.x-1u)/60.;
+    let front=select(0.,1.,windshield);
+    let sky=1.-lamp_frame.control.y;
+    let graze=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+    let trail=cab_wipe(p,i.settings);
+    let rain=clamp(car_environment.control.z,0.,1.);
+    let spray=f32(i.settings.w>>17u)*.01*front;
+    let glass_heat=(i.settings.z&4u)!=0u;
+    let rim=smoothstep(.66,1.10,abs(p.x))+.67*(1.-smoothstep(1.33,1.68,p.y));
+    let edge=clamp(rim,0.,1.);
+    let clean=trail.x*front;
+    let paper=tram_film(i.local,1.);
+    let dusty=paper*(1.-clean*.75);
+    let indoor=f32((i.settings.y>>9u)&255u)/255.;
+    let mist=rain*edge*select(.11,.021,glass_heat)+indoor*(.06+.24*edge);
+    let spray_area=1.-smoothstep(.13,.51,abs(abs(p.x)-.33)+.45*abs(p.y-1.91));
+    let drops=clamp(rain*1.14+spray_area*smoothstep(0.,.26,spray)*1.6,0.,1.);
+    let water=drops*(1.-clean*.988);
+    var bead=vec2f(0.);
+    if drops>.001 {
+        bead=cab_beads(p*25.,time,water,pixel*25.)+.45*cab_beads(p*54.,time,water,pixel*54.);
+    }
+    let contact=trail.y*drops*front;
+    let bands=tram_noise(vec2f(trail.z*210.,p.x*1.3));
+    let smear=contact*.16+clean*bands*rain*.031;
+    let reflection=vec3f(.041,.052,.059)*(.2+.8*sky)+vec3f(.12,.13,.14)*(edge*rain+dusty)
+        +vec3f(.32,.367,.4)*indoor*(.21+.79*sky);
+    let gleam=vec3f(.76,.87,1.)*(.105+sky*.96)*(bead.y+.31*contact);
+    let opacity=.035+.17*graze+.21*dusty+mist+water*.045+bead.x*.58+smear;
+    return vec4f(reflection+gleam,clamp(opacity,.015,.85));
+}
