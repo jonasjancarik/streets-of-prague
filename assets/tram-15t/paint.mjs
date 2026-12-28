@@ -110,6 +110,12 @@ export async function paint({font,width,height,stops,density}){
         box(-5,2,4,4,2,null,c);box(5,2,4,4,2,null,c);
         line('M-7 -2H7M-2 2H2');
         if(id==='slip')line('M-9 6L-4 5L0 6L4 5L9 6');break;
+      case 'profile':
+        path('M-8 3V0L-4 -5H8V3ZM-3 -3H3V0H-3ZM-9 0H-12M-9 2L-12 3M9 0H12M9 2L12 3',c,.96);
+        box(-5,4,3.2,3.2,1.6,c);box(5,4,3.2,3.2,1.6,c);break;
+      case 'cablight':
+        box(-.8,-4.5,6.6,2.7,.64,c);
+        line('M-2 -2L-5 1M-1 -2V2M0 -2L3 1M-2 6H5V0M-4 5H-3');break;
       case 'tram':case 'lock':
         box(0,0,11,11,2,null,c);line('M-4 6L-7 8M4 6L7 8M-5 1H5M-4 -7H4');
         if(id==='lock')line('M-8 -8L8 8M-8 8L8 -8');break;
@@ -123,7 +129,7 @@ export async function paint({font,width,height,stops,density}){
         line('M-1 6L1 3L3 6L5 3L7 6');break;
       case 'shadeup':case 'shadedown':
         line('M-7 -7H7V6H-7Z');solid('M-6 -6H6V-2H-6Z');symbol(id==='shadeup'?'up':'down',0,2,.48,c);break;
-      case 'knob':line('M-7 -2H-3L3 -6L7 -3L-3 3L-7 2Z');break;
+      case 'knob':solid('M-9 -4L-6 -7L-3 -3L3 -7L6 -6L6 -4L-3 2L-6 2Z');line('M-6 6L7 -3');break;
       case 'air':line('M-5 7Q0 4 -3 0T-4 -7M0 7Q5 4 2 0T1 -7M5 7Q10 4 7 0T6 -7');break;
       default:label(id,0,0,id.length>2?6.6:12,16,c,700);
     }
@@ -163,8 +169,9 @@ export async function paint({font,width,height,stops,density}){
     if(mark)symbol(mark,x,y,d/22);
     button(id,x,y,d,d);
   }
-  function selector(x,y,keys,caption,w=83,h=62,inset=false){
-    const extension=inset?11:0;
+  function selector(x,y,keys,caption,w=83,h=62){
+    // U5, U8 and U9 place all four legends inside their laminate.
+    const extension=11;
     socket(x,y+extension/2,w,h+extension,7);
     box(x,y+extension/2,w,h+extension,7,foil,ink);
     const count=keys.length,da=2.58/count,outer=h*.78,inner=h*.4;
@@ -194,7 +201,7 @@ export async function paint({font,width,height,stops,density}){
       g.restore();
     });
     g.restore();
-    if(caption)label(caption,x,y+h*.5+(inset?5:6),inset?5.4:5.8,inset?w-7:w+5);
+    if(caption)label(caption,x,y+h*.5+5,5.4,w-7);
   }
   function soft(id,x,y,mark,w=20,h=19){
     socket(x,y,w,h,1.6);
@@ -231,7 +238,7 @@ export async function paint({font,width,height,stops,density}){
   tactile('CabDoorOpen',66,193,'keyOpen',16);tactile('CabDoorClose',66,215,'keyClose',16);
   label('DVEŘE|KABINY',66,237,5.1,30);
   selector(135,206,[['LightsOff','0'],['Position','POZIČNÍ'],['Dipped','TLUMENÁ']],'VNĚJŠÍ OSVĚTLENÍ',83,55);
-  symbol('tram',135,217,.76);
+  symbol('profile',135,217,.81);
 
   plate(0,324,-155);
   // LCD and membrane. The F display has nine keys above and ten below.
@@ -299,12 +306,12 @@ export async function paint({font,width,height,stops,density}){
   tactile('Distress',155,105);label('TÍSEŇ',155,128,6.2);
   capsule(207,92);lamp('',207,80,13);tactile(null,207,104);
   selector(305,87,[['CabOff','0'],['CabHalf','1/2'],['CabFull','2/2'],['CabReading','ULIČKA']],'OSVĚTLENÍ KABINY',102,64);
-  symbol('sun',305,99,.8);
+  symbol('cablight',305,99,.96);
   for(const [x,mark,t,id] of [[155,'tram','MYCÍ|STROJ',14],[207,'glass','TOPENÍ|SKLA',27],[234,'mirror','TOPENÍ|ZRCÁTEK',28],[288,'foot','TOPENÍ|PODNOŽKY',29]]){
     capsule(x,180);lamp(mark,x,168,id);tactile(({207:"HeatGlass",234:"HeatMirrors",288:"HeatFoot"})[x],x,192);label(t,x,219,5.5,23.5);
   }
   capsule(315,180);tactile('FootUp',315,168,'knob');tactile('FootDown',315,192,'knob');
-  symbol('up',320,170,.34);symbol('down',320,194,.34);
+  symbol('up',319,171,.37);symbol('down',319,195,.37);
   label('PODNOŽKA',315,216,5,23.5);
 
   plate(2,352,-7);
@@ -347,7 +354,7 @@ export async function paint({font,width,height,stops,density}){
     capsule(x,124);lamp('switch'+j,x,112,j+30);tactile(j?'PointThrow':'PointCoast',x,136);
     label('VÝHYBKA|'+(j?'I':'0'),x,161,5,26);
   }
-  selector(292,205,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',98,64,true);
+  selector(292,205,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',98,64);
   box(292,217,19,19,10,key,ink,1);symbol('wiper',292,217,.83);button('Wash',292,217,19);
   socket(218,197,36,36,18);
   box(218,197,36,36,18,'#111111','#666666',.7);

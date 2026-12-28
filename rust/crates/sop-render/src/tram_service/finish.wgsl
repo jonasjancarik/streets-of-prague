@@ -126,14 +126,16 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             cab_inside(i.uv,vec2f(1364.,294.),vec2f(98.,24.)));
         let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
         let paper=vec3f(.006,.007,.010)+vec3f(.753,.766,.772)*pow(mask,2.44);
-        // The laminated key surrounds are warmer than the grey steel below.
-        let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.365,.57,mask));
-        let vinyl=vec3f(.084,.076,.056)*satin;
+        // The small laminated surrounds have a warm grey substrate and
+        // narrow screened keylines. Bare graphite under the wing takes
+        // cooler light from the windows. The ink is a single R8 channel.
+        let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.365,.705,mask));
+        let vinyl=vec3f(.293,.273,.215)*satin;
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.081*lamp_power*(1.-day)*select(0.,1.,(i.settings.w&3u)>1u);
         let ink_lit=smoothstep(.35,.91,mask);
         let side=smoothstep(.21,.56,-p.z)*.33+smoothstep(.58,.866,p.z)*.48;
-        let bounce=.40+.18*smoothstep(-.4,-.17,p.y)+side;
+        let bounce=.45+.21*smoothstep(-.4,-.17,p.y)+side;
         let surround=room*mix(bounce,1.,ink_lit);
         // The red TÍSEŇ insert surrounds the unilluminated button on
         // the battery panel. Keep its narrow white keyline and type.
@@ -151,10 +153,28 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let rake=.46+.54*smoothstep(-.4,.51,p.z+.46*p.x);
             let soft=.0015+.007*rake*(1.-film.y)+.022*fresnel+.013*pow(shiny,24.);
             let lip=vec3f(.074,.019,.009)*pow(max(0.,1.-12.*film.y),2.);
-            let sky_glow=smoothstep(-.59,.66,reflection.y+film.x*.28-film.y*.20);
-            let reflection_band=sky_glow*side*(.064-.043*film.y);
-            let spill=sky*(.017*side+.002*grain+.009*chamfer+reflection_band)+lip+
+            // A soft broken reflection of the two side windows. The
+            // broad light moves with the observer, the powder coat stays
+            // attached to the sheet. Fall away below the sill.
+            let lateral=dot(reflection.xz,vec2f(-i.forward.y,i.forward.x));
+            let x=abs(lateral+.15*p.z+.19*film.x);
+            let mullion=1.-smoothstep(.014,.154,abs(x-.71));
+            let sill=smoothstep(-.91,.56,reflection.y+.32-.34*film.y);
+            let pane=smoothstep(.05,.81,x)*sill*(1.-.44*mullion);
+            let window=(.036+.064*satin+.037*fresnel)*pane;
+            let coat=(.003+.009*side)*(1.-.59*ink_lit)+.002*grain;
+            let spill=sky*(coat+.017*side+.009*chamfer+window)+lip+
                 direct*(.017+.046*pow(shiny,15.));
+            // Contact on the door group and stalk. Coordinates are in the
+            // print's millimetres, relative to the upper left of tile 2.
+            var occlusion=1.;
+            if i.uv.y>320. && i.uv.x<440. {
+                let mm=(i.uv-vec2f(0.,320.))*vec2f(352./440.,260./320.);
+                let centres=abs(mm-vec2f(122.7,163.6))-vec2f(31.,32.);
+                let button=smoothstep(16.6,22.7,length(centres));
+                let gaiter=smoothstep(16.8,25.9,length(mm-vec2f(212.,201.)));
+                occlusion=.37+.63*min(button,gaiter);
+            }
             // Soft red spill from the four bulbs over the adjacent
             // silkscreen. Stay on the narrow brake plate (tile 1).
             var glow=vec3f(0.);
@@ -164,7 +184,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let halo=1.-smoothstep(.72,2.18,rim);
                 glow=vec3f(.118,.002,.003)*halo*lamp_power;
             }
-            return (surface+day*(spill+sky*soft)+glow)*seam*falloff;
+            return (surface+day*(spill+sky*soft)+glow)*seam*falloff*occlusion;
         }
         let k=tag-100u;
         let pushed=key && slot==k+1u;
@@ -191,17 +211,23 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let miniature=id==9u || id==35u || id==36u || id==15u || id==16u || id==18u || (id>=22u && id<=26u);
             let transmission=select(.025,select(.145,.26,on),row);
             let face=mix(.022+.978*symbol,1.,transmission);
-            let rim=1.-.39*smoothstep(.78,1.,shape);
+            let rim=1.-.41*smoothstep(.78,1.,shape);
             let dome=.91-.14*d.y+.121*max(0.,1.-r*r);
-            let pigment=select(.285,.55,door);
+            let pigment=select(.393,.678,door);
             let shell=room*(colour*pigment+vec3f(.016))*rim*dome*face;
-            let edge_light=sky*(band+.002+grain*.003)*(.16+.84*day);
+            // A thin highlight on the clear cover, with the printed
+            // symbol below it. Keep the centre transparent to the bulb.
+            let glint=1.-smoothstep(.02,.17,abs(d.y+.76-.24*d.x*d.x+.065*reflection.y));
+            let arch=glint*(1.-smoothstep(.29,.85,abs(d.x+.23)));
+            let cover=.013*pow(shiny,39.)+.063*arch+.024*fresnel;
+            let edge_light=sky*(band+.002+grain*.003+cover)*(.16+.84*day);
             if !on {return shell+edge_light;}
             if row {
-                let core=1.-smoothstep(.036,.395,r);
-                let ring=1.-smoothstep(.747,.966,r);
-                let bulb=vec3f(.97,.002,.009)*(.144+.68*ring+.15*(1.-min(r,1.)));
-                let light=bulb*face+vec3f(1.13,.648,.355)*core;
+                let core=1.-smoothstep(.014,.284+pixel*.27,r);
+                let ring=1.-smoothstep(.701,.966,r);
+                let fresnel_ring=1.-smoothstep(.012,.091+pixel*.4,abs(r-.71));
+                let bulb=vec3f(1.05,.001,.019)*(.193+.624*ring+.197*(1.-min(r,1.))+.18*fresnel_ring);
+                let light=bulb*face+vec3f(1.11,.364,.194)*core;
                 return shell*.45+light*lamp_power+edge_light;
             }
             // Narrow white emitter visible through the translucent
@@ -237,21 +263,22 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     }
     if tag==13u {
         if r>1.{discard;}
-        // Countersunk cross-head, annular bevel and a darker washer. Filter
-        // both edges of the recess before it becomes smaller than one pixel.
-        let key=vec2f(.9063,.4226);
+        // Each physical fastener has a fixed recess angle. The polished
+        // annulus picks up two strips of glass and the dark pillar between.
+        let key=i.uv;
         let turned=abs(vec2f(dot(d,key),dot(d,vec2f(-key.y,key.x))));
-        let blade=min(turned.x,turned.y)+r*.086;
-        let slot=(1.-smoothstep(.064,.12+pixel*.41,blade))*(1.-smoothstep(.363,.512+pixel*.26,r));
-        let dx=dot(d,vec2f(.62,.785));
-        let crescent=smoothstep(.18,.62,abs(dx))*(1.-smoothstep(.65,.94,r));
-        let bevel=smoothstep(.55,.71,r)*(1.-smoothstep(.72,.86,r));
-        let groove=smoothstep(.39,.50,r)*(1.-smoothstep(.5,.58,r));
-        let shade=.152-.19*dx+.66*bevel-.076*groove+.42*crescent;
-        let steel=vec3f(1.,.89,.809)*clamp(shade,.05,1.)*room;
-        let edge=vec3f(.014,.012,.011)*room;
-        let cut=max(slot,smoothstep(.77,.92,r));
-        let recessed=select(.16,.64,i.c.r>.14);
+        let blade=min(turned.x,turned.y)+r*.049;
+        let slot=(1.-smoothstep(.051,.092+pixel*.54,blade))*(1.-smoothstep(.245,.43+pixel*.3,r));
+        let dx=dot(d,vec2f(.62,.785))+.16*reflection.y;
+        let dip=1.-smoothstep(.036,.122+pixel*.42,abs(r-.453));
+        let ring=1.-smoothstep(.018,.125+pixel*.21,abs(r-.721));
+        let sky_arc=smoothstep(.19,.60,abs(dx))*(1.-smoothstep(.64,.94,r));
+        let glint=1.-smoothstep(.028,.114+pixel*.40,abs(dx+.25-.47*r));
+        let band=clamp(.104-.14*dx+.64*sky_arc+.61*glint+.48*ring-.086*dip,.038,1.36);
+        let steel=(vec3f(1.,.876,.741)*band+sky*ring*.135)*room;
+        let edge=vec3f(.012,.010,.009)*room;
+        let cut=max(slot,smoothstep(.788,.925,r));
+        let recessed=select(.16,.76,i.c.r>.14);
         let bright=i.c.r>.53;
         let head=select(steel,steel+room*.44,bright);
         return mix(head,edge,cut)*select(recessed,.89,bright);
@@ -321,28 +348,50 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let skylight=smoothstep(-.045,.27,reflection.y);
         let rim=pow(1.-clamp(dot(n,v),0.,1.),5.);
         let sheen=select(.017,.071,slick)*band+.008*skylight+.12*rim;
-        let shell=select(.48,.31,slick)*i.c*(1.+grain*.104);
-        let gloss=select(.054,.21,slick)*highlight;
+        var shell=select(.48,.31,slick)*i.c*(1.+grain*.104);
+        var gloss=select(.054,.21,slick)*highlight;
+        if tag==63u || tag==61u {
+            // The steep faces of the bellows pick up the window while the
+            // interior folds stay dark. Directions follow the actual stalk.
+            let around=(i.uv-.5)*2.;
+            let rib=1.-smoothstep(.064,.46,abs(around.x+.43+.24*reflection.y));
+            let skirt=select(.55,1.,tag==61u);
+            shell+=vec3f(.021)*skirt*(1.+around.y*.49);
+            gloss+=skirt*(.067*max(0.,-around.y)+rib*.113*skylight+.11*fresnel);
+        }
         return shell*room+(sheen+gloss)*(sky*day+warm*.35*cabin);
     }
     if tag==65u {
-        // A narrow metal bezel around a rubber ring.
-        let up=reflection.y;
-        let finish=vec3f(.553,.568,.571)*(.76+.26*up+grain*.035);
-        return (finish+sky*(.123*fresnel+.26*pow(shiny,28.)))*room;
+        // The narrow metal door bezels reflect the window in separated
+        // arcs. Keep the recessed rubber collar between the two rims.
+        let circle=i.uv*2.-1.;
+        let theta=dot(circle,vec2f(.767,.642));
+        let height=reflection.y-.23*theta;
+        let pane=smoothstep(-.05,.17,height)*(1.-smoothstep(.58,.88,height));
+        let bar=1.-smoothstep(.019,.136,abs(height-.39));
+        let flash=1.-smoothstep(.047,.239,abs(theta-.62+.21*reflection.y));
+        let band=.23+.56*pane+.28*flash+.19*circle.x-.21*bar;
+        let metal=vec3f(.925,.919,.903)*clamp(band+grain*.052,.064,1.05);
+        let dash=vec3f(.12,.018,.009)*(1.-smoothstep(.03,.20,abs(height+.39)));
+        return (metal+dash+sky*(.18*fresnel+.55*pow(shiny,49.)))*room;
     }
     if tag==69u {
-        let bead=1.-smoothstep(.0,.002,abs(i.uv.x-.012));
-        let seam=1.-smoothstep(.001,.002,abs(i.uv.x-.017));
-        let sky_band=smoothstep(.04,.31,reflection.y);
-        return (i.c*(1.+grain*.07)+sky*(.022*sky_band+.14*fresnel+.088*pow(shiny,29.))+
-                vec3f(.029*bead))*(1.-.7*seam)*room;
+        // The return of the ABS housing is darker than its shallow lip.
+        // The bracket has its own moulded highlight around the aperture.
+        let bracket=i.uv.x<0.;
+        let bead=1.-smoothstep(.00035,.002,abs(i.uv.x-.012));
+        let seam=1.-smoothstep(.0005,.0021,abs(i.uv.x-.052));
+        let sky_band=smoothstep(-.11,.34,reflection.y);
+        let stripe=1.-smoothstep(.054,.294,abs(reflection.y-.363));
+        let part=select(1.-.69*seam,.78+.22*i.uv.y,bracket);
+        let highlights=.019*sky_band+.046*stripe+.118*fresnel+.138*pow(shiny,42.);
+        return (i.c*(1.+grain*.09)+sky*highlights+vec3f(.031*bead))*part*room;
     }
     if tag==70u {
         // Fallback reflection at the edge of vision while the render
         // targets belong to the saloon displays.
         let rim=min(min(i.uv.x,1.-i.uv.x),min(i.uv.y,1.-i.uv.y)*1.86);
-        let shade=smoothstep(.023,.055,rim);
+        let shade=smoothstep(.005,.029,rim);
         let glass=mix(vec3f(.105,.097,.083),sky*.38,1.-i.uv.y);
         return mix(i.c,glass,shade)*room;
     }

@@ -104,6 +104,15 @@ impl Mesh<'_> {
     }
     fn card(&mut self, p: Vec3, u: Vec3, v: Vec3, c: Paint, tag: u32, rect: [f32; 4]) {
         let norm = u.cross(v).normalize();
+        // Keep a unique but stable recess angle on each fastener. The quad
+        // coordinates for the circular head are already stored in opening.xy.
+        let rect = if tag == SCREW {
+            let at = self.base + self.rot * p;
+            let (s, c) = at.dot(vec3(121.07, 89.31, 57.79)).sin_cos();
+            [c, s, 0., 0.]
+        } else {
+            rect
+        };
         let [a, b, c0, d] = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]].map(|[x, y]| {
             let uv = [rect[0] + x * rect[2], rect[1] + y * rect[3]];
             self.vertex(
