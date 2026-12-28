@@ -3,6 +3,7 @@
 pub struct Controller {
     pub handle: f64,
     pub emergency_latched: bool,
+    pub rescue_latched: bool,
     pub panel: Panel,
     pub brightness: i8,
     pub pressed: u8,
@@ -25,8 +26,109 @@ pub struct Panel {
     pub limit: u8,
     pub right: bool,
     pub mirrors: [[i8; 2]; 2],
+    pub lamp_level: i8,
+    pub cabin: u8,
+    pub exterior: Exterior,
+    pub high_beam: bool,
+    pub fog: bool,
+    pub hazards: bool,
+    pub turn: i8,
+    pub shade: f32,
+    pub shade_target: u8,
+    pub sweep: Wiper,
+    pub camera: [u8; 2],
+    pub camera_auto: bool,
+    pub page: u8,
+    pub announcement: f32,
+    pub rail_stage: u8,
+    pub rail_left: f32,
+    pub trip_m: f64,
 }
+#[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize)]
+pub enum Exterior {
+    Off,
+    Position,
+    #[default]
+    Dipped,
+}
+
+/// Phase runs from parked through one complete out-and-back stroke.
+/// A change of switch speed never snaps the blade to the pillar.
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Wiper {
+    pub mode: u8,
+    pub phase: f32,
+    pub wait: f32,
+    pub washes: u8,
+}
+impl Wiper {
+    pub fn select(&mut self, mode: u8) {
+        self.mode = mode.min(3);
+        self.wait = 0.;
+    }
+    pub fn wash(&mut self) {
+        self.washes = 3;
+        self.wait = 0.;
+    }
+    pub fn position(self) -> f32 {
+        0.5 - 0.5 * (self.phase * std::f32::consts::TAU).cos()
+    }
+    fn tick(&mut self, dt: f32) {
+        if self.wait > 0. {
+            self.wait = (self.wait - dt).max(0.);
+            return;
+        }
+        if self.phase == 0. && self.mode == 0 && self.washes == 0 {
+            return;
+        }
+        self.phase += dt / if self.mode == 3 { 0.92 } else { 1.55 };
+        if self.phase >= 1. {
+            self.washes = self.washes.saturating_sub(1);
+            if self.mode < 2 && self.washes == 0 {
+                self.phase = 0.;
+                if self.mode == 1 {
+                    self.wait = 3.;
+                }
+            } else {
+                self.phase = self.phase.fract();
+            }
+        }
+    }
+}
+
 impl Panel {
+    pub fn select_speed(&mut self, kmh: u8) {
+        self.limit = if self.limit == kmh { 0 } else { kmh };
+    }
+
+    pub fn trim_speed(&mut self, kmh: f64, delta: i8) {
+        if kmh <= 5. {
+            return;
+        }
+        let current = if self.limit == 0 {
+            (kmh / 5.).round() as i32
+        } else {
+            i32::from(self.limit) / 5
+        };
+        self.limit = (current + i32::from(delta)).clamp(1, 11) as u8 * 5;
+    }
+
+    pub fn rail_button(&mut self, stage: u8) {
+        self.rail_stage = stage;
+        self.rail_left = 0.65;
+    }
+
+    fn tick(&mut self, dt: f32) {
+        self.sweep.tick(dt);
+        let error = f32::from(self.shade_target) * 0.25 - self.shade;
+        self.shade += error.clamp(-dt, dt);
+        self.announcement = (self.announcement - dt).max(0.);
+        self.rail_left = (self.rail_left - dt).max(0.);
+        if self.rail_left == 0. {
+            self.rail_stage = 0;
+        }
+    }
+
     pub fn adjust(&mut self, axis: usize, delta: i8) {
         let v = &mut self.mirrors[self.right as usize][axis];
         *v = (*v + delta).clamp(-8, 8);
@@ -39,6 +141,7 @@ impl Controller {
     }
 
     pub fn tick_panel(&mut self, dt: f64) {
+        self.panel.tick(dt as f32);
         self.panel.lamp_test = (self.panel.lamp_test - dt).max(0.);
         self.feedback_left = (self.feedback_left - dt).max(0.);
         if self.feedback_left == 0. {
@@ -51,7 +154,8 @@ impl Controller {
             panel: self.panel,
             brightness: self.brightness,
             emergency_latched: self.emergency_latched,
-            emergency: self.emergency_latched,
+            rescue_latched: self.rescue_latched,
+            emergency: self.emergency_latched || self.rescue_latched,
             pressed: self.pressed,
             feedback_left: self.feedback_left,
             grade: self.grade,
@@ -73,7 +177,10 @@ impl Controller {
         } else {
             1.4
         };
-        let emergency = emergency || self.emergency_latched;
+        let emergency = emergency || self.emergency_latched || self.rescue_latched;
+        if self.panel.rail_stage != 0 {
+            target = target.min(0.);
+        }
         self.emergency = emergency;
         self.handle = if emergency {
             -1.
@@ -91,7 +198,16 @@ impl Controller {
         let brake = demand.min(limit);
         self.electric_n = brake * (speed / 1.6).min(1.);
         self.mechanical_n = brake - self.electric_n;
-        self.rail_n = if emergency { 75_000. } else { 0. };
+        if self.rescue_latched {
+            // Independent rescue circuit, no electric blending.
+            self.mechanical_n = brake;
+            self.electric_n = 0.;
+        }
+        self.rail_n = if emergency {
+            75_000.
+        } else {
+            37_500. * f64::from(self.panel.rail_stage)
+        };
         let resistance = 1_500. + 5. * speed * speed;
         let force =
             traction.min(limit) - self.electric_n - self.mechanical_n - self.rail_n - resistance;
@@ -100,7 +216,7 @@ impl Controller {
         let next = if speed == 0. && self.handle <= 0. {
             0.
         } else {
-            (speed + a * dt).clamp(0., 19.)
+            (speed + a * dt).clamp(0., 60. / 3.6)
         };
         self.acceleration = if dt > 0. { (next - speed) / dt } else { 0. };
         next
@@ -110,6 +226,59 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wiper_finishes_a_stroke_and_washer_parks() {
+        let mut w = Wiper::default();
+        w.select(2);
+        w.tick(0.5);
+        assert!(w.position() > 0.5);
+        w.select(0);
+        for _ in 0..120 {
+            w.tick(1. / 60.);
+        }
+        assert_eq!(w.position(), 0.);
+        w.wash();
+        for _ in 0..300 {
+            w.tick(1. / 60.);
+        }
+        assert_eq!((w.position(), w.washes), (0., 0));
+        w.select(1);
+        for _ in 0..120 {
+            w.tick(1. / 60.);
+        }
+        assert!(w.wait > 0. && w.position() == 0.);
+    }
+    #[test]
+    fn selector_grid_and_maximum_speed() {
+        let mut c = Controller::default();
+        c.panel.trim_speed(4., 1);
+        assert_eq!(c.panel.limit, 0);
+        c.panel.trim_speed(21., 1);
+        assert_eq!(c.panel.limit, 25);
+        for _ in 0..20 {
+            c.panel.trim_speed(23., 1);
+        }
+        assert_eq!(c.panel.limit, 55);
+        c.panel.select_speed(55);
+        assert_eq!(c.panel.limit, 0);
+        c.grade = -0.08;
+        assert!(c.step(60. / 3.6, 0.2, 1., false) * 3.6 <= 60.0001);
+    }
+    #[test]
+    fn two_track_brake_stages_and_rescue_latch() {
+        let mut c = Controller::default();
+        c.panel.rail_button(1);
+        let first = c.step(9., 0.1, 0., false);
+        c.panel.rail_button(2);
+        assert!(c.step(9., 0.1, 0., false) < first);
+        c.tick_panel(0.7);
+        assert_eq!(c.panel.rail_stage, 0);
+        c.rescue_latched = true;
+        c.step(9., 0.2, 1., false);
+        assert!(c.mechanical_n > 0. && c.electric_n == 0. && c.rail_n > 0.);
+        c.park();
+        assert_eq!(c.step(0., 0.1, 1., false), 0.);
+    }
     #[test]
     fn speed_selection_and_mirrors_survive_a_stop() {
         let mut c = Controller::default();

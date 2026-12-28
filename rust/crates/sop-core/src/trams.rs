@@ -700,6 +700,9 @@ impl Service {
                 None
             },
         )?;
+        if let Some(c) = &mut drive.t15 {
+            c.panel.trip_m += v.speed * dt;
+        }
         if let Some(run) = &mut drive.duty {
             v.station = line.wrap(v.station);
             let front = v.station + HALF;
