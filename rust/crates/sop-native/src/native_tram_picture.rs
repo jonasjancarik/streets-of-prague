@@ -235,7 +235,10 @@ impl Pictures {
                         | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
                         | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
                         | (u32::from(d.duty.is_some())<<5) | (u32::from(d.locked)<<6)
-                        | (u32::from(d.duty.as_ref().map_or(0, |r| r.obstructed))<<7);
+                        | (u32::from(d.duty.as_ref().map_or(0, |r| r.obstructed))<<7)
+                        | (((ctl.brightness+3) as u32)<<13)
+                        | (u32::from(ctl.emergency_latched)<<16)
+                        | (u32::from(ctl.pressed)<<17);
                     [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32]
                 })).unwrap_or_default();
                 // Each 15T section has a forward and aft portal. During

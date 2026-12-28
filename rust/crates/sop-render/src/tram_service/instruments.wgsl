@@ -67,9 +67,68 @@ fn cab_colour(p:vec2f,c:vec3f,n:vec3f,info:vec3f,flags:u32,tag:u32)->vec3f{
         return vec3f(.016,.012,.007);
     }
     if tag==3u {return white*.35;}
-    if tag==4u && open {return green;}
-    if tag==5u && blink {return red;}
-    if tag==6u && emergency {return red;}
+    if (tag==14u||tag==24u) && open {return green;}
+    if (tag==16u||tag==26u) && blink {return red;}
+    if tag==17u && emergency {return red;}
     if tag==7u {return amber;}
-    return c*(.42+.45*max(n.y,0.)+.19*max(-n.x,0.));
+    if tag==24u {return vec3f(.025,.47,.19);}
+    if tag==26u {return vec3f(.79,.018,.012);}
+    return c;
+}
+
+// Printed symbols on the raised faces. Work in the same UVs as the display.
+fn key_mark(uv:vec2f,id:u32)->bool{
+    let q=uv-.5;
+    let a=abs(q);
+    let r=length(q);
+    if id<=21u {return (a.x<.27 && a.y<.055)||(id==21u && a.y<.27 && a.x<.055);}
+    if id==22u {
+        return (a.x<.26 && q.y>.14 && q.y<.22) ||
+            (abs(r-.21)<.05 && q.y<.12) || (abs(a.x-.21)<.05 && a.y<.14) ||
+            (r<.065 && q.y>=0.) || (a.x<.052 && a.y>.22 && a.y<.34);
+    }
+    if id==23u {
+        return (abs(r-.26)<.045 && !(q.y < -.12 && a.x<.125)) || (a.x<.05 && q.y<0. && q.y>-.36);
+    }
+    if id==25u {return abs(a.x-a.y)<.058 && a.x<.26 && a.y<.26;}
+    let arrow=select(.13+a.y,.34-a.y,id==24u);
+    return (abs(a.x-arrow)<.052 && a.y<.21) || (a.y<.043 && a.x<.32 && a.x>.06);
+}
+fn cab_finish(uv:vec2f,p:vec3f,n:vec3f,v:vec3f,base:vec3f,flags:u32,tag:u32)->vec3f{
+    let gain=.40+.20*f32((flags>>13u)&7u);
+    let edge=pow(1.-clamp(dot(n,v),0.,1.),4.);
+    let sky=vec3f(.64,.77,.94);
+    let sun=normalize(light.sun.xyz);
+    let lit=clamp(light.radiance.y*.45,0.,1.);
+    let h=normalize(v+sun);
+    if tag==1u || tag==2u {
+        let sheen=.004+.018*pow(1.-uv.y,3.)+.08*edge;
+        return base*gain+sky*sheen*(.3+.7*lit)+vec3f(.14*pow(max(dot(n,h),0.),90.)*lit);
+    }
+    if tag>=20u {
+        let ink=select(vec3f(.89,.92,.91),vec3f(.009,.014,.017),tag==22u||tag==24u||tag==25u);
+        if key_mark(uv,tag){return ink;}
+        // Match the cap under the printed legend.
+        return cab_plastic(p,n,h,edge,lit,select(select(select(select(vec3f(.129,.157,.177),
+            vec3f(1.,.54,.026),tag==22u),base,tag==24u),vec3f(.75,.79,.77),tag==25u),base,tag==26u),flags,tag-10u);
+    }
+    if tag==3u||tag==7u {return base*gain;}
+    return cab_plastic(p,n,h,edge,lit,base,flags,tag);
+}
+fn cab_plastic(p:vec3f,n:vec3f,h:vec3f,edge:f32,lit:f32,base:vec3f,flags:u32,tag:u32)->vec3f{
+    let key=tag>=10u;
+    let enamel=key||base.r>.52||base.g>.36;
+    let rubber=max(base.r,max(base.g,base.b))<.035;
+    let grain=tram_noise(vec2f(p.z+p.x*.61,p.y+p.x*.84)*520.)-.5;
+    let rough=select(select(.19,.08,enamel),.26,rubber);
+    let bounce=.31+.23*max(n.y,0.)+.10*max(n.z,0.);
+    let day=.36+.64*lit;
+    let shade=smoothstep(-.49,-.18,p.y);
+    let spec=pow(max(dot(n,h),0.),1./(rough*rough));
+    let gloss=select(select(.08,.27,enamel),.021,rubber);
+    let colour=base*(bounce+shade*.22+rough*grain+lit*.31*max(dot(n,light.sun.xyz),0.))*day;
+    let reflection=vec3f(.76,.84,1.)*gloss*(spec*lit+.35*edge+.09*shade);
+    let on=(tag==14u&&(flags&1u)!=0u)||(tag==16u&&(flags&2u)!=0u)||
+        (tag==17u&&(flags&65536u)!=0u)||(key&&((flags>>17u)&15u)==tag-9u);
+    return colour+reflection+select(vec3f(0.),base*.57,on);
 }

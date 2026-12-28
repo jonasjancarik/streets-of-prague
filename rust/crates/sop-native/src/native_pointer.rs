@@ -778,6 +778,21 @@ impl App {
             cs:self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,attribution:Default::default(),fit:Default::default(),
             fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
     }
+    fn driver_panel(&self) -> Option<(sop_render::tram_service::cab::Panel,u64)> {
+        if self.game.view!=View::Eye || self.game.paused || self.photo.active()
+            || self.desktop.drag.is_some() || self.occluded || self.suspended
+            || self.navigation_map.active() || self.pointer_panel()!=Panel::None
+            || self.menu_loading || self.pending_restore.is_some() || self.exit_requested
+            || self.missions.as_ref().is_some_and(|m|m.dialog_active()) {return None;}
+        let owner=self.tram_service.owner.as_ref()?;
+        let actor=owner.ride.actual(&owner.service).ok()?;
+        actor.manual.as_ref()?.t15.as_ref()?;
+        let gpu=self.gpu.as_ref()?;
+        let size=self.window.as_ref()?.inner_size();
+        if (gpu.config.width,gpu.config.height)!=(size.width,size.height) {return None;}
+        let panel=gpu.renderer.tram_panel(self.camera?,[size.width,size.height])?;
+        Some((panel,(u64::from(self.scene_epoch)<<32)|actor.id.0))
+    }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;
@@ -815,6 +830,12 @@ impl App {
             return Some(Target::corner(button,self.scene_epoch));
         }
         if self.phone_visible(panel) { return None; }
+        if panel==Panel::None && state.panel==panel
+            && let Some((desk,witness))=self.driver_panel()
+            && let Some(button)=desk.hit(x,y) {
+            // Unique internal target marker. Never synthesize a keyboard event.
+            return Some(Target{panel,item:Some(button as usize),key:KeyCode::F24,witness});
+        }
         if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
             && self.audio_preferences.minimap() && self.map_available()
         {
@@ -1298,7 +1319,10 @@ impl App {
                     drag.moved()
                 }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
-                    if target.closes_settings() {
+                    if panel==Panel::None && target.key==KeyCode::F24
+                        && let Some(button)=target.item.and_then(|i|sop_render::tram_service::cab::BUTTONS.get(i)) {
+                        self.tram_panel_action(*button)?;
+                    } else if target.closes_settings() {
                         self.keep_level_without_menu();
                         self.leave_settings_tab()?;
                         if self.pause_menu.is_open() {
@@ -1642,7 +1666,8 @@ impl App {
             let (decrease,increase)=layout.and_then(|l|l.menu_arrows(row,text)).map_or((None,None),|[a,b]|(Some(a),Some(b)));
             serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.slider_item(current,i))),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
         }).collect();
-        serde_json::json!({"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
+        let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.map(|key|panel.centre(key)));
+        serde_json::json!({"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }

@@ -399,7 +399,9 @@ impl State {
                     let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
                         line.headsign(o.service.front(v)), line.speed_limit(o.service.front(v))*3.6);
                     let _ = write!(self.rows[2], "{}   {gap:.0} m",line.halts[v.halt].name);
-                    if run.obstructed != 0 {
+                    if d.t15.is_some_and(|c|c.emergency_latched) {
+                        self.rows[3].push_str(hud.text("EMERGENCY STOP   RESET AT REST","NOUZOVÉ ZASTAVENÍ   RESET V KLIDU"));
+                    } else if run.obstructed != 0 {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
                     } else { self.rows[3].push_str(if run.warning > 0. {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}

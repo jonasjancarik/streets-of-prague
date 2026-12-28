@@ -227,6 +227,34 @@ impl App {
             .map_err(|e| anyhow::anyhow!("tram driver camera: {e:?}"))?;
         Ok(true)
     }
+    pub(super) fn tram_panel_action(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {
+        use sop_render::tram_service::cab::Button::*;
+        if self.profile_frame_pending() {return Ok(());}
+        let Some(owner)=self.tram_service.owner.as_mut() else {return Ok(())};
+        let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
+        let Some(d)=v.manual.as_mut() else {return Ok(())};
+        let Some(c)=d.t15.as_mut() else {return Ok(())};
+        c.feedback(button as u8+1);
+        // Door commands are directional. A second click on Open must
+        // never start the warning while a passenger is still entering.
+        let key=match button {
+            Dim => {c.brightness=(c.brightness-1).max(-3);None}
+            Bright => {c.brightness=(c.brightness+1).min(3);None}
+            Bell => Some(KeyCode::KeyQ),
+            Emergency => {c.emergency_latched=true;None}
+            Reset if v.speed==0. => {c.emergency_latched=false;None}
+            Open if !d.doors && !d.locked && !owner.passengers.open_pending()=>Some(KeyCode::KeyX),
+            Close if d.doors => Some(KeyCode::KeyX),
+            Cancel if owner.passengers.open_pending()=>Some(KeyCode::KeyX),
+            Cancel | Open if d.doors => {
+                if let Some(run)=&mut d.duty {run.warning=0.;}
+                None
+            }
+            _=>None,
+        };
+        if let Some(key)=key {self.tram_driver_key(key)?;}
+        Ok(())
+    }
     pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
         if matches!(key, KeyCode::KeyX | KeyCode::KeyQ) && self.profile_frame_pending() {
             let id = self.tram_service.owner.as_ref().and_then(|o| o.ride.vehicle)

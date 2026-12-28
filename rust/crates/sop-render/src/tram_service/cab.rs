@@ -10,6 +10,61 @@ pub const NEEDLE: usize = DESK + 2;
 pub const DIAL: [f64; 3] = [0.813, -0.308, -0.029];
 pub const PIVOT: [f64; 3] = [0.542, -0.443, -0.319];
 pub(super) const VERTICES: usize = 36_000;
+// The pick planes and keycaps share the same transform in eye space.
+const DECK: Vec3 = vec3(0.657, -0.412, 0.047);
+const MUSHROOM: Vec3 = vec3(0.61, -0.414, 0.378);
+const TILT: f32 = -1.26;
+fn key_z(index: usize) -> f32 { -0.185 + index as f32 * 0.061 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button { Dim, Bright, Bell, Reset, Open, Cancel, Close, Emergency }
+pub const BUTTONS: [Button; 8] = [Button::Dim, Button::Bright, Button::Bell,
+    Button::Reset, Button::Open, Button::Cancel, Button::Close, Button::Emergency];
+
+pub struct Panel {
+    clip: glam::DMat4,
+    size: [f64;2],
+}
+
+impl crate::Renderer {
+    pub fn tram_panel(&self, camera: sop_core::Camera, size: [u32;2]) -> Option<Panel> {
+        if size.contains(&0) {return None;}
+        let cab = self.tram_service.as_ref()?.cab_view(camera.eye)?;
+        let (p,v) = camera.matrices(size[0] as f32 / size[1] as f32);
+        Some(Panel { clip: p*v*cab, size: size.map(f64::from) })
+    }
+}
+impl Panel {
+    fn plane(&self, key: Button) -> glam::DMat4 {
+        let q = Quat::from_rotation_z(TILT);
+        let point = if key == Button::Emergency {
+            MUSHROOM + q*vec3(-0.0895,0.,0.)
+        } else {
+            DECK + q*vec3(-0.027,0.025,key_z(key as usize))
+        };
+        self.clip * glam::DMat4::from_rotation_translation(q.as_dquat(), point.as_dvec3())
+    }
+    pub fn centre(&self, key: Button) -> Option<[f64;2]> {
+        let c = self.plane(key).w_axis;
+        if c.w <= 0. || c.x.abs() > c.w || c.y.abs() > c.w {return None;}
+        Some([(1.+c.x/c.w)*self.size[0]*0.5,(1.-c.y/c.w)*self.size[1]*0.5])
+    }
+    pub fn hit(&self,x:f64,y:f64) -> Option<Button> {
+        let u = 2.*x/self.size[0]-1.;
+        let v = 1.-2.*y/self.size[1];
+        BUTTONS.into_iter().find(|&key| {
+            let inverse = self.plane(key).inverse();
+            let from = inverse.project_point3(glam::dvec3(u,v,0.));
+            let to = inverse.project_point3(glam::dvec3(u,v,0.9));
+            let ray = to-from;
+            if ray.x <= 0. || from.x >= 0. {return false;}
+            let point = from - ray*(from.x/ray.x);
+            if key == Button::Emergency { point.y.hypot(point.z) < 0.038 }
+            else {point.y.abs()<0.023 && point.z.abs()<0.024}
+        })
+    }
+}
+
 type Colour = [f32; 3];
 const DARK: Colour = [0.009, 0.013, 0.017];
 const TRIM: Colour = [0.037, 0.047, 0.055];
@@ -239,8 +294,8 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         }
     }
     // Inclined command deck. Negative X faces the driver's eyes.
-    m.base = vec3(0.657, -0.412, 0.047);
-    m.rotation = Quat::from_rotation_z(-1.26);
+    m.base = DECK;
+    m.rotation = Quat::from_rotation_z(TILT);
     m.piece(
         vec3(0.013, 0., 0.),
         vec3(0.052, 0.197, 0.48),
@@ -252,7 +307,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         .into_iter()
         .enumerate()
     {
-        let z = -0.185 + i as f32 * 0.061;
+        let z = key_z(i);
         m.piece(
             vec3(-0.012, 0.025, z),
             vec3(0.016, 0.046, 0.048),
@@ -265,18 +320,13 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
             vec3(0.014, 0.035, 0.038),
             0.004,
             c,
-            if i == 4 {
-                4.
-            } else if i == 6 {
-                5.
-            } else {
-                0.
-            },
+            10. + i as f32,
         );
+        m.screen(vec3(-0.0272, 0.025, z), 0.029, 0.031, 20. + i as f32);
         m.screen(vec3(-0.015, 0.061, z), 0.003, 0.02, 3.);
         m.key(-0.041, z, if i == 2 { YELLOW } else { ABS }, 0.);
     }
-    m.base = vec3(0.61, -0.414, 0.378);
+    m.base = MUSHROOM;
     m.piece(Vec3::ZERO, vec3(0.05, 0.162, 0.154), 0.024, TRIM, 0.);
     m.piece(
         vec3(-0.029, 0., 0.),
@@ -297,7 +347,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         vec3(0.033, 0.071, 0.071),
         0.023,
         RED,
-        6.,
+        17.,
     );
     // Gate and corrugated gaiter.
     m.base = Vec3::from_array(PIVOT.map(|v| v as f32));
@@ -362,6 +412,24 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
         7.,
     );
     [(0, desk), (desk, lever - desk), (lever, m.n as u32 - lever)]
+}
+
+#[test]
+fn picking_follows_view_and_rejects_rearward_camera() {
+    for aspect in [1.33,1.6,2.1] {
+        let p = glam::DMat4::perspective_rh(1.13, aspect, 0.05, 6000.);
+        for yaw in [-0.07,0.12] {
+            let view = glam::DMat4::look_to_rh(glam::DVec3::ZERO,glam::dvec3(1.,-0.32,yaw),glam::DVec3::Y);
+            let mut panel = Panel {clip:p*view,size:[900.*aspect,900.]};
+            for key in BUTTONS {
+                let [x,y]=panel.centre(key).unwrap();
+                assert_eq!(panel.hit(x,y),Some(key));
+            }
+            assert_eq!(panel.hit(0.,0.),None);
+            panel.clip *= glam::DMat4::from_rotation_y(std::f64::consts::PI);
+            assert_eq!(panel.hit(panel.size[0]/2.,650.),None);
+        }
+    }
 }
 
 #[test]
