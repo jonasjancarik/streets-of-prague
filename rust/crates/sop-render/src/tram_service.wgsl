@@ -18,9 +18,10 @@ struct TramOutput {
     @location(10) @interpolate(flat) settings:vec4u,
     @location(11) facet:vec2f,
 };
-@vertex fn vs_tram(@location(0)p:vec3f,@location(1)n:vec3f,@location(2)c:vec3f,
+@vertex fn vs_tram(@location(0)p:vec3f,@location(1)normal:vec4f,@location(2)c:vec3f,
     @location(3)opening:vec3f,@location(4)glow:f32,@location(5)uv0:vec2f,
     @builtin(instance_index)i:u32)->TramOutput {
+    let n=normal.xyz;
     let pose=tram_poses[i];
     var o:TramOutput;
     o.surface=pose.surface&7u;

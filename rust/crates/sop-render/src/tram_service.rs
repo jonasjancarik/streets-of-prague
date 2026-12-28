@@ -14,6 +14,7 @@ pub mod cab;
 pub(crate) mod mirrors;
 mod lights;
 mod saloon;
+mod vertices;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const SALOON: usize = cab::WIPER + 1;
@@ -21,7 +22,7 @@ const DRAWS: usize = SALOON + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
-    + (cab::VERTICES * size_of::<sop_world::models::tram_service::Vertex>() + cab::mask::BYTES) as u64;
+    + 2_159_640; // original allowance for desk, mask and indices
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
     (0..MIPS)
@@ -88,7 +89,8 @@ pub struct PreparationQuote {
     pub upload_gpu:u64,
 }
 fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQuote>{
-    let vertices=(source.vertices.len()+cab::VERTICES).checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
+    let vertices=(source.vertices.len() as u64).checked_mul(vertices::STRIDE as u64)
+        .and_then(|b|b.checked_add(cab::BYTES)).context("tram actual vertices invoice")?;
     let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
     let upload=vertices.checked_add(texture_bytes(source.images.len()) + cab::mask::BYTES as u64).context("tram actual upload invoice")?;
     let resident=upload.checked_add(pose + mirrors::TARGET_BYTES + CAMERA_BYTES).context("tram actual resident invoice")?;
@@ -96,7 +98,8 @@ fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQ
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
-        cpu_bytes:(cab::VERTICES*size_of::<sop_world::models::tram_service::Vertex>()+cab::mask::BYTES)+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
+        // The unpacked cab and packing batch are dropped before the mask is decoded.
+        cpu_bytes:vertices::STAGING.max(cab::mask::BYTES)+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
         resident_gpu:resident,recurring_gpu:POSE_BYTES + CAMERA_BYTES,upload_gpu:upload,
     })
 }
@@ -470,7 +473,6 @@ fn pipeline(
     glass: bool,
     fleet: bool,
 ) -> (crate::antialiasing::Pipeline, Option<wgpu::RenderPipeline>) {
-    const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
     let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("Source retained tram family"),
             layout: Some(layout),
@@ -479,9 +481,9 @@ fn pipeline(
                 entry_point: Some("vs_tram"),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 60,
+                    array_stride: vertices::STRIDE as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ATTR,
+                    attributes: &vertices::ATTR,
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -571,32 +573,16 @@ impl Renderer {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tram bodies and driver instruments"),
-            size: ((source.vertices.len()+cab::VERTICES)*size_of::<sop_world::models::tram_service::Vertex>()) as u64,
+            size: (source.vertices.len() * vertices::STRIDE) as u64 + cab::BYTES,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
             mapped_at_creation: true,
         });
         let cab_ranges;
         {
             let mut mapped = vertices.get_mapped_range_mut(..).context("map tram geometry")?;
-            let body = bytemuck::cast_slice(&source.vertices);
-            mapped.slice(..body.len()).copy_from_slice(body);
-            let mut desk = vec![bytemuck::Zeroable::zeroed(); cab::VERTICES];
-            // Use existing scratch. The street mesh gets the same material
-            // unless its owner has a separate, moving cab this frame.
-            let removed=cab::replaced_parts(source).map(|r|(r,-777.));
-            let moving=cab::collector_parts(source).into_iter().zip([-778.,-779.,-780.]);
-            let surplus=saloon::surplus(source).into_iter().flatten().map(|r|(r,-776.));
-            for (range,mark) in removed.into_iter().chain(moving).chain(surplus) {
-                if range.is_empty() {continue;}
-                let offset = range.start * size_of::<sop_world::models::tram_service::Vertex>();
-                let patch=&mut desk[..range.len()];
-                patch.copy_from_slice(&source.vertices[range]);
-                for v in patch.iter_mut() { v.uv[0]=mark; }
-                let bytes=bytemuck::cast_slice(patch);
+            cab_ranges=vertices::write(source,|offset,bytes| {
                 mapped.slice(offset..offset+bytes.len()).copy_from_slice(bytes);
-            }
-            cab_ranges=cab::fill(&mut desk);
-            mapped.slice(body.len()..).copy_from_slice(bytemuck::cast_slice(&desk));
+            });
         }
         vertices.unmap();
         let poses=crate::road_pose::Bank::new_padded(&self.device,"retained actual tram poses",POSE_BYTES,mode)?;

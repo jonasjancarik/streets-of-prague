@@ -107,8 +107,13 @@ mod tests {
         assert_eq!((source.metadata.labels.len(),source.images.len(),MAX_INSTANCES),(37,184,442*32));
         let storage=quote(&source,crate::road_pose::Mode::Storage)?;
         let portable=quote(&source,crate::road_pose::Mode::UintTexture)?;
-        // Exchange six reserved cab vertices for two projected four-corner screens.
-        let desk = (36_000 - 6) * 60;
+        // Compress the normals but keep the exact vertex count and all
+        // geometry coordinates. Include the larger indexed cab reservation.
+        // Count the decoded bank after installing the detailed T3.
+        assert_eq!(source.vertices.len(),552_189);
+        crate::tram_service::vertices::check(&source);
+        let desk = 2_159_640 - 1_726_796;
+        assert_eq!(desk, cab::BYTES + cab::mask::BYTES as u64 - 4*552_189);
         let cameras = 2 * (80 + 320 + 80) + 8 * 20;
         let extra = desk + cameras + 2 * 176 * 304 * (4 * 12 + 8);
         assert_eq!((storage.resident_gpu,portable.resident_gpu),(66_130_540+extra,66_132_588+extra));

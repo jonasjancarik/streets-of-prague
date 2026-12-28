@@ -11,19 +11,15 @@ pub mod view;
 pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const WIPER: usize = DESK + 2;
-// Keep the original reservation. After the ink atlas and monitor data,
-// these 60-byte slots cover both the fittings and their u16 indices.
-// One mapped buffer, no replacement of the shared street-vehicle format.
-pub(super) const VERTICES: usize = 14_154;
-pub(super) const BYTES: u64 = (VERTICES * size_of::<Vertex>()) as u64;
-// The last 1,590 slots hold up to 47,700 packed indices.
-const UNIQUE: usize = VERTICES - 1_590;
-pub(super) const INDEX_OFFSET: u64 = (UNIQUE * size_of::<Vertex>()) as u64;
+// The generated mesh shares the packed body vertex layout. Only the
+// CPU scratch holds full-precision vertices. Use its last 3,072 slots
+// for the 92,160 u16 indices and upload that tail unchanged.
+pub(super) const UNIQUE: usize = 20_480;
+const TAIL: usize = 3_072;
+pub(super) const VERTICES: usize = UNIQUE + TAIL;
+pub(super) const INDEX_OFFSET: u64 = (UNIQUE * super::vertices::STRIDE) as u64;
+pub(super) const BYTES: u64 = INDEX_OFFSET + (TAIL * size_of::<Vertex>()) as u64;
 const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
-const _: () = assert!(
-    VERTICES * size_of::<Vertex>() + mask::BYTES + super::mirrors::SCREEN_BYTES as usize
-        <= 36_000 * 60
-);
 pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
     geometry::fill(vertices)
 }
