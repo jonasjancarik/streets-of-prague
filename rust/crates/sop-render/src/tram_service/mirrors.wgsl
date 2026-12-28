@@ -3,10 +3,13 @@ struct Screen {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) settings:u32,
+    @location(2) @interpolate(flat) eye:vec4f,
+    @location(3) @interpolate(flat) span:vec2f,
 };
-@vertex fn vertex(@builtin(vertex_index) n:u32, @location(0) pos:vec4f, @location(1) flags:u32) -> Screen {
+@vertex fn vertex(@builtin(vertex_index) n:u32, @location(0) pos:vec4f, @location(1) flags:u32,
+                  @location(2) eye:vec4f, @location(3) span:vec2f) -> Screen {
     let v=vec2f(f32(n&1u),f32((n>>1u)&1u));
-    return Screen(pos,v,flags);
+    return Screen(pos,v,flags,eye,span);
 }
 
 // Four rows on the render target become four quadrants on the LCD. Clamp
@@ -122,8 +125,25 @@ fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
     return vec4f(q*wet,.28*lip,.31*glare+.081*lip);
 }
 
+// Kovoplast 2318, 1.9 m spherical radius. The tangent frame follows each
+// motor pair. 'eye' is the real eye relative to this piece of glass. The
+// resulting ray already reverses left and right in rear-camera coordinates.
+fn silver_ray(s:Screen,xy:vec2f)->vec2f {
+    let radius=1.9;
+    let eye=s.eye.xyz;
+    let r=vec3f(xy,sqrt(radius*radius-dot(xy,xy)));
+    let point=r-vec3f(0.,0.,radius);
+    let ray=reflect(point-eye,r/radius);
+    let axis=normalize(vec3f(-eye.xy,eye.z));
+    let up=vec3f(0.,sqrt(1.-s.eye.w*s.eye.w),s.eye.w);
+    let right=normalize(cross(axis,up));
+    let vertical=cross(right,axis);
+    let tangent=vec2f(dot(ray,right),-dot(ray,vertical))/dot(ray,axis);
+    return .5+.5*tangent/s.span;
+}
+
 @fragment fn fragment(s: Screen) -> @location(0) vec4f {
-    let size=vec2f(158.,294.);
+    let size=vec2f(181.,366.);
     let pixel=clamp(max(length(dpdx(s.uv*size)),length(dpdy(s.uv*size))),.3,2.4);
     if (s.settings&65535u)!=0u {return vec4f(monitor(s),1.);}
     // Millimetres on the physical glass, independent of the camera
@@ -141,16 +161,16 @@ fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
         +vec3f(.14,.155,.17)*(crown*arc+.41*thread)
         -vec3f(.043)*smoothstep(3.,4.7,inward);
     if inward < 6.-pixel { return vec4f(seal,1.); }
-    let uv=.5+t*(.921+.23*dot(t,t));
+    let uv=silver_ray(s,t*size*vec2f(.001,-.001));
     let water=f32((s.settings>>16u)&63u)/63.;
     var drop=vec4f(0.);
     if water>0. {
         let phase=f32(s.settings>>23u)/512.;
         let shift=f32((s.settings>>22u)&1u)*52.;
-        drop=mirror_drop(s.uv*vec2f(17.,29.)+shift,water,phase);
+        drop=mirror_drop(s.uv*vec2f(18.,36.)+shift,water,phase);
     }
-    let warped=uv+drop.xy*vec2f(.098,.058);
-    let rgb=sample_picture(vec2f(1.-warped.x,warped.y),1.,0u);
+    let warped=uv+drop.xy*vec2f(-.078,.044);
+    let rgb=sample_picture(warped,1.,0u);
     let shadow=.56+.44*smoothstep(6.,13.,inward);
     let silver=(rgb*vec3f(.94,.99,1.)+.022)*shadow;
     let sheen=(.11+.87*rgb.g)*vec3f(.851,.92,1.);

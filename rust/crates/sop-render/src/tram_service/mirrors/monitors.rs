@@ -1,7 +1,7 @@
 //! Same two camera targets serve the exterior mirrors, the cab header and DISP.
 //! The eight-way split refreshes one pair per frame. A change of car or view
 //! invalidates every strip. We never render the main scene eight times.
-use super::{H, MirrorFrame, Views, W};
+use super::{H, MirrorFrame, Views, W, optics::Lens};
 use crate::tram_service::cab::wing;
 use crate::tram_service::{ReadyTrams, Surface, cab};
 use glam::{DMat4, DVec3, dvec3};
@@ -88,7 +88,9 @@ impl ReadyTrams {
         let desk = rows.iter().find(|r| r.draw == cab::DESK)?;
         let aux = desk.instruments[1] as u32;
         let selected = desk.instruments[5] as u32;
-        let lever = rows.iter().find(|r| r.draw == cab::LEVER && r.id == desk.id)?;
+        let lever = rows
+            .iter()
+            .find(|r| r.draw == cab::LEVER && r.id == desk.id)?;
         let channels = lever.instruments[5] as u32;
         let display = if up > 0.192 && forward > 0.24 && lateral.abs() < 0.64 && (aux & 3) >= 2 {
             overhead(channels)?
@@ -99,9 +101,8 @@ impl ReadyTrams {
         };
         // The motors move between detents. Sample their continuous pose,
         // keeping passenger visibility and the displayed image in step.
-        let trim = [desk, lever].map(|r| {
-            [r.opening, r.aft_opening].map(|u| (f64::from(u) - 0.5) * 16. * 0.024)
-        });
+        let trim = [desk, lever]
+            .map(|r| [r.opening, r.aft_opening].map(|u| (f64::from(u) - 0.5) * 16. * 0.024));
         let mut parts = [DMat4::IDENTITY; 3];
         if !matches!(display, Display::Mirrors | Display::Wing(_)) {
             for (part, matrix) in parts.iter_mut().enumerate() {
@@ -125,10 +126,12 @@ impl ReadyTrams {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[derive(Clone, Copy, Default, bytemuck::Zeroable, bytemuck::Pod)]
 pub(super) struct Vertex {
     position: [f32; 4],
     settings: u32,
+    eye: [f32; 4],
+    span: [f32; 2],
 }
 pub(crate) const SCREEN_BYTES: u64 = (size_of::<Vertex>() * 8) as u64;
 impl Views {
@@ -137,6 +140,7 @@ impl Views {
     pub(crate) fn update(
         &mut self,
         plan: &Plan,
+        origin: [f64; 3],
         clip: DMat4,
         queue: &wgpu::Queue,
         buffer: &wgpu::Buffer,
@@ -154,6 +158,21 @@ impl Views {
             self.valid = (self.valid + 1).min(4);
             Strip { row, preserve }
         });
+        // The large and inset views must sample the very same rays.
+        let mut glass = [Vertex::default(); 2];
+        if matches!(self.display, Display::Wing(_) | Display::Mirrors) {
+            for (index, v) in glass.iter_mut().enumerate().take(self.count()) {
+                let mount = if let Display::Wing(side) = self.display {
+                    side
+                } else {
+                    index
+                };
+                let lens = plan.lens(origin, mount);
+                v.settings = plan.mirror_glass(mount);
+                v.eye = lens.eye.extend(lens.normal_y).as_vec4().to_array();
+                v.span = lens.span.as_vec2().to_array();
+            }
+        }
         let vertices: [Vertex; 8] = std::array::from_fn(|idx| {
             let side = idx / 4;
             let x = (idx % 2) as f64;
@@ -162,13 +181,13 @@ impl Views {
                 let face = wing(mount, x, y);
                 return Vertex {
                     position: (clip * plan.cab * face.extend(1.)).as_vec4().to_array(),
-                    settings: plan.mirror_glass(mount),
+                    ..glass[0]
                 };
             }
             if self.display == Display::Mirrors {
                 return Vertex {
                     position: [(x * 2. - 1.) as f32, (1. - y * 2.) as f32, 0., 1.],
-                    settings: plan.mirror_glass(side),
+                    ..glass[side]
                 };
             }
             let slot = if matches!(self.display, Display::Desk(_)) {
@@ -196,6 +215,7 @@ impl Views {
             Vertex {
                 position,
                 settings: settings | (plan.controls << 20) | (u32::from(slot == 2) << 27),
+                ..Vertex::default()
             }
         });
         queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
@@ -211,6 +231,11 @@ impl Views {
 }
 
 impl Plan {
+    fn lens(&self, origin: [f64; 3], side: usize) -> Lens {
+        let observer = self.cab.inverse().transform_point3(origin.into());
+        Lens::new(side, self.trim[side], observer)
+    }
+
     /// Keeping the low 16 bits zero selects the mirror fragment.
     fn mirror_glass(&self, side: usize) -> u32 {
         (self.water << 16) | ((side as u32) << 22) | (self.clock << 23)
@@ -261,6 +286,7 @@ impl Plan {
             Display::Pair(pair) => pair[i],
             Display::Desk(ch) => ch,
         };
+        let mut mirror_aspect = 1.;
         let (part, position, dir, fov) = match channel {
             // Lens numbering follows the two monitor banks. Three door-side
             // cameras follow their own articulated section around corners.
@@ -301,15 +327,9 @@ impl Plan {
                 )
             }
             _ => {
-                // Trace the centre ray from the current driver's eye onto
-                // the silvered face. Use the same origin when selecting
-                // pedestrians and drawing the reflection. The convex
-                // field beyond the centre is approximated in mirrors.wgsl.
-                let (centre, normal) = cab::mirror_plane(i, self.trim[i]);
-                let eye = self.cab.inverse().transform_point3(origin.into());
-                let ray = (centre - eye).try_normalize().unwrap_or(-normal);
-                let reflected = ray - 2. * ray.dot(normal) * normal;
-                (self.cab, centre, reflected, 1.13)
+                let lens = self.lens(origin, i);
+                mirror_aspect = lens.span.x / lens.span.y;
+                (self.cab, lens.centre, lens.axis, 2. * lens.span.y.atan())
             }
         };
         let eye = part.transform_point3(position);
@@ -320,10 +340,10 @@ impl Plan {
             DVec3::Y
         };
         let view = DMat4::look_to_rh(eye, direction, up);
-        // Pixel aspect on the render target intentionally differs from the
-        // physical display. Project to the final panel aspect in all modes.
+        // CCTV covers its panel. A mirror only samples the curved footprint
+        // inside the larger rectangular cone captured by the rear pass.
         let aspect = match self.display {
-            Display::Mirrors | Display::Wing(_) => cab::glance::ASPECT,
+            Display::Mirrors | Display::Wing(_) => mirror_aspect,
             Display::Desk(_) => 0.224 / 0.167,
             _ => 0.228 / 0.16,
         };
@@ -388,7 +408,7 @@ mod tests {
             let sign = if side == 0 { -1. } else { 1. };
             for [pan, tilt] in [[0., 0.], [-0.17, 0.08], [0.12, -0.17]] {
                 plan.trim[side] = [pan, tilt];
-                let aim = dvec3(-1., -0.31 + tilt, sign * 0.185 + pan).normalize();
+                let aim = dvec3(-1., -0.231 + tilt, sign * 0.105 + pan).normalize();
                 let mut high = None;
                 for y in [-0.04, 0., 0.04] {
                     let head = cab::view::SEATED + DVec3::Y * y;

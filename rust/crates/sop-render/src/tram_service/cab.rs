@@ -393,7 +393,9 @@ pub(super) fn mirror_plane(side: usize, [pan, tilt]: [f64; 2]) -> (DVec3, DVec3)
     let s = if side == 0 { -1. } else { 1. };
     let middle = dvec3(0.5737, 0.353 + view::WINDOW, 0.34 + s * 1.39);
     let toward = (view::SEATED - middle).normalize();
-    let behind = dvec3(-1., -0.31 + tilt, s * 0.185 + pan).normalize();
+    // The narrower Z 600 field must retain a strip of the car flank
+    // and still cover the platform at the far doors.
+    let behind = dvec3(-1., -0.231 + tilt, s * 0.105 + pan).normalize();
     (middle, (toward + behind).normalize())
 }
 

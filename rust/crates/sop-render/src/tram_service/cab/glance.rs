@@ -5,8 +5,8 @@ use super::{view, wing};
 use glam::{DMat4, DVec3};
 use sop_core::Camera;
 
-pub(in crate::tram_service) const WIDTH: f64 = 0.158;
-pub(in crate::tram_service) const HEIGHT: f64 = 0.294;
+pub(in crate::tram_service) const WIDTH: f64 = 0.181;
+pub(in crate::tram_service) const HEIGHT: f64 = 0.366;
 pub(in crate::tram_service) const ASPECT: f64 = WIDTH / HEIGHT;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

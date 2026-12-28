@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::Result;
 mod monitors;
+mod optics;
 pub(super) use monitors::camera_mask;
 pub(crate) use monitors::{Display, SCREEN_BYTES, Strip};
 use std::sync::{Mutex, MutexGuard};
@@ -93,7 +94,7 @@ impl Mirrors {
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: size_of::<monitors::Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0=>Float32x4,1=>Uint32],
+                        attributes: &wgpu::vertex_attr_array![0=>Float32x4,1=>Uint32,2=>Float32x4,3=>Float32x2],
                     })],
                     compilation_options: Default::default(),
                 },

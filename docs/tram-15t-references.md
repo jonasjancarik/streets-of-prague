@@ -391,8 +391,10 @@ and estimated physics are documented separately and are not operating instructio
   identifies the mirror heater. The game places the centre of each
   reflection at the glass of the [modelled housing](../rust/crates/sop-render/src/tram_service/cab/geometry/wings.rs).
   Its central ray follows the actual eye height and the two-axis trim.
-  The convex field of view, edge distortion, heating response and rain
-  film are estimates. The inset and the large view use the same lens.
+  The [Kovoplast dimensions](#exterior-mirrors) determine the field of
+  view. The inset and mounted view both sample a spherical reflection.
+  Each side uses one rear camera at the glass centre, so parallax for
+  objects very close to the glass remains an approximation.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the passenger handset, white
   radio microphone, separate coiled leads and seven cab
