@@ -146,6 +146,43 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    clicked.add(name);
    trace('click',{index,name,x,y,time:s.progress.clock});
  };
+ // Hold a real edge picture. A manual orbit or a "view" command in
+ // the middle would mask a failed press or a failure to look back.
+ const glance=async side=>{
+   const name=side?'platform':'driver';
+   const before=s.camera;
+   const delta=(a,b)=>a.map((v,i)=>v-b[i]);
+   const length=a=>Math.hypot(...a);
+   const dot=(a,b)=>a.reduce((d,x,i)=>d+x*b[i],0);
+   const unit=a=>a.map(v=>v/length(a));
+   const facing=c=>unit(delta(c.target,c.eye));
+   const [x,y]=s.pointer_ui.tram_mirrors[side];
+   await call({op:'pointer',kind:'move',x,y});
+   const down=await call({op:'pointer',kind:'press'});
+   assert(down.pointer_consumed && down.pointer_ui.pressed);
+   s=await shot('turn-'+name,null,0,0,1,7);
+   assert(s.pointer_ui.pressed && s.camera.fov<before.fov);
+   const partial=dot(facing(before),facing(s.camera));
+   s=await shot('glance-'+name,null,0,0,1,14);
+   assert.equal(s.pointer_ui.tram_mirrors,null);
+   assert(s.pointer_ui.pressed && length(delta(before.eye,s.camera.eye))<.002);
+   const f=facing(before), [a,b,c]=before.up;
+   const right=unit([f[1]*c-f[2]*b,f[2]*a-f[0]*c,f[0]*b-f[1]*a]);
+   const centre=unit([.7097,.285,side?1.73:-1.05]);
+   const look=facing(s.camera);
+   assert(Math.abs(dot(right,look)-centre[2])<.001);
+   assert(Math.abs(dot(before.up,look)-centre[1])<.001);
+   assert(partial>dot(f,look)&&partial<.99999,'continuous head turn');
+   const fov=s.camera.fov;
+   assert(fov>18&&fov<32);
+   await letGo();
+   s=await shot('return-'+name,null,0,0,1,17);
+   assert.equal(s.pointer_ui.tram_mirrors.length,2);
+   assert.equal(s.camera.fov,before.fov);
+   assert(length(delta(facing(before),facing(s.camera)))<.001);
+   assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
+   trace('glance',{name,x,y,partial,fov,time:s.progress.clock});
+ };
  // Grab the rendered cylinder, then keep capture outside its bounds.
  const drag=async travel=>{
    s=await shot('grab-'+travel,'eye',.58,-.34);
@@ -330,6 +367,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(chair().height,0);
    assert.equal(chair().lift_mm,0);
    assert(Math.hypot(...s.camera.eye.map((x,i)=>x-seated[i]))<.001);
+   if(deskOnly) {
+     await glance(0);
+     await glance(1);
+   }
 
    await click('Flash');
    assert(panel().flash>0 && !panel().high_beam);

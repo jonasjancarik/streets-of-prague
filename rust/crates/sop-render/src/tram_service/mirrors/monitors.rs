@@ -318,8 +318,7 @@ impl Plan {
         // Pixel aspect on the render target intentionally differs from the
         // physical display. Project to the final panel aspect in all modes.
         let aspect = match self.display {
-            Display::Mirrors => W as f64 / H as f64,
-            Display::Wing(_) => 0.158 / 0.294,
+            Display::Mirrors | Display::Wing(_) => cab::glance::ASPECT,
             Display::Desk(_) => 0.224 / 0.167,
             _ => 0.228 / 0.16,
         };
@@ -411,6 +410,7 @@ mod tests {
                     let enlarged = plan.project(origin, 0, None);
                     plan.display = Display::Mirrors;
                     assert_eq!(enlarged.view, rear.view);
+                    assert_eq!(enlarged.projection, rear.projection);
                 }
             }
             plan.trim[side] = [0.; 2];

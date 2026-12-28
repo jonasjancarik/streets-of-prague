@@ -5,6 +5,7 @@ use crate::*;
 mod battery;
 mod doors;
 mod grip;
+mod mirrors;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
 use sop_app::persistence::preferences::SettingsTab;
@@ -365,7 +366,9 @@ enum Published {
     #[default]
     Empty,
     Card(CardWitness),
-    Street(Corners),
+    // Only the street view can hold a cab mirror. Keep its easing state
+    // across frames even when the corner HUD is disabled.
+    Street(Option<Corners>, Option<mirrors::Glance>),
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -385,12 +388,12 @@ impl State {
         self.corners().is_some_and(|c| c.fit == sop_render::street_touch::corners::Fit::Board)
     }
     fn corners(&self)->Option<Corners>{
-        if let Published::Street(c)=self.published {Some(c)} else {None}
+        if let Published::Street(c,_)=self.published {c} else {None}
     }
     pub(super) fn map_position(&self)->Option<[f64;2]>{self.position}
     fn release(&mut self, target: Option<Target>) -> Option<Target> {
         let pressed = self.pressed.take();
-        pressed.filter(|p| !p.taxi_pick() && pressed == target)
+        pressed.filter(|p| !p.taxi_pick() && p.mirror_key().is_none() && pressed == target)
     }
     // Touch ownership is separate from the mouse cursor. A release must
     // still pass the ordinary live panel, row, command and witness checks.
@@ -419,7 +422,7 @@ impl State {
             if self.pressed.is_some_and(corner) { self.pressed=None; }
             if matches!(self.capture,Capture::Touch(_,t) if corner(t)) { self.capture=Capture::None; }
         }
-        self.published=corners.map_or(Published::Empty,Published::Street);
+        self.published=Published::Street(corners,self.glance());
     }
     pub fn publish(&mut self, panel: Panel, layout: Option<sop_render::HudLayout>) {
         let layout = layout.filter(|_| !matches!(panel, Panel::None | Panel::Busy));
@@ -431,7 +434,7 @@ impl State {
         self.panel = panel;
         self.job=None;
         self.controls=None;
-        if panel!=Panel::None || self.corners().is_none() {
+        if panel!=Panel::None || !matches!(self.published,Published::Street(..)) {
             self.published=layout.map_or(Published::Empty,|l| Published::Card(l.into()));
         }
     }
@@ -843,10 +846,14 @@ impl App {
         }
         if self.phone_visible(panel) { return None; }
         if panel==Panel::None && state.panel==panel
-            && let Some((desk,witness))=self.driver_panel()
-            && let Some(button)=desk.hit(x,y) {
-            // Unique internal target marker. Never synthesize a keyboard event.
-            return Some(Target{panel,item:Some(button as usize),key:KeyCode::F24,witness});
+            && let Some((desk,witness))=self.driver_panel() {
+            if let Some(side)=desk.mirror_at(x,y) {
+                return Some(Target::mirror(side,witness));
+            }
+            if let Some(button)=desk.hit(x,y) {
+                // Unique internal target marker. Never synthesize a keyboard event.
+                return Some(Target{panel,item:Some(button as usize),key:KeyCode::F24,witness});
+            }
         }
         if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
             && self.audio_preferences.minimap() && self.map_available()
@@ -1501,6 +1508,7 @@ impl App {
                 if delta_y!=0. && self.driver_panel().is_some() {
                     let owner=self.tram_service.owner.as_mut().unwrap();
                     owner.cab_zoom=sop_render::tram_service::cab::view::wheel(owner.cab_zoom,delta_y);
+                    self.pointer.clear_glance();
                     self.pointer.pressed=None;
                     self.pointer.capture=Capture::None;
                     overlay_hit=true;
@@ -1756,10 +1764,12 @@ impl App {
             let (decrease,increase)=layout.and_then(|l|l.menu_arrows(row,text)).map_or((None,None),|[a,b]|(Some(a),Some(b)));
             serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.slider_item(current,i))),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
         }).collect();
-        let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.iter().map(|&key|panel.centre(key)).collect::<Vec<_>>());
+        let driver=self.driver_panel();
+        let mirrors=driver.as_ref().and_then(|(panel,_)|panel.mirror_centres());
+        let desk=driver.map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.iter().map(|&key|panel.centre(key)).collect::<Vec<_>>());
         let keys=desk.as_ref().map(|_|sop_render::tram_service::cab::BUTTONS.iter().map(|key|key.name()).collect::<Vec<_>>());
         let stroke=keys.as_ref().and_then(|_|self.window.as_ref()).map(|w|grip::Grip::stroke(w.inner_size().height));
-        serde_json::json!({"tram_duty":self.tram_duty_rect(),"tram_keys":keys,"tram_stroke_px":stroke,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
+        serde_json::json!({"tram_duty":self.tram_duty_rect(),"tram_keys":keys,"tram_stroke_px":stroke,"tram_panel":desk,"tram_mirrors":mirrors,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }

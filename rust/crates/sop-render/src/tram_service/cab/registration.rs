@@ -112,6 +112,7 @@ fn split_desk_tracks_both_service_car_photos() {
         footrest: 2,
         dispatch: false,
         calling: false,
+        insets: false,
     };
     let mut sq = 0.;
     let mut hits = 0;
@@ -235,6 +236,7 @@ fn lower_rack_matches_both_pictures_and_the_pickable_fascia() {
             footrest: 2,
             dispatch: false,
             calling: false,
+            insets: false,
         };
         let mut err = 0.;
         let mut count = 0;
@@ -313,6 +315,7 @@ fn door_view_of_9326_projects_the_real_controls() {
         footrest: 2,
         dispatch: false,
         calling: false,
+        insets: false,
     };
     let mut sum = 0.;
     for (key, [a, b]) in picks {
@@ -359,6 +362,7 @@ fn parked_controller_matches_both_photos_and_both_ends_remain_live() {
             footrest: 2,
             dispatch: false,
             calling: false,
+            insets: false,
         };
         let mut previous = None;
         let mut sum = 0.;

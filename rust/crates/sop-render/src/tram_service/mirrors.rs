@@ -11,8 +11,8 @@ pub(super) use monitors::camera_mask;
 pub(crate) use monitors::{Display, SCREEN_BYTES, Strip};
 use std::sync::{Mutex, MutexGuard};
 
-const W: u32 = 176;
-const H: u32 = 304;
+pub(super) const W: u32 = 176;
+pub(super) const H: u32 = 304;
 // Reserve for both sides at the highest supported MSAA even if AA changes
 // while driving. Four HDR/depth samples plus one resolved HDR pixel.
 pub(super) const TARGET_BYTES: u64 = 2 * W as u64 * H as u64 * (4 * (8 + 4) + 8);
@@ -176,14 +176,12 @@ impl Mirrors {
     ) {
         let w = extent.width() as f32;
         let h = extent.height() as f32;
-        let height = (h * 0.272).min(w * 0.30);
-        let width = height * W as f32 / H as f32;
         pass.set_pipeline(&self.pipeline[index]);
         pass.set_vertex_buffer(0, self.screens.slice(..));
         for (i, s) in views.sides[..views.count()].iter().enumerate() {
             if views.display == Display::Mirrors {
-                let x = if i == 0 { w * 0.012 } else { w * 0.988 - width };
-                pass.set_viewport(x, h * 0.26, width, height, 0., 1.);
+                let [x, y, width, height] = super::cab::glance::inset([w, h], i);
+                pass.set_viewport(x, y, width, height, 0., 1.);
             }
             pass.set_bind_group(0, &s.bind, &[]);
             let start = 4 * i as u32;

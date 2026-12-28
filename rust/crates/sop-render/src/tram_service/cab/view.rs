@@ -207,6 +207,7 @@ mod tests {
             footrest: 2,
             dispatch: false,
             calling: false,
+            insets: false,
         };
         for &key in BUTTONS {
             let (side, ..) = key.key();

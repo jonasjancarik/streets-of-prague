@@ -223,8 +223,10 @@ try{
    const keep=retain ? retain.has(label) : !compact ||
      /^(cab|over-shoulder|beside-seat|right-grab|unused-release|warning|door-switches|instruments|handover|stop-\d+|andel-exterior|andel-overhead|bridge|first-saloon|eight-channels|driver-mirror|platform-mirror)$/.test(label);
    const target=(suffix='')=>join(out,(keep ? label+suffix : 'checkpoint')+'.png');
-   await call({op:'view',view});
-   await call({op:'orbit',yaw,pitch});
+   if(view!==null){
+     await call({op:'view',view});
+     await call({op:'orbit',yaw,pitch});
+   }
    await step({},settle);
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.

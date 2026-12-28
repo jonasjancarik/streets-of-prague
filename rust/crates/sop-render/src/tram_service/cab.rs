@@ -4,6 +4,7 @@ use glam::{DMat4, DVec3, Quat, Vec3, dvec3, vec3};
 use sop_world::models::tram_service::Vertex;
 
 mod geometry;
+pub mod glance;
 pub(super) mod mask;
 #[cfg(test)]
 mod registration;
@@ -400,7 +401,7 @@ pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
     let (middle, normal) = mirror_plane(side, [0.; 2]);
     let right = DVec3::Y.cross(normal).normalize();
     let up = normal.cross(right);
-    middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
+    middle + right * ((u - 0.5) * glance::WIDTH) + up * ((0.5 - v) * glance::HEIGHT)
 }
 
 const HEADER: Vec3 = vec3(0.454, 0.493 + view::WINDOW as f32, 0.075);
@@ -501,6 +502,7 @@ pub struct Panel {
     footrest: u32,
     dispatch: bool,
     calling: bool,
+    insets: bool,
     size: [f64; 2],
 }
 impl crate::Renderer {
@@ -513,6 +515,11 @@ impl crate::Renderer {
         let stick = trams.frame.input.iter().find(|r| r.draw == LEVER)?;
         let glass = trams.frame.input.iter().find(|r| r.draw == WIPER)?;
         let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
+        let look = (DVec3::from(camera.target) - DVec3::from(camera.eye)).normalize();
+        let insets = camera.fov >= 47.
+            && trams
+                .cab_plan(cab, look, camera.fov)
+                .is_some_and(|p| p.display == super::mirrors::Display::Mirrors);
         Some(Panel {
             switches: Switches {
                 handset: ((glass.cab_indications >> 21) & 15) as f32 / 15.,
@@ -521,6 +528,7 @@ impl crate::Renderer {
                 ..Switches::read(&stick.instruments)
             },
             clip: p * v * cab,
+            insets,
             dispatch: (stick.cab_indications >> 11) & 3 == 2,
             calling: glass.instruments[3] as u32 >> 17 != 0,
             footrest: (stick.instruments[1] as u32 >> 5) & 7,
@@ -638,15 +646,14 @@ impl Panel {
         if c.w <= 0. || c.x.abs() > c.w || c.y.abs() > c.w {
             return None;
         }
-        Some([
-            (1. + c.x / c.w) * self.size[0] * 0.5,
-            (1. - c.y / c.w) * self.size[1] * 0.5,
-        ])
+        let x = (1. + c.x / c.w) * self.size[0] * 0.5;
+        let y = (1. - c.y / c.w) * self.size[1] * 0.5;
+        self.mirror_at(x, y).is_none().then_some([x, y])
     }
     pub fn hit(&self, x: f64, y: f64) -> Option<Button> {
         let u = 2. * x / self.size[0] - 1.;
         let v = 1. - 2. * y / self.size[1];
-        if u.abs() > 1. || v.abs() > 1. {
+        if u.abs() > 1. || v.abs() > 1. || self.mirror_at(x, y).is_some() {
             return None;
         }
         let mut nearest = f64::INFINITY;
@@ -727,6 +734,7 @@ mod tests {
                             clip: p * v,
                             dispatch,
                             calling,
+                            insets: false,
                             footrest: ((handle + 1.) * 2.) as u32,
                             lever: p * v * lever(handle, 0.),
                             size: [900. * aspect, 900.],
@@ -764,6 +772,7 @@ mod tests {
                         size: [900. * aspect, 900.],
                         dispatch: false,
                         calling: false,
+                        insets: false,
                         footrest: 2,
                     };
                     for key in [Button::Armrest, Button::SeatLower, Button::SeatRaise] {
@@ -786,6 +795,7 @@ mod tests {
                 clip: back,
                 dispatch: false,
                 calling: false,
+                insets: false,
                 footrest: 2,
                 lever: back * lever(0., 0.),
                 size: [900. * aspect, 900.],
@@ -817,6 +827,7 @@ mod tests {
             switches: Switches::default(),
             dispatch: false,
             calling: false,
+            insets: false,
             footrest: 2,
             size: [900.; 2],
         };

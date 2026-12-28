@@ -164,7 +164,10 @@ Check the space just in front of the tram with camera 5.
   left wing to clear them gradually. Fresh drops continue to form in rain.
   Look out each side window to see the image on its arm. At a normal
   forward field of view two additional edge insets help with blind spots.
-  Looking down or zooming into the controls clears these insets.
+  Hold either inset with the mouse or a finger to look at the mounted
+  mirror. Release to return to the previous view. Looking down or
+  zooming into the controls clears these insets. A glance turns the
+  head at the current seat height and leaves the mirror setting alone.
 * **Grab handle.** Click the upper lip near the left end of the right
   grab to press the duplicate announcement key inside the opening. It
   shares the stop and power logic of the speaker button on the panel.

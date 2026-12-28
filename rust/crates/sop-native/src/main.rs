@@ -5654,6 +5654,9 @@ impl App {
                 && self.input.throttle==0. && !self.input.handbrake && !self.suspended && !self.occluded);
             let desk_enabled=at_driver_eye && !self.photo.active() && !self.suspended && !self.occluded;
             let battery_key=self.pointer.battery_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
+            if !doors_resume {
+                self.pointer.advance_glance(self.scene_epoch,trams.ride.vehicle,desk_enabled,dt);
+            }
             trams.controls=sop_core::trams::manual::Controls{
                 outside_c,wet:weather.wet,rain:weather.rain as f32,movement:self.input.throttle,turn:self.input.steer,
                 grip,battery_key,
@@ -10560,6 +10563,9 @@ impl App {
                     if let Some(desk)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
                         sop_render::tram_service::cab::view::apply_seated(&mut camera,frame,
                             owner.cab_zoom,self.game.orbit_yaw,self.game.orbit_pitch,desk.panel.chair.offset());
+                        if let Some((side,phase))=self.pointer.glance_for(self.scene_epoch,v.id) {
+                            side.look(&mut camera,frame,phase);
+                        }
                     } else {
                         let eye=frame.w_axis.truncate();
                         camera.eye=eye.to_array();
