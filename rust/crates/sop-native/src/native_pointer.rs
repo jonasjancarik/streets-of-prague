@@ -3,6 +3,7 @@
 //! the same commands, validation, confirmations and storage/restore ownership.
 use crate::*;
 mod battery;
+mod doors;
 mod grip;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
@@ -1143,7 +1144,10 @@ impl App {
             self.pointer.cancel_lever();
             return Ok(());
         }
-        if g.update(point) {self.tram_tip_right()?;}
+        if g.update(point) {
+            let closing=self.tram_tip_right()?;
+            if let Capture::Grip(g)=&mut self.pointer.capture {g.closing=closing;}
+        }
         if let Some(window)=&self.window {window.request_redraw();}
         Ok(())
     }
@@ -1166,7 +1170,7 @@ impl App {
         let input=if matches!(self.pointer.capture,Capture::Touch(finger,_) if finger==id) {
             if matches!(phase,Phase::Move)
                 && let Capture::Touch(_,held)=self.pointer.capture
-                && held.battery_key().is_some() && self.pointer_target(x,y)!=Some(held) {
+                && held.momentary() && self.pointer_target(x,y)!=Some(held) {
                 self.pointer.capture=Capture::None;
             }
             if !matches!(phase,Phase::End|Phase::Cancel) {return Ok(true);}
@@ -1305,7 +1309,7 @@ impl App {
                     w.request_redraw();
                 }
                 let target = self.pointer_target(x, y);
-                if self.pointer.pressed.is_some_and(|t| t.battery_key().is_some() && target!=Some(t)) {
+                if self.pointer.pressed.is_some_and(|t| t.momentary() && target!=Some(t)) {
                     self.pointer.pressed=None;
                 }
                 if let Some(window) = &self.window
@@ -1357,6 +1361,10 @@ impl App {
                         self.pointer.capture=Capture::Grip(grip::Grip::begin(target,[x,y],w.inner_size().height));
                         self.tram_panel_action(sop_render::tram_service::cab::Button::Grip)?;
                     }
+                    if let Some(button)=target.door_key() {
+                        if self.profile_frame_pending() {return Ok(true);}
+                        self.tram_panel_action(button)?;
+                    }
                     // Retain capture to consume the matching mouse or touch
                     // release even when the selection changed the panel.
                     self.pointer.pressed = Some(target);
@@ -1391,7 +1399,7 @@ impl App {
                 if let Some(target) = self.pointer.release(target) && !moved {
                     if panel==Panel::None && target.key==KeyCode::F24
                         && let Some(button)=target.item.and_then(|i|sop_render::tram_service::cab::BUTTONS.get(i)) {
-                        self.tram_panel_action(*button)?;
+                        if target.door_key().is_none() {self.tram_panel_action(*button)?;}
                     } else if target.closes_settings() {
                         self.keep_level_without_menu();
                         self.leave_settings_tab()?;

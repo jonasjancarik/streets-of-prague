@@ -407,6 +407,7 @@ impl Mesh<'_> {
             if matches!(
                 button,
                 Bell | Grip
+                    | RailRelease
                     | RailAnnounce
                     | CabDoorToggle
                     | Flash

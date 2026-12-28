@@ -302,7 +302,13 @@ and estimated physics are documented separately and are not operating instructio
   covers the left pedal and SKLUZ key, automatic sanding under braking,
   the three pairs of sanders and yellow drive bars during slip control.
 * [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
-  operation, automatic closing and obstruction handling. The two collector keys are described on page 6.
+  operation, automatic closing and obstruction handling. Page 6 places the
+  second demand switch **on the side of the right grab** and calls for
+  approximately half a second of pressure. Page 7 ties the departure
+  warning to the close key or a sideways tip of the master controller.
+  The game retains a minimum three-second warning for a tap, extends it
+  for a longer hold and waits for passenger clearance. The two collector
+  keys are described on page 6.
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
   automatic heater cutouts and the battery circuit. For the three LEDs
   to the left of the speedometer, yellow means normal operation and
@@ -318,10 +324,15 @@ and estimated physics are documented separately and are not operating instructio
   and default channel pairs in AUTO1–3 are estimates. The same page
   reserves CCTV brightness and switch-off for the F menu. The four
   levels and the use of keys 7 and 8 in the camera submenu are adaptations.
-* [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) shows the second door release below the mirror controls and the additional
-  announcement key inside the grab. In the [full-size right wing photograph](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg)
-  the small grey rim is just visible along the lower edge, left of the
-  centre of the opening. The diameter, angle and stroke are estimates.
+* [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) points to the release on the left return
+  of the right grab and describes the announcement switch on the inside.
+  The dark outer rim is visible in the [over-seat view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+  around (825, 583) at 1280 × 960. The [right wing close-up](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg)
+  cuts off most of the opening. The size, angle, exact inner position
+  and travel of the two buttons are estimates. The separate unmarked
+  green lens below the mirror pad is visible in the [lamp test](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6.jpg).
+  The corresponding black key has no verified function in these sources
+  and has no command in the simulation.
   The page also covers mirror adjustment and the emergency brake display.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the passenger handset, white

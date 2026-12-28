@@ -5652,14 +5652,24 @@ impl App {
             let grip=self.pointer.lever_input(self.scene_epoch,trams.ride.vehicle,
                 at_driver_eye && !self.photo.active()
                 && self.input.throttle==0. && !self.input.handbrake && !self.suspended && !self.occluded);
-            let battery_key=self.pointer.battery_input(self.scene_epoch,trams.ride.vehicle,
-                at_driver_eye && !self.photo.active() && !self.suspended && !self.occluded);
+            let desk_enabled=at_driver_eye && !self.photo.active() && !self.suspended && !self.occluded;
+            let battery_key=self.pointer.battery_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
             trams.controls=sop_core::trams::manual::Controls{
                 outside_c,wet:weather.wet,movement:self.input.throttle,turn:self.input.steer,
                 grip,battery_key,
                 brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag)),
             };
             if let Some(crowd)=&mut self.city_crowd{
+                // A suspended alighter resumes the same door step. It must
+                // not count the same tick twice towards the grab release.
+                if !doors_resume {
+                    let contact=self.pointer.door_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
+                    if trams.ride.vehicle.and_then(|id|trams.service.actor_mut(id))
+                        .and_then(|v|v.manual.as_mut()).is_some_and(|d|contact.apply(d,dt))
+                        && trams.open_doors(sop_render::tram_service::cab::Button::RailRelease,crowd,&mut random)? {
+                        self.statistics.did(crate::native_statistics::Event::Doors);
+                    }
+                }
                 let protected=traffic.mounted_riders()+motion.mounted_riders();let waiting=trams.ride.vehicle.is_some_and(|id|self.stop_waiting.waiting_for_tram(id));
                 let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,waiting,&mut random,&mut|p|{
                     gpu.renderer.simple_people_ready()&&(self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)))

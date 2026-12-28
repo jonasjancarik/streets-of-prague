@@ -228,7 +228,6 @@ impl Button {
                 | Fog
                 | CabDoorOpen
                 | CabDoorClose
-                | MirrorRelease
                 | ShadeUp
                 | ShadeDown
                 | BatteryOn
@@ -288,7 +287,15 @@ const PIVOT: Vec3 = vec3(0.588, -0.454, -0.353);
 const BELL: Vec3 = vec3(0., 0.200, 0.058);
 const FLASH_Z: f32 = -0.056;
 // Centreline of the grab at the inside announcement key.
-const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
+const GRAB: Vec3 = vec3(-0.066, -0.123, -0.092);
+const GRAB_END: f32 = 0.151;
+const GRAB_BEND: f32 = 0.026;
+const RELEASE_AXIS: Vec3 = vec3(-0.8, 0., -0.6);
+const RELEASE_HUB: Vec3 = vec3(
+    GRAB.x + GRAB_BEND * (1. + RELEASE_AXIS.x),
+    GRAB.y,
+    -GRAB_END + GRAB_BEND * (1. + RELEASE_AXIS.z),
+);
 const GRAB_TRAVEL: f32 = 0.003;
 const DECK: f32 = -1.160;
 const JAMB: Vec3 = vec3(-0.385, -0.369, 1.392);
@@ -455,7 +462,7 @@ impl Switches {
             * match key {
                 Bell => BELL_TRAVEL,
                 Flash => FLASH_TRAVEL,
-                RailAnnounce => GRAB_TRAVEL,
+                RailAnnounce | RailRelease => GRAB_TRAVEL,
                 SandPedal | BellPedal => 0.008,
                 Open | First | Close | Release => 0.0028,
                 Emergency | Rescue | Grip | TurnLeft | TurnRight | ApexDispatch | ApexMenu
@@ -544,6 +551,14 @@ impl Panel {
                     glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
                     (JAMB + Vec3::Z * travel).as_dvec3(),
                 );
+        }
+        if key == Button::RailRelease {
+            // The side plunger sits on the left elbow of the right grab.
+            let (origin, q) = plate(2);
+            let at = RELEASE_HUB + RELEASE_AXIS * (0.021 - travel);
+            let tilt = q * Quat::from_rotation_arc(-Vec3::X, RELEASE_AXIS);
+            return self.clip
+                * DMat4::from_rotation_translation(tilt.as_dquat(), (origin + q * at).as_dvec3());
         }
         if key == Button::RailAnnounce {
             // The hand wraps over the top of the grab. Pick the near

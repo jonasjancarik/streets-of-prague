@@ -1,11 +1,10 @@
-//! Right shelf grab, formed around an actual opening. The second
-//! announcement switch is on the inside, near the left return (DPP p.10).
+//! Right shelf grab. Hold the outboard switch for demand release. The
+//! inside switch is for stop announcements (DPP pp.6,10).
 use super::*;
 
 const CARBON: u32 = 71;
 const PLUNGER: u32 = 86;
-const END: f32 = 0.151;
-const BEND: f32 = 0.026;
+const RELEASE: u32 = 231;
 const RADIUS: f32 = 0.0165;
 const STEPS: usize = 6;
 const SIDES: usize = 16;
@@ -23,9 +22,10 @@ impl Mesh<'_> {
                 let x = if k == 0 {
                     -0.006
                 } else {
-                    GRAB.x + BEND * (1. - s)
+                    GRAB.x + GRAB_BEND * (1. - s)
                 };
-                let centre = vec3(x, GRAB.y, end * (END - BEND * (1. - c)));
+                let y = if k == 0 { -0.146 } else { GRAB.y };
+                let centre = vec3(x, y, end * (GRAB_END - GRAB_BEND * (1. - c)));
                 let outward = vec3(-s, 0., end * c);
                 let ring: [u16; SIDES] = std::array::from_fn(|i| {
                     let (vertical, radial) = (i as f32 * TAU / SIDES as f32).sin_cos();
@@ -48,27 +48,31 @@ impl Mesh<'_> {
                 last = Some(ring);
             }
         }
-        // The finger curls over the bar into the opening. Leave just
-        // the satin upper edge of the switch visible when seated.
+        self.grab_switch(RELEASE_HUB, RELEASE_AXIS, RELEASE);
+        // Fingers curl over the bar into the opening. Only the satin
+        // upper edge of the inner switch is visible when seated.
+        self.grab_switch(GRAB, vec3(0.8, 0.6, 0.), PLUNGER);
+    }
+
+    fn grab_switch(&mut self, hub: Vec3, axis: Vec3, tag: u32) {
         let start = self.n;
-        let axis = vec3(0.8, 0.6, 0.);
         self.turned(
-            GRAB,
+            hub,
             axis,
             &[
                 (0.008, 0.012, BLACK, SEAL),
                 (0.016, 0.012, BLACK, SEAL),
                 (0.017, 0.009, BLACK, SEAL),
-                (0.015, 0.008, GRAPHITE, PLUNGER),
-                (0.020, 0.008, GREY, PLUNGER),
-                (0.021, 0.006, GREY, PLUNGER),
-                (0.021, 0., BLACK, PLUNGER),
+                (0.015, 0.008, GRAPHITE, tag),
+                (0.020, 0.008, GREY, tag),
+                (0.021, 0.006, GREY, tag),
+                (0.021, 0., BLACK, tag),
             ],
             14,
         );
         let travel = -(self.rot * axis * GRAB_TRAVEL);
         for v in &mut self.out[start..self.n] {
-            if v.glow == PLUNGER as f32 {
+            if v.glow == tag as f32 {
                 v.opening = travel.to_array();
             }
         }

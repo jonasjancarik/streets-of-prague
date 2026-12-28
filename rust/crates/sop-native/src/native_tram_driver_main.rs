@@ -227,19 +227,23 @@ impl App {
             .map_err(|e| anyhow::anyhow!("tram driver camera: {e:?}"))?;
         Ok(true)
     }
-    pub(super) fn tram_tip_right(&mut self) -> Result<()> {
-        if self.profile_frame_pending() { return Ok(()); }
-        let Some(owner)=self.tram_service.owner.as_mut() else {return Ok(())};
-        let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
-        let Some(d)=v.manual.as_mut() else {return Ok(())};
-        let Some(c)=d.t15.as_mut() else {return Ok(())};
+    pub(super) fn tram_tip_right(&mut self) -> Result<bool> {
+        if self.profile_frame_pending() { return Ok(false); }
+        let Some(owner)=self.tram_service.owner.as_mut() else {return Ok(false)};
+        let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(false)};
+        let Some(d)=v.manual.as_mut() else {return Ok(false)};
+        let Some(c)=d.t15.as_mut() else {return Ok(false)};
         let open=d.doors || owner.passengers.open_pending();
-        if c.tip_right(v.speed,open,d.locked) {
-            self.tram_panel_action(sop_render::tram_service::cab::Button::Close)?;
-        } else if let Some(sound)=&self.sound {
+        let closing=c.tip_right(v.speed,open,d.locked);
+        if let Some(sound)=&self.sound {
             sound.tram_key(crate::audio::TramKey::Cap);
         }
-        Ok(())
+        if closing {
+            // Operate the same circuit without animating a second hand
+            // pressing the red button on the other side of the cab.
+            self.tram_driver_key(KeyCode::KeyX)?;
+        }
+        Ok(closing)
     }
     pub(super) fn tram_panel_action(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {
         use sop_render::tram_service::cab::Button::*;
@@ -252,6 +256,7 @@ impl App {
         c.feedback(button as u8+1);
         let p=&mut c.panel;
         let kmh=v.speed*3.6;
+        if button==RailRelease {p.demand_s=0.;}
         if matches!(button,BatteryOn|BatteryOff) {
             // A release between two fixed ticks still separates two presses.
             p.startup.key=sop_core::trams::t15::BatteryKey::Released;
@@ -271,7 +276,7 @@ impl App {
                 BellPedal | SandPedal => TramKey::Pedal,
                 Volume => TramKey::Preview,
                 Emergency | Rescue | BatteryOn | BatteryOff | Intercom => TramKey::Latch,
-                Open | First | Close | Release | CabDoorToggle | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
+                Open | First | Close | Release | RailRelease | RailAnnounce | CabDoorToggle | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
                 _ => TramKey::Membrane,
             });
         }
@@ -401,7 +406,7 @@ impl App {
             }
             // Door commands are directional. A second click on Open must
             // never start the warning while a passenger is still entering.
-            Open | First | Release | MirrorRelease if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
+            Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
                 return self.tram_door_command(button);
             }
             Close if d.duty.as_ref().is_some_and(|r|r.held!=0) => {
@@ -418,12 +423,11 @@ impl App {
                     run.begin_exchange();
                 }
             }
-            Open | First | Release | MirrorRelease | Close => {}
+            Open | First | Release | RailRelease | Close => {}
         }
         Ok(())
     }
     fn tram_door_command(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {
-        use sop_render::tram_service::cab::Button;
         self.statistics.did(crate::native_statistics::Event::Doors);
         let owner = self.tram_service.owner.as_mut().unwrap();
         let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
@@ -437,16 +441,7 @@ impl App {
                 owner.passengers.close(&mut owner.service, crowd)?;
             }
         } else {
-            // Every request, including X after a cancelled capacity wait,
-            // supplies its own release mode.
-            if let Some(run)=run {
-                if run.closing>0. {
-                    if button!=Button::Open || !run.exchanged {return Ok(());}
-                }
-                run.released=u8::from(button==Button::First);
-                run.demand=matches!(button,Button::Release|Button::MirrorRelease);
-            }
-            owner.passengers.open(&mut owner.service,id,crowd,&mut || self.random.draw())?;
+            owner.open_doors(button,crowd,&mut || self.random.draw())?;
         }
         Ok(())
     }

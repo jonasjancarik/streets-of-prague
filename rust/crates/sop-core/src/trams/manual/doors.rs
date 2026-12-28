@@ -7,6 +7,8 @@ pub struct Duty {
     pub exchanged: bool,
     pub overspeed_s: f64,
     pub warning: f64,
+    /// A physical close contact can extend the departure warning.
+    pub close_held: bool,
     pub closing: f64,
     pub obstructed: u8,
     /// One bit per requested portal. Outside demand mode zero selects all.
@@ -71,6 +73,17 @@ impl Duty {
         }
     }
 
+    /// Keep a positive warning until the driver lets go. Even a quick
+    /// tap gives the minimum warning. Do not start a second timer on release.
+    pub fn advance_warning(&mut self, dt: f64) -> bool {
+        if self.warning <= 0. {
+            return false;
+        }
+        let floor = if self.close_held { f64::EPSILON } else { 0. };
+        self.warning = (self.warning - dt).max(floor);
+        self.warning == 0.
+    }
+
     pub fn close_doors(&mut self) {
         self.released = 0;
         self.demand = false;
@@ -109,7 +122,7 @@ impl Duty {
     /// never reopening a portal that already proved closed in automatic mode.
     pub fn advance_doors(&mut self, dt: f64, occupied: u8) {
         if self.warning > 0. {
-            self.warning = (self.warning - dt).max(0.);
+            self.advance_warning(dt);
             return;
         }
         self.obstructed = 0;
@@ -188,6 +201,59 @@ fn rear_threshold_holds_traction_until_clear() {
     run.advance_doors(0.8, 0);
     assert_eq!(run.closing, 0.);
     assert_eq!(run.obstructed, 0);
+}
+
+#[test]
+fn closing_cannot_outrun_a_held_switch_or_restart_the_warning_on_release() {
+    let mut run = Duty::default();
+    run.begin_exchange();
+    run.request_close();
+    run.close_held = true;
+    for _ in 0..240 {
+        assert!(!run.advance_warning(1. / 60.));
+    }
+    assert!(run.warning > 0.);
+    assert_eq!(run.open_mask(), ALL);
+    run.close_held = false;
+    assert!(run.advance_warning(1. / 60.));
+    assert!(!run.advance_warning(1. / 60.));
+    run.close_doors();
+    run.advance_doors(TRAVEL, 0);
+    assert_eq!(run.open_mask(), 0);
+
+    run.begin_exchange();
+    run.request_close();
+    run.close_held = true;
+    run.advance_warning(0.5);
+    run.close_held = false;
+    assert!(!run.advance_warning(2.4));
+    assert!(run.advance_warning(0.11));
+    run.request_close();
+    run.begin_exchange();
+    assert!(!run.advance_warning(5.));
+    assert_eq!(run.open_mask(), ALL);
+}
+
+#[test]
+fn a_new_warning_after_a_blocked_door_also_waits_for_the_driver() {
+    let mut run = Duty {
+        released: 1,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    run.close_doors();
+    run.held = 1;
+    run.request_close();
+    run.close_held = true;
+    for _ in 0..5 {
+        run.advance_doors(1., 0);
+    }
+    assert_eq!(run.strokes[0], TRAVEL);
+    assert_eq!(run.open_mask(), 1);
+    run.close_held = false;
+    run.advance_doors(0.01, 0);
+    run.advance_doors(TRAVEL, 0);
+    assert_eq!(run.open_mask(), 0);
 }
 
 #[test]

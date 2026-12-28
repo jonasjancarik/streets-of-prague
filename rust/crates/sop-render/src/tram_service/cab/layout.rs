@@ -101,7 +101,7 @@ define_controls! {
     ApexTraffic = (3, 145, 71, 169, 22),
     ApexVehicle = (3, 145, 96, 169, 22),
     ApexOperations = (3, 145, 121, 169, 22),
-    MirrorRelease = (1, 39, 227, 19, 19),
+    RailRelease = (7, 0, 0, 30, 30),
     RailAnnounce = (7, 0, 0, 36, 26),
     CabDoorToggle = (8, 0, 0, 38, 38),
     Intercom = (5, 53, 191, 52, 207),

@@ -8,6 +8,7 @@ enum Axis {
     Undecided,
     Thrust,
     Tip,
+    Returned,
 }
 
 #[derive(Clone, Copy)]
@@ -18,6 +19,7 @@ pub(super) struct Grip {
     stroke: f32,
     axis: Axis,
     travel: f32,
+    pub(super) closing: bool,
 }
 
 impl Grip {
@@ -29,7 +31,12 @@ impl Grip {
             stroke: Self::stroke(height),
             axis: Axis::Undecided,
             travel: 0.,
+            closing: false,
         }
+    }
+
+    pub(super) fn tipped(self) -> bool {
+        self.axis == Axis::Tip
     }
 
     pub(super) fn stroke(height: u32) -> f32 {
@@ -52,6 +59,11 @@ impl Grip {
             if dy.abs() > 0.075 && dy.abs() >= dx.abs() * 0.5 {
                 self.axis = Axis::Thrust;
             }
+        }
+        // Leave the lateral detent only once and keep the longitudinal
+        // lock until the hand is lifted. Give shaky hands some hysteresis.
+        if self.tipped() && dx < 0.18 {
+            self.axis = Axis::Returned;
         }
         if self.axis == Axis::Thrust {
             self.travel = dy.clamp(-1.4, 1.);
@@ -109,6 +121,11 @@ mod tests {
         assert!(!g.update([405., 501.]));
         assert!(g.update([490., 505.]));
         assert!(!g.update([550., 100.]));
+        assert!(g.tipped());
+        assert!(!g.update([400., 500.]));
+        assert!(!g.tipped());
+        assert!(!g.update([550., 100.]));
+        assert!(!g.tipped());
         assert_eq!(g.input(), Lever::Coast);
     }
     #[test]

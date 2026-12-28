@@ -240,6 +240,36 @@ impl State {
     pub fn active(&self) -> bool {
         self.ride.vehicle.is_some()
     }
+    /// Every fresh request supplies its own release mode, including X
+    /// after a capacity wait. Check a delayed contact on the actual edge:
+    /// the car may already be moving, unpowered or exchanging passengers.
+    pub(crate) fn open_doors(
+        &mut self,
+        button: sop_render::tram_service::cab::Button,
+        crowd: &mut crate::native_crowd::NativeCrowd,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool> {
+        use sop_render::tram_service::cab::Button;
+        use sop_core::trams::t15::Supply;
+        let Some(id) = self.ride.vehicle else {return Ok(false);};
+        let Some(v) = self.service.actor_mut(id) else {return Ok(false);};
+        let Some(d) = v.manual.as_mut() else {return Ok(false);};
+        if button == Button::RailRelease && (v.speed != 0. || d.locked || d.doors
+            || self.passengers.vehicle.is_some() || self.passengers.open_pending()
+            || d.t15.is_none_or(|c| c.panel.supply == Supply::Disconnected || c.panel.starting()))
+        {
+            return Ok(false);
+        }
+        if let Some(run) = &mut d.duty {
+            if run.closing > 0. && (button != Button::Open || !run.exchanged) {
+                return Ok(false);
+            }
+            run.released = u8::from(button == Button::First);
+            run.demand = matches!(button, Button::Release | Button::RailRelease);
+        }
+        self.passengers.open(&mut self.service, id, crowd, random)?;
+        Ok(self.passengers.vehicle == Some(id) || self.passengers.open_pending())
+    }
     pub fn driving(&self)->bool{self.ride.vehicle.is_some_and(|id|self.service.driven(id))}
     /// Source TramStreetView.eye: the canonical seat transformed by the SAME
     /// live open path, ground support, root and bogie pitch as its drawn body.

@@ -449,8 +449,8 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let light=select(.012,.43,lit)+select(0.,.26,slot==104u);
         return (i.c*(room+light)+sky*day*(.086*pow(shiny,31.)+.043*fresnel))*(1.-.94*icon);
     }
-    if tag==86u {
-        // Small satin plunger inset into the back of the right grab.
+    if tag==86u || tag==231u {
+        // Satin plungers on the side and back of the right grab.
         let glint=pow(shiny,38.)*.15+.31*fresnel+.55*max(n.y,0.);
         return room*(.39+glint)*(vec3f(.207,.22,.236)+.42*i.c);
     }

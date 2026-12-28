@@ -105,7 +105,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await advance({},30);
    }
  };
- const click=async name=>{
+ const press=async name=>{
    const index=layout.indexOf(name);
    assert(index>=0,'unknown control '+name);
    let points=(await call({op:'status'})).pointer_ui?.tram_panel;
@@ -120,11 +120,20 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    assert(points?.[index],'key not visible '+name+' '+JSON.stringify(points));
    const [x,y]=points[index];
-   for(const kind of ['move','press','release']){
+   for(const kind of ['move','press']){
      s=await call({op:'pointer',kind,...(kind==='move'?{x,y}:{})});
      assert(!s.error,s.error);
      if(kind!=='move')assert(s.pointer_consumed,'missed button '+name);
    }
+   return {index,x,y};
+ };
+ const letGo=async()=>{
+   s=await call({op:'pointer',kind:'release'});
+   assert(s.pointer_consumed && !s.pointer_ui.pressed,'release captured desk contact');
+ };
+ const click=async name=>{
+   const {index,x,y}=await press(name);
+   await letGo();
    assert.equal(manual().t15.pressed,index+1,'wrong control '+name);
    clicked.add(name);
    trace('click',{index,name,x,y,time:s.progress.clock});
@@ -147,11 +156,21 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await move(.5,0);
      assert(panel().tilt>0 && !panel().cab_open);
      assert(!manual().locked && !run().warning && !manual().t15.roll_release);
-   }else if(travel==='tip'){
+   }else if(travel==='tip'||travel==='tip-hold'){
      await move(.5,0);
      assert(panel().tilt>0 && run().warning>0);
      await move(.75,.6);
      assert(run().warning>0,'tip is one shot');
+     const prolonged=travel==='tip-hold';
+     await advance({},prolonged?207:36);
+     assert(panel().tilt>.12 && run().close_held && run().warning>0);
+     assert(manual().locked && run().strokes.some(t=>t>.7));
+     if(prolonged){
+       trace('warn-held',{source:'grip',time:s.progress.clock,warning:run().warning});
+       await move(.05,0);
+       await advance({},3);
+       assert(!run().close_held && run().warning===0);
+     }
    }else if(travel==='blocked'){
      await move(0,1);
      await advance({},36);
@@ -316,7 +335,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().radio.channel,'Idle');
    await click('RailAnnounce');
    assert.equal(panel().announcement,0);
-   await click('MirrorRelease');
+   await click('RailRelease');
+   await press('RailRelease');
+   await advance({},36);
+   await letGo();
    assert(!manual().locked && !run().demand);
    assert.equal(meters().battery_v,0);
    assert.equal(meters().line_a,0);
@@ -329,10 +351,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('BatteryOn');
    assert.equal(panel().supply,'Disconnected','a tap must not connect the battery');
    const contact=async frames=>{
-     const index=layout.indexOf('BatteryOn');
-     const [x,y]=(await call({op:'status'})).pointer_ui.tram_panel[index];
-     await call({op:'pointer',kind:'move',x,y});
-     assert((await call({op:'pointer',kind:'press'})).pointer_consumed);
+     await press('BatteryOn');
      await advance({},frames);
      assert.equal(panel().startup.key,'On');
      trace('battery-contact',{frames,time:s.progress.clock,...panel().startup,supply:panel().supply});
@@ -931,7 +950,22 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(run().released,1);
      await advance({},60);
      assert(manual().locked);
-     await click('Close');
+     // The first three seconds are a minimum. Both the red button
+     // and the tipped lever have to keep the warning live beyond it.
+     const close=await press('Close');
+     assert(run().warning>0 && manual().t15.pressed===close.index+1);
+     await advance({},207);
+     assert(run().close_held && run().warning>0 && run().strokes[0]>.7);
+     assert(manual().locked && manual().t15.feedback_left>=.099);
+     trace('warn-held',{source:'red',time:s.progress.clock,warning:run().warning});
+     await letGo();
+     await advance({},3);
+     assert(!run().close_held && run().warning===0 && run().closing>0);
+     await awaitClosure(90);
+     assert(!manual().locked);
+     await click('First');
+     await advance({},24);
+     await drag('tip-hold');
      await awaitClosure(90);
      assert(!manual().locked);
      assert.equal(run().served,1);
@@ -939,10 +973,31 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(s.trams.runtime.passengers.off,off);
      await click('Automatic');
      assert(run().automatic);
-     // The second release lives under the mirror controls. Both routes
-     // must select the very same per-door demand logic.
-     await click('MirrorRelease');
-     assert(run().demand);
+     // The duplicate release is on the outside of the right-hand
+     // grab. Neither a tap nor two partial holds can add up to a request.
+     s=await shot('right-grab','eye',-.42,-.33);
+     await click('RailRelease');
+     assert(!manual().locked && !run().demand);
+     const rail=await press('RailRelease');
+     await advance({},29);
+     assert(!manual().locked && !run().demand);
+     assert.equal(manual().t15.pressed,rail.index+1);
+     await letGo();
+     await press('RailRelease');
+     await advance({},24);
+     assert(!manual().locked && !run().demand);
+     await call({op:'pointer',kind:'move',x:20,y:20});
+     await advance({},10);
+     assert(!s.pointer_ui.pressed && !manual().locked && !run().demand);
+     await call({op:'pointer',kind:'release'});
+     await press('RailRelease');
+     await advance({},29);
+     assert(!manual().locked && !run().demand);
+     await advance({},1);
+     assert(run().demand && manual().locked,'continuous half second on grab');
+     assert(manual().t15.feedback_left>=.099);
+     trace('grab-demand',{time:s.progress.clock,ticks:30,selected:run().released});
+     await letGo();
      await awaitClosure(90);
      assert(!manual().locked);
      await click('Release');

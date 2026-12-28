@@ -98,10 +98,14 @@ Check the space just in front of the tram with camera 5.
   holding brake on a slope. Traction stays blocked until the door seats. The footrest has five positions. Each of
   the three heating circuits has its own ten-minute timer in the game.
 * **Door cluster** on the right, top row. Green opens all doors at a stop
-  or cancels an active warning. Red warns and closes. On the lower row,
-  green selects just the first passenger door and yellow releases doors
-  on demand. The unlabelled button under the mirror controls also releases
-  doors on demand. In scheduled service, waiting people use their nearest entrance.
+  or cancels an active warning. Pressing red starts the warning. Keep it
+  down, or keep the master controller tipped to the right, to prolong
+  the warning beyond the three-second minimum. Let go to allow closure.
+  On the lower row, green selects just the first passenger door and
+  yellow releases doors on demand. A second release is on the left bend
+  of the right grab. **Hold the side button for half a second** without
+  sliding off. The button inside the grab announces the stop. In scheduled
+  service, waiting people use their nearest entrance.
   The game distributes alighters across the sections because it does not
   track individual seats. With automatic mode enabled each released door
   waits for its own passengers, gives a warning and closes independently.

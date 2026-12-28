@@ -130,6 +130,26 @@ fn split_desk_tracks_both_service_car_photos() {
     let rms = (sq / f64::from(hits)).sqrt();
     eprintln!("{hits} key centres over the seat at 1280 × 960, {rms:.2} px RMS");
     assert_eq!(hits, 22);
+    // U7 shows the dark rim at the left return. The inner switch
+    // itself is hidden behind the tube. Its near lip gets its own hit.
+    let [x, y] = panel.centre(RailRelease).unwrap();
+    assert!((x - 825.).hypot(y - 583.) < 12.);
+    let [u, v] = panel.centre(RailAnnounce).unwrap();
+    assert!(u > x + 24.);
+    for (key, a, b) in [(RailRelease, x, y), (RailAnnounce, u, v)] {
+        let pressed = Panel {
+            switches: super::Switches {
+                pressed: key as u32 + 1,
+                pressure: 1.,
+                ..Default::default()
+            },
+            ..panel
+        };
+        assert_eq!(pressed.hit(a, b), Some(key));
+        let shift = pressed.plane(key).w_axis - panel.plane(key).w_axis;
+        let delta = panel.clip.inverse() * shift;
+        assert!((delta.length() - 0.003).abs() < 1e-6);
+    }
     assert!(rms < 12., "{rms:.2} px RMS");
 }
 

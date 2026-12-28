@@ -98,6 +98,8 @@ pub struct Panel {
     pub rescue_cutout: bool,
     pub vigilance: Vigilance,
     pub sand: Sand,
+    /// Continuous pressure on the demand key in the right-hand grab.
+    pub demand_s: f64,
     pub cab_open: bool,
     pub cab_stroke: f32,
     pub heaters: [f32; 3],
@@ -403,6 +405,14 @@ impl Controller {
         self.pressed = button;
         self.feedback_left = Self::KEY_FEEDBACK;
     }
+    /// Pin an already depressed cap against its spring. The rising edge,
+    /// click sound and any command belong to the initial contact only.
+    pub fn hold_key(&mut self, button: u8, dt: f64) {
+        if self.pressed == button {
+            self.feedback_left = self.feedback_left.max(0.10 + dt);
+        }
+    }
+
     /// Visual stroke of a momentary switch. Make contact immediately,
     /// reach the stop in 50 ms and give the spring longer to return.
     pub fn key_pressure(&self) -> f64 {
@@ -651,6 +661,23 @@ mod tests {
         c.tick_panel(0.06);
         assert_eq!((c.pressed, c.key_pressure()), (0, 0.));
         assert!(c.emergency_latched);
+    }
+
+    #[test]
+    fn sprung_switch_stays_down_without_repeating_the_attack() {
+        let mut c = Controller::default();
+        c.feedback(102);
+        let dt = 1. / 60.;
+        for _ in 0..240 {
+            c.hold_key(102, dt);
+            c.tick_panel(dt);
+        }
+        assert_eq!((c.pressed, c.key_pressure()), (102, 1.));
+        c.hold_key(7, dt);
+        c.tick_panel(0.05);
+        assert!((c.key_pressure() - 0.5).abs() < 1e-8);
+        c.tick_panel(0.06);
+        assert_eq!((c.pressed, c.key_pressure()), (0, 0.));
     }
 
     #[test]
