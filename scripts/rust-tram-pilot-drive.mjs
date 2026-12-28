@@ -75,7 +75,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(label==='instruments'){
      await click('Ten');
      assert.equal(panel().limit,10);
-     s=await shot('selected-ten','eye',yaw,pitch);
+     s=await shot('selected-ten','eye',yaw,pitch,1,3);
+     assert.equal(manual().t15.pressed,layout.indexOf('Ten')+1);
      await click('Ten');
      assert.equal(panel().limit,0);
    }
@@ -638,6 +639,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await click('Enter');
      assert.equal(panel().page,0);
      assert.equal(clock().target,target);
+     await lens('alarm-armed',0,-.18,3);
      for(let k=0;k<37&&clock().ringing_s===0;k++)await advance({},120);
      assert(clock().ringing_s>0,'alarm failed to ring at the selected minute');
      assert.equal(clock().clock_min,target);

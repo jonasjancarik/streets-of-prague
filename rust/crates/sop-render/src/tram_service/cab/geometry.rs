@@ -2,6 +2,7 @@
 //! Build once per tram bank. No per-frame tessellation or uploaded video.
 use super::*;
 
+mod caps;
 mod fittings;
 mod grab;
 mod header;
@@ -474,8 +475,9 @@ impl Mesh<'_> {
                         ],
                         28,
                     );
-                    self.panel_ink(side, x as f32, y as f32, 27., 27., button.depth(), KEY + id);
+                    self.cap(button);
                 }
+                _ if button.domed() => self.cap(button),
                 _ => self.panel_ink(
                     side,
                     x as f32,

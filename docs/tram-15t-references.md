@@ -233,7 +233,12 @@ and estimated physics are documented separately and are not operating instructio
 * [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
   operation, automatic closing and obstruction handling. The two collector keys are described on page 6.
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
-  automatic heater cutouts and the battery circuit.
+  automatic heater cutouts and the battery circuit. For the three LEDs
+  to the left of the speedometer, yellow means normal operation and
+  green gives keypad feedback. The red overtemperature warning appears
+  only under lamp test in the game. The simulation does not model the
+  LCD panel temperature. The little bell beside the clock when an alarm
+  is armed is a game cue.
 * [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the top strip, the speed selectors, the low-speed functions of
   keys 7 and 8, and left and right monitor controls. The plan view provides
   the camera positions. AUTO3 has four operating phases and the fourth

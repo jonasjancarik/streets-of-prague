@@ -248,7 +248,9 @@ export async function paint({font,width,height,stops}){
   [[64,'Reset','C'],[96,'PageUp','up'],[126,'PageDown','down'],[164,'Enter',''],[202,'Trip','•']].forEach(([y,id,mark])=>soft(id,449,y,mark,19,id==='Enter'?40:23));
   label('E',449,153,9);box(449,175,1.3,1.3,.65,ink);
   ['Ten','Fifteen','Twenty','Thirty','Forty','Fifty','Plus','Minus','CameraLeft','CameraRight'].forEach((id,i)=>soft(id,209+25*i,232,String((i+1)%10),20,19));
-  label('Light|sensor',191,65,4.3,14);lamp('',191,199,9,4);
+  label('Light|sensor',191,65,4.3,14);
+  // DPP p.8, red temperature warning, amber status, green key feedback.
+  for(const [y,id] of [[190,35],[199,9],[208,36]])lamp('',191,y,id,4);
 
   plate(1,126,-490);
   label('MECHANICKÁ BRZDA',553,18,6.1,98);

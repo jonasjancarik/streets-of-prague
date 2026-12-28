@@ -131,7 +131,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
             let on=select(pushed,cab_lamp(id,i),lens);
             let row=id==10u;
-            let miniature=id==9u || id==15u || id==16u || id==18u || (id>=22u && id<=26u);
+            let miniature=id==9u || id==35u || id==36u || id==15u || id==16u || id==18u || (id>=22u && id<=26u);
             let transmission=select(.025,select(.145,.26,on),row);
             let face=mix(.022+.978*symbol,1.,transmission);
             let rim=1.-.39*smoothstep(.78,1.,shape);
@@ -168,7 +168,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let bevel=select(1.-smoothstep(.42,.98,r),.27,pad||selector);
         let centre=sky*day*(.011+.028*smoothstep(-.63,.69,-d.y))*bevel;
         let polish=.042*max(0.,-d.y)*smoothstep(.61,.79,r)*(1.-smoothstep(.79,.98,r));
-        surface+=centre+day*sky*select(polish,.0,pad||selector);
+        let shoulder=smoothstep(.71,.95,r)*(1.-smoothstep(.955,1.,r));
+        let sheen=.072*pow(shiny,36.)+.034*max(0.,reflection.y)+.034*fresnel;
+        surface+=centre+day*sky*select(polish+.64*shoulder*sheen,.0,pad||selector||soft);
         if selected_key && !pad && (i.settings.w&3u)!=0u{
             let led=length(d-vec2f(-.51,-.49));
             surface+=cab_green*lamp_power*(1.-smoothstep(.078,.267,led));

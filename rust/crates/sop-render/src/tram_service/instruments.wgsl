@@ -34,7 +34,14 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
     }
     if tag>=100u && tag-99u==press {
         let stroke=select(.0014,.0028,tag>=104u&&tag<=108u);
-        at-=n*(pressure*select(stroke,.003,tag==102u));
+        var axis=n;
+        if travel.z>0. {
+            // The edge of a moulded cap has its own normals. Translate
+            // all rings along the panel normal, including on the folds.
+            let angle=travel.z-1.;
+            axis=vec3f(-.99955*cos(angle),.029996*cos(angle),sin(angle));
+        }
+        at-=axis*(pressure*select(stroke,.003,tag==102u));
     }
     let brake=(flags&65536u)!=0u;
     let rescue=(state.x&1048576u)!=0u;
@@ -538,6 +545,18 @@ fn cab_lcd(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     if p.x>335. && white>.01 {brush=cab_camera_ink(p,paper,ink,flags>>24u);}
     var col=mix(paper,brush,min(1.,white*1.10));
     if p.y<30.{
+        // Keep the one-shot alarm visible after leaving its page.
+        // Leave the clock clear even with the longest digit combination.
+        if (counter&3072u)!=0u && abs(p.x-286.)<10. {
+            let b=p-vec2f(286.,17.);
+            let dome=length(vec2f(b.x,max(0.,-b.y-.8)))-5.1;
+            let bell=max(dome,b.y-3.);
+            let lip=max(abs(b.x)-6.8,abs(b.y-3.5)-1.12);
+            let clapper=length(b-vec2f(0.,5.8))-1.61;
+            let mark=1.-smoothstep(-.4,.74,min(clapper,min(lip,bell)));
+            let on=!ringing || fract(i.forward.z*2.)<.6;
+            return mix(col,select(vec3f(.28,.136,.021),cab_yellow,on),mark);
+        }
         let t=cab_clock(p,u32(i.forward.z),vec2f(214.,18.),23.,lod);
         return mix(col,ink,min(1.,t*1.46));
     }
@@ -753,7 +772,16 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
         case 6u:{return (flags&69u)!=0u;}
         case 7u:{return (signals&64u)!=0u && flash;}
         case 8u:{return (signals&8u)!=0u;}
-        case 9u:{return (settings&256u)!=0u;}
+        // Three hardware LEDs on the left of the LCD. No thermal
+        // fault is simulated. The red lens lights during the lamp test.
+        case 9u:{return true;}
+        case 35u:{return false;}
+        case 36u:{
+            let slot=(flags>>17u)&127u;
+            return slot==4u || (slot>=11u && slot<=13u) ||
+                (slot>=21u && slot<=30u) || (slot>=54u && slot<=58u) ||
+                slot==72u || slot==73u;
+        }
         case 10u:{return (flags&16u)!=0u;}
         case 15u:{return (settings&128u)==0u;}
         case 16u:{return (settings&128u)!=0u;}
@@ -778,7 +806,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
 fn cab_lens(id:u32)->vec3f{
     switch id {
         case 3u:{return cab_blue;}
-        case 0u,6u,7u,10u,12u,23u,26u,31u:{return cab_red;}
+        case 0u,6u,7u,10u,12u,23u,26u,31u,35u:{return cab_red;}
         case 8u,9u,11u,13u,19u,24u,25u,27u,28u,29u,30u,33u,34u:{return vec3f(1.,.51,.018);}
         default:{return cab_green;}
     }

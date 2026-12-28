@@ -218,6 +218,42 @@ macro_rules! define_controls {
 include!("cab/layout.rs");
 
 impl Button {
+    fn domed(self) -> bool {
+        use Button::*;
+        matches!(
+            self,
+            Dim | Bright
+                | Test
+                | Hazard
+                | Fog
+                | CabDoorOpen
+                | CabDoorClose
+                | MirrorRelease
+                | ShadeUp
+                | ShadeDown
+                | BatteryOn
+                | BatteryOff
+                | Distress
+                | HeatGlass
+                | HeatMirrors
+                | HeatFoot
+                | FootUp
+                | FootDown
+                | Sander
+                | RailOne
+                | RailTwo
+                | Beam
+                | Announce
+                | Automatic
+                | PointCoast
+                | PointThrow
+                | Open
+                | First
+                | Close
+                | Release
+                | Wash
+        )
+    }
     fn depth(self) -> f32 {
         match self {
             _ if self.key().0 == 5 => 0.0045,
@@ -233,6 +269,7 @@ impl Button {
             | Self::ApexVehicle
             | Self::ApexOperations => 0.0045,
             Self::Bell | Self::Grip | Self::Flash => 0.,
+            _ if self.domed() => 0.0027,
             _ => 0.0018,
         }
     }

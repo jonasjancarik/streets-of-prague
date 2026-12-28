@@ -195,7 +195,9 @@ Check the space just in front of the tram with camera 5.
   The model excludes RFID readers, temporary restrictions and track lubrication.
 * **Display.** The first top key inverts the LCD. The next two display
   and adjust the alert level and toggle the information page. Keys 7 and 8 above the
-  glass cycle backlight level and toggle automatic brightness. At rest,
+  glass cycle backlight level and toggle automatic brightness. The yellow
+  status LED stays on independently of automatic brightness. The green LED
+  below it flashes in response to a press on the LCD bezel. At rest,
   press F, select a row with the bezel arrows and press E on the bezel.
   The four rows open the sander inventory, a live camera, drive status
   and saloon heating / ventilation. The camera arrows wrap between feeds
@@ -209,8 +211,8 @@ Check the space just in front of the tram with camera 5.
   shows tenths, with the last digit in amber. E on the daily page
   zeros only this lower counter. Moving returns to the gauges.
 * **Alarm.** The arrows change the proposed time by one minute. E
-  accepts the setting. To cancel, return to that time and press E
-  again. The alert sounds once when the vehicle clock reaches the
+  accepts the setting. A small amber bell beside the clock stays lit
+  until the alert. To cancel, return to that time and press E again. The alert sounds once when the vehicle clock reaches the
   selected minute. C silences it without cancelling a speed setting.
   It times out after eight seconds. Switching the station off clears it.
   The controls and timing are estimates. This is separate from vigilance.
