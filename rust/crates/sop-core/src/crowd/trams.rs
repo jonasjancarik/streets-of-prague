@@ -11,6 +11,7 @@ struct Approach {
     forward: [f64; 2],
     reach: f64,
     level: i32,
+    stopped: bool,
 }
 impl Approach {
     // Do not extrapolate the long, rigid front section. On Anděl's curve
@@ -89,6 +90,7 @@ impl Approaches {
                 forward: [p.angle.cos(), p.angle.sin()],
                 reach: (4.6 + speed * 1.35).min(11.5),
                 level,
+                stopped: speed == 0.,
             };
             out.count += 1;
         });
@@ -99,6 +101,7 @@ impl Approaches {
     }
     pub(super) fn make_way(&self, q: &Queries<'_>, p: &mut Person, dt: f64) -> bool {
         if self.count == 0 || !q.charge_many(self.count) {
+            p.journey.rail_exit = [0; 2];
             return false;
         }
         let step = self.displacement(
@@ -109,6 +112,7 @@ impl Approaches {
             p.serial,
             p.speed,
             dt,
+            &mut p.journey.rail_exit,
         );
         let Some([dx, dy]) = step else {
             return false;
@@ -135,14 +139,15 @@ impl Approaches {
         serial: u64,
         speed: f64,
         dt: f64,
+        exit: &mut [i8; 2],
     ) -> Option<[f64; 2]> {
         // Use the nearest two centre lines, not just the nearer nose.
         // On a two-way crossing two stopped trams used to send the same
         // walker back and forth every time their relative positions changed.
         let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
-        let mut nearest = [(f64::INFINITY, [0.; 2]); 2];
+        let mut nearest = [(f64::INFINITY, [0.; 2], 0., false, [0.; 2]); 2];
         for row in &self.rows[..self.count] {
-            let Some((_, side, [fx, fy])) = row.crossing(x, y, level) else {
+            let Some((ahead, side, [fx, fy])) = row.crossing(x, y, level) else {
                 continue;
             };
             if side.abs() >= nearest[1].0 {
@@ -153,7 +158,13 @@ impl Approaches {
             } else {
                 side.signum()
             };
-            let entry = (side.abs(), [fy * sign, -fx * sign]);
+            let entry = (
+                side.abs(),
+                [fy * sign, -fx * sign],
+                ahead,
+                row.stopped,
+                row.forward,
+            );
             if entry.0 < nearest[0].0 {
                 nearest[1] = nearest[0];
                 nearest[0] = entry;
@@ -161,12 +172,59 @@ impl Approaches {
                 nearest[1] = entry;
             }
         }
-        let [(distance, mut right), (other, second)] = nearest;
+        let [
+            (distance, mut right, ahead, stopped, a),
+            (other, second, beyond, still, b),
+        ] = nearest;
+        let heading = std::mem::take(exit);
+        let stride = (dt * (speed * 1.45).clamp(1.45, 2.4)).clamp(0., 0.18);
+        let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+        // At some crossings the centres are only three metres apart.
+        // There is no waiting spot between the two clearance envelopes.
+        // Cross in front of one of the stopped noses we are blocking.
+        // Remember the chosen side until across the centre line, even
+        // if the opposing vehicle has since pulled away.
+        let mut cross_nose = |dir: [f64; 2]| {
+            let [dx, dy] = dir.map(|v| v * stride);
+            if clear_step(q, [x, y], [x + dx, y + dy], height) {
+                *exit = dir.map(|v| (v * 127.).round() as i8);
+                Some([dx, dy])
+            } else {
+                None
+            }
+        };
+        if heading != [0; 2] && stopped && ahead >= 0.85 && distance < 1.78 {
+            let dir = heading.map(|v| f64::from(v) / 127.);
+            if dot(dir, right) < -0.8 || distance < 0.05 {
+                return Some(cross_nose(dir).unwrap_or([0.; 2]));
+            }
+        }
         if !distance.is_finite() {
             return None;
         }
         let mut room = 1.99 + 0.52 * spread - distance;
-        if right[0] * second[0] + right[1] * second[1] < -0.5 {
+        if dot(right, second) < -0.5 {
+            if stopped
+                && still
+                && dot(a, b) < -0.92
+                && (2.65..3.49).contains(&(distance + other))
+                && other - distance < 0.12
+            {
+                // Commit only if this person is holding that nose in
+                // place and there is room in front of the actual body.
+                let mut options = [(ahead, distance, right), (beyond, other, second)];
+                if ahead < beyond {
+                    options.swap(0, 1);
+                }
+                for (d, gap, away) in options {
+                    if d >= 0.95
+                        && (d - 1.).hypot(gap) < 1.675
+                        && let Some(step) = cross_nose(away.map(|v| -v))
+                    {
+                        return Some(step);
+                    }
+                }
+            }
             // Moving along n1 - n2 changes the difference in clearances
             // by |n1 - n2| metres per metre. Do not stride past the local
             // bisector into the opposing path. This also handles curves.
@@ -178,7 +236,7 @@ impl Approaches {
         }
         let [fx, fy] = [-right[1], right[0]];
         // Clipping the stride keeps a slow frame from jumping a barrier.
-        let travel = room.min(dt * (speed * 1.45).clamp(1.45, 2.4)).min(0.18);
+        let travel = room.min(stride);
         if travel < 1e-6 || dt <= 0. {
             return Some([0.; 2]);
         }
@@ -229,10 +287,27 @@ mod tests {
         car: bool,
         curve: bool,
         crossing: bool,
+        pinch: Option<f64>,
     }
     impl Environment for Street {
         fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
-            if self.crossing {
+            if let Some(speed) = self.pinch {
+                // Opposing cars 357 and 394 west of Anděl. Positions
+                // reconstructed from the two lead sections and tangents.
+                for (x, y, angle) in [
+                    (-4517.32, 1361.29, 0.10635_f64),
+                    (-4516.74, 1364.42, -3.03293),
+                ] {
+                    visit(
+                        std::array::from_fn(|i| Part {
+                            x: x + 3.5 * i as f64 * angle.cos(),
+                            y: y + 3.5 * i as f64 * angle.sin(),
+                            angle,
+                        }),
+                        speed,
+                    );
+                }
+            } else if self.crossing {
                 // Lines 7, 9 and 10 observed at the Anděl scissors.
                 for (angle, pts) in [
                     (
@@ -323,7 +398,7 @@ mod tests {
             let mut at = [1., start];
             for _ in 0..180 {
                 let [x, y] = rail
-                    .displacement(&q, at, 0, None, 234, 1.3, 1. / 60.)
+                    .displacement(&q, at, 0, None, 234, 1.3, 1. / 60., &mut [0; 2])
                     .unwrap();
                 assert!(x.hypot(y) < 0.04);
                 at[0] += x;
@@ -332,13 +407,13 @@ mod tests {
             assert!(at[1].abs() > 1.9);
             assert!(start == 0. || at[1].signum() == start.signum());
             assert_eq!(
-                rail.displacement(&q, at, 0, None, 234, 1.3, 1. / 60.),
+                rail.displacement(&q, at, 0, None, 234, 1.3, 1. / 60., &mut [0; 2]),
                 Some([0., 0.])
             );
         }
         for (at, level) in [([-1., 0.], 0), ([7., 0.], 0), ([1., 0.], 1), ([1., -3.], 0)] {
             assert_eq!(
-                rail.displacement(&q, at, level, None, 1, 1.3, 1. / 60.),
+                rail.displacement(&q, at, level, None, 1, 1.3, 1. / 60., &mut [0; 2]),
                 None
             );
         }
@@ -356,7 +431,7 @@ mod tests {
         assert!(distance(at) < 1.70);
         for _ in 0..60 {
             let [x, y] = rail
-                .displacement(&q, at, 0, None, 1, 1.3, 1. / 60.)
+                .displacement(&q, at, 0, None, 1, 1.3, 1. / 60., &mut [0; 2])
                 .unwrap();
             at[0] += x;
             at[1] += y;
@@ -386,7 +461,7 @@ mod tests {
                 let mut at = start;
                 for _ in 0..90 {
                     let [dx, dy] = rail
-                        .displacement(&q, at, 0, None, serial, 1.3, 1. / 60.)
+                        .displacement(&q, at, 0, None, serial, 1.3, 1. / 60., &mut [0; 2])
                         .unwrap();
                     assert!(dx.hypot(dy) < 0.04);
                     at[0] += dx;
@@ -400,12 +475,81 @@ mod tests {
                     );
                 }
                 assert_eq!(
-                    rail.displacement(&q, at, 0, None, serial, 1.3, 1. / 60.),
+                    rail.displacement(&q, at, 0, None, serial, 1.3, 1. / 60., &mut [0; 2]),
                     Some([0.; 2])
                 );
             }
         }
     }
+    #[test]
+    fn narrow_pair_has_no_safe_midpoint() {
+        for (i, start) in [
+            [-4516.97, 1362.86],
+            [-4516.74, 1362.88],
+            [-4517.28, 1362.83],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for serial in [1, 24, 1062, 1807, 1959] {
+                let street = Street {
+                    pinch: Some(0.),
+                    ..Street::default()
+                };
+                let q = Queries::new(&street, 100_000);
+                let mut rail = Approaches::new(&q).unwrap();
+                let mut at = start;
+                let mut dir = [0; 2];
+                for frame in 0..180 {
+                    if frame == 14 {
+                        // The other tram can now advance, so a change in
+                        // the second nearest path must not reverse the step.
+                        let other = if at[1] < start[1] { 1 } else { 0 };
+                        rail.rows[other].stopped = false;
+                    }
+                    let [dx, dy] = rail
+                        .displacement(&q, at, 0, None, serial, 1.3, 1. / 60., &mut dir)
+                        .unwrap();
+                    assert!(dx.hypot(dy) < 0.04);
+                    at[0] += dx;
+                    at[1] += dy;
+                }
+                for row in &rail.rows[..rail.count] {
+                    let [x, y] = row.points[0];
+                    assert!(
+                        (at[0] - x).hypot(at[1] - y) > 1.70,
+                        "walker {i}/{serial} stuck at {at:?}"
+                    );
+                }
+                assert_eq!(dir, [0; 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn stopped_exit_never_starts_towards_moving_noses_or_through_a_wall() {
+        for (speed, wall) in [(0.8, false), (0., true)] {
+            let street = Street {
+                pinch: Some(speed),
+                wall,
+                ..Street::default()
+            };
+            let q = Queries::new(&street, 100_000);
+            let rail = Approaches::new(&q).unwrap();
+            let mut dir = [0; 2];
+            let mut at = [-4516.97, 1362.86];
+            for _ in 0..120 {
+                let [dx, dy] = rail
+                    .displacement(&q, at, 0, None, 1, 1.3, 1. / 60., &mut dir)
+                    .unwrap();
+                at[0] += dx;
+                at[1] += dy;
+                assert_eq!(dir, [0; 2]);
+            }
+            assert!((at[1] - 1362.86).abs() < 0.1);
+        }
+    }
+
     #[test]
     fn fence_and_adjacent_car_still_block_a_side_step() {
         for car in [false, true] {
@@ -417,7 +561,7 @@ mod tests {
             let q = Queries::new(&street, 1000);
             let rail = Approaches::new(&q).unwrap();
             assert_eq!(
-                rail.displacement(&q, [1., 0.5], 0, None, 1, 1.4, 1. / 60.),
+                rail.displacement(&q, [1., 0.5], 0, None, 1, 1.4, 1. / 60., &mut [0; 2]),
                 Some([0., 0.])
             );
         }

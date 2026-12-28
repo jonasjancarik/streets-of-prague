@@ -21,6 +21,8 @@ pub(super) struct Journey {
     pub(super) gate: f64,
     traffic: f64,
     leg: Option<Leg>,
+    /// Direction of an unfinished side step between two stationary trams.
+    pub(super) rail_exit: [i8;2],
 }
 impl Journey {
     pub(super) fn crossing(&self) -> bool { self.leg.is_some_and(|leg| leg.crossing) }
