@@ -29,7 +29,8 @@ pub(crate) struct Plan {
     parts: [DMat4; 3],
     trim: [[f64; 2]; 2],
     heated: bool,
-    auto: u32,
+    // Programme, intensity and F-page flag, copied from the lever pose.
+    controls: u32,
 }
 
 fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Display> {
@@ -43,6 +44,20 @@ fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Dis
     let alignment = axis.dot(dvec3(forward, up, lateral));
     let threshold = (fov.to_radians() * 0.8 + 0.07).min(0.865).cos();
     (alignment > threshold && lateral.abs() > 0.34).then_some(Display::Wing(side))
+}
+
+fn overhead(channels: u32) -> Option<Display> {
+    let programme = (channels >> 8) & 7;
+    let level = (channels >> 11) & 7;
+    if level == 0 {
+        // The bezels already contain dark glass. Blank both screens
+        // without rendering two secondary views just to tint them black.
+        None
+    } else if programme == 4 {
+        Some(Display::Quad)
+    } else {
+        Some(Display::Pair([channels & 15, (channels >> 4) & 15]))
+    }
 }
 
 impl ReadyTrams {
@@ -62,13 +77,8 @@ impl ReadyTrams {
             .iter()
             .find(|r| r.draw == cab::LEVER && r.id == desk.id)?
             .instruments[5] as u32;
-        let auto = channels >> 8;
         let display = if up > 0.192 && forward > 0.24 && lateral.abs() < 0.64 && (aux & 3) >= 2 {
-            if auto == 4 {
-                Display::Quad
-            } else {
-                Display::Pair([channels & 15, (channels >> 4) & 15])
-            }
+            overhead(channels)?
         } else if selected != 0 && (aux & 3) >= 2 && forward > 0.67 {
             Display::Desk(selected)
         } else {
@@ -94,7 +104,7 @@ impl ReadyTrams {
             parts,
             trim,
             heated: aux & 8 != 0,
-            auto,
+            controls: channels >> 8,
         })
     }
 }
@@ -170,7 +180,7 @@ impl Views {
             };
             Vertex {
                 position,
-                settings: settings | (plan.auto << 20),
+                settings: settings | (plan.controls << 20) | (u32::from(slot == 2) << 27),
             }
         });
         queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
@@ -285,7 +295,7 @@ mod tests {
         assert_eq!(exterior_display(0.995, -0.1, 0., 22.), None);
         assert_eq!(exterior_display(0.96, -0.28, 0., 55.), None);
         for side in 0..2 {
-            let d = (wing(side, 0.5, 0.5) + dvec3(0.136, 0., 0.)).normalize();
+            let d = (wing(side, 0.5, 0.5) - cab::view::SEATED).normalize();
             assert_eq!(
                 exterior_display(d.x, d.y, d.z, 26.),
                 Some(Display::Wing(side))
@@ -293,6 +303,30 @@ mod tests {
             assert!(wing(side, 0., 0.).y > wing(side, 0., 1.).y);
             assert!(wing(side, 0., 0.).z < wing(side, 1., 0.).z);
         }
+    }
+
+    #[test]
+    fn disabled_header_never_uses_a_camera_target() {
+        for menu in [0, 1 << 14] {
+            for mode in 0..=4 {
+                let plan = 7 | (2 << 4) | (mode << 8) | menu;
+                assert_eq!(overhead(plan), None);
+                for level in 1..=4 {
+                    assert_eq!(
+                        overhead(plan | (level << 11)),
+                        Some(if mode == 4 {
+                            Display::Quad
+                        } else {
+                            Display::Pair([7, 2])
+                        })
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            exterior_display(0.995, -0.1, 0., 55.),
+            Some(Display::Mirrors)
+        );
     }
 
     #[test]
@@ -306,7 +340,7 @@ mod tests {
             cab: DMat4::IDENTITY,
             parts: [0., -10., -20.].map(|x| DMat4::from_translation(dvec3(x, 0., 0.))),
             trim: [[0.; 2]; 2],
-            auto: 4,
+            controls: 4 | (3 << 3),
             heated: false,
         };
         for (side, channels) in CHANNELS.iter().enumerate() {

@@ -29,7 +29,43 @@ fn digit(uv:vec2f,id:u32)->f32{
     return f32((bits[min(9u,id)]>>u32(14-cell.y*3-cell.x))&1u);
 }
 
+// Brightness of the two overhead monitors, adjusted only from F.
+// The centre preview remains visible even with both monitors off.
+fn monitor_controls(uv:vec2f,level:u32)->vec3f{
+    let p=uv*vec2f(424.,320.);
+    let base=vec3f(.013,.019,.027);
+    let warm=vec3f(.931,.918,.835);
+    let gold=vec3f(.982,.671,.157);
+    let status=select(gold,vec3f(.367,.935,.413),level>0u);
+    let a=p-vec2f(37.,297.);
+    let r=length(a);
+    let rays=abs(cos(4.*atan2(a.y,a.x)));
+    let sun=r<6. || (r>8. && r<13. && rays>.81);
+    if sun{return warm;}
+    let cell=(p.x-62.)/28.;
+    if cell>=0. && cell<4. && fract(cell)<.9 && abs(p.y-297.)<7. {
+        return select(vec3f(.078,.102,.127),status,cell<f32(level));
+    }
+    let v=digit((p-vec2f(185.,287.))*.25,level);
+    if v>0.{return status;}
+    // Align the + and - legends with physical keys 7 and 8.
+    let plus=p.x<313.5;
+    let key=abs(p-vec2f(select(337.,290.,plus),297.));
+    if key.x<=20. && key.y<=14. {
+        let rule=key.x>=18.5 || key.y>=12.5;
+        let bar=key.x<8. && key.y<1.6;
+        let stem=plus && key.x<1.6 && key.y<8.;
+        return select(vec3f(.008),warm,rule||bar||stem);
+    }
+    return base;
+}
+
 fn monitor(s:Screen)->vec3f{
+    let level=(s.settings>>23u)&7u;
+    let central=(s.settings&134217728u)!=0u;
+    if central && (s.settings&67108864u)!=0u && s.uv.y>.86 {
+        return monitor_controls(s.uv,level);
+    }
     let quad=(s.settings&65536u)!=0u;
     let tile=vec2u(s.uv*2.);
     let row=select(0u,tile.y*2u+tile.x,quad);
@@ -43,7 +79,8 @@ fn monitor(s:Screen)->vec3f{
     let shade=smoothstep(.002,.047,min(edge.x,edge.y))*.21+.79;
     let scan=.974+.026*sin(3.1415926*s.clip.y);
     let sheen=.027+.031*(1.-s.uv.y)+.043*smoothstep(.54,.62,s.uv.x-.43*s.uv.y);
-    let out=(rgb*vec3f(.84,.9,.946)+vec3f(.025,.037,.049))*shade*scan+sheen;
+    let gain=select(array<f32,5>(0.,.20,.51,1.,1.43)[min(level,4u)],1.,central);
+    let out=(rgb*vec3f(.84,.9,.946)+vec3f(.025,.037,.049))*shade*scan*gain+sheen;
     let scale=select(1.,1.62,quad);
     let text=vec2f((uv.x-.925)/scale*146.,(uv.y-.89)/scale*105.);
     let shadow=digit(text-.41,channel);
@@ -53,7 +90,7 @@ fn monitor(s:Screen)->vec3f{
     let mode=digit(lamp-vec2f(5.,0.),programme);
     let led=length(lamp-vec2f(1.,2.5))<1.6;
     if led {return select(vec3f(1.,.68,.22),vec3f(.37,.99,.47),programme>0u);}
-    return mix(out*(1.-.6*shadow),vec3f(1.,.965,.821),max(key,mode));
+    return mix(out*(1.-.6*shadow),vec3f(1.,.965,.821)*gain,max(key,mode));
 }
 
 @fragment fn fragment(s: Screen) -> @location(0) vec4f {

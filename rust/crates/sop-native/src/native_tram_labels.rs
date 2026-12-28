@@ -39,6 +39,22 @@ pub(super) fn caption(
             _ => {}
         }
     }
+    if let Some(p) = panel
+        && p.page == Page::Camera
+    {
+        match key {
+            Plus if p.monitor_level == 0 => {
+                return hud.text("Turn on CCTV", "Zapnout monitory kamer");
+            }
+            Plus => return hud.text("Brighten CCTV", "Zvýšit jas monitorů"),
+            Minus if p.monitor_level <= 1 => {
+                return hud.text("Turn off CCTV", "Vypnout monitory kamer");
+            }
+            Minus => return hud.text("Dim CCTV", "Snížit jas monitorů"),
+            PageUp | PageDown => return hud.text("Select camera", "Vybrat kameru"),
+            _ => {}
+        }
+    }
     let (a, b) = match key {
         Dim => ("Dim indicator lamps", "Ztlumit signálky"),
         Bright => ("Brighten indicator lamps", "Zesílit signálky"),

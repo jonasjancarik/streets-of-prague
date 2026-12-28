@@ -62,6 +62,8 @@ pub struct Panel {
     pub programmed: [[u8; 2]; 4],
     /// Central display camera. Zero restores instruments.
     pub camera_lcd: u8,
+    /// Overhead CCTV only. Zero switches both screens off.
+    pub monitor_level: u8,
     pub page: Page,
     pub announcement: f32,
     /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
@@ -332,6 +334,7 @@ impl Default for Controller {
                 volume: 2,
                 camera: [4, 1],
                 camera_auto: 4,
+                monitor_level: 3,
                 programmed: [[4, 5], [1, 2], [1, 3], [4, 7]],
                 footrest: 2,
                 ..Panel::default()

@@ -39,6 +39,22 @@ impl Panel {
         self.camera_lcd = 0;
     }
 
+    /// Page 9 of the handbook reserves dimming and blanking the
+    /// overhead monitors for the camera page of the F menu.
+    pub fn adjust_monitors(&mut self, brighter: bool, speed: f64) {
+        if self.page != Page::Camera
+            || speed != 0.
+            || !matches!(self.supply, Supply::Standby | Supply::Traction)
+        {
+            return;
+        }
+        self.monitor_level = if brighter {
+            self.monitor_level.saturating_add(1).min(4)
+        } else {
+            self.monitor_level.saturating_sub(1)
+        };
+    }
+
     pub fn display(&mut self, key: DisplayKey, speed: f64) {
         use DisplayKey as Key;
         use Page::*;
@@ -140,6 +156,41 @@ mod tests {
     use super::super::Controller;
     use super::*;
     use DisplayKey::{Down, Enter, Functions, Up};
+
+    #[test]
+    fn only_the_camera_page_can_blank_cctv_and_it_preserves_the_lcd_and_pair() {
+        let p = &mut Controller::default().panel;
+        assert_eq!(p.monitor_level, 3);
+        let pair = p.camera_pair(0., true);
+        p.next_display(0.);
+        p.adjust_monitors(false, 0.);
+        assert_eq!(p.monitor_level, 3);
+        p.display(Functions, 0.);
+        p.display(Down, 0.);
+        p.display(Enter, 0.);
+        p.adjust_monitors(false, 3.);
+        assert_eq!(p.monitor_level, 3);
+        for expected in [2, 1, 0, 0] {
+            p.adjust_monitors(false, 0.);
+            assert_eq!(p.monitor_level, expected);
+            assert_eq!(p.camera_lcd, 1);
+        }
+        p.display(Up, 0.);
+        assert_eq!(p.camera_lcd, 8);
+        p.display(Enter, 0.);
+        p.next_auto();
+        assert_eq!(p.monitor_level, 0);
+        p.display(Functions, 0.);
+        p.display(Down, 0.);
+        p.display(Enter, 0.);
+        for expected in [1, 2, 3, 4, 4] {
+            p.adjust_monitors(true, 0.);
+            assert_eq!(p.monitor_level, expected);
+        }
+        assert_eq!(p.camera_pair(0., true), [1, 3]);
+        assert_eq!(pair, [4, 1]);
+        assert_eq!(p.limit, 0);
+    }
 
     #[test]
     fn four_rows_select_readouts_and_camera_without_changing_the_vehicle() {

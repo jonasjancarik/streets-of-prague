@@ -334,6 +334,7 @@ impl App {
                 p.select_speed([10,15,20,30,40,50][button as usize-Ten as usize]);
             }
             // Soft keys 7 and 8 change their legends and jobs at walking speed.
+            Plus | Minus if p.page==Page::Camera => p.adjust_monitors(button==Plus,v.speed),
             Plus | Minus if kmh>5. => p.trim_speed(kmh,if button==Plus {1}else{-1}),
             Plus => p.next_auto(),
             Minus => p.next_display(v.speed),

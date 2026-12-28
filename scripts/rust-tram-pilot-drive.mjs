@@ -373,6 +373,29 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().camera_lcd,1);
    await click('PageUp');
    assert.equal(panel().camera_lcd,8);
+   if(deskOnly) {
+     const original=panel().camera_auto;
+     for(const level of [2,1,0,0]){
+       await click('Minus');
+       assert.equal(panel().monitor_level,level);
+       assert.equal(panel().camera_auto,original);
+       assert.equal(panel().camera_lcd,8);
+       if(level===1)s=await shot('dim-monitors','eye',-.11,.8,4);
+     }
+     s=await shot('monitors-off','eye',-.11,.8);
+     await lens('monitor-controls',0,-.17,3);
+     // A change of viewing direction has no effect on the F menu.
+     for(const level of [1,2,3,4,4]){
+       await click('Plus');
+       assert.equal(panel().monitor_level,level);
+     }
+     s=await shot('bright-monitors','eye',-.11,.8,4);
+     await click('Minus');
+     assert.equal(panel().monitor_level,3);
+     assert.equal(panel().camera_auto,original);
+     assert.equal(panel().camera_lcd,8);
+     assert.equal(panel().limit,0);
+   }
    await click('Functions');
    assert.equal(panel().camera_lcd,0);
    assert.equal(panel().page,2);

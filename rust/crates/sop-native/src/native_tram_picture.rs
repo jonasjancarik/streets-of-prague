@@ -403,7 +403,9 @@ impl Pictures {
                             let mut lever = instruments;
                             if let Some(d)=v.manual.as_ref() && let Some(c)=d.t15.as_ref() {
                                 let [l,r]=c.panel.camera_pair(v.speed*3.6,d.doors||d.locked);
-                                lever[5]=(u32::from(l)|(u32::from(r)<<4)|(u32::from(c.panel.camera_auto)<<8)) as f32;
+                                let tuning=c.panel.page==sop_core::trams::t15::Page::Camera;
+                                lever[5]=(u32::from(l)|(u32::from(r)<<4)|(u32::from(c.panel.camera_auto)<<8)
+                                    |(u32::from(c.panel.monitor_level)<<11)|(u32::from(tuning)<<14)) as f32;
                             }
                             lever
                         }else if surface==Surface::Cab {instruments} else {[0.;8]},

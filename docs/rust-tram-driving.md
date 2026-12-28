@@ -138,8 +138,11 @@ starts seated.
   press F, select a row with the bezel arrows and press E on the bezel.
   The four rows open the sander inventory, a live camera, drive status
   and saloon heating / ventilation. The camera arrows wrap between feeds
-  1 and 8 without disturbing the overhead monitors. F returns to the
-  highlighted row and E returns to the gauges. The dot key shows trip
+  1 and 8 without changing the overhead programme. On the camera page,
+  keys 7 and 8 raise and lower the brightness of both overhead monitors.
+  Level zero blanks the monitors. The central preview stays on and the
+  mirrors keep working. F returns to the highlighted row and E returns
+  to the gauges. The dot key shows trip
   distance and E clears it when stopped. Moving returns to the gauges.
 * **Drive groups.** In TRAKCE the third F page is read-only. For a practice
   isolation, stop, select ZAPNUTO and open that page. Choose a motor pair

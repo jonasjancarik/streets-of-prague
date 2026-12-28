@@ -95,7 +95,9 @@ and estimated physics are documented separately and are not operating instructio
   keys 7 and 8, and left and right monitor controls. The plan view provides
   the camera positions. AUTO3 has four operating phases and the fourth
   press gives two four-way pictures. The game estimates camera numbering
-  and the default channel pairs from these sources.
+  and the default channel pairs from these sources. The same page
+  reserves CCTV brightness and switch-off for the F menu. The four
+  levels and the use of keys 7 and 8 in the camera submenu are adaptations.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the microphone, seven cab
