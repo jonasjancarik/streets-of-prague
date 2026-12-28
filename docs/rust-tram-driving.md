@@ -409,8 +409,16 @@ using the current passenger card's on-screen rectangle. Use `--desk`
 to position the isolated foot save at Újezd for a shorter test of all 105
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
-captures and `--clean` to omit the HUD from the PNGs only. For a separate
-lighting and wiper check, `--desk --wet-night` sets rain and 20:35 in the
+captures and `--clean` to omit the HUD from the PNGs only.
+To compare the seat, shade and desk in morning light, `--desk --summer-light`
+sets the isolated profile to 07:00 on day 172 with clear skies.
+Use `--stills=cab,over-seat,beside-seat` to retain selected frame names.
+All other shots still go through the renderer and reuse a single
+`checkpoint.png` and its JSON in the new run directory. Below 3 GiB
+free, the runner automatically limits stored frames to a short list
+unless an explicit selection was given. The logs are always retained.
+
+For a separate lighting and wiper check, `--desk --wet-night` sets rain and 20:35 in the
 isolated foot save before launching the game. It still has to find a live
 15T on the schedule. `--route --wet-night` uses that same weather for all
 six stops. The pilot turns on windscreen and mirror heat, dipped headlights

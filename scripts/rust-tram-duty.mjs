@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -125,14 +125,18 @@ const root=resolve(import.meta.dirname,'..');
 const deskOnly=process.argv.includes('--desk');
 const hd=process.argv.includes('--hd');
 const wetNight=process.argv.includes('--wet-night');
+const sun=process.argv.includes('--summer-light');
+assert(!sun || (deskOnly&&!wetNight),'--summer-light requires --desk without --wet-night');
 const clean=process.argv.includes('--clean');
 const decisions=process.argv.includes('--decisions');
 const routeOnly=process.argv.includes('--route');
 assert(!wetNight || deskOnly || routeOnly,'--wet-night requires --desk or --route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'--route already exercises the full drive, omit --desk and --pilot');
 const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>!['--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night]');
+const stills=process.argv.find(a=>a.startsWith('--stills='));
+if(stills)assert(/^--stills=[a-zA-Z0-9-]+(,[a-zA-Z0-9-]+)*$/.test(stills),'provide a comma-separated list of shot labels');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!==stills&&!['--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
@@ -163,6 +167,12 @@ if(pilot){
    // Weather acceptance is deliberately separate from an ordinary run.
    startOnFoot.clock=Math.floor(startOnFoot.clock/86400)*86400+20*3600+35*60;
    startOnFoot.weather={kind:'rain',fixed:true};
+ }
+ if(sun){
+   // Morning sun from the right for the seat, tread and the blind.
+   startOnFoot.season=172;
+   startOnFoot.clock=Math.floor(startOnFoot.clock/86400)*86400+7*3600;
+   startOnFoot.weather={kind:'clear',fixed:true};
  }
  writeFileSync(dest,JSON.stringify(startOnFoot));
  platform={station,name,letter,point};
@@ -201,18 +211,28 @@ try{
    assert(Date.now()<until,'readiness timeout');
    await sleep(50);
  }
+ // Keep all assertions, capture calls and refreshes in compact runs. Each
+ // capture produces a PNG and an adjacent JSON dump of the whole world.
+ // Only reuse a scratch pair within the brand new output directory.
+ const {bavail,bsize}=statfsSync(out);
+ const compact=!stills && bavail*bsize < 3*2**30;
+ const retain=stills ? new Set(stills.slice('--stills='.length).split(',')) : null;
+ if(compact)console.warn('Low space, retaining key frames and the last checkpoint. Pass --stills=... to select frames.');
  async function shot(label,view,yaw=0,pitch=0,frames=1,settle=12){
    console.log(label);
+   const keep=retain ? retain.has(label) : !compact ||
+     /^(cab|over-shoulder|beside-seat|right-grab|unused-release|warning|door-switches|instruments|handover|stop-\d+|andel-exterior|andel-overhead|bridge|first-saloon|eight-channels|driver-mirror|platform-mirror)$/.test(label);
+   const target=(suffix='')=>join(out,(keep ? label+suffix : 'checkpoint')+'.png');
    await call({op:'view',view});
    await call({op:'orbit',yaw,pitch});
    await step({},settle);
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.
    for(let frame=1;frame<frames;frame++){
-     validateReadinessFaults(await call({op:'capture',path:join(out,label+'-'+frame+'.png'),hide_hud:clean}));
+     validateReadinessFaults(await call({op:'capture',path:target('-'+frame),hide_hud:clean}));
      await step({},1);
    }
-   const path=join(out,label+'.png');
+   const path=target();
    const s=validateReadinessFaults(await call({op:'capture',path,hide_hud:clean}));
    assert(readFileSync(path).length>1000);
    return s;
