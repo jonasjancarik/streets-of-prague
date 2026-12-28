@@ -12,7 +12,8 @@ pub(super) struct Approach {
     half_width: f64,
     reach: f64,
     aim: f64,
-    left_turn: Option<LeftTurn>,
+    level: Option<f64>,
+    path: Option<Preview>,
     wait: bool,
 }
 
@@ -25,9 +26,14 @@ impl Approach {
             half_width: width * 0.5,
             reach,
             aim: f64::NEG_INFINITY,
-            left_turn: None,
+            level: None,
+            path: None,
             wait: false,
         }
+    }
+
+    pub(super) fn level(&mut self, height: Option<f64>) {
+        self.level = height;
     }
 
     // Look past the junction before steering into it. Otherwise a car and
@@ -35,14 +41,20 @@ impl Approach {
     // car's nose has already started turning across the rails.
     pub(super) fn preview(&mut self, car: Point, speed: f64, point: Point, angle: f64) {
         let (s, c) = angle.sin_cos();
-        if self.lane[0] * s - self.lane[1] * c > 0.21 {
-            self.left_turn = Some(LeftTurn {
+        let nose = [
+            point[0] + self.half_length * c,
+            point[1] + self.half_length * s,
+        ];
+        let chord = [nose[0] - car[0], nose[1] - car[1]];
+        let length = chord[0].hypot(chord[1]);
+        if length > 0.01 {
+            self.path = Some(Preview {
                 car,
-                nose: [
-                    point[0] + self.half_length * c,
-                    point[1] + self.half_length * s,
-                ],
+                nose,
                 speed,
+                length,
+                direction: [chord[0] / length, chord[1] / length],
+                left_turn: self.lane[0] * s - self.lane[1] * c > 0.21,
             });
         }
     }
@@ -58,11 +70,26 @@ impl Approach {
         // the car from behind. Ignore crossing or degenerate track chords.
         let projection = tx * fx + ty * fy;
         let norm = tx * tx + ty * ty;
-        if norm < 1e-8 || projection * projection < 0.82 * norm {
+        if super::apart(self.level, o.z) || norm < 1e-8 {
+            return;
+        }
+        // A tram turning across a straight-ahead road stream presents
+        // an oblique section to a driver still alongside the rear.
+        if !self.wait
+            && projection > 0.
+            // A bend in the road ahead alone is handled by the car's
+            // turn check below. The rail itself must leave our lane.
+            && projection * projection < 0.97 * norm
+            && let Some(path) = &self.path
+        {
+            self.wait = path.turning_tram(o, tangent, norm, self.half_length, self.half_width);
+        }
+        if projection * projection < 0.82 * norm {
             return;
         }
         if !self.wait
-            && let Some(turn) = &self.left_turn
+            && let Some(turn) = &self.path
+            && turn.left_turn
         {
             // Orient the chord against the car, on either track. Only
             // oncoming trams need the additional lateral steering below.
@@ -96,13 +123,52 @@ impl Approach {
 }
 
 #[derive(Debug)]
-struct LeftTurn {
+struct Preview {
     car: Point,
     nose: Point,
     speed: f64,
+    length: f64,
+    direction: Point,
+    left_turn: bool,
 }
 
-impl LeftTurn {
+impl Preview {
+    /// Detect the middle or leading section of a tram turning across
+    /// the driver's intended path. The current lane gap can still be
+    /// clear at the rear. Include the taper of the whole next section
+    /// but ignore bends which the road and track take in parallel.
+    fn turning_tram(
+        &self,
+        rail: Obstacle,
+        [tx, ty]: Point,
+        norm: f64,
+        half_length: f64,
+        half_width: f64,
+    ) -> bool {
+        let [fx, fy] = self.direction;
+        let turn = fx * ty - fy * tx;
+        if turn * turn < 0.03 * norm || fx * tx + fy * ty < 0.22 * norm.sqrt() {
+            return false;
+        }
+        let dx = rail.x - self.car[0];
+        let dy = rail.y - self.car[1];
+        let along = dx * fx + dy * fy;
+        let clearance = half_width + rail.r + 0.25;
+        if along < half_length || along > self.length + rail.r {
+            return false;
+        }
+        let side = dy * fx - dx * fy;
+        let closing = fx * rail.vy - fy * rail.vx;
+        // Hold the existing crossing through its last occupied circle.
+        // Look up to one second ahead if that section is moving into
+        // the lane, but do not stop for a receding or stationary neighbour.
+        let horizon = ((along - half_length) / self.speed.max(2.5)).clamp(0., 1.);
+        side.abs() <= clearance
+            || (side * turn < 0.
+                && side * closing < 0.
+                && side.abs() <= clearance + closing.abs().min(2.) * horizon)
+    }
+
     fn conflict(&self, rail: Obstacle, [tx, ty]: Point, half_length: f64, half_width: f64) -> bool {
         // Positive side means that the rail is to the left of the car.
         // A parallel lane or a car already committed to the crossing
@@ -230,6 +296,53 @@ mod tests {
             p.observe(circle(6., 3.1), dir);
             assert!(!p.yield_to_tram());
         }
+    }
+
+    #[test]
+    fn inside_lane_waits_for_the_turn_at_narodni_trida() {
+        // The middle car of line 9 at chainage 9912 is already angling
+        // right. A hatch can still be alongside a parallel rear section.
+        let h = 0.42_f64;
+        let (s, c) = h.sin_cos();
+        let car = [-3358.17, 2508.88];
+        let ahead = [car[0] + c * 13.8, car[1] + s * 13.8];
+        let mut p = Approach::new(car, [c, s], 4.1, 1.82, 25.);
+        p.preview(car, 6.45, ahead, h);
+        let mut segment = |along: f64, left: f64, angle: f64| {
+            let axis = h + angle;
+            let mut tram = circle(car[0] + along * c - left * s, car[1] + along * s + left * c);
+            tram.vx = axis.cos() * 4.1;
+            tram.vy = axis.sin() * 4.1;
+            p.observe(tram, [axis.cos() * 7.7, axis.sin() * 7.7]);
+            p.yield_to_tram()
+        };
+        assert!(!segment(6.91, 3.28, -0.02));
+        // Last sample, 3.85 m behind the centre of the middle car.
+        assert!(segment(13.49, 3.06, -0.25));
+    }
+
+    #[test]
+    fn turning_tram_uses_actual_width_level_and_the_next_road_bend() {
+        let run =
+            |width: f64, heading: f64, rail_y: f64, rail_height: f64, next_y: f64, speed: f64| {
+                let mut p = Approach::new([0., 0.], [1., 0.], 3., width, 25.);
+                p.level(Some(4.));
+                p.preview([0., 0.], 5., [11., next_y], 0.);
+                let mut o = circle(9., rail_y);
+                o.z = Some(rail_height);
+                o.vx = heading.cos() * speed;
+                o.vy = heading.sin() * speed;
+                p.observe(o, [heading.cos(), heading.sin()]);
+                p.yield_to_tram()
+            };
+        assert!(run(1.8, -0.41, 3.2, 4., 0., 3.));
+        assert!(run(1.8, 0.41, -3.2, 4., 0., 3.));
+        assert!(run(0.7, -0.41, 1.8, 4., 0., 3.));
+        assert!(!run(0.7, -0.41, 3.2, 4., 0., 3.));
+        assert!(!run(1.8, -0.41, 3.2, 4., 0., 0.));
+        assert!(!run(1.8, 0.41, 3.2, 4., 0., 3.));
+        assert!(!run(1.8, -0.41, 3.2, 4., -5., 3.));
+        assert!(!run(1.8, -0.41, 3.2, 10., 0., 3.));
     }
 
     #[test]

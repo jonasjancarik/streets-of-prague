@@ -881,12 +881,15 @@ fn step(
     let (mut oncoming, mut passing_you, mut nudge) = (false, false, f64::INFINITY);
     work.seen.clear();
     work.obstacles.clear();
-    if a.kerb.is_none() && c.four_wheel().is_some() {
+    if a.kerb.is_none() {
         let mut rails = tram_meeting::Approach::new(
             [here.x, here.y], [hx, hy], length, width, reach + 8.,
         );
         // Both path-following and physical traffic must yield before a
         // left turn. Use the same planned connector as the speed decision.
+        // Two-wheel users can also turn across a tram or overtake
+        // inside its sweep. Use their own (narrower) footprint.
+        rails.level(a.vehicle.support.height);
         rails.preview([c.x,c.y],a.speed,[look.p.x,look.p.y],look.p.ang);
         work.obstacles.rails=Some(rails);
     }
