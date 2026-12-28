@@ -73,6 +73,14 @@ impl Approach {
         if super::apart(self.level, o.z) || norm < 1e-8 {
             return;
         }
+        // A side street may approach the rail nearly square. Compare the
+        // occupation intervals while the entire car is still outside it.
+        if !self.wait
+            && projection * projection < 0.45 * norm
+            && let Some(path) = &self.path
+        {
+            self.wait = path.crossing(o, tangent, norm, self.half_length, self.half_width);
+        }
         // A tram turning across a straight-ahead road stream presents
         // an oblique section to a driver still alongside the rear.
         if !self.wait
@@ -133,6 +141,54 @@ struct Preview {
 }
 
 impl Preview {
+    /// A fast side street can enter and block a track before a snapshot
+    /// circle reaches the road lane. Intersect the actual planned connector
+    /// with the rail chord. Arrival at the intersection is not enough: both
+    /// vehicles have length and need time to clear the conflict.
+    fn crossing(
+        &self,
+        rail: Obstacle,
+        [tx, ty]: Point,
+        norm: f64,
+        half_length: f64,
+        half_width: f64,
+    ) -> bool {
+        let [fx, fy] = self.direction;
+        let cross = fx * ty - fy * tx;
+        if cross * cross < 0.42 * norm {
+            return false;
+        }
+        let inverse = norm.sqrt().recip();
+        let train = (rail.vx * tx + rail.vy * ty) * inverse;
+        // Stationary circles on our road are ordinary blockers. No
+        // hypothetical approach across a stopped or receding track.
+        if train.abs() < 0.45 {
+            return false;
+        }
+        let dx = rail.x - self.car[0];
+        let dy = rail.y - self.car[1];
+        let along = (dx * ty - dy * tx) / cross;
+        let skew = cross.abs() * inverse;
+        let cosine = (fx * tx + fy * ty).abs() * inverse;
+        let reach = half_length + (rail.r + half_width * cosine) / skew;
+        // Once the nose is on the crossing, avoid stranding the car on
+        // top of the rails. The ordinary obstacle check remains in force.
+        if along < reach + 0.12 || along > self.length + rail.r {
+            return false;
+        }
+        let travel = ((dx * fy - dy * fx) / cross) / inverse * train.signum();
+        let edge = rail.r + half_width / skew;
+        if travel <= -edge {
+            return false;
+        }
+        // From rest, allow time to move off. A car already braking must
+        // keep yielding until the last approaching circle has passed.
+        let speed = self.speed.max(2.4);
+        let enters = (along - reach) / speed;
+        let clears = ((along + reach) / speed + 0.45).min(4.65);
+        (travel - edge) <= train.abs() * clears && (travel + edge) >= train.abs() * (enters - 0.18)
+    }
+
     /// Detect the middle or leading section of a tram turning across
     /// the driver's intended path. The current lane gap can still be
     /// clear at the rear. Include the taper of the whole next section
@@ -280,6 +336,35 @@ mod tests {
         assert!(!check(-12., 3.07, 2., 6., same));
         assert!(!check(-1., -3.1, 7.97, 6., same));
         assert!(!check(-1., 3.07, 7.97, 6., [0., 7.7]));
+    }
+
+    #[test]
+    fn estate_approaching_the_ujezd_tracks_waits_outside_the_swept_path() {
+        // Recorded just after Švandovo divadlo. Relative to the tram,
+        // the estate was 5.3 m left and 10.9 m ahead, moving right at
+        // 5.1 m/s. Its rear was still in the way after two seconds.
+        let crossing = |sign: f64, speed: f64, side: f64, rail_x: f64, v: f64, z: f64| {
+            let car = [10.9, sign * side];
+            let mut p = Approach::new(car, [0.19, -sign * 0.9818], 4.7, 1.9, 23.);
+            p.level(Some(5.));
+            p.preview(car, speed, [13., -sign * 6.], -sign * 1.38);
+            let mut a = circle(rail_x, 0.);
+            a.z = Some(z);
+            a.vx = v;
+            p.observe(a, [7.8, 0.]);
+            p.yield_to_tram()
+        };
+        for s in [1., -1.] {
+            assert!(crossing(s, 5.2, 5.3, -1.1, 5.7, 5.));
+            assert!(crossing(s, 5.2, 9., -4., 5.2, 5.));
+            assert!(crossing(s, 0., 4.6, 6., 5., 5.));
+            assert!(!crossing(s, 5.2, 2.1, 0., 5.7, 5.), "committed");
+            assert!(!crossing(s, 5.2, 5.3, 17., 5.7, 5.), "cleared");
+            assert!(!crossing(s, 5.2, 5.3, -1., 5.7, 12.), "overpass");
+            assert!(!crossing(s, 5.2, 5.3, -1., 0., 5.), "stopped short");
+            assert!(!crossing(s, 5.2, 5.3, -1., -5., 5.), "receding");
+            assert!(!crossing(s, 5.2, 5.3, -11., 1.4, 5.), "real gap");
+        }
     }
 
     #[test]

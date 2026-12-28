@@ -1,5 +1,6 @@
 // Read-only driver aid for the scripted road test. Project nearby traffic
-// onto the actual centreline, including curves. It only changes W/S timing.
+// onto the actual centreline, including curves. Uses the same W/S and
+// space-bar brake inputs as a driver. It cannot change a traffic pose.
 // Cycles and motorcycles have their own presentation array. Include
 // moving and stopped riders. Parked racks are not part of this stream.
 export function liveDrivers(traffic){
@@ -16,11 +17,13 @@ export function lookout(pts){
     segments.push({start:length,x,y,fx:(u-x)/d,fy:(v-y)/d,d});
     length+=d;
   }
-  return (front,speed,traffic,grade=0)=>{
+  return (front,speed,traffic,grade=0,wet=0,mass=48000)=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+60);
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
-    const brake=Math.min(1,Math.max(.54,1.33+9.81*grade));
+    const service=Math.min(68000/mass,9.81*(.20-.10*wet));
+    const brake=Math.min(1,Math.max(.48,service-.1+9.81*grade));
+    let emergency=false;
     const cars=[];
     let limit=Infinity;
     for(const c of traffic){
@@ -34,7 +37,7 @@ export function lookout(pts){
           lane={p,left,ahead:p.start+along-front};
         }
       }
-      if(closest>11)continue;
+      if(closest>22)continue;
       const {p,left,ahead}=lane;
       if(ahead<0 || ahead>55)continue;
       const forward=p.fx*c.vx+p.fy*c.vy;
@@ -49,7 +52,12 @@ export function lookout(pts){
       const sin=Math.sqrt(Math.max(0,1-parallel*parallel));
       const radius=1.25+half*Math.abs(parallel)+nose*sin;
       const gap=ahead-nose*Math.abs(parallel)-half*sin;
-      const meeting=Math.min(2.2,Math.max(0,gap)/Math.max(1,speed-forward));
+      // In one observation interval a crossing car can cover the old
+      // three-metre margin. Include the approach from the side street
+      // when it is on course to enter the swept width.
+      const enters=left*across<0 && Math.abs(parallel)<.67 && Math.abs(across)>.8;
+      if(closest>11&&!enters)continue;
+      const meeting=Math.min(enters?3.2:2.2,Math.max(0,gap)/Math.max(1,speed-forward));
       const side=left+across*meeting;
       const nearest=left*side<0 ? 0 : Math.min(Math.abs(left),Math.abs(side));
       // A yielding lane can become a crossing as the car starts to turn.
@@ -61,7 +69,7 @@ export function lookout(pts){
       const predicted=left+horizon*(across+.5*forward*yaw*horizon);
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
-      const conflicting=sweep || (nearest<radius+.12 && Math.abs(left)<radius+3);
+      const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
       // Approach a braking car on the opposite track at a speed that
       // leaves a margin for a turn. Release once it stops clear of us.
       const caution=c.braking===true && ahead<39 && left>0 &&
@@ -77,19 +85,27 @@ export function lookout(pts){
         const closing=parallel<-.7 ? Math.max(0,-forward) : 0;
         const vmax=Math.sqrt(2*brake*remaining+closing**2)-closing;
         limit=Math.min(limit,vmax);
+        // A vehicle can still enter too late for service braking. Use
+        // the actual emergency input while it occupies or is closing on
+        // the conflict. Do not demand a rail stop for a clear parallel lane.
+        const hard=Math.max(.56,service+9.81*grade);
+        const intrusion=enters || sweep || Math.abs(left)<radius;
+        const margin=gap+extra-1.42-.21*speed-.36*closing;
+        if(intrusion && speed>1.1 && margin<speed*speed/(2*hard))emergency=true;
       }
       if(conflicting || caution || Math.abs(left)<radius+1.16){
         cars.push({id:c.id.slot,gen:c.id.generation,kind,
           ahead,left,parallel,forward,across,yaw,conflicting,sweep,caution});
       }
     }
-    return {limit,cars};
+    return {limit,cars,emergency};
   };
 }
 
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
-export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000}){
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false}){
+  if(emergency)return {throttle:-1,ticks:6,handbrake:true};
   let cruise=8;
   for(const [at,kmh] of limits){
     if(at<=front)cruise=Math.min(8,kmh/3.6-.42);

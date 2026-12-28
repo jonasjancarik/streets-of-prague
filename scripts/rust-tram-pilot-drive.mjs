@@ -763,9 +763,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const {grade,handle,acceleration,effort,ema,load}=manual().t15;
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
-       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg);
        const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
-         cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts,s.traffic),parts:a.parts,
+         cars:sight.cars,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
          nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
@@ -779,8 +779,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        still=a.speed===0?still+1:0;
        if(still===25)await capture('waiting-'+i);
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
-       const {throttle,ticks}=driverStep({front,distance,speed:a.speed,handle,grade,mass:load.mass_kg,limits,road:sight.limit,waiting});
-       await advance({throttle},ticks);
+       const {throttle,ticks,handbrake=false}=driverStep({front,distance,speed:a.speed,handle,
+         grade,mass:load.mass_kg,limits,road:sight.limit,waiting,emergency:sight.emergency});
+       await advance({throttle,handbrake},ticks);
      }
    }
    assert.equal(actor().speed,0);

@@ -51,6 +51,33 @@ test('check both directions of crossing traffic and a departing lane',()=>{
   assert(straight(0,7,[{...car,x:28,h:0,vx:9}]).limit>7);
 });
 
+test('brake for the next estate across the tracks between Švandovo and Újezd',()=>{
+  // The turning sedan cleared the rail at 127551.01. The following
+  // estate, moving across at 5.1 m/s, would stop with its tail in the way.
+  for(const sign of [-1,1]){
+    const estate={...car,class:'estate',x:13.2,y:sign*7.9,h:-sign*1.36,vx:1.1,vy:-sign*5.1};
+    const early=straight(0,5.1,[estate]);
+    assert(early.limit<5.1 && early.cars[0].conflicting);
+    const later={...estate,x:10.9,y:sign*5.3};
+    const late=straight(0,5.7,[later]);
+    assert(late.emergency);
+    assert.deepEqual(driverStep({speed:5.7,road:late.limit,emergency:true}),
+      {throttle:-1,ticks:6,handbrake:true});
+    const clear=straight(0,5.7,[{...later,vy:sign*5.1}]);
+    assert(!clear.emergency && clear.limit===Infinity);
+    const parallel=straight(0,5.7,[{...later,h:Math.PI,vx:-6,vy:0}]);
+    assert(!parallel.emergency && parallel.limit===Infinity);
+    assert(!straight(0,0,[{...later,y:0}]).emergency);
+  }
+});
+
+test('the same obstruction on wet rails can require the emergency input sooner',()=>{
+  const stalled={...car,x:16,y:0,vx:0};
+  assert(!straight(0,5,[stalled],0,0).emergency);
+  assert(straight(0,5,[stalled],0,1).emergency);
+  assert(!straight(0,5,[{...stalled,y:3.3}],0,1).emergency);
+});
+
 test('follow the rails round a corner and ignore cars on their tangent',()=>{
   const turn=lookout([[0,0],[10,0],[10,0],[10,65]]);
   const cutting={...car,x:10,y:14,h:Math.PI/2,vx:0,vy:0};
