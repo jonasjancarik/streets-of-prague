@@ -649,11 +649,15 @@ impl Screen {
         if self.phase != Phase::Choosing || !matches!(self.saved, Saved::Reading) {
             return;
         }
-        let found=matches!(saved,Saved::Found(_));
-        self.resuming = !self.saved_during_selection(found) && found;
-        self.expanded=None;
+        let found = matches!(saved, Saved::Found(_));
         self.saved = saved;
-        self.selected = 0;
+        // A late slot read updates the card to restore on Back. It must not
+        // move the controller focus to Go while someone selects a departure.
+        if !self.saved_during_selection(found) {
+            self.resuming = found;
+            self.expanded = None;
+            self.selected = 0;
+        }
         self.touch();
     }
     /// Continue could not begin: the saved game stays on disk, the screen

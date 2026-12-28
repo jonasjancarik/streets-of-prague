@@ -126,7 +126,13 @@ impl App {
         let now = self.civil_clock.now()?;
         let progress = self.options.launch.new_game(now, self.options.source_atmosphere)?;
         let mut game = Game::default();
-        game.view = self.game.view;
+        // The duty sets Eye for this cab without changing the saved street
+        // camera. Opening the normal menu again must honour that preference.
+        game.view = if self.line9_session() {
+            self.audio_preferences.startup_view().unwrap_or(game.view)
+        } else {
+            self.game.view
+        };
         game.paused = true;
         game.walker.x = target[0];
         game.walker.y = target[1];

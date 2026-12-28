@@ -183,7 +183,11 @@ fn line9_is_optional_and_back_restores_the_original_save_card() {
         s.pointer_focus(index);
         s.input(Key::Activate,TODAY);
         assert_eq!(s.selected(),Item::Direction);
-        if reading {s.saved_read(found());}
+        if reading {
+            s.pointer_focus(2);
+            s.saved_read(found());
+            assert_eq!(s.selected(), Item::Departure);
+        }
         assert!(!s.resuming());
         assert_eq!(s.departure().unwrap().direction.first(),0);
         s.input(Key::Back,TODAY);
