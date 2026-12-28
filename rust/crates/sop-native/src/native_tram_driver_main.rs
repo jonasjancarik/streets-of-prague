@@ -270,7 +270,7 @@ impl App {
             sound.tram_key(match button {
                 BellPedal | SandPedal => TramKey::Pedal,
                 Volume => TramKey::Preview,
-                Emergency | Rescue | BatteryOn | BatteryOff => TramKey::Latch,
+                Emergency | Rescue | BatteryOn | BatteryOff | Intercom => TramKey::Latch,
                 Open | First | Close | Release | CabDoorToggle | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
                 _ => TramKey::Membrane,
             });
@@ -288,6 +288,7 @@ impl App {
             Standby => p.power(Supply::Standby,v.speed),
             Traction => p.power(Supply::Traction,v.speed),
             HeatGlass|HeatMirrors|HeatFoot => p.heat(button as usize-HeatGlass as usize),
+            Intercom=>if matches!(p.supply,Supply::Traction|Supply::Standby) {p.intercom.toggle();},
             ClimatePower=>p.equipment.toggle(),
             ClimateMode=>p.equipment.next_mode(),
             ClimateFan=>if p.equipment.enabled {p.equipment.fan=(p.equipment.fan+1)%4;},

@@ -9,6 +9,7 @@ mod grab;
 mod header;
 mod keys;
 mod moulding;
+mod receiver;
 mod seat;
 mod traveller;
 mod wings;
@@ -1078,52 +1079,7 @@ impl Mesh<'_> {
             );
             self.face(local(5, x, 534, 0.014), 0.053, 0.06, RED, 58);
         }
-        // Receiver and a second, ivory palm microphone on its spring clip.
-        self.block(
-            local(5, 55, 188, 0.019),
-            vec3(0.034, 0.238, 0.068),
-            RUBBER,
-            SEAL,
-        );
-        self.block(
-            local(5, 55, 188, 0.048),
-            vec3(0.035, 0.204, 0.044),
-            DARK,
-            VINYL,
-        );
-        for y in [96, 280] {
-            self.block(
-                local(5, 55, y, 0.067),
-                vec3(0.056, 0.062, 0.068),
-                BLACK,
-                VINYL,
-            );
-            self.face(local(5, 55, y, 0.096), 0.043, 0.031, DARK, GRILLE);
-        }
-        let mic = local(5, 138, 293, 0.004);
-        self.turned(
-            mic,
-            -Vec3::X,
-            &[
-                (0., 0.034, BLACK, SEAL),
-                (0.023, 0.047, IVORY, SATIN),
-                (0.053, 0.047, IVORY, SATIN),
-                (0.071, 0.036, IVORY, SATIN),
-                (0.073, 0., IVORY, SATIN),
-            ],
-            10,
-        );
-        self.face(mic - Vec3::X * 0.074, 0.066, 0.051, DARK, 59);
-        for (x, y) in [(55, 298), (139, 336)] {
-            self.tube(
-                local(5, x, y, 0.051),
-                local(5, x + 6, 599, 0.037),
-                0.006,
-                BLACK,
-                60,
-                6,
-            );
-        }
+        self.telephone();
     }
 
     fn wiper(&mut self) {

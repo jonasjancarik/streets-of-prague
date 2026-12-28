@@ -259,6 +259,14 @@ Check the space just in front of the tram with camera 5.
   leaves the brakes alone. Ukončit ends the call and Zpět closes the menu.
   Allow 1.5 seconds for assignment and 45 seconds for automatic release in
   the simulation. No microphone, voice conversation or network is involved.
+* **Passenger intercom.** Look below the service terminal to the left of
+  the climate keys. A passenger may call for help after the third failed
+  attempt to close a doorway in the same section. The number beside the
+  black handset flashes from 1 to 3, counted from the front. The alert
+  repeats after one minute. Click the handset to answer and click it
+  again in its raised position to hang up. Waiting sections ring in
+  numerical order. TEST lights all seven segments. This is separate
+  from the radio and the white microphone beside it is a visual fitting.
 * **Lower right rack.** Under the APEX the seven climate keys are power,
   mode, blower, vent direction, recirculation and two temperature keys.
   Automatic mode accepts ±4 °C. With the climate system off or air being
@@ -272,7 +280,7 @@ Check the space just in front of the tram with camera 5.
   column or change to the exterior view. RESET OIS briefly restarts
   the APEX without changing the route, traction or passenger count.
 * **Sound.** The driver's switches, treadles, turn relay, warning pulses,
-  sand, wiper motor and cab blower are generated in the native Trams mixer.
+  intercom, sand, wiper motor and cab blower are generated in the native Trams mixer.
   The blower follows the simulated fan speed, including its run-down. The desk
   volume key controls electronic alerts. The passenger door signal and
   mechanical sounds remain on the main Trams fader. The swish follows the
@@ -363,7 +371,7 @@ runs lines 9, 10 and 15 on their mapped track through Anděl at 60 Hz.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 104 controls using
+settings. It waits for the scheduled 15T, exercises all 105 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes battery contact times, energy readings, passenger transfers, vehicle mass, door operations,
@@ -378,7 +386,7 @@ the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 104
+to position the isolated foot save at Újezd for a shorter test of all 105
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
 captures and `--clean` to omit the HUD from the PNGs only. For a separate

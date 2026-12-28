@@ -423,6 +423,9 @@ impl Pictures {
                                         // Only the desk reads the meter byte. Pass the
                                         // load to the saloon draw on the controller.
                                         sop_render::tram_service::cab::LEVER=>ctl.load.aboard() as u32,
+                                        // The fixed rack uses this byte for its off-hook
+                                        // travel and the flashing passenger station digit.
+                                        sop_render::tram_service::cab::WIPER=>u32::from(p.intercom.picture(p.lamp_test>0.)),
                                         _=>0,
                                     }<<21)
                             })

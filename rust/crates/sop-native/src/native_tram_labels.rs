@@ -166,6 +166,7 @@ pub(super) fn caption(
         HeatFoot => ("Footrest heater", "Topení podnožky"),
         FootUp => ("Raise footrest", "Zvednout podnožku"),
         FootDown => ("Lower footrest", "Snížit podnožku"),
+        Intercom => ("Passenger intercom", "Interkom s cestujícími"),
         CabDoorOpen => ("Open cab door", "Otevřít dveře kabiny"),
         CabDoorClose => ("Close cab door", "Zavřít dveře kabiny"),
         CabDoorToggle => ("Cab door at pillar", "Otevřít / zavřít dveře kabiny"),

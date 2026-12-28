@@ -462,14 +462,53 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=smoothstep(.57,.77,film.x-.33*film.y);
         return room*(vec3f(.146,.006,.003)+sky*(.36*rim+glint*.056+fresnel*.14));
     }
+    if tag==10u {
+        if i.c.x>.4 {
+            // Light-coloured casing with three shallow vents below the grille.
+            let q=i.uv;
+            let y=round((q.y-.315)/.008);
+            let d=abs(q.y-.315-y*.008);
+            let mask=select(0.,1.,y>=0. && y<=2.);
+            let slot=mask*(1.-smoothstep(.0012,.0027,d))*(1.-smoothstep(.015,.021,abs(q.x)));
+            let seam=1.-smoothstep(.0005,.0017,abs(abs(q.x)-.038));
+            let rub=pow(shiny,36.)*.21+.047*fresnel+.026*grain;
+            return room*(i.c+sky*rub)*(.91-.53*slot-.27*seam);
+        }
+        if i.c.x>.18 {
+            // Perforated receiver caps. UVs follow the two flat grilles.
+            let xy=i.uv-.5;
+            if length(xy)> .5 {discard;}
+            let hole=length(fract(xy*vec2f(11.,8.))-.5);
+            return room*vec3f(.006+.038*smoothstep(.18,.37,hole))*(1.-.78*length(xy));
+        }
+        if i.c.x>.1 {
+            let digit=i.settings.z>>28u;
+            let light=red_segment((i.uv-.5)*vec2f(25.,34.),digit);
+            let frame=vec3f(.028,.009,.009)*room+sky*day*.014*fresnel;
+            return frame+select(vec3f(0.),light,digit!=0u);
+        }
+        let thumb=smoothstep(.135,.182,i.uv.y)*(1.-smoothstep(.208,.247,i.uv.y));
+        let rub=thumb*(1.-smoothstep(.01,.024,abs(i.uv.x)));
+        let glint=pow(shiny,47.)*.093+.026*fresnel+.007*grain;
+        return (.026+rub*.022+glint*sky)*room;
+    }
     if tag==59u {
-        if r>1.{discard;}
-        let grille=length(fract(film*vec2f(16.,13.))-.5);
-        return room*vec3f(.008+.037*smoothstep(.21,.32,grille)+.16*smoothstep(.84,.91,r));
+        // Recessed oval microphone grille with a raised, dark edge.
+        let xy=2.*(i.uv-.5);
+        let rim=length(xy);
+        if rim>1.{discard;}
+        let grille=length(fract(i.uv*vec2f(17.,15.))-.5);
+        let rib=cos(xy.y*39.)*.013;
+        return room*vec3f(.008+(.037+rib)*smoothstep(.21,.32,grille)+.092*smoothstep(.84,.91,rim));
     }
     if tag==60u {
-        let ribs=abs(fract(p.y*196.+p.x*33.)-.5);
-        return room*(vec3f(.009)+vec3f(.063)*smoothstep(.15,.43,ribs));
+        // Pitch in the relaxed cord, parameterised by arc length. Lifting
+        // the receiver stretches the winding instead of sliding its ribs.
+        let turns=i.uv.x*246.+i.uv.y;
+        let rib=.5+.5*cos(turns*6.283185);
+        let detail=1.-smoothstep(.0014,.005,footprint);
+        let sheen=.011+.09*pow(shiny,41.)+.03*fresnel;
+        return room*vec3f(.006+.019*mix(.5,rib,detail)+sheen*mix(.18,rib*rib,detail));
     }
     if tag==98u {
         // Speckled anti-slip surface under the adjustable footboard.

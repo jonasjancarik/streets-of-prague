@@ -607,6 +607,7 @@ impl State {
             sand:p.sand.active,
             indicator:(p.hazards||p.turn!=0) && (clock*1.35).fract()<0.52,
             announce:p.announcement>0.,
+            intercom:p.intercom.ringing(),
             brush:velocity*if p.sweep.mode==3 {1.}else{0.65},
             position:p.sweep.position(),
             pump:p.sweep.spray>0.,

@@ -7,6 +7,7 @@ mod drives;
 mod electrical;
 mod ema;
 mod equipment;
+mod intercom;
 mod lever;
 mod load;
 mod startup;
@@ -18,6 +19,7 @@ pub use drives::Drives;
 pub use electrical::Electrical;
 pub use ema::{Ema, Intervention};
 pub use equipment::{Equipment, Mode};
+pub use intercom::Intercom;
 pub use lever::Lever;
 pub use load::Load;
 pub use startup::{BatteryKey, Startup};
@@ -84,6 +86,7 @@ pub struct Panel {
     /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
     pub terminal: u8,
     pub radio: Radio,
+    pub intercom: Intercom,
     pub equipment: Equipment,
     pub drives: Drives,
     pub rail_stage: u8,
@@ -265,6 +268,7 @@ impl Panel {
         if matches!(next, Supply::Disconnected | Supply::Off) {
             self.gauges();
             self.alarm = Alarm::default();
+            self.intercom = Intercom::default();
             self.equipment.reboot = 0.;
             self.announcement = 0.;
             self.terminal = 0;

@@ -273,7 +273,8 @@ and estimated physics are documented separately and are not operating instructio
   centre of the opening. The diameter, angle and stroke are estimates.
   The page also covers mirror adjustment and the emergency brake display.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
-  shows the lower right equipment rack with the microphone, seven cab
+  shows the lower right equipment rack with the passenger handset, white
+  radio microphone, separate coiled leads and seven cab
   climate keys, saloon ventilation, lighting and collector controls.
   The four-degree trim range and automatic modes follow the handbook.
   The thermostat, air and heat flow, visibility through the glass and time
@@ -282,6 +283,11 @@ and estimated physics are documented separately and are not operating instructio
   and its [mount on the leading section](../assets/trams/build.py#L407).
 * [Page 12](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=12)
   identifies the APEX touch fields, intercom and display fault messages.
+  There are three passenger stations. The call repeats after about a minute.
+  The station number flashes beside the receiver until pickup. The game
+  models a passenger pressing the button when their doorway repeatedly
+  reopens. This trigger, the order of waiting calls, the lift path and
+  the synthesized ring are design choices for the simulation.
   The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
   has a dark theme and includes an additional row for departure information.
   The game follows the later screen for the departure row. The stop

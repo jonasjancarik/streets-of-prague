@@ -364,6 +364,7 @@ export async function paint({font,width,height,stops}){
   buttons.RailAnnounce=[7,0,0,36,26];
   // Fixed right pillar. The symbol belongs to the physical cap, off the film.
   buttons.CabDoorToggle=[8,0,0,38,38];
+  buttons.Intercom=[5,53,191,52,207];
   buttons.SandPedal=[4,0,0,58,58];
   buttons.BellPedal=[4,0,0,58,58];
 

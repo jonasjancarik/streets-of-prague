@@ -12,6 +12,7 @@ const INDICATOR: u32 = 16;
 const ANNOUNCE: u32 = 32;
 const LEVEL: u32 = 6;
 const BRUSH: u32 = 8;
+const CALL: u32 = 1 << 23;
 const DT: f32 = 1. / RATE as f32;
 
 #[derive(Clone, Copy, Default)]
@@ -22,6 +23,7 @@ pub struct Frame {
     pub sand: bool,
     pub indicator: bool,
     pub announce: bool,
+    pub intercom: bool,
     /// Absolute sweep velocity, 0..1, sampled from the visible crank.
     pub brush: f32,
     pub position: f32,
@@ -37,7 +39,8 @@ impl Frame {
             | (u32::from(self.announce) * ANNOUNCE)
             | (u32::from(self.volume.min(3)) << LEVEL)
             | (((self.brush.clamp(0., 1.) * 255.).round() as u32) << BRUSH)
-            | (((self.position.clamp(0., 1.) * 255.).round() as u32) << 16)
+            | (((self.position.clamp(0., 1.) * 127.).round() as u32) << 16)
+            | (u32::from(self.intercom) * CALL)
             | (u32::from(self.pump) << 24)
             | (((self.blower.clamp(0., 1.) * 127.).round() as u32) << 25)
     }
@@ -60,6 +63,8 @@ pub(super) struct Voice {
     click: u32,
     relay: u32,
     confirmation: u32,
+    call: u32,
+    receiver: f32,
     preview: u32,
     vigilance: u32,
     warning: u32,
@@ -123,6 +128,9 @@ impl Voice {
         }
         if edge & ANNOUNCE != 0 {
             self.confirmation = 0;
+        }
+        if edge & CALL != 0 {
+            self.call = 0;
         }
         if edge & ATTENTION != 0 {
             self.vigilance = 0;
@@ -188,6 +196,21 @@ impl Voice {
             self.confirmation += 1;
             right += 0.038 * level * pulse(t, 0.14) * sinusoid(t, 782.);
         }
+        // A short, raspy double ring at the right rack. The vehicle
+        // clock owns the minute repeat, this envelope owns only one ring.
+        let call = if self.flags & CALL != 0 { level } else { 0. };
+        self.receiver += (call - self.receiver) * 0.013;
+        if self.receiver > 0.0001 && self.call < RATE {
+            let t = self.call as f32 * DT;
+            self.call += 1;
+            let burst = if t < 0.302 { t } else { t - 0.302 };
+            let ring = 0.70 + 0.28 * sinusoid(t, 26.);
+            right += 0.064
+                * self.receiver
+                * pulse(burst, 0.211)
+                * ring
+                * (sinusoid(t, 655.) + 0.42 * sinusoid(t, 1318.) + 0.09 * band);
+        }
         // Separate tick counters keep the beacons independent of frame rate.
         // Taper a cancelled burst instead of cutting at an arbitrary phase.
         let alarm = if self.flags & ATTENTION != 0 {
@@ -220,7 +243,7 @@ impl Voice {
         let sweep = ((self.flags >> BRUSH) & 255) as f32 / 255.;
         self.wipe += (sweep - self.wipe) * 0.0015;
         self.lip += (self.bass - self.lip) * 0.012;
-        let x = ((self.flags >> 16) & 255) as f32 / 255. - 0.5;
+        let x = ((self.flags >> 16) & 127) as f32 / 127. - 0.5;
         self.pan += (x - self.pan) * 0.002;
         let pumping = if self.flags & (1 << 24) != 0 { 1. } else { 0. };
         self.pump += (pumping - self.pump) * 0.002;
@@ -347,6 +370,46 @@ mod tests {
     }
 
     #[test]
+    fn intercom_is_one_call_at_the_right_rack_and_fades_on_pickup() {
+        let ringing = Frame {
+            volume: 3,
+            intercom: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            render(
+                "intercom-mute",
+                Frame {
+                    volume: 0,
+                    ..ringing
+                },
+                None
+            ),
+            0.
+        );
+        assert!(render("intercom", ringing, None) > 0.);
+        let mut v = Voice::default();
+        for j in 0..RATE {
+            if j % 128 == 0 {
+                v.update(ringing.bits(), 0);
+            }
+            let [l, r] = v.sample();
+            assert!((l - r * 0.65).abs() < 1e-6);
+            if j > RATE * 2 / 3 {
+                assert_eq!(r, 0.);
+            }
+        }
+        v.update(Frame::default().bits(), 0);
+        v.update(ringing.bits(), 0);
+        assert!((0..256).any(|_| v.sample()[1].abs() > 0.001));
+        v.update(Frame::default().bits(), 0);
+        for _ in 0..1200 {
+            let _ = v.sample();
+        }
+        assert_eq!(v.sample(), [0.; 2]);
+    }
+
+    #[test]
     fn driver_only_foley_and_warning_levels() {
         let frame = Frame::default();
         let alarm = Frame {
@@ -399,6 +462,7 @@ mod tests {
             warning: true,
             indicator: true,
             announce: true,
+            intercom: true,
             sand: true,
             brush: 1.,
             position: 0.5,

@@ -85,7 +85,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- if(!routeOnly)assert.equal(layout.length,104);
+ if(!routeOnly)assert.equal(layout.length,105);
  const panel=()=>manual().t15.panel;
  const meters=()=>panel().electrical;
  const checkPower=()=>{
@@ -113,7 +113,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      // Turn the actual driver's head. The side wings can be outside
      // the current aspect and the bell travels with the parked handle.
      const left=['Bell','Flash','Grip','Rescue','Distress','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
-     const rack=/^(Climate|Collector|Salon|Ois)/.test(name);
+     const rack=/^(Climate|Collector|Salon|Ois|Intercom)/.test(name);
      const jamb=name==='CabDoorToggle';
      s=await shot('look-'+name,'eye',jamb ? -1.72 : rack ? -.86 : left ? .62 : -.62,rack ? -.69 : -.25);
      points=s.pointer_ui?.tram_panel;
@@ -370,6 +370,20 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().supply,'Traction');
    const equipment=()=>panel().equipment;
    s=await shot('right-rack','eye',-.86,-.69);
+   const handset=layout.indexOf('Intercom');
+   const resting=s.pointer_ui.tram_panel[handset];
+   assert(resting && !panel().intercom.lifted);
+   await click('Intercom');
+   await advance({},10);
+   assert(panel().intercom.lifted && panel().intercom.travel>0 && panel().intercom.travel<1);
+   s=await shot('receiver-up','eye',-.86,-.69);
+   const raised=s.pointer_ui.tram_panel[handset];
+   assert.equal(panel().intercom.travel,1);
+   assert(raised && Math.hypot(raised[0]-resting[0],raised[1]-resting[1])>5);
+   await click('Intercom');
+   await advance({},21);
+   assert(!panel().intercom.lifted && panel().intercom.travel===0);
+   if(deskOnly)await lens('receiver',-.62,-.69,2.4);
    await click('ClimatePower');
    assert(!equipment().enabled);
    await click('ClimatePower');
@@ -485,6 +499,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Test');
    assert(panel().lamp_test>0);
    await capture('lamp-test');
+   if(deskOnly)await lens('intercom-segments',-.62,-.69,2.4);
    await click('Right');
    await click('Up');
    await click('East');

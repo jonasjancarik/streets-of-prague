@@ -433,6 +433,8 @@ impl Drive {
             c.wet = ctl.wet;
             c.panel.equipment.outside_c = ctl.outside_c;
             c.panel.equipment.passengers = self.doors;
+            let held = self.duty.as_ref().map_or(0, |d| d.held);
+            c.panel.intercom.advance(dt, held, c.panel.supply);
             c.tick_panel(dt);
             let parked = *speed == 0. && ctl.movement <= 0. && ctl.grip.value() <= 0.;
             c.panel.hold_battery(ctl.battery_key, parked, dt);

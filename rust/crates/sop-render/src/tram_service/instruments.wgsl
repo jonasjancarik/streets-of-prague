@@ -42,6 +42,11 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
     if tag==80u && u32(travel.z)==press {at.z+=pressure*travel.y;}
     if tag==86u && press==103u {at+=pressure*travel;}
     if tag==96u && press==104u {at.z+=pressure*.0014;}
+    if tag==10u || tag==60u {
+        // Receiver and elastic lead. The base, microphone and caller
+        // display have zero travel in the same coordinate system.
+        at+=travel*(f32((state.z>>24u)&15u)/15.);
+    }
     return at;
 }
 

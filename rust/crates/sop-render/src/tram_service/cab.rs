@@ -290,6 +290,7 @@ const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
 const GRAB_TRAVEL: f32 = 0.003;
 const DECK: f32 = -1.160;
 const JAMB: Vec3 = vec3(-0.385, -0.369, 1.392);
+const LIFT_PHONE: Vec3 = vec3(-0.106, 0.084, 0.013);
 const TREAD: f32 = -0.988;
 const PLATE_HALF: f32 = 0.022;
 const PEDAL_OFFSET: f32 = 0.174;
@@ -420,6 +421,7 @@ const BELL_TRAVEL: f32 = 0.003;
 /// Stroke lengths match cab_motion and the lever end profiles.
 #[derive(Default, Copy, Clone)]
 struct Switches {
+    handset: f32,
     pressed: u32,
     pressure: f32,
     emergency: bool,
@@ -429,6 +431,7 @@ impl Switches {
     fn read(instruments: &[f32; 8]) -> Self {
         let flags = instruments[2] as u32;
         Self {
+            handset: 0.,
             pressed: (flags >> 17) & 127,
             pressure: ((instruments[0] as u32 >> 21) & 7) as f32 / 7.,
             emergency: flags & (1 << 16) != 0,
@@ -479,7 +482,10 @@ impl crate::Renderer {
         let glass = trams.frame.input.iter().find(|r| r.draw == WIPER)?;
         let (p, v) = camera.matrices(size[0] as f32 / size[1] as f32);
         Some(Panel {
-            switches: Switches::read(&stick.instruments),
+            switches: Switches {
+                handset: ((glass.cab_indications >> 21) & 15) as f32 / 15.,
+                ..Switches::read(&stick.instruments)
+            },
             clip: p * v * cab,
             dispatch: (stick.cab_indications >> 11) & 3 == 2,
             calling: glass.instruments[3] as u32 >> 17 != 0,
@@ -516,11 +522,19 @@ impl Panel {
                 * DMat4::from_translation((BELL - Vec3::Z * travel).as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
         }
+        if key == Button::Intercom {
+            let (side, x, y, ..) = key.key();
+            let (base, q) = plate(side);
+            let at = local(side, x, y, 0.067) + LIFT_PHONE * self.switches.handset;
+            return self.clip
+                * DMat4::from_rotation_translation(q.as_dquat(), (base + q * at).as_dvec3());
+        }
         if key == Button::CabDoorToggle {
-            return self.clip * DMat4::from_rotation_translation(
-                glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
-                (JAMB + Vec3::Z * travel).as_dvec3(),
-            );
+            return self.clip
+                * DMat4::from_rotation_translation(
+                    glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+                    (JAMB + Vec3::Z * travel).as_dvec3(),
+                );
         }
         if key == Button::RailAnnounce {
             // The hand wraps over the top of the grab. Pick the near
@@ -725,6 +739,7 @@ mod tests {
             }
         }
         panel.switches = Switches {
+            handset: 0.,
             pressed: 0,
             pressure: 0.,
             emergency: true,
