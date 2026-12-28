@@ -1,10 +1,10 @@
 // The same millimetre positions feed the print, raised faces and ray picking.
 // The atlas uses linear coverage. Lamps and button lenses receive colour in WGSL.
-export async function paint({font,width,height,stops}){
+export async function paint({font,width,height,stops,density}){
   const face=await new FontFace('Inter','url(data:font/ttf;base64,'+font+')',{weight:'100 900'}).load();
   document.fonts.add(face);
-  const surface=document.createElement('canvas'),s=4;
-  surface.width=width*s;surface.height=height*s;
+  const surface=document.createElement('canvas'),s=2*density;
+  surface.width=width*2;surface.height=height*2;
   const g=surface.getContext('2d',{alpha:false,willReadFrequently:true});
   const buttons={},lamps=[];
   // Seven facets. The unprinted margin of the pilot-light sheet
@@ -163,9 +163,10 @@ export async function paint({font,width,height,stops}){
     if(mark)symbol(mark,x,y,d/22);
     button(id,x,y,d,d);
   }
-  function selector(x,y,keys,caption,w=83,h=62){
-    socket(x,y,w,h,7);
-    box(x,y,w,h,7,foil,ink);
+  function selector(x,y,keys,caption,w=83,h=62,inset=false){
+    const extension=inset?11:0;
+    socket(x,y+extension/2,w,h+extension,7);
+    box(x,y+extension/2,w,h+extension,7,foil,ink);
     const count=keys.length,da=2.58/count,outer=h*.78,inner=h*.4;
     g.save();g.translate(x,y+h*.32);
     keys.forEach(([id,mark],i)=>{
@@ -193,7 +194,7 @@ export async function paint({font,width,height,stops}){
       g.restore();
     });
     g.restore();
-    if(caption)label(caption,x,y+h*.5+6,5.8,w+5);
+    if(caption)label(caption,x,y+h*.5+(inset?5:6),inset?5.4:5.8,inset?w-7:w+5);
   }
   function soft(id,x,y,mark,w=20,h=19){
     socket(x,y,w,h,1.6);
@@ -253,12 +254,12 @@ export async function paint({font,width,height,stops}){
   for(const [y,id] of [[190,35],[199,9],[208,36]])lamp('',191,y,id,4);
 
   plate(1,126,-490);
-  label('MECHANICKÁ BRZDA',553,18,6.1,98);
-  label('NOUZOVÉ ODBRZDĚNÍ',553,89,6,100);
+  label('MECHANICKÁ BRZDA',553,14.7,5.7,98);
+  label('NOUZOVÉ ODBRZDĚNÍ',553,91.7,5.7,100);
   capsule(553,40,103,27);capsule(553,68,103,23);
   for(let i=0;i<4;i++){
     const x=517+24*i;
-    label('ABCD'[i],x,24,5.9);label('ABCD'[i],x,82,5.9);
+    label('ABCD'[i],x,21.5,5.6);label('ABCD'[i],x,84.6,5.6);
     lamp('brake',x,40,10,22);lamp('relief',x,68,11,20);
   }
   // Mirror directional pad, with separate selection LEDs.
@@ -313,12 +314,14 @@ export async function paint({font,width,height,stops}){
   }
   label('SKLUZ',40,98,6.2);
   capsule(98,63);tactile('RailTwo',98,51,'rail2');tactile('RailOne',98,75,'rail1');
-  label('KOLEJNICOVÉ|BRZDY',98,100,5.8,53);
-  capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,175,5.7);
+  label('KOLEJNICOVÉ|BRZDY',98,98,5.4,53);
+  capsule(40,138);symbol('lamp',40,126,.86);tactile('Beam',40,150);label('DÁLKOVÁ|SVĚTLA',40,173.3,5.45);
   capsule(40,208);lamp('speaker',40,196,20);tactile('Announce',40,220);
-  label('HLÁŠENÍ|ZASTÁVEK',40,242,5.4,48);
-  socket(129,166,108,121,7);
-  box(129,166,108,121,7,foil,ink);
+  label('HLÁŠENÍ|ZASTÁVEK',40,244,5.4,38);
+  // The text sits on the foil, below the raised rim even from the
+  // oblique driving position. U5 also puts DVEŘE just above centre.
+  socket(129,168,108,122,7);
+  box(129,168,108,122,7,foil,ink);
   for(const [name,x,y,t] of [['Open',98,129,'OTEVÍRÁNÍ'],['Close',160,129,'ZAVÍRÁNÍ'],['First',98,193,'PRVNÍ'],['Release',160,193,'UVOLNĚNÍ']]){
     socket(x,y,36,36,18);
     box(x,y,35,35,18,black,'#888',.76);
@@ -335,21 +338,21 @@ export async function paint({font,width,height,stops}){
     g.restore();
     if(name!=='First')lamp('',x-11,y-11,({Open:22,Close:23,Release:24})[name],5);
     button(name,x,y,29);
-    label(t,x,y+23,5.9,54);
+    label(t,x,y+(y===129?27.5:28.5),5.65,53);
   }
-  label('DVEŘE',129,168,7.5);
-  capsule(218,130);lamp('doorA',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166,5.9);
+  label('DVEŘE',129,165,7.5);
+  capsule(218,130);lamp('doorA',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166.4,5.5);
   label('VYPNUTÍ|REKUPERACE',277,86,5.6);
   for(const [x,j] of [[277,0],[304,1]]){
     capsule(x,124);lamp('switch'+j,x,112,j+30);tactile(j?'PointThrow':'PointCoast',x,136);
     label('VÝHYBKA|'+(j?'I':'0'),x,161,5,26);
   }
-  selector(292,205,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',98,64);
+  selector(292,205,[['Single','1'],['WiperOff','0'],['Intermittent','C'],['Slow','1/2'],['Fast','2/2']],'STĚRAČ A OSTŘIKOVAČ',98,64,true);
   box(292,217,19,19,10,key,ink,1);symbol('wiper',292,217,.83);button('Wash',292,217,19);
   socket(218,197,36,36,18);
   box(218,197,36,36,18,'#111111','#666666',.7);
   button('TurnLeft',204,197,23,34);button('TurnRight',232,197,23,34);
-  label('SMĚROVKY',218,225,6.2);
+  label('SMĚROVKY',218,229,5.65);
 
   plate(3,346);
   box(145,124,212,159,7,key,'#777',1.1);

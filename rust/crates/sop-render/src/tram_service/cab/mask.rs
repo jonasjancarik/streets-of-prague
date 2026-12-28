@@ -2,10 +2,21 @@
 use anyhow::{Context, Result, ensure};
 use image::ImageDecoder;
 use std::io::Cursor;
-pub const WIDTH: u32 = 1536;
-const HEIGHT: u32 = 640;
+// Keep paint coordinates in 1536 × 640 design units. The small labels
+// get 7:4 coverage without raising the minimum adapter requirement.
+pub const WIDTH: u32 = 1536 * 7 / 4;
+const HEIGHT: u32 = 640 * 7 / 4;
+const _: () = assert!(WIDTH <= crate::sky_textures::BANK_WIDTH);
 const LEVELS: u32 = 6;
-pub const BYTES: usize = (WIDTH * HEIGHT * (4096 - 1) / (4096 - 1024)) as usize;
+pub const BYTES: usize = {
+    let mut total = 0;
+    let mut level = 0;
+    while level < LEVELS {
+        total += ((WIDTH >> level) * (HEIGHT >> level)) as usize;
+        level += 1;
+    }
+    total
+};
 pub const ENTRY: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
     binding: 3,
     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -95,7 +106,10 @@ fn art_fits_mip_invoice_and_preserves_coverage() {
         total += w * h;
         let mean = p[..w * h].iter().map(|&v| u32::from(v)).sum::<u32>() as usize / (w * h);
         assert!((25..100).contains(&mean));
-        reduce(&mut p, w, h);
+        if mip + 1 < LEVELS {
+            assert_eq!((w % 2, h % 2), (0, 0));
+            reduce(&mut p, w, h);
+        }
     }
     assert_eq!(total, BYTES);
 }

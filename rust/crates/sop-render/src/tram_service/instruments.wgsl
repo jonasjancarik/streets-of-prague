@@ -58,7 +58,10 @@ const cab_blue=vec3f(.046,.314,1.);
 const cab_yellow=vec3f(1.,.782,.029);
 const cab_white=vec3f(.97,.939,.878);
 fn cab_tex(p:vec2f,lod:f32)->f32{
-    return textureSampleLevel(cab_ink,tram_sampler,p/cab_size,lod).r;
+    // Derivatives, tile margins and LCD scales are in design units.
+    // Fractional LOD keeps the original distance filtering, while a
+    // negative design LOD exposes the extra ink detail at close range.
+    return textureSampleLevel(cab_ink,tram_sampler,p/cab_size,lod+log2(7./4.)).r;
 }
 // Preserve the black gutters around diacritics, numbers and menu rows.
 // Coverage outside a tile is zero even when its neighbour is in use.
@@ -66,7 +69,7 @@ fn cab_tile(origin:vec2f,uv:vec2f,size:vec2f,lod:f32)->f32{
     let edge=min(uv,size-uv);
     let margin=min(edge.x,edge.y);
     if margin<.75{return 0.;}
-    let level=clamp(min(lod,log2(max(1.,margin))-.34),0.,1.7);
+    let level=clamp(min(lod,log2(max(1.,margin))-.34),-1.,1.7);
     return cab_tex(origin+uv,level)*smoothstep(.75,1.35,margin);
 }
 fn cab_word(p:vec2f,id:u32,centre:vec2f,width:f32,lod:f32)->f32 {
@@ -126,7 +129,7 @@ fn cab_timed_stop(q:vec2f,id:u32,y:f32,minute:u32,lod:f32) -> f32 {
 // actual street fleet number in place of the moving handle and speed.
 fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
     let q=p*vec2f(256./424.,.6);
-    let level=max(0.,lod-.64);
+    let level=max(-1.,lod-.64);
     let stop=i.settings.z&63u;
     let service=(i.caption&32u)!=0u && stop<37u;
     let outbound=(i.settings.z&64u)!=0u;
@@ -266,14 +269,14 @@ fn desk_text(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
                   vec2f(1274.,5.)+size*vec2f(f32(unit_id%4u),f32(unit_id/4u)),small);
     let uv=(p-c)/scale+size*.5;
     if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
-    return cab_tile(at,uv,size,max(0.,lod-log2(scale)));
+    return cab_tile(at,uv,size,max(-1.,lod-log2(scale)));
 }
 fn drive_legend(p:vec2f,id:u32,c:vec2f,scale:f32,lod:f32)->f32{
     let size=vec2f(51.,16.);
     let at=vec2f(11.,323.)+size*vec2f(f32(id%4u),f32(id/4u));
     let uv=(p-c)/scale+.5*size;
     if any(uv<vec2f(0.)) || any(uv>=size){return 0.;}
-    return cab_tile(at,uv,size,max(0.,lod-log2(scale)));
+    return cab_tile(at,uv,size,max(-1.,lod-log2(scale)));
 }
 fn drive_screen(p:vec2f,i:TramOutput,lod:f32,paper:vec3f,ink:vec3f,amber:vec3f)->vec3f{
     // Match the eight pairs split over bogies A–D and the count table
@@ -481,7 +484,7 @@ fn dot_legend(p:vec2f,key:u32,c:vec2f,k:f32,lod:f32)->f32{
     let at=vec2f(542.,559.)+size*vec2f(f32(key%2u),f32(key/2u));
     let q=(p-c)/k+size*.5;
     if any(q<vec2f(0.)) || any(q>=size){return 0.;}
-    return cab_tile(at,q,size,max(0.,lod-log2(k)));
+    return cab_tile(at,q,size,max(-1.,lod-log2(k)));
 }
 fn dot_readout(p:vec2f,page:u32,readout:u32,distance:u32,lod:f32,paper:vec3f,ink:vec3f)->vec3f{
     let top=vec2f(208.,244.);

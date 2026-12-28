@@ -112,7 +112,10 @@ mod tests {
         // Count the decoded bank after installing the detailed T3.
         assert_eq!(source.vertices.len(),552_189);
         crate::tram_service::vertices::check(&source);
-        let desk = 2_159_640 - 1_726_796;
+        // The 7:4 R8 atlas replaces the original six-level 1536 × 640
+        // chain. Keep the existing retained family limit on both paths.
+        assert_eq!(cab::mask::BYTES, 4_013_100);
+        let desk = 2_159_640 - 1_726_796 + 4_013_100 - 1_310_400;
         assert_eq!(desk, cab::BYTES + cab::mask::BYTES as u64 - 4*552_189);
         let cameras = 2 * (80 + 320 + 80) + 8 * 20;
         let extra = desk + cameras + 2 * 176 * 304 * (4 * 12 + 8);

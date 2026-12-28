@@ -76,7 +76,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let h=normalize(v+light.sun.xyz);
     let shiny=max(0.,dot(n,h));
     let texel=select(i.uv,i.uv*vec2f(424.,320.),tag==1u||tag==2u);
-    let lod=clamp(log2(max(.01,max(length(dpdx(texel)),length(dpdy(texel)))))-.23,0.,5.);
+    let lod=clamp(log2(max(.01,max(length(dpdx(texel)),length(dpdy(texel)))))-.23,-1.,5.);
     let footprint=max(length(dpdx(p)),length(dpdy(p)));
     let grain=(tram_noise(vec2f(p.z+p.x*.78,p.y-p.x*.93)*726.)-.5)
         *(1.-smoothstep(.0008,.0032,footprint));
