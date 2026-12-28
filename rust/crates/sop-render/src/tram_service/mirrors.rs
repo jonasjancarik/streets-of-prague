@@ -11,19 +11,31 @@ pub(super) use monitors::camera_mask;
 pub(crate) use monitors::{Display, SCREEN_BYTES, Strip};
 use std::sync::{Mutex, MutexGuard};
 
-pub(super) const W: u32 = 176;
-pub(super) const H: u32 = 304;
-// Reserve for both sides at the highest supported MSAA even if AA changes
-// while driving. Four HDR/depth samples plus one resolved HDR pixel.
-pub(super) const TARGET_BYTES: u64 = 2 * W as u64 * H as u64 * (4 * (8 + 4) + 8);
+pub(super) const W: u32 = 184;
+pub(super) const H: u32 = 336;
+// A pair of sequential passes. Share depth (cleared and discarded every
+// pass), but keep both colour attachments so the eight-way CCTV mode can
+// preserve the other three rows on each side between frames.
+const fn extent(samples: u32) -> [u32; 2] {
+    if samples == 1 { [240, 448] } else { [W, H] }
+}
+const fn target_bytes(samples: u32) -> u64 {
+    let [w, h] = extent(samples);
+    let resolve = if samples > 1 { 2 * 8 } else { 0 };
+    w as u64 * h as u64 * ((2 * 8 + 4) * samples as u64 + resolve)
+}
+// Reserve for the most expensive supported AA setting across quality changes.
+pub(super) const TARGET_BYTES: u64 = target_bytes(4);
+const _: () = assert!(target_bytes(1) <= TARGET_BYTES && TARGET_BYTES <= 2 * 176 * 304 * 56);
 pub(crate) struct Side {
     pub colour: wgpu::TextureView,
     pub resolve: Option<wgpu::TextureView>,
-    pub depth: wgpu::TextureView,
     bind: wgpu::BindGroup,
 }
 pub(crate) struct Views {
     pub sides: [Side; 2],
+    pub depth: wgpu::TextureView,
+    pub extent: [u32; 2],
     car: u64,
     display: Display,
     next: u32,
@@ -111,13 +123,14 @@ impl Mirrors {
     pub fn targets(&self, device: &wgpu::Device, samples: u32) -> MutexGuard<'_, Option<Views>> {
         let mut views = self.views.lock().unwrap();
         if views.as_ref().is_none_or(|v| v.samples != samples) {
+            let [width, height] = extent(samples);
             let make = |format, count| {
                 device
                     .create_texture(&wgpu::TextureDescriptor {
                         label: Some("15T rear view"),
                         size: wgpu::Extent3d {
-                            width: W,
-                            height: H,
+                            width,
+                            height,
                             depth_or_array_layers: 1,
                         },
                         mip_level_count: 1,
@@ -152,12 +165,13 @@ impl Mirrors {
                 Side {
                     colour,
                     resolve,
-                    depth: make(wgpu::TextureFormat::Depth32Float, samples),
                     bind,
                 }
             });
             *views = Some(Views {
                 sides,
+                depth: make(wgpu::TextureFormat::Depth32Float, samples),
+                extent: [width, height],
                 samples,
                 car: 0,
                 display: Display::Mirrors,

@@ -118,7 +118,7 @@ mod tests {
         let desk = 2_159_640 - 1_726_796 + 4_013_100 - 1_310_400;
         assert_eq!(desk, cab::BYTES + cab::mask::BYTES as u64 - 4*552_189);
         let cameras = 2 * (80 + 320 + 80) + 8 * 20;
-        let extra = desk + cameras + 2 * 176 * 304 * (4 * 12 + 8);
+        let extra = desk + cameras + 184 * 336 * (2 * (4 * 8 + 8) + 4 * 4);
         assert_eq!((storage.resident_gpu,portable.resident_gpu),(66_130_540+extra,66_132_588+extra));
         assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824+cameras,1_357_824+cameras));
         assert_eq!((storage.upload_gpu,portable.upload_gpu),(64_772_716+desk,64_772_716+desk));

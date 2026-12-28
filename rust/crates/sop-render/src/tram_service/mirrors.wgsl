@@ -123,18 +123,24 @@ fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
 }
 
 @fragment fn fragment(s: Screen) -> @location(0) vec4f {
+    let size=vec2f(158.,294.);
+    let pixel=clamp(max(length(dpdx(s.uv*size)),length(dpdy(s.uv*size))),.3,2.4);
     if (s.settings&65535u)!=0u {return vec4f(monitor(s),1.);}
-    let size=vec2f(textureDimensions(rear));
-    let q = abs(s.uv-.5)*size - size*.5 + 21.;
-    let rim = length(max(q,vec2f(0.))) + min(max(q.x,q.y),0.) - 21.;
+    // Millimetres on the physical glass, independent of the camera
+    // resolution. The visible corner arc also defines the pointer target.
+    let q = abs(s.uv-.5)*size - size*.5 + 19.;
+    let rim = length(max(q,vec2f(0.))) + min(max(q.x,q.y),0.) - 19.;
     if rim > 0. { discard; }
     let t=s.uv-.5;
-    let bevel=clamp(1.-abs(rim+3.)*.28,0.,1.);
-    let shine=bevel*(.12-.108*t.y);
-    if rim > -7. {
-        let seal=select(.058,.136+shine,rim > -5.);
-        return vec4f(vec3f(seal*.94,seal,seal*1.12),1.);
-    }
+    let inward=-rim;
+    let radial = normalize(max(q,vec2f(.002)))*sign(t);
+    let arc=.5-.39*radial.y-.15*radial.x;
+    let crown=1.-smoothstep(.24,1.81+pixel*.27,abs(inward-2.18));
+    let thread=1.-smoothstep(.07,.34+pixel*.5,abs(inward-4.81));
+    let seal=vec3f(.079,.088,.096)+vec3f(.032,.036,.038)*(1.-s.uv.y)
+        +vec3f(.14,.155,.17)*(crown*arc+.41*thread)
+        -vec3f(.043)*smoothstep(3.,4.7,inward);
+    if inward < 6.-pixel { return vec4f(seal,1.); }
     let uv=.5+t*(.921+.23*dot(t,t));
     let water=f32((s.settings>>16u)&63u)/63.;
     var drop=vec4f(0.);
@@ -145,10 +151,12 @@ fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
     }
     let warped=uv+drop.xy*vec2f(.098,.058);
     let rgb=sample_picture(vec2f(1.-warped.x,warped.y),1.,0u);
-    let shadow=.66+.34*smoothstep(7.,15.,-rim);
+    let shadow=.56+.44*smoothstep(6.,13.,inward);
     let silver=(rgb*vec3f(.94,.99,1.)+.022)*shadow;
     let sheen=(.11+.87*rgb.g)*vec3f(.851,.92,1.);
     let film=water*(.042+.23*smoothstep(.23,.59,length(t)));
     let reflected=mix(silver,vec3f(.19,.235,.252)+.66*sheen,film);
-    return vec4f(reflected*(1.-drop.z)+sheen*drop.w,1.);
+    let lip=1.-smoothstep(.08,.38+pixel*.4,abs(inward-6.64));
+    let image=reflected*(1.-drop.z)+sheen*(drop.w+.44*arc*lip);
+    return vec4f(mix(seal,image,smoothstep(6.-.6*pixel,6.+.6*pixel,inward)),1.);
 }

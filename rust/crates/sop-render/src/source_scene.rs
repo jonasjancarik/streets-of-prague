@@ -2162,13 +2162,13 @@ impl Renderer {
             let strip=views.update(&plan,projection*view,&self.queue,&mirrors.screens);
             let shared = &self.shared_atmosphere.as_ref().context("15T atmosphere")?.bind;
             for (i,side) in views.sides[..views.count()].iter().enumerate() {
-                let frame=plan.project(cab_origin,i,strip);
+                let frame=plan.project(cab_origin,i,strip,views.extent);
                 let m = &mirrors.cameras[i];
                 let families = m.prepare_families(&self.device,&frame,stone.map(|(kit,f,_)|(kit,f)),self.signal_heads.as_ref())?;
                 m.upload(&self.queue,&frame);
                 m.upload_families(&self.queue,&families);
                 self.encode_secondary(&mut encoder,source,m,SecondaryTarget{
-                    cab:true, strip, colour:&side.colour, resolve:side.resolve.as_ref(), depth:&side.depth, shared,
+                    cab:true, strip, colour:&side.colour, resolve:side.resolve.as_ref(), depth:&views.depth, shared,
                     #[cfg(not(target_arch="wasm32"))] probe:None,
                 },&frame,&families,packet,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut DrawStats::default())?;
             }

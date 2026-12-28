@@ -238,13 +238,20 @@ impl Plan {
                     row: (i / 2) as u32,
                     preserve: false,
                 });
-                let lens = self.project(origin, i % 2, strip);
+                // Visibility uses only the same view-projection, independent of AA.
+                let lens = self.project(origin, i % 2, strip, [W, H]);
                 crate::SphereFrustum::new(lens.view_projection, radius)
             })
         })
     }
 
-    pub(crate) fn project(&self, origin: [f64; 3], i: usize, strip: Option<Strip>) -> MirrorFrame {
+    pub(crate) fn project(
+        &self,
+        origin: [f64; 3],
+        i: usize,
+        strip: Option<Strip>,
+        [w, h]: [u32; 2],
+    ) -> MirrorFrame {
         let i = if let Display::Wing(side) = self.display {
             side
         } else {
@@ -333,7 +340,7 @@ impl Plan {
             relative: (vp * DMat4::from_translation(origin.into()))
                 .as_mat4()
                 .to_cols_array_2d(),
-            extent: [W, if strip.is_some() { H / 4 } else { H }],
+            extent: [w, if strip.is_some() { h / 4 } else { h }],
             plane: 0.,
             texture: glam::Mat4::IDENTITY.to_cols_array_2d(),
         }
@@ -388,7 +395,7 @@ mod tests {
                 for y in [-0.04, 0., 0.04] {
                     let head = cab::view::SEATED + DVec3::Y * y;
                     let origin = car.transform_point3(head).to_array();
-                    let rear = plan.project(origin, side, None);
+                    let rear = plan.project(origin, side, None, [W, H]);
                     let eye = glam::Vec4::from_array(rear.eye).truncate().as_dvec3();
                     assert!(eye.distance(world) < 0.00055);
                     let view = glam::Mat4::from_cols_array_2d(&rear.view).as_dmat4();
@@ -407,7 +414,7 @@ mod tests {
                     let normal = cab::mirror_plane(side, [pan, tilt]).1;
                     assert!(normal.distance(bisector) < 1e-6);
                     plan.display = Display::Wing(side);
-                    let enlarged = plan.project(origin, 0, None);
+                    let enlarged = plan.project(origin, 0, None, [W, H]);
                     plan.display = Display::Mirrors;
                     assert_eq!(enlarged.view, rear.view);
                     assert_eq!(enlarged.projection, rear.projection);
@@ -416,7 +423,7 @@ mod tests {
             plan.trim[side] = [0.; 2];
             let observer = car.transform_point3(cab::view::SEATED).to_array();
             let cull = plan.people_views(observer, 0.);
-            let rear = plan.project(observer, side, None);
+            let rear = plan.project(observer, side, None, [W, H]);
             let clip = glam::Mat4::from_cols_array_2d(&rear.relative).as_dmat4();
             for back in [2., 6., 14., 27.] {
                 let passenger = car.transform_point3(mount + dvec3(-back, -0.93, sign * 0.57));
@@ -502,7 +509,7 @@ mod tests {
             }
             let lenses = plan.people_views(origin.to_array(), 0.);
             assert_eq!(lenses.iter().flatten().count(), 1);
-            let frame = plan.project(origin.to_array(), screen % 2, None);
+            let frame = plan.project(origin.to_array(), screen % 2, None, [W, H]);
             let clip = glam::Mat4::from_cols_array_2d(&frame.relative).as_dmat4();
             // The first three points are the tops of the rods in table
             // 10. Include the rails and the feet directly at the bumper.
@@ -546,7 +553,7 @@ mod tests {
         };
         for (i, section) in parts.iter().enumerate() {
             plan.display = Display::Desk(6 + i as u32);
-            let f = plan.project(origin.to_array(), 0, None);
+            let f = plan.project(origin.to_array(), 0, None, [W, H]);
             let vp = glam::Mat4::from_cols_array_2d(&f.relative).as_dmat4();
             for x in [-3.5, 0., 1.] {
                 for (y, z) in [(0.4, 0.), (1.66, -0.94), (1.68, 0.94), (2.16, 0.)] {
@@ -586,6 +593,7 @@ mod tests {
                         row: row as u32,
                         preserve: false,
                     }),
+                    [W, H],
                 );
                 assert_eq!(frame.extent, [W, H / 4]);
                 let x = frame.eye[0];

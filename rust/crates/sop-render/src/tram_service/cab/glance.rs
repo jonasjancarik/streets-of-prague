@@ -57,7 +57,6 @@ pub(in crate::tram_service) fn inset([w, h]: [f32; 2], index: usize) -> [f32; 4]
 }
 
 fn hit(size: [f64; 2], point: [f64; 2]) -> Option<Side> {
-    use super::super::mirrors::{H, W};
     for side in [Side::Left, Side::Right] {
         let [x, y, w, h] = inset(size.map(|v| v as f32), side as usize).map(f64::from);
         let u = (point[0] - x) / w;
@@ -66,9 +65,9 @@ fn hit(size: [f64; 2], point: [f64; 2]) -> Option<Side> {
             continue;
         }
         // Same rounded silhouette as the discard in mirrors.wgsl.
-        let dx = (21. - u.min(1. - u) * f64::from(W)).max(0.);
-        let dy = (21. - v.min(1. - v) * f64::from(H)).max(0.);
-        if dx * dx + dy * dy <= 21. * 21. {
+        let dx = (0.019 - u.min(1. - u) * WIDTH).max(0.);
+        let dy = (0.019 - v.min(1. - v) * HEIGHT).max(0.);
+        if dx * dx + dy * dy <= 0.019 * 0.019 {
             return Some(side);
         }
     }
