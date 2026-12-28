@@ -133,8 +133,10 @@ checks both monitors and the LCD against all three measured positions.
   show the strip lighting, joint and changes in seat height. This particular
   car has red seats and seasonal decorations.
 
-The model has 23, 21 and 26 seat bases in its three sections. Passenger
-positions use a subset of 21, 18 and 22, checked against the actual meshes.
+The street model has 23, 21 and 26 seat bases in its three sections.
+The staffed car keeps 21, 18 and 22 with matching passenger positions
+and the later red and grey finish. The nine spare shells are only hidden
+if all 61 bases are found exactly once in the original meshes.
 The sum follows the [DPP capacity table on page 2](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2).
 The distribution, stance, camera calibration and saloon lighting are
 estimates for this model. The photographs give no measured seating plan.

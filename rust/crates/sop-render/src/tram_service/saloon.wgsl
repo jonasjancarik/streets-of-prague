@@ -60,11 +60,23 @@ fn saloon_fitting(i:TramOutput,v:vec3f)->vec4f {
         // Slip-resistant floor. Soft contact bands under the seats.
         let under=smoothstep(.34,.91,abs(p.z));
         let seam=smoothstep(.483,.497,abs(fract(p.x*.62)-.5));
-        c=vec3f(.149,.142,.135)*(.91-.37*under-.21*seam);
-    }else if id==57u || id==34u {
-        let line=sin(p.z*170.+4.*p.y+sin(p.x*11.)*2.)*.034;
-        c=vec3f(.532,.301,.141)*(.97+line);
-    }else if id==44u || id==25u || id==24u || id==36u {
+        c=vec3f(.255,.264,.274)*(.91-.37*under-.21*seam);
+    }else if id==57u || id==34u || id==44u {
+        // Red shells by the windows, pearl grey at the aisle. Eight
+        // narrow pressed flutes fan out below the dark handhold.
+        let window=abs(p.z)>.725;
+        let h=smoothstep(.844,1.21,p.y);
+        let z=(abs(p.z)-select(.51,.94,window))*(1.12-.19*h);
+        let rib=cos(179.52*z);
+        let flutes=(1.-smoothstep(.115,.145,abs(z)))*smoothstep(.837,.925,p.y)
+            *(1.-smoothstep(1.034,1.161,p.y));
+        let back=select(1.,.72,id==44u);
+        let grip=smoothstep(1.189,1.215,p.y);
+        let spec=pow(clamp(1.-abs(dot(v,normalize(tram_turn(i.forward,n)))),0.,1.),3.);
+        let colour=select(vec3f(.596,.601,.619),vec3f(.602,.009,.017),window);
+        c=mix(colour*back*(.96+flutes*(.19*rib-.13)),vec3f(.033,.034,.038),grip)
+          +(.083*spec+.028*max(0.,n.y)+.022*flutes*max(0.,rib));
+    }else if id==25u || id==24u || id==36u {
         c*=.81;
     }else if id==48u || id==50u {
         let gloss=1.-abs(dot(v,normalize(tram_turn(i.forward,n))));

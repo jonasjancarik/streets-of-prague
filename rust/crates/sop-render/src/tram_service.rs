@@ -585,7 +585,8 @@ impl Renderer {
             // unless its owner has a separate, moving cab this frame.
             let removed=cab::replaced_parts(source).map(|r|(r,-777.));
             let moving=cab::collector_parts(source).into_iter().zip([-778.,-779.,-780.]);
-            for (range,mark) in removed.into_iter().chain(moving) {
+            let surplus=saloon::surplus(source).into_iter().flatten().map(|r|(r,-776.));
+            for (range,mark) in removed.into_iter().chain(moving).chain(surplus) {
                 if range.is_empty() {continue;}
                 let offset = range.start * size_of::<sop_world::models::tram_service::Vertex>();
                 let patch=&mut desk[..range.len()];

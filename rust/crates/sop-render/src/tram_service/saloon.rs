@@ -182,6 +182,79 @@ impl Load {
     }
 }
 
+// The shared street mesh has a few extra bases near the cab and
+// articulation ends. Only hide material-matched, complete seats on
+// the staffed car. A changed bank keeps its original seats.
+type Unused = [std::ops::Range<usize>; 9];
+
+pub(super) fn surplus(source: &super::PreparedTrams) -> Option<Unused> {
+    let sections = &source.metadata.kinds.first()?.sections;
+    let mut matched = [false; SEATS];
+    let mut extra: Unused = std::array::from_fn(|_| 0..0);
+    let mut count = 0;
+    for (part, expected) in [23, 21, 26].into_iter().enumerate() {
+        let d = source.metadata.draws.get(sections.get(part)?.body)?;
+        let first = d.first as usize;
+        let vertices = source.vertices.get(first..first + d.count as usize)?;
+        let mut i = 0;
+        let mut found = 0;
+        while i + 420 <= vertices.len() {
+            if (vertices[i].glow - 0.57).abs() > 0.001
+                || (vertices[i].colour[0] - 0.474).abs() > 0.001
+            {
+                i += 3;
+                continue;
+            }
+            let seat = &vertices[i..i + 420];
+            for (slice, glow, red) in [
+                (&seat[..156], 0.57, 0.474),
+                (&seat[156..312], 0.44, 0.061),
+                (&seat[312..348], 0.25, 0.087),
+                (&seat[348..384], 0.24, 0.153),
+                (&seat[384..], 0.34, 0.474),
+            ] {
+                if slice.iter().any(|v| {
+                    v.uv != [0.; 2]
+                        || v.opening != [0.; 3]
+                        || (v.glow - glow).abs() > 0.001
+                        || (v.colour[0] - red).abs() > 0.001
+                }) {
+                    return None;
+                }
+            }
+            let mut lo = Vec3::splat(f32::MAX);
+            let mut hi = -lo;
+            for v in &seat[384..] {
+                let p = Vec3::from(v.position);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+            let centre = (lo + hi) * 0.5;
+            if (hi.x - lo.x) > 0.48 || (centre.y - 0.799).abs() > 0.004 {
+                return None;
+            }
+            let key = LAYOUT[..SEATS].iter().position(|p| {
+                let d = centre - p.at;
+                p.part == part && d.x.hypot(d.z) < 0.007
+            });
+            if let Some(key) = key {
+                if std::mem::replace(&mut matched[key], true) {
+                    return None;
+                }
+            } else {
+                *extra.get_mut(count)? = first + i..first + i + 420;
+                count += 1;
+            }
+            i += 420;
+            found += 1;
+        }
+        if found != expected {
+            return None;
+        }
+    }
+    (count == extra.len() && matched.into_iter().all(|ok| ok)).then_some(extra)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,29 +285,17 @@ mod tests {
     }
 
     pub(crate) fn check_bases(source: &super::super::PreparedTrams) {
-        for p in LAYOUT.iter().filter(|p| p.seated) {
-            let body = source.metadata.kinds[0].sections[p.part].body;
-            let d = &source.metadata.draws[body];
-            let base = &source.vertices[d.first as usize..(d.first + d.count) as usize];
-            let found = base.windows(36).any(|vertices| {
-                if (vertices[0].glow - 0.34).abs() > 0.001 {
-                    return false;
-                }
-                let mut lo = Vec3::splat(f32::MAX);
-                let mut hi = -lo;
-                for v in vertices {
-                    if (v.glow - 0.34).abs() > 0.001 {
-                        return false;
-                    }
-                    let a = Vec3::from(v.position);
-                    lo = lo.min(a);
-                    hi = hi.max(a);
-                }
-                let d = (lo + hi) * 0.5 - p.at;
-                (hi.x - lo.x) < 0.48 && d.x.hypot(d.z) < 0.007
-            });
-            assert!(found, "no wooden base at {p:?}");
+        let extra = surplus(source).expect("all 61 seats located once in stock bank");
+        for (part, expected) in [2, 3, 4].into_iter().enumerate() {
+            let d = &source.metadata.draws[source.metadata.kinds[0].sections[part].body];
+            let end = (d.first + d.count) as usize;
+            let n = extra
+                .iter()
+                .filter(|r| r.start >= d.first as usize && r.end <= end)
+                .count();
+            assert_eq!(n, expected);
         }
+        assert!(extra.iter().all(|r| r.len() == 420 && r.start % 3 == 0));
     }
 }
 #[cfg(test)]

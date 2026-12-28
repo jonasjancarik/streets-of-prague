@@ -64,6 +64,10 @@ struct TramOutput {
             o.local=at;
         }
     }
+    if o.surface==1u && uv0.x==-776. {
+        o.uv.x=0.;
+        if o.settings.w!=0u {at=vec3f(0.);}
+    }
     if o.surface==1u && uv0.x==-777. {
         // Only marked complete triangles of the original street model.
         o.uv.x=0.;
