@@ -3992,6 +3992,11 @@ impl App {
         let listener = self.source_listener();
         if let Some(aloft)=aloft {self.police_sirens(listener,aloft);}
         self.police_rotors(listener);
+        if let Some(sound)=&self.sound {
+            let frame=self.tram_service.owner.as_ref().filter(|_|running)
+                .and_then(|owner| owner.desk_audio(self.progress.clock.t));
+            sound.tram_desk(frame);
+        }
         if let (Some(owner),Some(sound),Some(aloft))=(&mut self.tram_service.owner,&mut self.sound,aloft){
             sound.tram_environment(aloft);
             match owner.audio(){Ok(sources)=>{sound.trams(audio::TramFrame{dt,listener:audio::TramListener{x:listener.x,y:listener.y,right:listener.right},sources});},Err(error)=>self.tram_service.error=Some(format!("tram audio owner: {error:#}"))}

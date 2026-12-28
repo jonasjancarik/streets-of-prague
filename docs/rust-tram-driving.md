@@ -109,12 +109,19 @@ and release the same control. The bell moves with the handle.
   brake above the selection and never requests power. Yellow marks the
   selection, blue the route limit and red the 60 km/h vehicle ceiling.
 * **Display.** The first top key inverts the LCD. The next two display
-  the volume level and toggle the information page. Keys 7 and 8 above the
+  and adjust the alert level and toggle the information page. Keys 7 and 8 above the
   glass cycle backlight level and toggle automatic brightness. F and the
   arrows beside the LCD select additional status pages. The dot key shows
   trip distance and E clears it when stopped. These auxiliary pages are
   simplified. The right terminal displays the scheduled destination, stop,
-  clock and service status. The announcement key shows a visual cue.
+  clock and service status. The announcement key shows a visual cue and
+  gives a short confirmation tone.
+* **Sound.** The driver's switches, treadles, turn relay, warning pulses,
+  sand and wiper motor are generated in the native Trams mixer. The desk
+  volume key controls electronic alerts. The passenger door signal and
+  mechanical sounds remain on the main Trams fader. The swish follows the
+  blade across the windscreen. These are designed effects, independent
+  of the existing recorded fleet clips.
 * **Lights.** The +/− pair left of the LCD changes indicator intensity
   separately from the backlight. TEST lights the lenses for two seconds.
   The adjacent keys control hazards and rear fog light. Select exterior

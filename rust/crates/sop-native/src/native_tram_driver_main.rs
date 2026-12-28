@@ -240,6 +240,16 @@ impl App {
         let kmh=v.speed*3.6;
         if p.supply==Supply::Disconnected &&
            !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
+        if let Some(sound)=&self.sound {
+            use crate::audio::TramKey;
+            sound.tram_key(match button {
+                BellPedal | SandPedal => TramKey::Pedal,
+                Volume => TramKey::Preview,
+                Emergency | Rescue | BatteryOn | BatteryOff => TramKey::Latch,
+                Open | First | Close | Release | TurnLeft | TurnRight | Sander | Bell => TramKey::Cap,
+                _ => TramKey::Membrane,
+            });
+        }
         if button==Close {p.cab_open=false;}
         if matches!(button,Reset|Enter|Help|PageDown|PageUp|Functions|Trip|Volume){
             p.camera_lcd=0;

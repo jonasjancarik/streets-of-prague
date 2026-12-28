@@ -582,6 +582,26 @@ impl State {
         Ok(Some(Seat { part: p, velocity }))
     }
 
+    pub fn desk_audio(&self, clock:f64) -> Option<crate::audio::TramDesk> {
+        let v = self.service.actor(self.ride.vehicle?)?;
+        let drive = v.manual.as_ref()?;
+        let ctl = drive.t15.as_ref()?;
+        let p=&ctl.panel;
+        if p.supply==sop_core::trams::t15::Supply::Disconnected {return None;}
+        let velocity=(p.sweep.phase*std::f32::consts::TAU).sin().abs();
+        Some(crate::audio::TramDesk {
+            volume:p.volume,
+            vigilance:p.vigilance.warning(),
+            warning:drive.duty.as_ref().is_some_and(|r| r.warning>0. || r.caution!=0),
+            sand:p.sand.active,
+            indicator:(p.hazards||p.turn!=0) && (clock*1.35).fract()<0.52,
+            announce:p.announcement>0.,
+            brush:velocity*if p.sweep.mode==3 {1.}else{0.65},
+            position:p.sweep.position(),
+            pump:p.sweep.spray>0.,
+        })
+    }
+
     pub fn audio(&mut self) -> Result<&[TramActor]> {
         self.audio_rows.clear();
         for v in self.service.actors() {
