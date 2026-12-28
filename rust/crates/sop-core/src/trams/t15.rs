@@ -79,6 +79,10 @@ pub struct Wiper {
     pub phase: f32,
     pub wait: f32,
     pub washes: u8,
+    /// Time left on the washer pump. The single-wipe command runs dry.
+    pub spray: f32,
+    pub swept: bool,
+    pub parked_for: f32,
 }
 impl Wiper {
     pub fn select(&mut self, mode: u8) {
@@ -91,12 +95,17 @@ impl Wiper {
     }
     pub fn wash(&mut self) {
         self.washes = 3;
+        self.spray = 1.15;
         self.wait = 0.;
     }
     pub fn position(self) -> f32 {
         0.5 - 0.5 * (self.phase * std::f32::consts::TAU).cos()
     }
     fn tick(&mut self, dt: f32) {
+        self.spray = (self.spray - dt).max(0.);
+        if self.phase == 0. {
+            self.parked_for = (self.parked_for + dt).min(6.3);
+        }
         if self.wait > 0. {
             self.wait = (self.wait - dt).max(0.);
             return;
@@ -106,6 +115,8 @@ impl Wiper {
         }
         self.phase += dt / if self.mode == 3 { 0.92 } else { 1.55 };
         if self.phase >= 1. {
+            self.swept = true;
+            self.parked_for = 0.;
             self.washes = self.washes.saturating_sub(1);
             if self.mode < 2 && self.washes == 0 {
                 self.phase = 0.;
@@ -339,7 +350,10 @@ mod tests {
             w.tick(1. / 60.);
         }
         assert_eq!(w.position(), 0.);
+        w.single();
+        assert_eq!(w.spray, 0.);
         w.wash();
+        assert!(w.spray > 0.);
         for _ in 0..300 {
             w.tick(1. / 60.);
         }

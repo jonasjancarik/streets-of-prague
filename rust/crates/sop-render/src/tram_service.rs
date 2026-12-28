@@ -100,7 +100,6 @@ pub struct Status {
     pub sequence: u64,
 }
 struct Frame {
-    stock_wiper: Range<u32>,
     rows: Vec<Packed>,
     input: Vec<Instance>,
     // Scratch stays separate so rejected packets leave the last picture intact.
@@ -110,9 +109,8 @@ struct Frame {
     status: Status,
 }
 impl Frame {
-    fn new(source:&PreparedTrams) -> Self {
+    fn new() -> Self {
         Self {
-            stock_wiper: cab::stock_wiper(source),
             rows: Vec::with_capacity(MAX_INSTANCES),
             input: Vec::with_capacity(MAX_INSTANCES),
             keys: Vec::with_capacity(MAX_INSTANCES),
@@ -203,6 +201,7 @@ impl Frame {
             first += count;
         }
         let driver=input.iter().find(|r|r.draw==cab::DESK);
+        let blade=input.iter().find(|r|r.draw==cab::WIPER);
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
@@ -231,7 +230,12 @@ impl Frame {
                 text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() }
                     else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
                         && let Some(desk)=driver.filter(|d|d.id==i.id) {
-                        [desk.instruments[3],desk.instruments[6]+1.,self.stock_wiper.start as f32,self.stock_wiper.end as f32]
+                        let mut text=[desk.instruments[3],desk.instruments[6]+1.,0.,0.];
+                        if i.surface==Surface::Glass {
+                            text[2]=desk.instruments[1];
+                            text[3]=blade.filter(|r|r.id==i.id).map_or(0.,|r|r.instruments[5]);
+                        }
+                        text
                     } else { [
                     source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
@@ -517,6 +521,17 @@ impl Renderer {
             let body = bytemuck::cast_slice(&source.vertices);
             mapped.slice(..body.len()).copy_from_slice(body);
             let mut desk = vec![bytemuck::Zeroable::zeroed(); cab::VERTICES];
+            // Use existing scratch. The street mesh gets the same material
+            // unless its owner has a separate, moving cab this frame.
+            for range in cab::replaced_parts(source) {
+                if range.is_empty() {continue;}
+                let offset = range.start * size_of::<sop_world::models::tram_service::Vertex>();
+                let patch=&mut desk[..range.len()];
+                patch.copy_from_slice(&source.vertices[range]);
+                for v in patch.iter_mut() { v.uv[0]=-777.; }
+                let bytes=bytemuck::cast_slice(patch);
+                mapped.slice(offset..offset+bytes.len()).copy_from_slice(bytes);
+            }
             cab_ranges=cab::fill(&mut desk);
             mapped.slice(body.len()..).copy_from_slice(bytemuck::cast_slice(&desk));
         }
@@ -659,7 +674,7 @@ impl Renderer {
         }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let mut frame = Frame::new(source);
+        let mut frame = Frame::new();
         frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes() + CAMERA_BYTES;
         frame.status.texture_bytes = texture_bytes(source.images.len())+cab::mask::BYTES as u64+poses.texture_bytes()+mirrors::TARGET_BYTES;
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");

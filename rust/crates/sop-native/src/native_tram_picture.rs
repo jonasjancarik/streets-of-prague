@@ -13,6 +13,17 @@ use sop_render::{
 };
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::mem::size_of;
+/// The blade draw has its own pose row. The desk uses this word for the
+/// two mirror trims, while the blade carries its phase and glass history.
+fn windscreen(s: &sop_core::trams::t15::Wiper) -> f32 {
+    let history = ((s.phase * 1023.).round() as u32)
+        | (u32::from(s.swept) << 10)
+        | (((s.parked_for * 10.).round() as u32) << 11)
+        | (((s.spray * 100.).round() as u32) << 17);
+    debug_assert!(history < 1<<24);
+    history as f32
+}
+
 /// Cab pose rows use integer fields exactly representable in f32 (24 bits).
 /// These match cab_motion/cab_finish in sop-render's instruments.wgsl. Clock,
 /// SI motion, door animations and the timetable all come from this same frame.
@@ -330,7 +341,13 @@ impl Pictures {
                             v.manual.as_ref().and_then(|d|d.t15).map_or(0.,|c|c.panel.sweep.position())
                         }else{forward_door as f32},
                         aft_opening: aft_door as f32,
-                        instruments: if surface==Surface::Cab {instruments} else {[0.;8]},
+                        instruments: if draw==sop_render::tram_service::cab::WIPER {
+                            let mut blade = instruments;
+                            if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
+                                blade[5]=windscreen(&c.panel.sweep);
+                            }
+                            blade
+                        }else if surface==Surface::Cab {instruments} else {[0.;8]},
                         destination,
                     });
                     Ok(())

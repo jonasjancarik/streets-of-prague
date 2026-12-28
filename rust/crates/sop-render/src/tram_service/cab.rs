@@ -15,13 +15,62 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     geometry::fill(vertices)
 }
 
+/// The canonical mesh contains a simplified dashboard for street views.
+/// Locate only complete, untextured, non-door groups. If the source mesh
+/// changes we keep the original part instead of deleting unknown faces.
+pub(super) fn replaced_parts(
+    source: &sop_world::models::tram_service::PreparedTrams,
+) -> [std::ops::Range<usize>; 3] {
+    let section = &source.metadata.kinds[0].sections[0];
+    let body = &source.metadata.draws[section.body];
+    let first = body.first as usize;
+    let vertices = &source.vertices[first..first + body.count as usize];
+    let group = |count: usize, lead: fn(&Vertex) -> bool, bounds: fn(&Vertex) -> bool| {
+        let Some(at) = vertices.iter().position(lead) else {
+            return 0..0;
+        };
+        if at % 3 != 0
+            || at + count > vertices.len()
+            || !vertices[at..at + count]
+                .iter()
+                .all(|v| bounds(v) && v.uv == [0.; 2] && v.opening == [0.; 3])
+        {
+            return 0..0;
+        }
+        first + at..first + at + count
+    };
+    let dash = group(
+        936,
+        |v| v.position[0] > 3.8 && v.position[1] > 1.24 && (0.038..0.0385).contains(&v.colour[0]),
+        |v| {
+            let [x, y, z] = v.position;
+            (3.85..4.59).contains(&x)
+                && (1.07..1.56).contains(&y)
+                && z.abs() < 1.
+                && (0.1..0.27).contains(&v.glow)
+        },
+    );
+    let plinth = group(
+        300,
+        |v| {
+            v.position[0] > 3.9
+                && (0.0527..0.0531).contains(&v.colour[0])
+                && (0.18..0.2).contains(&v.glow)
+        },
+        |v| {
+            let [x, y, z] = v.position;
+            (3.85..5.25).contains(&x) && (1.13..1.5).contains(&y) && z.abs() < 1.08 && v.glow < 0.36
+        },
+    );
+    let blade = stock_wiper(source);
+    [dash, plinth, blade.start as usize..blade.end as usize]
+}
+
 /// Recognise the fitted wiper in the canonical, unindexed 15T front.
 /// Two 60-vertex links precede two 36-vertex rubber blade sections.
 /// The stock draw remains unchanged for every other tram. Fail closed
 /// if the bank no longer has the expected geometry.
-pub(super) fn stock_wiper(
-    source: &sop_world::models::tram_service::PreparedTrams,
-) -> std::ops::Range<u32> {
+fn stock_wiper(source: &sop_world::models::tram_service::PreparedTrams) -> std::ops::Range<u32> {
     let section = &source.metadata.kinds[0].sections[0];
     let body = &source.metadata.draws[section.body];
     let first = body.first as usize;

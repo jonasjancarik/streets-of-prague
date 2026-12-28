@@ -354,7 +354,7 @@ impl Mesh<'_> {
         // Reveals meet the existing 2.46 m shell. The desk is offset 34 cm
         // toward the left side, so the offside sill is substantially wider.
         for s in [-1., 1.] {
-            let z = 0.34 + s * 1.168;
+            let z = 0.34 + s * 1.178;
             let pillar = vec3(0.879, -0.356, 0.34 + s * 1.072);
             let lintel = vec3(0.642, 0.707, 0.34 + s * 1.044);
             self.tube(pillar, lintel, 0.052, BLACK, VINYL, 16);
@@ -411,8 +411,8 @@ impl Mesh<'_> {
                 VINYL,
             );
             // Lower window return and the two demister outlets.
-            let ledge = vec3(0.87, -0.316, 0.34 + s * 0.915);
-            self.block(ledge, vec3(0.151, 0.072, 0.406), GRAPHITE, SATIN);
+            let ledge = vec3(0.942, -0.304, 0.34 + s * 0.916);
+            self.block(ledge, vec3(0.081, 0.072, 0.335), GRAPHITE, SATIN);
             self.card(
                 ledge + Vec3::Y * 0.037,
                 Vec3::Z * 0.257,
@@ -472,46 +472,73 @@ impl Mesh<'_> {
             VINYL,
         );
         self.block(
-            vec3(0.704, -0.46, 1.016),
-            vec3(0.483, 0.27, 0.729),
+            vec3(0.704, -0.546, 1.098),
+            vec3(0.483, 0.27, 0.631),
             GREY,
             SATIN,
         );
         self.block(
-            vec3(0.235, -0.741, 1.12),
+            vec3(0.235, -0.856, 1.104),
             vec3(0.49, 0.87, 0.68),
             IVORY,
             SATIN,
         );
         self.block(
-            vec3(0.257, -0.326, 1.122),
+            vec3(0.257, -0.414, 1.122),
             vec3(0.451, 0.034, 0.691),
             BLACK,
             VINYL,
         );
         self.block(
-            vec3(0.708, -0.311, 1.052),
-            vec3(0.467, 0.022, 0.703),
+            vec3(0.708, -0.401, 1.12),
+            vec3(0.467, 0.022, 0.645),
             GRAPHITE,
             SATIN,
         );
         self.block(
-            vec3(0.41, -0.742, 0.872),
+            vec3(0.41, -0.742, 0.889),
             vec3(0.52, 0.586, 0.218),
             BLACK,
             VINYL,
         );
         self.block(
-            vec3(0.86, -0.435, -0.598),
-            vec3(0.17, 0.19, 0.4),
+            vec3(0.874, -0.483, -0.657),
+            vec3(0.123, 0.19, 0.29),
             BLACK,
             VINYL,
         );
         self.block(
-            vec3(0.657, -0.399, -0.714),
-            vec3(0.32, 0.044, 0.211),
+            vec3(0.705, -0.434, -0.714),
+            vec3(0.32, 0.031, 0.211),
             GRAPHITE,
             SATIN,
+        );
+        // Close off the console beneath the two returns where the wings rise.
+        // Match their fold in plan but keep the boot below the switch film.
+        for side in [-2, -1, 1, 2] {
+            (self.base, self.rot) = plate(side);
+            self.block(
+                vec3(0.044, -0.175, 0.),
+                vec3(0.067, 0.129, width(side) as f32 * 0.001),
+                DARK,
+                VINYL,
+            );
+        }
+        // Nonslip pad and thermoplastic return below the side window.
+        self.place(Vec3::ZERO, Quat::IDENTITY);
+        self.block(
+            vec3(0.298, -0.391, 1.116),
+            vec3(0.305, 0.012, 0.474),
+            DARK,
+            5,
+        );
+        self.card(
+            vec3(0.298, -0.384, 1.116),
+            Vec3::Z * 0.452,
+            Vec3::X * 0.290,
+            BLACK,
+            12,
+            [0., 0., 1., 1.],
         );
         // The inner header, gasket and blind guide cables.
         self.block(
@@ -521,7 +548,7 @@ impl Mesh<'_> {
             VINYL,
         );
         self.block(
-            vec3(0.025, 0.819, 0.34),
+            vec3(0.025, 0.775, 0.34),
             vec3(1.31, 0.09, 2.29),
             GREY,
             VINYL,
@@ -573,8 +600,8 @@ impl Mesh<'_> {
         // Knurled footwell plate, rear bulkhead and pale returns under the
         // controls. Do not fill the space the driver's knees have to occupy.
         self.block(
-            vec3(0.55, -1.27, 0.),
-            vec3(1.04, 0.12, 0.94),
+            vec3(0.55, -1.228, 0.),
+            vec3(1.04, 0.071, 0.94),
             GRAPHITE,
             FLOOR,
         );
@@ -733,7 +760,7 @@ impl Mesh<'_> {
             12,
         );
         // The small red pen sits in a shallow recess under the switch sheet.
-        self.place(vec3(0.665, -0.397, -0.582), Quat::from_rotation_y(0.39));
+        self.place(vec3(0.706, -0.398, -0.542), Quat::from_rotation_y(0.39));
         self.turned(
             Vec3::ZERO,
             Vec3::Z,

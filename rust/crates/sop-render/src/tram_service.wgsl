@@ -20,7 +20,7 @@ struct TramOutput {
 };
 @vertex fn vs_tram(@location(0)p:vec3f,@location(1)n:vec3f,@location(2)c:vec3f,
     @location(3)opening:vec3f,@location(4)glow:f32,@location(5)uv0:vec2f,
-    @builtin(instance_index)i:u32,@builtin(vertex_index)vertex:u32)->TramOutput {
+    @builtin(instance_index)i:u32)->TramOutput {
     let pose=tram_poses[i];
     var o:TramOutput;
     o.surface=u32(pose.control.y);
@@ -34,9 +34,12 @@ struct TramOutput {
     o.glow=glow;
     o.uv=uv0;
     var at=p+opening*select(pose.control.x,pose.control.w,p.x<0.);
+    if o.surface==1u && uv0.x==-777. {
+        // Only marked complete triangles of the original street model.
+        o.uv.x=0.;
+        if pose.text.y>0. {at=vec3f(0.);}
+    }
     if o.surface==1u && pose.text.y>0. {
-        // Collapse just the fixed wiper's triangles on the driven shell.
-        if vertex>=u32(pose.text.z) && vertex<u32(pose.text.w) {at=vec3f(0.);}
         let switches=u32(pose.text.y)-1u;
         if p.x>5. && p.y<1.1 && glow>2. {
             let beam=switches&3u;
@@ -49,8 +52,7 @@ struct TramOutput {
         }
     }
     if o.surface==2u && pose.text.y>0. {
-        o.settings.y=u32(pose.text.y)-1u;
-        o.settings.x=1u;
+        o.settings=vec4u(1u+u32(pose.text.x*60.),u32(pose.text.y)-1u,u32(pose.text.z),u32(pose.text.w));
     }
     if o.surface==7u {
         o.caption=u32(pose.text.z);
@@ -83,11 +85,97 @@ fn transport_face(world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
 }
 fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2;}
 
+// The outer shell takes street reflections. Viewed through the driver's
+// windscreen, the reflection is the dim inside of the cab. Work in metres
+// on the pane, with a history derived from the exact crank phase rather
+// than accumulating screen-space streaks as the vehicle moves.
+fn cab_wipe(p:vec2f, state:vec4u)->vec3f {
+    let history=state.w;
+    let phase=f32(history&1023u)/1023.;
+    let previous=(history&1024u)!=0u;
+    let idle=f32((history>>11u)&63u)*.1;
+    let period=select(1.55,.92,((state.y>>7u)&3u)==3u);
+    let at=clamp(p.x/1.049,-.716,.716);
+    let crossing=acos(clamp(-asin(at)/.797,-1.,1.))*.15915494;
+    let track=p.y-1.221-1.049*sqrt(1.-at*at);
+    let blade=max(abs(p.x)-.751,abs(track)-.519);
+    let zone=1.-smoothstep(-.006,.006,blade);
+    var age=select(10.,idle+period*(crossing+phase),previous);
+    if phase>=crossing && phase>0. {
+        age=period*(phase-select(crossing,1.-crossing,phase>=1.-crossing));
+    }
+    let clear=zone*(1.-smoothstep(.06,3.8,age));
+    let lip=zone*(1.-smoothstep(.0,.034,age));
+    return vec3f(clear,lip,track);
+}
+
+// Each cell carries a stationary, slowly swelling bead. An occasional run
+// slides down the pane. Luminance changes across the meniscus with skylight.
+fn cab_beads(p:vec2f, time:f32, water:f32, pixel:f32)->vec2f {
+    let col=floor(p.x);
+    let slip=tram_hash(vec2f(col,13.3));
+    let fall=smoothstep(.87,.99,slip)*time*.56;
+    let q=p+vec2f(0.,fall);
+    let tile=floor(q);
+    let seed=tram_hash(tile);
+    let drift=tram_hash(tile+3.1);
+    let centre=vec2f(.23+.54*drift,.22+.56*tram_hash(tile-8.5));
+    let offset=(fract(q)-centre)*vec2f(1.,.84-.35*smoothstep(.87,.99,slip));
+    let growth=.8+.2*sin(time*(.5+drift)+32.*seed);
+    let density=smoothstep(seed,seed+.19,water);
+    let radius=(.041+.099*drift)*growth;
+    let edge=length(offset)-radius;
+    let blur=clamp(pixel,.014,.15);
+    let ball=(1.-smoothstep(-blur,blur,edge))*density;
+    let ray=dot(offset,vec2f(-.37,-.92))/radius;
+    return vec2f(ball,ball*(.19+.78*smoothstep(-.2,.95,ray)));
+}
+
+fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
+    let p=i.local.zy;
+    let windshield=i.local.x>4.5;
+    let time=f32(i.settings.x-1u)/60.;
+    let front=select(0.,1.,windshield);
+    let sky=1.-lamp_frame.control.y;
+    let graze=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
+    let trail=cab_wipe(p,i.settings);
+    let rain=clamp(car_environment.control.z,0.,1.);
+    let spray=f32(i.settings.w>>17u)*.01*front;
+    let glass_heat=(i.settings.z&4u)!=0u;
+    let rim=smoothstep(.66,1.10,abs(p.x))+.67*(1.-smoothstep(1.33,1.68,p.y));
+    let edge=clamp(rim,0.,1.);
+    let clean=trail.x*front;
+    let paper=tram_film(i.local,1.);
+    let dusty=paper*(1.-clean*.75);
+    let mist=rain*edge*select(.15,.021,glass_heat);
+    let spray_area=1.-smoothstep(.13,.51,abs(abs(p.x)-.33)+.45*abs(p.y-1.91));
+    let drops=clamp(rain*1.14+spray_area*smoothstep(0.,.26,spray)*1.6,0.,1.);
+    let water=drops*(1.-clean*.988);
+    var bead=vec2f(0.);
+    if drops>.001 {
+        bead=cab_beads(p*25.,time,water,pixel*25.)+.45*cab_beads(p*54.,time,water,pixel*54.);
+    }
+    let contact=trail.y*drops*front;
+    let bands=tram_noise(vec2f(trail.z*210.,p.x*1.3));
+    let smear=contact*.16+clean*bands*rain*.031;
+    let reflection=vec3f(.041,.052,.059)*(.2+.8*sky)+vec3f(.12,.13,.14)*(edge*rain+dusty);
+    let gleam=vec3f(.76,.87,1.)*(.105+sky*.96)*(bead.y+.31*contact);
+    let opacity=.035+.17*graze+.21*dusty+mist+water*.045+bead.x*.58+smear;
+    return vec4f(reflection+gleam,clamp(opacity,.015,.85));
+}
+
 @fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;
 if i.surface==7u {
     return vec4f(cab_finish(i,v),1.);
 }
-let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);let film=tram_film(i.local,fine);alpha=mix(.36,.25,lamp_frame.control.y)+.40*graze+.5*film;lit+=illumination.diffuse/max(c,vec3(.02))*vec3(.36,.34,.30)*film;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
+let footprint=length(fwidth(i.local));
+if i.surface==2u && i.settings.x!=0u && i.local.x>3.32 {
+    let section_eye=dot(camera.eye.xyz-i.world,i.forward)+i.local.x;
+    if abs(section_eye-3.799)<.35 && i.depth<2.6 {
+        return cab_glass(i,n,v,footprint);
+    }
+}
+let fine=1.-smoothstep(.04,.25,footprint);var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);let film=tram_film(i.local,fine);alpha=mix(.36,.25,lamp_frame.control.y)+.40*graze+.5*film;lit+=illumination.diffuse/max(c,vec3(.02))*vec3(.36,.34,.30)*film;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
 
 // A section turns about the vertical, then pitches; its forward axis gives the rest.
 fn tram_turn(x:vec3<f32>,n:vec3<f32>)->vec3<f32>{let z=normalize(vec3(-x.z,0.,x.x));return x*n.x+cross(z,x)*n.y+z*n.z;}

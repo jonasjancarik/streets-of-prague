@@ -347,14 +347,21 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     if tag==3u || key || lens {
         let mask=cab_tex(i.uv,lod);
         let paper=vec3f(.007,.009,.012)+vec3f(.665,.696,.736)*pow(mask,2.4);
-        let vinyl=vec3f(.042,.039,.032)*smoothstep(.239,.298,mask)*(1.-smoothstep(.334,.54,mask));
+        // The laminated key surrounds are warmer than the grey steel below.
+        let vinyl=vec3f(.073,.064,.043)*smoothstep(.235,.303,mask)*(1.-smoothstep(.352,.57,mask));
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.087*lamp_power*(1.-day);
-        var surface=((paper+vinyl)*(1.+grain*.092))*room+text;
+        let ink_lit=smoothstep(.35,.91,mask);
+        let side=smoothstep(.059,.39,-p.z)*.26+smoothstep(.639,.886,p.z)*.47;
+        let bounce=.40+.18*smoothstep(-.4,-.17,p.y)+side;
+        let surround=room*mix(bounce,1.,ink_lit);
+        var surface=((paper+vinyl)*(1.+grain*.13))*surround+text;
         if tag==3u {
             // Light falloff from the rolled top lip and the two panel returns.
             let ao=(.34+.66*smoothstep(0.,.17,edge.y))*(.53+.47*smoothstep(0.,.053,edge.x));
-            let broad=.001+.0035*(1.-film.y)+.018*fresnel+.013*pow(shiny,24.)+.004*pow(1.-film.x,3.);
+            let broad=.0007+.0026*(1.-film.y)+.015*fresnel+.012*pow(shiny,24.)+.003*pow(1.-film.x,3.);
+            let tint_dusk=vec3f(.032,.014,.006)*day*pow(max(0.,1.-8.*film.y),2.);
+            surface+=tint_dusk+sky*day*side*.021+sky*day*max(grain,0.)*.0015;
             return (surface+sky*day*broad)*ao;
         }
         let k=tag-100u;
@@ -371,12 +378,14 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let colour=select(cab_lens(id),vec3f(1.,.55,.024),k==8u);
             let on=select(pushed,cab_lamp(id,i),lens);
             let face=.084+.916*symbol;
-            let shell=room*(colour*select(.215,.47,door)+vec3f(.015))*(.104+.896*symbol);
-            let source=mix(colour,vec3f(1.),.52*(1.-smoothstep(.24,.91,shape)));
-            let bloom=source*lamp_power*select(0.,2.55,on)*(1.07-.38*shape);
+            let rim=1.-.49*smoothstep(.72,1.,shape);
+            let dome=.79-.3*d.y+.11*max(0.,1.-shape*shape);
+            let shell=room*(colour*select(.196,.485,door)+vec3f(.009))*rim*dome*(.057+.943*symbol);
+            let source=mix(colour,vec3f(1.),.186*(1.-smoothstep(.24,.91,shape)));
+            let bloom=source*lamp_power*select(0.,1.66,on)*(1.19-.68*shape);
             return shell+face*bloom+sky*reflection_band*(.16+.84*day);
         }
-        let bevel=(1.-smoothstep(.7,1.,r))*.022*smoothstep(.03,.81,-d.y);
+        let bevel=(1.-smoothstep(.6,1.,r))*.021*smoothstep(-.29,.74,-d.y);
         surface+=sky*day*bevel;
         if selected_key && (i.settings.w&3u)!=0u{
             let led=length(d-vec2f(-.51,-.49));
@@ -409,8 +418,12 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // lower desk. The highlight travels with the quadrant.
         let up=reflection.y;
         let glass=smoothstep(.01,.18,up)*(1.-smoothstep(.51,.68,up));
-        let bands=.052+.51*glass+.25*smoothstep(.43,.85,up)+.72*pow(shiny,95.);
-        return sky*bands*(.085+.92*day)+warm*(.045+.25*glass)*cabin+i.c*.057;
+        let stripe=smoothstep(-.016,.005,up)*(1.-smoothstep(.005,.042,up));
+        let sheen=.55*smoothstep(.58,.87,abs(reflection.z));
+        let bands=.037+(.49+sheen)*glass+.19*smoothstep(.43,.85,up)+.86*pow(shiny,95.)+.33*stripe;
+        let wear=tram_noise(vec2f(p.x+p.z,p.y)*vec2f(940.,44.));
+        let red_reflect=vec3f(.26,.021,.005)*smoothstep(.0,.13,-up)*(1.-smoothstep(.13,.21,-up));
+        return (sky*bands+red_reflect)*(.06+.93*day)*(.92+wear*.15)+warm*(.045+.25*glass)*cabin+i.c*.052;
     }
     if tag==12u || tag==19u {
         let rib=abs(fract(select(film.y*9.,film.x*23.,tag==19u))-.5);
@@ -421,13 +434,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // Contact shadows at the roller, the end of the pen and the sheet.
         let z=abs(p.z);
         let recess=length(max(abs(p.xz-vec2f(.597,-.418))-vec2f(.108,.052),vec2f(0.)));
-        let cap=length(vec2f(p.x-.665+(p.z+.582)*.39,max(0.,abs(p.z+.582)-.065)));
+        let cap=length(vec2f(p.x-.706-(p.z+.542)*.39,max(0.,abs(p.z+.542)-.065)));
         let side=mix(.37,1.,smoothstep(.334,.417,z));
-        let lip=1.-.73*smoothstep(.616,.787,p.x+max(0.,z-.398)*.185);
+        let lip=1.-.92*smoothstep(.586,.807,p.x+max(0.,z-.398)*.37);
         let ao=(.35+.65*smoothstep(0.,.045,recess))*(.19+.81*smoothstep(.003,.019,cap));
         let brushed=tram_noise(p.xz*vec2f(196.,9.));
-        let glow=.102*exp(-abs(p.z+.613+.21*p.x)*16.)*day;
-        return (i.c*(1.+grain*.07+brushed*.031)*room+sky*glow)*side*lip*ao;
+        let glow=.087*exp(-abs(p.z+.643+.21*p.x)*11.)*day;
+        let hand=length((p.xz-vec2f(.385,-.522))*vec2f(.86,1.35));
+        let polish=.042*(1.-smoothstep(.04,.196,hand));
+        let lines=.31*(1.-smoothstep(.316,.43,brushed))*(1.-smoothstep(.12,.27,hand));
+        let chip=tram_hash(floor(p.xz*1107.))>.997;
+        let residue=select(0.,.11,chip)*(1.-smoothstep(.4,.6,p.x));
+        let glint=polish*abs(.5+grain+lines)+residue;
+        return (i.c*(1.+grain*.092+brushed*.051)*room+sky*(glow+day*glint))*side*lip*ao;
     }
     if tag==54u {
         let value=cab_number(i.uv*vec2f(106.,45.),28u,2u,vec2f(76.,23.),36.,1.);
@@ -440,11 +459,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         return (i.c+vec3f(.107*tread+grain*.03))*room*.73;
     }
     if tag==8u {
-        let contact=1.-.62*smoothstep(.67,.942,p.x);
-        let edge_light=.03+.073*pow(shiny,36.)+.08*fresnel;
-        let fall=mix(.23,.82,smoothstep(.433,.611,-p.y))*(1.-.65*smoothstep(.67,1.22,-p.y));
+        let contact=1.-.78*smoothstep(.57,.942,p.x);
+        let edge_light=.008+.03*pow(shiny,36.)+.053*fresnel;
+        let fall=mix(.12,.59,smoothstep(.436,.58,-p.y))*(1.-.83*smoothstep(.63,1.18,-p.y));
         let brushed=tram_noise(vec2f((p.x+p.z)*18.,p.y*830.))-.5;
-        let ao=select(1.,contact*fall,p.y<-.4);
+        let ao=select(.68,contact*fall,p.y<-.4);
         return (i.c*room*(1.+brushed*.044)+sky*day*edge_light)*ao;
     }
     if tag==15u || tag==16u {
@@ -457,6 +476,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let spec=pow(shiny,1./(rough*rough));
     let gloss=strength*(spec+.55*fresnel+.24*smoothstep(.14,.81,reflection.y));
     let ao=select(1.,.71+.29*smoothstep(-.01,.012,n.y),vinyl);
-    let surface=i.c*(1.+grain*rough*.54);
+    let nick=tram_noise(vec2f((p.z+.277*p.y)*362.,p.x*102.));
+    let clearcoat=select(0.,.064*smoothstep(.02,.84,reflection.y)+.037*pow(shiny,7.),polished);
+    let bump=select(grain*rough*.54,.047*grain+.077*nick,vinyl);
+    let surface=i.c*(1.+bump)+sky*clearcoat*day;
     return (surface*room+sky*gloss*day+warm*gloss*cabin)*ao;
 }
