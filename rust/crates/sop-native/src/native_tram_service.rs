@@ -95,6 +95,8 @@ pub struct State {
     pub models: Arc<PreparedTrams>,
     pub service: Service,
     pub ride: Ride,
+    /// Optical magnification around the driver's look direction.
+    pub cab_zoom:f64,
     pub pid: PidRide,
     pub board: sop_core::trams::board::Board,
     pub pictures: Pictures,
@@ -190,6 +192,7 @@ impl State {
             models,
             service,
             ride: Default::default(),
+            cab_zoom:1.,
             pid: Default::default(),
             board,
             pictures,
@@ -259,6 +262,7 @@ impl State {
         let v = self.ride.actual(&self.service)?;
         let (drive, _) = sop_core::trams::manual::Drive::lay(self.service.line_for(v), v.station, &self.net, budget)?;
         self.service.start_duty(v.id, drive)?;
+        self.cab_zoom=1.;
         self.ride.destination = None;
         self.ride.scale = 1.;
         self.ride.waiting = false;
@@ -272,6 +276,7 @@ impl State {
     }
     pub fn commit_takeover(&mut self,drive:sop_core::trams::manual::Drive,start:f64)->Result<()>{
         let id=self.ride.vehicle.context("actual tram takeover ride")?;self.service.takeover(id,drive,start)?;
+        self.cab_zoom=1.;
         self.ride.destination=None;self.ride.scale=1.;self.ride.waiting=false;self.pid.leave();self.takeovers+=1;Ok(())
     }
     pub fn key(&self, id: TramId) -> Option<Key> {

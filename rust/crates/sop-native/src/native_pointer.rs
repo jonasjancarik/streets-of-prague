@@ -1425,7 +1425,14 @@ impl App {
             }
             PointerInput::Wheel { delta_y } => {
                 anyhow::ensure!(delta_y.is_finite(), "pointer wheel must be finite");
-                if delta_y!=0. && self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick){
+                if delta_y!=0. && self.driver_panel().is_some() {
+                    let owner=self.tram_service.owner.as_mut().unwrap();
+                    owner.cab_zoom=(owner.cab_zoom*(-0.0025*delta_y).exp()).clamp(1.,3.);
+                    self.pointer.pressed=None;
+                    self.pointer.capture=Capture::None;
+                    overlay_hit=true;
+                    if let Some(window)=&self.window {window.request_redraw();}
+                }else if delta_y!=0. && self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick){
                     self.pad.keyboard_used();
                     self.metro_action(if delta_y>0.{native_metro_trip::Key::Down}else{native_metro_trip::Key::Up},false)?;
                     overlay_hit=true;
@@ -1573,7 +1580,7 @@ impl App {
                 self.pointer.invalidate();
                 return false;
             }
-            WindowEvent::MouseWheel { delta, .. } if modal || (self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick)) => {
+            WindowEvent::MouseWheel { delta, .. } if modal || self.driver_panel().is_some() || (self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick)) => {
                 let dpr = self.window.as_ref().map_or(1., |w| w.scale_factor());
                 native_overhead_zoom::wheel_delta(*delta, dpr)
                     .ok()

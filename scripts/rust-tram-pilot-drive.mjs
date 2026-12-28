@@ -11,6 +11,25 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const gap=station=>station-actor().station-15.55;
  const advance=async (input,count)=>{s=await step(input,count);};
  const capture=async (label,view='eye')=>{s=await shot(label,view);};
+ const lens=async (label,yaw,pitch,magnification)=>{
+   const fov=s.camera.fov;
+   const scroll=async delta_y=>{
+     const state=await call({op:'pointer',kind:'wheel',delta_y});
+     assert(state.pointer_consumed,'desk wheel not consumed');
+   };
+   await scroll(-400*Math.log(magnification));
+   s=await shot(label,'eye',yaw,pitch);
+   const ratio=Math.tan(fov*Math.PI/360)/Math.tan(s.camera.fov*Math.PI/360);
+   assert(Math.abs(ratio-magnification)<.001,'cab magnification '+ratio);
+   if(label==='instruments'){
+     await click('Ten');
+     assert.equal(panel().limit,10);
+     await click('Ten');
+     assert.equal(panel().limit,0);
+   }
+   await scroll(500);
+   await advance({},6);
+ };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
  assert.equal(layout.length,78);
@@ -52,6 +71,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    s=await shot('desk-left','eye',.58,-.21);
    s=await shot('desk-right','eye',-.58,-.21);
    s=await shot('desk-detail','eye',0,-.16);
+   await lens('instruments',0,-.18,3);
+   await lens('door-switches',-.48,-.17,2.7);
+   await lens('grip',.59,-.34,2.55);
+   await lens('line-terminal',-.79,-.14,3);
  }
 
  await click('Volume');

@@ -10532,6 +10532,11 @@ impl App {
                     let eye=frame.w_axis.truncate();
                     camera.eye=eye.to_array();
                     if desk {
+                        // The eye stays on the driver's seat while the field
+                        // of view narrows. Picking uses the resulting projection.
+                        if owner.cab_zoom>1. {
+                            camera.fov=2.*((camera.fov.to_radians()*0.5).tan()/owner.cab_zoom).atan().to_degrees();
+                        }
                         // Read the same pitched front-section frame as the desk.
                         // A track sample at the articulation can differ on a curve.
                         let (s,c)=self.game.orbit_yaw.sin_cos();

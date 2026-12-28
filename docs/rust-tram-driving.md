@@ -40,7 +40,9 @@ The [model](../rust/crates/sop-render/src/tram_service/cab.rs) uses the
 2021 service-car photographs for the folds, finish and switch positions.
 The display and the simulated responses draw on the 2012 DPP handbook.
 Dimensions are estimates. In first person, look towards a wing and press
-and release the same control. The bell moves with the handle.
+and release the same control. The bell moves with the handle. In the cab,
+scroll up for up to 3× magnification around the direction of your gaze
+and back down for the full windscreen. A new shift starts at normal zoom.
 
 * **Left wing.** At takeover the desk is energised and in drive. Change
   the supply only at rest. After disconnecting the battery, reconnect it
