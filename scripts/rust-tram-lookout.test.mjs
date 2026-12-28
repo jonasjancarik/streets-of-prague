@@ -169,6 +169,25 @@ test('allow for a hesitant driver resuming a crossing at Národní divadlo',()=>
   assert(straight(0,7.9,[{...creep,x:23.76,y:-8.96,vy:2.47}]).emergency);
 });
 
+test('leave a service braking margin for a passing car signalling a cut-in at Újezd',()=>{
+  const suv={...car,class:'suv',x:10.3,y:-3.1,h:0,vx:9.8,vy:0,braking:true};
+  const signal=straight(0,8,[suv]);
+  assert(signal.limit>4 && signal.limit<6.2 && !signal.emergency);
+  assert(signal.cars[0].caution && !signal.cars[0].conflicting);
+  const dark={...suv,braking:false};
+  const next=straight(0,7.9,[dark],0,0,48000,signal.cars);
+  assert(next.limit<6.2);
+  assert.equal(straight(0,7.9,[dark],0,0,48000,next.cars).limit,Infinity);
+  const changed={...dark,id:{...dark.id,generation:3}};
+  assert.equal(straight(0,8,[changed],0,0,48000,signal.cars).limit,Infinity);
+  for(const clear of [{x:6},{vx:0},{y:3.1},{y:-3.7},{vy:-.3},{braking:false}]){
+    assert.equal(straight(0,8,[{...suv,...clear}]).limit,Infinity);
+  }
+  const turn={...suv,x:15.5,y:-2.91,h:.06,vy:.6,angular_velocity:.21};
+  assert(straight(0,7.6,[turn]).emergency);
+  assert(!straight(0,4.7,[turn]).emergency);
+});
+
 test('service brake for the overtaking MPV while its tail is still pulling away',()=>{
   const mpv={...car,class:'mpv',x:7.40,y:-3.10,
     h:Math.acos(.994),vx:9.74,vy:1.28,angular_velocity:.154};

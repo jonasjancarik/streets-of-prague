@@ -86,6 +86,17 @@ export function lookout(pts){
         forward>.45 && across>-.16 && forward<speed+1.5;
       const slowing=c.braking===true && ahead<39 && (oncoming||passing);
       if(slowing)limit=Math.min(limit,passing?Math.max(4.35,forward-.8):4.35);
+      // Újezd. A car that just passed on the right can touch the brake
+      // before it moves sideways. Leave space for its turn. A single
+      // dark observation between two brake flashes should not invite power.
+      const flash=c.braking || previous.some(p=>p.id===c.id.slot && p.gen===c.id.generation && p.braking);
+      const beside=!rider && left<0 && -left<radius+1.26 && across>-.17 &&
+        parallel>.955 && ahead>8 && ahead<39 && forward>3.5 && forward>=speed-.35;
+      const merging=beside && (flash || (yaw>.045 && across>.12));
+      if(merging){
+        const buffer=gap-2.7-.5*speed+forward**2/12;
+        limit=Math.min(limit,Math.max(4.5,Math.sqrt(2*brake*Math.max(0,buffer))));
+      }
       // A bicycle curling back towards the opposite rail can face away
       // for two observations. Keep the handle off power until it settles.
       const curling=rider && ahead<19 && Math.abs(yaw)>.86 &&
@@ -98,7 +109,7 @@ export function lookout(pts){
       const starting=Math.abs(parallel)<.49 && left*across<0 && Math.abs(across)>.27 &&
         Math.abs(left)<radius+Math.abs(across)*t+.68*t*t;
       if(starting)limit=Math.min(limit,Math.max(3.4,Math.sqrt(2*brake*Math.max(0,gap-3-.55*speed))));
-      const caution=slowing||curling||starting;
+      const caution=slowing||merging||curling||starting;
       let brakeNow=false;
       if(conflicting){
         // A turning vehicle can stop broadside with its rear still on the
