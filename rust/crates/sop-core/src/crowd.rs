@@ -12,6 +12,7 @@ pub mod population;
 mod population_topology;
 pub use population_topology::PopulationTopology;
 mod avoidance;
+mod trams;
 mod arrival;
 mod ejection;
 mod spawn_cursor;
@@ -70,6 +71,10 @@ impl Default for Limits {
 /// Source Footfall.pull at a walking edge midpoint, borrowed only for this step.
 pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
 pub trait Environment {
+    /// The local frozen train footprints, ordered tail to nose. Street
+    /// walkers and the traffic controller share this read-only snapshot.
+    fn rail_bodies(&self) -> &[[crate::traffic::Obstacle;21]] { &[] }
+    fn rail_level(&self, _x:f64, _y:f64) -> Option<i32> { None }
     fn signals(&self) -> Option<(&crate::signals::Catalogue, f64)> { None }
     fn cell(&self, x: f64, y: f64) -> Result<u8, Error>;
     fn fence(&self, x: f64, y: f64, radius: f64, up: f64) -> Result<bool, Error>;
@@ -370,6 +375,7 @@ pub struct WalkingStats {
     pub midblock_completed: u64,
     pub detours: u64,
     pub traffic_waits: u64,
+    pub rail_clearance_steps: u64,
     pub narrow_waits: u64,
 }
 pub struct Crowd {
@@ -820,6 +826,7 @@ impl Crowd {
             *out = c.scan();
         }
         let q = Queries::live(env, self.limits);
+        let tracks = trams::Approaches::new(&q)?;
         self.tick = (self.tick + 1) % 4;
         self.clock += dt;
         self.budget = 6;
@@ -880,7 +887,11 @@ impl Crowd {
             let independent = p.state == State::Walk && !p.kept
                 && !tours.as_deref().is_some_and(|t| t.grouped(self.people[i].id(), p.serial));
             if !independent { p.journey = Default::default(); }
-            if p.state == State::Walk {
+            if independent && tracks.make_way(&q,&mut p,dt) {
+                // A red light can keep the original journey at its gate.
+                // Resume that same journey when the tram has gone past.
+                self.walking.rail_clearance_steps+=1;
+            } else if p.state == State::Walk {
                 let mut red = false;
                 let local = independent && p.pause <= 0. && self.local_step(&q, &mut p, dt);
                 if p.pause > 0. {

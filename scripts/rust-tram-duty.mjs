@@ -189,6 +189,7 @@ try{
          id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,wait_for}));
        const nearby=rows.filter(q=>q.here).map(q=>[q.tram,r.lines[q.route]?.ref,q.mine]);
        const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
+         railSteps:s.crowd?.state?.walking?.rail_clearance_steps,
          boardable:s.trams.boardable,here:nearby,line9};
        appendFileSync(join(out,'arrivals.jsonl'),JSON.stringify(record)+'\n');
        previous=here;

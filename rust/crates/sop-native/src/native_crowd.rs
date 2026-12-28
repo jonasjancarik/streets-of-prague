@@ -105,6 +105,10 @@ struct NativeEnvironment<'a, G> {
     foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
+    fn rail_bodies(&self) -> &[[sop_core::traffic::Obstacle;21]] {
+        self.traffic.map_or(&[],NativeTraffic::rail_bodies)
+    }
+    fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.ground.tram_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.traffic?.pedestrian_signals()
     }
@@ -181,6 +185,8 @@ struct Walled<'a, E> {
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
+    fn rail_bodies(&self) -> &[[sop_core::traffic::Obstacle;21]] {self.street.rail_bodies()}
+    fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.street.rail_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.street.signals()
     }

@@ -71,6 +71,13 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
      s=await step({},1);ticks++;Object.assign(attempt,{outcome:walked.interrupted??'source_boardable',end_clock:s.progress.clock,at:[s.game.walker.x,s.game.walker.y],boardable:s.trams.boardable,actual_dwell:s.trams.runtime.actors.find(v=>v.id===a.id)?.dwell??null});
      mark('actual-tram-door-attempt',{...s,tram_wait:{attempt}});
      if(walked.interrupted&&Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])>=10){const back=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:point,label:'tram-platform-return',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=back.steps;s=await call({op:'status'});}
+   }else if(platform && relief && manualDriving && !r.actors.some(v=>
+     manualTarget(r,v,manualKind) && r.lines[v.line].ref==='9' && Math.abs(v.station+15.55-platform.station)<85)){
+     // No eligible train can reach the sign in two seconds. Still execute
+     // every traffic, crowd and rail tick, with one full status per batch.
+     s=await step({handbrake:true},120);
+     ticks+=120;
+     continue;
    }else{const batch=relief?54:6;s=await step({handbrake:true},batch);ticks+=batch;}
    if(allServices){s=await step({handbrake:true},6);ticks+=6;}
    if(waiting.length<64&&ticks%120===0)waiting.push({ticks,clock:s.progress.clock,board:s.trams.runtime.board,time:s.trams.time});
