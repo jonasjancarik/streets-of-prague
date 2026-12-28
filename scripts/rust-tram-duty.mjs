@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
+import {schedule,dutySession} from './rust-tram-line9.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
@@ -129,23 +130,41 @@ const sun=process.argv.includes('--summer-light');
 assert(!sun || (deskOnly&&!wetNight),'--summer-light requires --desk without --wet-night');
 const clean=process.argv.includes('--clean');
 const decisions=process.argv.includes('--decisions');
-const routeOnly=process.argv.includes('--route');
+const routeOnly=process.argv.includes('--route')||process.argv.some(a=>a.startsWith('--line9='));
 assert(!wetNight || deskOnly || routeOnly,'--wet-night requires --desk or --route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'--route already exercises the full drive, omit --desk and --pilot');
 const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
 const stills=process.argv.find(a=>a.startsWith('--stills='));
 if(stills)assert(/^--stills=[a-zA-Z0-9-]+(,[a-zA-Z0-9-]+)*$/.test(stills),'provide a comma-separated list of shot labels');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!==stills&&!['--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
-const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
+const card=process.argv.find(a=>a.startsWith('--line9='));
+const direction=card?.slice('--line9='.length);
+const early=process.argv.includes('--early');
+const again=process.argv.includes('--again');
+const prior=process.argv.find(a=>a.startsWith('--prior='));
+assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
+assert(!card||!deskOnly&&!clean&&!process.argv.includes('--pilot'),'line 9 runs from the menu with its HUD visible');
+assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
+const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--early','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--early] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
-assert(/^hand:\d+$/.test(slot));
+assert(card||/^hand:\d+$/.test(slot));
 const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
-const dest=join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json');
-let platform,stops,limits,track;
-if(pilot){
+const dest=join(profile,'kv-'+Buffer.from('save:'+(slot??'auto')).toString('hex')+'.json');
+let platform,stops,limits,track,working;
+if(card){
+ // The optional prior slot is observed for preservation only. No resume,
+ // start coordinates, test time, traffic placement or actor injection.
+ if(prior)copyFileSync(prior.slice('--prior='.length),dest);
+ const line=JSON.parse(readFileSync(resolve(bank,'praha_now','lines.json'))).lines.find(l=>l.ref==='9');
+ working=schedule(line,direction);
+ ({stops}=working);
+ limits=line.speed;
+ track=line.pts;
+}else if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
  const line=JSON.parse(readFileSync(join(data,'lines.json'))).lines.find(l=>l.ref==='9');
@@ -178,8 +197,8 @@ if(pilot){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench',routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
-let child,done,timer,log='';
+const lease=await checkIn('bench',card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+let child,done,timer,unchanged,log='';
 const stop=()=>child?.kill();
 try{
  await lease.take();
@@ -187,16 +206,23 @@ try{
  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
- const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
+ const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,...(card?['--start-screen','on']:['--resume',slot]),'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
  child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
- done=new Promise(ok=>child.once('close',ok));
+ done=new Promise(ok=>child.once('close',(code,signal)=>{
+   if(!child.killed && (signal||code!==0)){
+     const note='native exited '+(signal??('0x'+(code>>>0).toString(16)));
+     console.error(note);
+     appendFileSync(join(out,'run.log'),note+'\n');
+   }
+   ok(code);
+ }));
  child.once('error',e=>console.error(e));
  for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{
    if(log.length>(decisions?24:4)*1024*1024)return stop();
    log+=b;
    appendFileSync(join(out,'run.log'),b);
  });
- timer=setTimeout(stop,pilot?1500000:600000);
+ timer=setTimeout(stop,card&&!early?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
@@ -205,19 +231,21 @@ try{
    return send(cmd,port);
  };
  const {step}=fixedStepper({call,validate:validateReadinessFaults,fast:true});
- for(;;){
-   const s=validateReadinessFaults(await call({op:'status'}));
-   if(s.ready&&s.graphics?.ready&&s.police.gpu_ready&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&!s.streaming.required_missing&&!s.save.busy&&s.trams.ready&&s.trams.render)break;
-   assert(Date.now()<until,'readiness timeout');
-   await sleep(50);
+ if(!card){
+  for(;;){
+    const s=validateReadinessFaults(await call({op:'status'}));
+    if(s.ready&&s.graphics?.ready&&s.police.gpu_ready&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&!s.streaming.required_missing&&!s.save.busy&&s.trams.ready&&s.trams.render)break;
+    assert(Date.now()<until,'readiness timeout');
+    await sleep(50);
+  }
  }
  // Keep all assertions, capture calls and refreshes in compact runs. Each
  // capture produces a PNG and an adjacent JSON dump of the whole world.
  // Only reuse a scratch pair within the brand new output directory.
  const {bavail,bsize}=statfsSync(out);
- const compact=!stills && bavail*bsize < 3*2**30;
+ const compact=!stills && (card || bavail*bsize < 3*2**30);
  const retain=stills ? new Set(stills.slice('--stills='.length).split(',')) : null;
- if(compact)console.warn('Low space, retaining key frames and the last checkpoint. Pass --stills=... to select frames.');
+ if(compact&&!card)console.warn('Low space, retaining key frames and the last checkpoint. Pass --stills=... to select frames.');
  async function shot(label,view,yaw=0,pitch=0,frames=1,settle=12){
    console.log(label);
    const keep=retain ? retain.has(label) : !compact ||
@@ -228,6 +256,7 @@ try{
      await call({op:'orbit',yaw,pitch});
    }
    await step({},settle);
+   if(card && !keep && frames===1) return validateReadinessFaults(await call({op:'status'}));
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.
    for(let frame=1;frame<frames;frame++){
@@ -239,39 +268,75 @@ try{
    assert(readFileSync(path).length>1000);
    return s;
  }
- // Record the actual platform offers while waiting for relief. These
- // explain missed connections without changing the timetable or the car.
- let next=0,previous;
- const approach=async(input,count)=>{
-   const s=await step(input,count);
-   const r=s.trams.runtime;
-   if(platform && !r.active){
-     const rows=r.board?.rows??[];
-     const here=rows.filter(q=>q.here).map(q=>q.tram).join();
-     if(s.progress.clock>=next || here!==previous){
-       const close=r.actors.filter(a=>r.lines[a.line].ref==='9'&&Math.abs(a.station+15.55-platform.station)<500);
-       const line9=close.map(({id,kind,station,dwell,speed,pictured,wait_for})=>({
-         id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,wait_for}));
-       const nearby=rows.filter(q=>q.here).map(q=>[q.tram,r.lines[q.route]?.ref,q.mine]);
-       const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
-         railSteps:s.crowd?.state?.walking?.rail_clearance_steps,
-         boardable:s.trams.boardable,here:nearby,line9};
-       appendFileSync(join(out,'arrivals.jsonl'),JSON.stringify(record)+'\n');
-       previous=here;
-       next=s.progress.clock+15;
-     }
+ if(card){
+   const session=dutySession({call,out,profile,...working,wetNight,early});
+   unchanged=session.unchanged;
+   let s=await session.go();
+   s=await step({},6);
+   const id=s.trams.runtime.vehicle;
+   const check=s=>{
+     const a=passenger(s,id),r=s.trams.runtime;
+     assert(r.driving&&r.manual.duty&&r.trip.tram===id);
+     assert.equal(r.takeovers,0);
+     assert.equal(s.police.heat,0);
+     return a;
+   };
+   check(s);
+   s=await shot('cab',null);
+   s=await session.pause();
+   if(early){
+     s=await call({op:'tram',key:'interact'});
+     for(let i=0;s.trams.runtime.active&&i<30;i++)s=await step({},6);
+     assert(!s.trams.runtime.active,'early handover');
+   }else{
+     await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
    }
-   return s;
- };
- await observeTram({call,step:approach,shot,mark:(label,s)=>console.log(label,s?.game?.walker?.x,s?.game?.walker?.y),recordWalkRoute:route=>{
-   const buf=Buffer.from(JSON.stringify(route));
-   const sha256=createHash('sha256').update(buf).digest('hex');
-   appendFileSync(join(out,'routes.jsonl'),buf+'\n');
-   return {bytes:buf.length,sha256};
- },allServices:true,manualDriving:true,relief,platform});
+   await session.results(id,again);
+   session.unchanged();
+ }else{
+   // Record the actual platform offers while waiting for relief. These
+   // explain missed connections without changing the timetable or the car.
+   let next=0,previous;
+   const approach=async(input,count)=>{
+     const s=await step(input,count);
+     const r=s.trams.runtime;
+     if(platform && !r.active){
+       const rows=r.board?.rows??[];
+       const here=rows.filter(q=>q.here).map(q=>q.tram).join();
+       if(s.progress.clock>=next || here!==previous){
+         const close=r.actors.filter(a=>r.lines[a.line].ref==='9'&&Math.abs(a.station+15.55-platform.station)<500);
+         const line9=close.map(({id,kind,station,dwell,speed,pictured,wait_for})=>({
+           id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,wait_for}));
+         const nearby=rows.filter(q=>q.here).map(q=>[q.tram,r.lines[q.route]?.ref,q.mine]);
+         const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
+           railSteps:s.crowd?.state?.walking?.rail_clearance_steps,
+           boardable:s.trams.boardable,here:nearby,line9};
+         appendFileSync(join(out,'arrivals.jsonl'),JSON.stringify(record)+'\n');
+         previous=here;
+         next=s.progress.clock+15;
+       }
+     }
+     return s;
+   };
+   await observeTram({call,step:approach,shot,mark:(label,s)=>console.log(label,s?.game?.walker?.x,s?.game?.walker?.y),recordWalkRoute:route=>{
+     const buf=Buffer.from(JSON.stringify(route));
+     const sha256=createHash('sha256').update(buf).digest('hex');
+     appendFileSync(join(out,'routes.jsonl'),buf+'\n');
+     return {bytes:buf.length,sha256};
+   },allServices:true,manualDriving:true,relief,platform});
+ }
  await call({op:'shutdown'});
  assert.equal(await done,0);
+ unchanged?.();
  assert(!/panicked|uncaptured GPU error/i.test(log));
+}catch(error){
+ // The port can close before winit unwinds. Let the native error reach
+ // stderr, do not replay a failed gameplay command during shutdown.
+ if(!child?.killed && ['ECONNREFUSED','ECONNRESET'].includes(error.code)){
+   await Promise.race([done,sleep(10000,null,{ref:false})]);
+   console.error(log.slice(-660));
+ }
+ throw error;
 }finally{
  clearTimeout(timer);
  process.off('SIGINT',stop);

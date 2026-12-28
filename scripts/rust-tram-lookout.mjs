@@ -7,7 +7,7 @@ export function liveDrivers(traffic){
   return [...traffic.poses,...(traffic.cycle_poses??[])];
 }
 
-export function lookout(pts){
+function centreline(pts){
   let length=0;
   const segments=[];
   for(let i=1;i<pts.length;i++){
@@ -17,6 +17,47 @@ export function lookout(pts){
     segments.push({start:length,x,y,fx:(u-x)/d,fy:(v-y)/d,d});
     length+=d;
   }
+  return segments;
+}
+
+// Walk the swept centreline and test the three articulated sections of
+// each nearby tram. Use the same clearances as the actual rail controller.
+// wait_for alone only changes after that controller has sampled a gap.
+export function railLookout(pts){
+  const sections=centreline(pts);
+  return (front,car,fleet,grade=0,wet=0,mass=48000)=>{
+    const centre=car.parts[1],bodies=[];
+    for(const v of fleet){
+      if(v.id===car.id || (v.parts[1].x-centre.x)**2+(v.parts[1].y-centre.y)**2>110**2)continue;
+      for(const {x,y,angle} of v.parts)bodies.push({id:v.id,x,y,c:Math.cos(angle),s:Math.sin(angle)});
+    }
+    if(!bodies.length)return null;
+    const service=Math.max(.48,Math.min(68000/mass,9.81*(.20-.10*wet))+9.81*grade-.12);
+    const speed=car.speed;
+    let i=0;
+    for(let d=1;d<=74;d++){
+      const at=front+d;
+      while(i<sections.length && sections[i].start+sections[i].d<at)i++;
+      if(i===sections.length)break;
+      const p=sections[i];
+      const x=p.x+(at-p.start)*p.fx,y=p.y+(at-p.start)*p.fy;
+      for(const b of bodies){
+        const dx=x-b.x,dy=y-b.y;
+        const along=dx*b.c+dy*b.s;
+        const width=Math.abs(p.fy*b.c-p.fx*b.s)>.27?2.62:1.5;
+        if((dx*b.s-dy*b.c)**2+Math.max(0,Math.abs(along)-5.1)**2>width**2)continue;
+        const room=Math.max(0,d-3.5-.72*speed);
+        const limit=Math.sqrt(2*Math.min(1,service)*room);
+        const emergency=speed>1.3 && d<2+.3*speed+speed*speed/(2*(service+.25));
+        return {id:b.id,gap:d,limit,emergency};
+      }
+    }
+    return null;
+  };
+}
+
+export function lookout(pts){
+  const segments=centreline(pts);
   return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[])=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+60);
     // Leave half a second for the next observation and handle travel.
@@ -168,7 +209,7 @@ export function lookout(pts){
 
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
-export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false}){
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity}){
   if(emergency)return {throttle:-1,ticks:6,handbrake:true};
   let cruise=8;
   for(const [at,kmh] of limits){
@@ -176,6 +217,7 @@ export function driverStep({front,distance,speed,handle,grade,limits,road,waitin
     else if(at-front<55)cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.55)**2+1.6*Math.max(0,at-front-8)));
     else break;
   }
+  cruise=Math.min(cruise,Math.max(0,ceiling-.45));
   const platform=Math.sqrt(1.48*Math.max(0,distance-1.25));
   const target=Math.min(cruise,road,platform);
   const fine=cruise<7 || grade<-.012 || distance<50 || road<cruise;

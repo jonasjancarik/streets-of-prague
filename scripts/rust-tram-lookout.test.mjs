@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lookout,driverStep,liveDrivers} from './rust-tram-lookout.mjs';
+import {schedule} from './rust-tram-line9.mjs';
+import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
 const straight=lookout([[0,0],[12,0],[38,0],[60,0]]);
@@ -270,4 +271,43 @@ test('observe the 15 km/h restriction through steep descents and rolling restart
 test('anticipate the drop to 15 km/h before a curve and settle at the platform',()=>{
   const {peak,distance}=approach(-.035,8,0,124,[[0,50],[48,15]]);
   assert(peak<15 && Math.abs(distance)<2.1);
+});
+
+// The occupied line can turn under a side-on vehicle. The straight
+// tangent from the driver's window alone would miss this one.
+test('brake for a crossing after a curve, clear parallel and trailing stock',()=>{
+  const scan=railLookout([[0,0],[20,0],[20,0],[20,80]]);
+  const tram=(id,x,y,angle=0)=>({id,speed:8,
+    parts:[10.45,0,-10.45].map(d=>({x:x+d*Math.cos(angle),y:y+d*Math.sin(angle),angle}))});
+  const car=tram(3,-15.55,0);
+  const crossing=tram(9,8,7);
+  const rail=scan(0,car,[car,crossing]);
+  assert.equal(rail.id,9);
+  assert.equal(rail.gap,25);
+  assert(rail.limit<car.speed && rail.limit>0);
+  assert(scan(0,car,[crossing],-.044,1).limit<rail.limit);
+  assert.equal(scan(0,car,[car,tram(5,-62,0),tram(8,23,36,Math.PI/2)]),null);
+  const stopped=scan(0,car,[car,tram(10,18,0)]);
+  assert(stopped.emergency && stopped.limit===0);
+});
+
+test('hold the lower EMA limit while the rear is leaving a bend',()=>{
+  const ahead={front:50,distance:250,speed:4,handle:0,grade:0,limits:[[0,15],[45,50]],road:Infinity};
+  assert.equal(driverStep({...ahead,ceiling:15/3.6}).throttle,-1);
+  assert.equal(driverStep({...ahead,ceiling:50/3.6}).throttle,1);
+});
+
+test('dispatch sheets start and finish on different platforms and keep both Žižkov calls',()=>{
+  const line={ref:'9',pts:[[0,0],[3,4],[12,4]],stops:Array.from({length:76},(_,n)=>[n,'',''])};
+  for(const [i,name,side] of [[0,'Sídliště Řepy','C'],[37,'Spojovací','B'],[38,'Spojovací','A'],[75,'Sídliště Řepy','L']])line.stops[i]=[i,name,side];
+  for(const [i,side] of [[29,'D'],[30,'B'],[45,'A'],[46,'C']])line.stops[i]=[i,'Nákladové nádraží Žižkov',side];
+  for(const [direction,first] of [['out',0],['back',38]]){
+    const sheet=schedule(line,direction);
+    assert.equal(sheet.first,first);
+    assert.equal(sheet.length,14);
+    assert.deepEqual(sheet.stops,line.stops.slice(first,first+38));
+  }
+  line.stops[46][2]='A';
+  assert.throws(()=>schedule(line,'back'));
+  assert.doesNotThrow(()=>schedule(line,'out'));
 });

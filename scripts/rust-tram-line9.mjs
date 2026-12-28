@@ -1,0 +1,205 @@
+// Input-only line 9 lifecycle for rust-tram-duty.mjs. Its caller owns the
+// game-lock lease, process, isolated profile and fixed-step receipts.
+import assert from 'node:assert/strict';
+import {existsSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {pointer} from './rust-ui-pointer-check.mjs';
+import {validateReadinessFaults} from './rust-fixed-steps.mjs';
+
+export function schedule(line,direction) {
+  assert.equal(line.ref,'9');
+  assert.equal(line.stops.length,76);
+  const first=direction==='back'?38:0;
+  const stops=line.stops.slice(first,first+38);
+  const sides=first?['Spojovací','A','Sídliště Řepy','L']:['Sídliště Řepy','C','Spojovací','B'];
+  assert.deepEqual([...stops[0].slice(1),...stops.at(-1).slice(1)],sides);
+  const repeated=stops.filter(([,name])=>name==='Nákladové nádraží Žižkov');
+  assert.equal(repeated.length,2);
+  assert.notEqual(repeated[0][2],repeated[1][2]);
+  let length=0;
+  for(let i=1;i<line.pts.length;i++){
+    const [x,y]=line.pts[i],[a,b]=line.pts[i-1];
+    length+=Math.hypot(x-a,y-b);
+  }
+  return {first,length,stops};
+}
+
+export function dutySession({call,out,profile,first,stops,wetNight,early}){
+  const readAuto=()=>{
+    const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');
+    return existsSync(file)?readFileSync(file):null;
+  };
+  const saved=readAuto();
+  const unchanged=()=>assert.deepEqual(readAuto(),saved,'roster changed the ordinary auto slot');
+  const status=async()=>validateReadinessFaults(await call({op:'status'}));
+  const shot=async label=>{
+    console.log(label);
+    return validateReadinessFaults(await call({op:'capture',path:join(out,label+'.png')}));
+  };
+  async function waitFor(label,ready,ms=120000){
+    const until=Date.now()+ms;
+    let last='';
+    for(;;){
+      const s=await status();
+      if(ready(s))return s;
+      const t=s.start_screen;
+      const note=JSON.stringify([t?.open,t?.phase,t?.selected,t?.wait,t?.notice,t?.saved,s.ready,s.game?.paused,s.trams?.ready,s.trams?.runtime?.result_page,s.pointer_ui?.panel,s.streaming?.required_missing]);
+      if(note!==last){last=note;console.log(label,last);}
+      if(Date.now()>until){
+        await shot('waiting-'+label);
+        throw Error(label+' timeout '+last);
+      }
+      await sleep(120);
+    }
+  }
+  const action=async action=>validateReadinessFaults(await call({op:'start_screen',action}));
+  const ui=pointer(call);
+  const go=async(repeat=false)=>{
+    let s=await waitFor('menu',s=>s.start_screen?.open && s.start_screen.phase==='choosing'
+      && s.start_screen.saved!=='reading' && s.pointer_ui?.panel==='start' && s.pointer_ui?.layout);
+    assert(s.start_screen.holds && s.game.paused);
+    if(saved)assert.equal(s.start_screen.saved,'found');
+    const select=async item=>{
+      for(let i=0;i<13 && s.start_screen.selected!==item;i++)s=await action('down');
+      assert.equal(s.start_screen.selected,item);
+    };
+    const choose=async(item,match)=>{
+      await select(item);
+      const value=()=>s.start_screen.screen.items.find(i=>i.item===item).value;
+      for(let i=0;i<11 && !match.test(value());i++)s=await action('activate');
+      assert.match(value(),match,item);
+    };
+    // The title fades in before its controls. A capture during that first
+    // second would show an empty menu despite an accepted control layout.
+    await waitFor('poster',s=>s.start_screen?.poster?.quads>0&&s.pointer_ui.layout?.start_card);
+    await sleep(1100);
+    if(!repeat){
+      await select('tram');
+      await shot('menu');
+      const resume=s.start_screen.resuming;
+      s=await action('activate');
+      assert.equal(s.start_screen.selected,'direction');
+      s=await action('back');
+      assert.equal(s.start_screen.resuming,resume);
+      unchanged();
+      await select('tram');
+      const index=s.start_screen.screen.items.findIndex(i=>i.item==='tram');
+      s=await ui.item('start',index);
+    }
+    assert(s.start_screen.departure);
+    if(first)await choose('language',/^English$/);
+    await choose('direction',first?/^Sídliště Řepy$/:/^Spojovací$/);
+    await choose('departure',wetNight?/^22:30$/:/^08:05$/);
+    await choose('season',/^(Summer|Léto)$/);
+    await choose('weather',wetNight?/^(Rain|Déšť)$/:/^(Clear|Jasno)$/);
+    await select('go');
+    const dep=s.start_screen.departure;
+    await shot(repeat?'next-working':'roster');
+    s=await ui.item('start',0);
+    if(s.start_screen.screen.beta)s=await action('activate');
+    assert(s.start_screen.pending&&!s.start_screen.pending.resume);
+    assert.deepEqual(s.start_screen.pending.departure,dep);
+    s=await waitFor('boarding',s=>{
+      const t=s.start_screen;
+      if(t?.open&&t.phase==='choosing')throw Error('refused '+JSON.stringify(t.screen.card));
+      return !t?.open&&!s.restoring&&s.ready&&!s.game?.paused&&s.ground_ready
+        &&s.graphics?.ready&&s.police.gpu_ready&&s.trams?.ready&&s.trams.render&&s.trams.runtime?.driving;
+    });
+    const r=s.trams.runtime,trip=r.trip;
+    assert.equal(trip.first,first);
+    assert.equal(trip.last,first+37);
+    assert.equal(trip.halt,first);
+    assert.equal(trip.phase,'boarding');
+    assert.equal(r.vehicle,trip.tram);
+    assert.equal(r.manual.duty.timing.call,first);
+    assert.equal(r.manual.duty.timing.departure_minute,dep.minute);
+    assert.equal(r.actors.filter(v=>v.rider).length,1);
+    assert.equal(r.takeovers,0);
+    assert.equal(s.police.heat,0);
+    assert.deepEqual(trip.departure,dep);
+    assert.equal(trip.calls.length,38);
+    assert.equal(trip.calls.at(-1).minute-dep.minute,first?56:55);
+    const v=r.actors.find(a=>a.id===r.vehicle);
+    assert.equal(v.kind,'t15');
+    assert.equal(r.lines[v.line].ref,'9');
+    assert.equal(v.halt,first);
+    assert.equal(v.speed,0);
+    assert.equal(s.game.view,'eye');
+    console.log('In cab',r.vehicle,stops[0],trip.departure);
+    unchanged();
+    return s;
+  };
+  const pause=async()=>{
+    const s=await call({op:'pause_menu',action:'toggle'});
+    assert(s.game.paused);
+    const paused=await status();
+    assert.equal(paused.progress.clock,s.progress.clock);
+    assert.deepEqual(paused.trams.runtime.trip,s.trams.runtime.trip);
+    const resumed=await call({op:'pause_menu',action:'toggle'});
+    assert(!resumed.game.paused);
+    unchanged();
+    return resumed;
+  };
+  const results=async (id,back)=>{
+    let s=await waitFor('handover',s=>s.trams?.runtime?.result_page===0&&s.pointer_ui?.panel==='line9');
+    const r=s.trams.runtime,t=r.trip;
+    assert(s.game.paused&&!r.active&&!r.driving&&!r.manual);
+    assert.equal(t.tram,id);
+    const same=r.actors.filter(a=>a.id===id);
+    assert.equal(same.length,1);
+    assert(!same[0].rider&&same[0].dwell>0);
+    assert.equal(r.takeovers,0);
+    assert.equal(r.alightings,1);
+    assert.equal(t.phase,early?'early':'complete');
+    if(!early){
+      assert.equal(t.served,38);
+      assert.equal(t.missed,0);
+      assert.equal(t.halt,t.last);
+      assert.equal(same[0].halt,t.last);
+      assert.equal(t.incidents,0);
+      assert.equal(t.overspeed_s,0);
+      for(const [i,c] of t.calls.entries()){
+        assert(c.served&&!c.missed&&Number.isInteger(c.arrival_s));
+        assert.equal(c.halt,first+i);
+        if(i===37)assert.equal(c.departure_s,null);
+        else assert(Number.isInteger(c.departure_s));
+      }
+      assert.equal(t.last_delta_s,t.calls.at(-1).arrival_s);
+    }
+    await shot('summary');
+    const row=(n,part=.22)=>p=>{
+      const rect=p.rows.find(v=>v.row===n)?.rect;
+      if(!rect)return null;
+      const [x,y,r,b]=rect,m=x+(r-x)*part;
+      return [m-1,y,m+1,b];
+    };
+    await ui.click('line9',row(13,.83));
+    await waitFor('log',s=>s.trams.runtime.result_page===1,15000);
+    await shot('log');
+    // Keep an actual page for the two consecutive calls on the same street.
+    for(let page=2;page<=4;page++){
+      await ui.click('line9',row(13,.83));
+      await waitFor('log',s=>s.trams.runtime.result_page===page,15000);
+      if(!early && ((!first&&[3,4].includes(page)) || page===4))await shot('log-'+page);
+    }
+    await ui.click('line9',row(13,.13));
+    await waitFor('log',s=>s.trams.runtime.result_page===3,15000);
+    unchanged();
+    if(back){
+      await ui.click('line9',row(16));
+      await go(true);
+      unchanged();
+    }else{
+      await ui.click('line9',row(15));
+      s=await waitFor('street',s=>!s.game.paused&&!s.trams.runtime.active&&s.trams.runtime.result_page===null);
+      assert.deepEqual(s.trams.runtime.trip,t);
+      assert.equal(s.trams.runtime.alightings,1);
+      await shot('handover');
+    }
+    unchanged();
+    console.log('Handover',id,t.phase,t.served,t.missed,t.incidents,t.overspeed_s,back?'new working':'on foot');
+    return s;
+  };
+  return {go,pause,results,unchanged};
+}
