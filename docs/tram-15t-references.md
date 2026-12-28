@@ -10,14 +10,14 @@ originals. The photos and handbook are not distributed with the game.
 ## In-service details
 
 [Jan Švandrlík, USPORNE.info, 31 December 2021](https://www.usporne.info/11974-test-tramvaj-skoda-15t-nejdrazsi-elektricky-vuz-skoda/)
-photographed a Prague 15T from the driver's position. The links go to the
+photographed a Prague 15T from inside the driver's cab. The links go to the
 full-size files so the fine print is legible. Use this set first for
 the fascia. The fleet number visible **through** the windscreen belongs to
 the tram ahead. It does not identify the cab being photographed.
 
 | View | What to compare |
 | --- | --- |
-| [Whole cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg) and [seated view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg) | Screen size relative to the centre plate, continuous red return, two stop buttons, blind, side cabinets and footwell |
+| [Whole cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg) and [over the seatback](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg) | Screen size relative to the centre plate, continuous red return, two stop buttons, blind, side cabinets and footwell |
 | [Lamp test](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6.jpg) | Lit groups, unlit keys, foreground handrail and left desk |
 | [Left wing](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9.jpg) and [corner](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani.jpg) | Battery, drive selection, heater and cabin light groups, printed key surrounds, panel gaps and fasteners |
 | [Left front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani8.jpg) | Two rows of telltales, separate lamp intensity keys, hazard and exterior lighting controls |
@@ -25,6 +25,31 @@ the tram ahead. It does not identify the cab being photographed.
 | [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
 | [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
 | [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
+
+### Matching the photographed desk
+
+The [over-seat photograph with 9428 ahead](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+and the [higher, wider view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg)
+are the two principal views for the shape. Both originals are 1920 × 1440.
+The nearer view includes the top of the seat in the foreground. Its camera
+is further back than the driver's eyes in the game. Compare the desk joints
+and centres of the controls before comparing how much street is visible.
+
+| Landmark | Over seatback, x/y in pixels | Wider view, x/y in pixels |
+| --- | ---: | ---: |
+| Upper left corner of the main glass | 849 / 607 | 861 / 798 |
+| Lower right corner of the main glass | 1072 / 783 | 1050 / 946 |
+| Lower end of the left fold, by the heater bank | 545 / 833 | 595 / 993 |
+| Lower end of the right fold, by the blind pad | 1228 / 856 | 1189 / 1005 |
+| Left battery key | 155 / 849 | 273 / 1027 |
+| Green door-open cap | 1333 / 742 | 1279 / 903 |
+| Amber door-release cap | 1380 / 813 | 1315 / 973 |
+
+These are approximate visual picks from the top left of each picture.
+For example, the lamp bank has considerably more room to the left of the
+driving screen than the brake lamps have to its right. The left console
+turns back sooner than the door panel. Distances, rake and bend radii are
+model estimates. Neither image provides a dimensioned drawing.
 
 ## Cab access and glazing
 
