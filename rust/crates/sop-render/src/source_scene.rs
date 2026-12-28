@@ -3378,6 +3378,16 @@ impl Renderer {
       pass.draw_indexed(0..chunk.count,0,first..first+1);
      }
     }
+    // A downward-facing lens sees the steel, the turnout and the
+    // platform edge under the nose. Reuse the resident track overlays
+    // with this lens's frustum, including the bridge deck masks.
+    if let (Some(kit),Some(input),Some(atmosphere)) =
+      (&self.static_tram,packet.static_tram,&self.shared_atmosphere) {
+     kit.draw(&mut pass,&self.pages,crate::static_tram::View {
+      main:view, street:input.street(), atmosphere,
+      stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),
+     },&mut d);
+    }
     pass.set_bind_group(1,&source.empty,&[]);
     pass.set_bind_group(2,&source.empty,&[]);
    }

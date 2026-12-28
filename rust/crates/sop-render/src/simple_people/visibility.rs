@@ -1,5 +1,6 @@
 //! A FigureKit actor can contribute to the main picture, directional map
-//! or posed lamp map. The reflection and probe passes do not draw this bank.
+//! or posed lamp map. Only the tram driver's mirrors and CCTV also draw
+//! this bank. Their views share the same sampled poses as the main eye.
 use super::*;
 use crate::SphereFrustum as Frustum;
 use glam::{Vec3, Vec4};
@@ -26,13 +27,17 @@ pub enum Coverage { Visible, ShadowOnly, Hidden }
 
 pub struct Visibility {
     picture: Frustum,
+    tram: Option<[Option<Frustum>; 8]>,
     sun: Option<Frustum>,
     posed_lamps: bool,
 }
 impl Visibility {
     pub fn classify(&self, [east, north, height]: [f64; 3]) -> Coverage {
         let root = Vec4::new(east as f32, height as f32, -north as f32, 1.);
-        if !root.is_finite() || self.picture.intersects(root) {
+        if !root.is_finite() || self.picture.intersects(root)
+            || self.tram.as_ref().is_some_and(|views| {
+                views.iter().flatten().any(|f| f.intersects(root))
+            }) {
             Coverage::Visible
         } else if self.posed_lamps || self.sun.as_ref().is_some_and(|s| s.intersects(root)) {
             Coverage::ShadowOnly
@@ -51,6 +56,12 @@ impl Renderer {
         let radius = bank.radius;
         Some(Visibility {
             picture: Frustum::new(camera.matrix(aspect), radius),
+            tram: self.tram_service.as_ref().and_then(|r| {
+                let cab = r.cab_view(camera.eye)?;
+                let look = (glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye)).normalize();
+                let plan = r.cab_plan(cab,look,camera.fov)?;
+                Some(plan.people_views(camera.eye,radius))
+            }),
             sun: sun.map(|s| Frustum::new(s.caster.view_projection, radius)),
             // Ultra's local lights are selected after picture publication.
             // Keep every potential caster when that atlas is active.
@@ -71,7 +82,7 @@ mod tests {
             };
             Frustum::new(camera.matrix(16./9.), 3.)
         };
-        let mut v = Visibility { picture: view(1.), sun: None, posed_lamps: false };
+        let mut v = Visibility { picture: view(1.), tram: None, sun: None, posed_lamps: false };
         let behind = [20., -10., 2.];
         assert_eq!(v.classify([20., 30., 0.]), Coverage::Visible);
         assert_eq!(v.classify([20., 9., 0.]), Coverage::Visible);
@@ -81,6 +92,15 @@ mod tests {
         assert_eq!(v.classify([80., 10., 0.]), Coverage::Hidden);
         v.posed_lamps = true;
         assert_eq!(v.classify([80., 10., 0.]), Coverage::ShadowOnly);
+        // A platform passenger behind the eye remains in the colour
+        // buffer while seen in a side mirror or a rear door camera.
+        let mut lenses = [None;8];
+        lenses[7] = Some(view(-1.));
+        v.tram = Some(lenses);
+        assert_eq!(v.classify(behind), Coverage::Visible);
+        assert_eq!(v.classify([80., 10., 0.]), Coverage::ShadowOnly);
+        v.tram = None;
+        assert_eq!(v.classify(behind), Coverage::ShadowOnly);
         v.picture = view(-1.);
         assert_eq!(v.classify(behind), Coverage::Visible);
     }

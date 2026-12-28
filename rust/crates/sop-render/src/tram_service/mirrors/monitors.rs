@@ -211,6 +211,32 @@ impl Views {
 }
 
 impl Plan {
+    /// A single pose publication can be drawn repeatedly between ticks.
+    /// Include every strip of AUTO4 so advancing the strip at draw time
+    /// cannot remove people from a camera looking away from the driver.
+    pub(crate) fn people_views(
+        &self,
+        origin: [f64; 3],
+        radius: f32,
+    ) -> [Option<crate::SphereFrustum>; 8] {
+        let n = match self.display {
+            Display::Quad => 8,
+            Display::Wing(_) | Display::Desk(_) => 1,
+            Display::Pair([a, b]) if a == b => 1,
+            _ => 2,
+        };
+        std::array::from_fn(|i| {
+            (i < n).then(|| {
+                let strip = (self.display == Display::Quad).then_some(Strip {
+                    row: (i / 2) as u32,
+                    preserve: false,
+                });
+                let lens = self.project(origin, i % 2, strip);
+                crate::SphereFrustum::new(lens.view_projection, radius)
+            })
+        })
+    }
+
     pub(crate) fn project(&self, origin: [f64; 3], i: usize, strip: Option<Strip>) -> MirrorFrame {
         let i = if let Display::Wing(side) = self.display {
             side
@@ -380,10 +406,18 @@ mod tests {
             heated: false,
         };
         let origin = front.w_axis.truncate();
+        plan.display = Display::Quad;
+        let split = plan.people_views(origin.to_array(), 0.);
+        assert!(split.iter().all(Option::is_some));
+        let waiting = front.transform_point3(dvec3(5.425, 0., 0.));
+        assert!(split[4].unwrap().intersects(waiting.extend(1.).as_vec4()));
+        plan.display = Display::Pair([5, 5]);
         for screen in 0..3 {
             if screen == 2 {
                 plan.display = Display::Desk(5);
             }
+            let lenses = plan.people_views(origin.to_array(), 0.);
+            assert_eq!(lenses.iter().flatten().count(), 1);
             let frame = plan.project(origin.to_array(), screen % 2, None);
             let clip = glam::Mat4::from_cols_array_2d(&frame.relative).as_dmat4();
             // The first three points are the tops of the rods in table
@@ -391,6 +425,11 @@ mod tests {
             for (d, y) in [(0.05, 1.60), (1., 1.33), (2., 1.05), (0.05, 0.), (7., 0.)] {
                 for z in [-0.7175, 0., 0.7175] {
                     let p = front.transform_point3(dvec3(5.375 + d, y, z)) - origin;
+                    assert!(
+                        lenses[0]
+                            .unwrap()
+                            .intersects((p + origin).extend(1.).as_vec4())
+                    );
                     let h = clip * p.extend(1.);
                     assert!(
                         h.w > 0. && h.x.abs() < h.w && h.y.abs() < h.w && h.z > 0. && h.z < h.w,
