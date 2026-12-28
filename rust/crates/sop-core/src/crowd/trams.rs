@@ -136,33 +136,52 @@ impl Approaches {
         speed: f64,
         dt: f64,
     ) -> Option<[f64; 2]> {
-        let mut closest = None;
-        let mut distance = f64::INFINITY;
+        // Use the nearest two centre lines, not just the nearer nose.
+        // On a two-way crossing two stopped trams used to send the same
+        // walker back and forth every time their relative positions changed.
+        let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
+        let mut nearest = [(f64::INFINITY, [0.; 2]); 2];
         for row in &self.rows[..self.count] {
-            if let Some((along, side, heading)) = row.crossing(x, y, level)
-                && along < distance
-            {
-                distance = along;
-                closest = Some((heading, side));
+            let Some((_, side, [fx, fy])) = row.crossing(x, y, level) else {
+                continue;
+            };
+            if side.abs() >= nearest[1].0 {
+                continue;
+            }
+            let sign = if side.abs() < 0.03 {
+                if spread > 0.5 { 1. } else { -1. }
+            } else {
+                side.signum()
+            };
+            let entry = (side.abs(), [fy * sign, -fx * sign]);
+            if entry.0 < nearest[0].0 {
+                nearest[1] = nearest[0];
+                nearest[0] = entry;
+            } else {
+                nearest[1] = entry;
             }
         }
-        let ([fx, fy], side) = closest?;
-        let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
-        let reach = 1.99 + 0.52 * spread;
-        // Hold the crossing gate just outside the dynamic envelope.
+        let [(distance, mut right), (other, second)] = nearest;
+        if !distance.is_finite() {
+            return None;
+        }
+        let mut room = 1.99 + 0.52 * spread - distance;
+        if right[0] * second[0] + right[1] * second[1] < -0.5 {
+            // Moving along n1 - n2 changes the difference in clearances
+            // by |n1 - n2| metres per metre. Do not stride past the local
+            // bisector into the opposing path. This also handles curves.
+            let nx = right[0] - second[0];
+            let ny = right[1] - second[1];
+            let len = nx.hypot(ny);
+            right = [nx / len, ny / len];
+            room = room.min((other - distance) / len);
+        }
+        let [fx, fy] = [-right[1], right[0]];
         // Clipping the stride keeps a slow frame from jumping a barrier.
-        let travel = (reach - side.abs())
-            .min(dt * (speed * 1.45).clamp(1.45, 2.4))
-            .min(0.18);
+        let travel = room.min(dt * (speed * 1.45).clamp(1.45, 2.4)).min(0.18);
         if travel < 1e-6 || dt <= 0. {
             return Some([0.; 2]);
         }
-        let sign = if side.abs() < 0.03 {
-            if spread > 0.5 { 1. } else { -1. }
-        } else {
-            side.signum()
-        };
-        let right = [fy * sign, -fx * sign];
         // Fan out slightly along the platform. Try the other shoulder of
         // the escape path if a fence, parked vehicle or adjacent tram blocks it.
         for along in [spread * 0.68 - 0.34, 0., 0.9, -0.9] {
@@ -209,10 +228,44 @@ mod tests {
         wall: bool,
         car: bool,
         curve: bool,
+        crossing: bool,
     }
     impl Environment for Street {
         fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
-            if self.curve {
+            if self.crossing {
+                // Lines 7, 9 and 10 observed at the Anděl scissors.
+                for (angle, pts) in [
+                    (
+                        0.183,
+                        [
+                            [-4422.314, 1372.205],
+                            [-4418.873, 1372.841],
+                            [-4415.500, 1373.743],
+                            [-4412.181, 1374.856],
+                        ],
+                    ),
+                    (
+                        -2.615,
+                        [
+                            [-4421.566, 1378.420],
+                            [-4424.707, 1376.898],
+                            [-4428.005, 1375.731],
+                            [-4431.402, 1374.907],
+                        ],
+                    ),
+                    (
+                        -2.882,
+                        [
+                            [-4421.798, 1375.969],
+                            [-4425.243, 1375.396],
+                            [-4428.717, 1374.968],
+                            [-4432.191, 1374.541],
+                        ],
+                    ),
+                ] {
+                    visit(pts.map(|[x, y]| Part { x, y, angle }), 0.);
+                }
+            } else if self.curve {
                 let pts = [
                     [-4422.168, 1373.173],
                     [-4419.081, 1374.854],
@@ -309,6 +362,49 @@ mod tests {
             at[1] += y;
         }
         assert!(distance(at) > 1.95);
+    }
+    #[test]
+    fn walkers_between_two_approaching_trams_clear_both_near_probes() {
+        let street = Street {
+            crossing: true,
+            ..Street::default()
+        };
+        let q = Queries::new(&street, 100_000);
+        let rail = Approaches::new(&q).unwrap();
+        for (i, start) in [
+            [-4421.55, 1373.66],
+            [-4421.90, 1373.64],
+            [-4421.80, 1373.71],
+            [-4421.78, 1373.61],
+            [-4422.51, 1374.31],
+            [-4422.85, 1374.78],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for serial in [1, 24, 1062, 1807, 1959] {
+                let mut at = start;
+                for _ in 0..90 {
+                    let [dx, dy] = rail
+                        .displacement(&q, at, 0, None, serial, 1.3, 1. / 60.)
+                        .unwrap();
+                    assert!(dx.hypot(dy) < 0.04);
+                    at[0] += dx;
+                    at[1] += dy;
+                }
+                for row in &rail.rows[..rail.count] {
+                    let [x, y] = row.points[0];
+                    assert!(
+                        (at[0] - x).hypot(at[1] - y) > 1.70,
+                        "walker {i} {serial} at {at:?} remains on {x} {y}"
+                    );
+                }
+                assert_eq!(
+                    rail.displacement(&q, at, 0, None, serial, 1.3, 1. / 60.),
+                    Some([0.; 2])
+                );
+            }
+        }
     }
     #[test]
     fn fence_and_adjacent_car_still_block_a_side_step() {
