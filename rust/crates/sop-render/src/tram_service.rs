@@ -212,6 +212,8 @@ impl Frame {
             if range.start == range.end {
                 self.surfaces[i.draw] = i.surface;
             }
+            let fleet_number=||source.metadata.kinds[i.kind].sections[i.part].fleet_series
+                .map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32);
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
                 control: [
@@ -231,7 +233,13 @@ impl Frame {
                     } as f32,
                     if i.surface==Surface::Cab {i.instruments[7]}else{i.aft_opening},
                 ],
-                text: if i.surface==Surface::Cab { i.instruments[..4].try_into().unwrap() }
+                text: if i.surface==Surface::Cab {
+                        let mut text:[f32;4]=i.instruments[..4].try_into().unwrap();
+                        // The fixed terminal and blade have no use for the
+                        // controller pose. Report the same number as the body.
+                        if i.draw==cab::WIPER {text[0]=fleet_number();}
+                        text
+                    }
                     else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
                         && let Some(desk)=driver.filter(|d|d.id==i.id) {
                         let mut text=[desk.instruments[3],desk.instruments[6]+1.,desk.instruments[1],0.];
@@ -240,7 +248,7 @@ impl Frame {
                         }
                         text
                     } else { [
-                    source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
+                    fleet_number(),
                     0.,
                     0.,
                     0.,

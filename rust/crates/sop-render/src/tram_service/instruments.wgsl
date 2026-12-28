@@ -81,30 +81,79 @@ fn cab_status(flags:u32,settings:u32)->u32 {
     if (settings&8388608u)!=0u{return 51u;}
     return 46u;
 }
-// The passenger information terminal lives on the right-most fold. Its text
-// runs share glyphs with the diagnostic pages on the desk LCD.
+// The dark APEX in the service car. Graphics are in the display's own
+// pixel grid. The glass uses the fixed auxiliary draw, which carries the
+// actual street fleet number in place of the moving handle and speed.
 fn cab_terminal(p:vec2f,i:TramOutput,lod:f32)->vec3f{
+    let q=p*vec2f(256./424.,.6);
+    let level=max(0.,lod-.64);
     let stop=i.settings.z&63u;
-    let service=(i.caption&32u)!=0u;
-    let dest=select(0u,36u,(i.settings.y&4194304u)!=0u);
+    let service=(i.caption&32u)!=0u && stop<37u;
+    let outbound=(i.settings.z&64u)!=0u;
+    let dest=select(0u,36u,outbound);
     let announcing=(i.settings.x&8388608u)!=0u;
-    var ink=vec3f(.094,.144,.171);
-    var paper=vec3f(.636,.754,.74);
-    var alpha=0.;
-    if p.y<61. {
-        paper=vec3f(.035,.166,.216);
-        ink=vec3f(.78,.93,.896);
-        if service{alpha=cab_number(p,9u,1u,vec2f(44.,31.),55.,lod);}
-        alpha+=cab_clock(p,u32(i.forward.z),vec2f(305.,30.),38.,lod);
-    }else if p.y<144.{
-        alpha=cab_word(p,select(45u,dest,service),vec2f(212.,104.),299.,lod);
-    }else if p.y<249.{
-        paper=select(vec3f(.175,.312,.354),vec3f(.048,.321,.183),announcing);
-        ink=vec3f(.926,1.,.925);
-        alpha=cab_word(p,select(44u,51u,announcing),vec2f(212.,165.),191.,lod);
-        alpha+=cab_word(p,stop,vec2f(212.,208.),322.,lod);
-    }else{
-        alpha=cab_word(p,cab_status(i.caption,i.settings.x),vec2f(212.,284.),241.,lod);
+    let page=(i.settings.w>>27u)&3u;
+    let slot=(i.caption>>17u)&127u;
+    let line=vec3f(.178,.211,.192);
+    var paper=vec3f(.015,.018,.021)+vec3f(.008)*(1.-q.y/192.);
+    var ink=vec3f(.805,.826,.763);
+    var alpha=cab_tex(vec2f(260.,64.)+q,level);
+    if q.y>=153. {
+        let k=min(2u,u32(q.x/85.));
+        let lit_key=(page==1u && k==1u)||(page==2u && k==0u)||(announcing && k==2u);
+        if cab_inside(q,vec2f(43.+85.*f32(k),171.),vec2f(39.8,15.5)){
+            if lit_key {paper=vec3f(.023,.163,.083);}
+            if slot==k+79u {paper=vec3f(.103,.322,.505);}
+        }
+        let emblem=abs(q.x-15.-85.*f32(k))<8. && abs(q.y-171.)<9.;
+        if emblem {ink=array<vec3f,3>(cab_blue,vec3f(.42,.88,.79),cab_yellow)[k];}
+    }else if q.y>112.{
+        if service {
+            if q.x<128. {alpha+=cab_number(q,9u,1u,vec2f(select(32.,96.,q.x>=64.),140.),18.,level);}
+            else {alpha+=cab_number(q,9u,2u,vec2f(160.,140.),18.,level);}
+        }
+        alpha+=cab_number(q,u32(i.forward.x),4u,vec2f(224.,140.),18.,level);
+    }else if page==1u && service {
+        // List only stops remaining in this direction. The selected trip
+        // is fixed by the relief, independent of the displayed page.
+        let row=min(3u,u32(q.y/28.));
+        let index=i32(stop)+select(-1,1,outbound)*i32(row);
+        let y=14.+f32(row)*28.;
+        alpha=0.;
+        if index>=0 && index<37 {
+            if row==0u {paper=vec3f(.029,.143,.128);}
+            if abs(q.y-y)>13.2 {paper=line;}
+            alpha=cab_number(q,row+1u,1u,vec2f(16.,y),15.,level);
+            alpha+=cab_word(q,u32(index),vec2f(139.,y),206.,level);
+        }
+    }else if page==2u {
+        alpha=cab_clock(q,u32(i.forward.z),vec2f(128.,19.),24.,level);
+        alpha+=cab_word(q,select(45u,dest,service),vec2f(128.,51.),205.,level);
+        let status=cab_status(i.caption,i.settings.x);
+        if q.y>71. {
+            paper=select(vec3f(.052,.109,.106),vec3f(.34,.051,.011),status==40u||status==41u);
+            alpha+=cab_word(q,status,vec2f(128.,91.),210.,level);
+        }
+    }else if page==3u {
+        alpha=cab_word(q,select(45u,dest,service),vec2f(128.,70.),235.,level);
+        if service {alpha+=cab_number(q,9u,1u,vec2f(128.,26.),39.,level);}
+    }else if q.y<77. {
+        if q.x<172. {
+            let first=q.y<38.;
+            let id=select(dest,stop,first);
+            let name=cab_word(q,select(45u,id,service),vec2f(86.,select(64.,27.,first)),161.,level);
+            alpha+=name;
+            if first && announcing {paper=vec3f(.035,.184,.075);}
+        }else{
+            alpha+=cab_clock(q,u32(i.forward.z),vec2f(212.,15.),16.7,level);
+            // Direction of travel and car sections.
+            if q.y>36. && q.y<61. && abs(q.x-213.)<13. &&
+              abs(q.y-48.)<6.-select(1.,-1.,outbound)*(213.-q.x)*.5 {return ink;}
+            if abs(q.x-213.)<26. && abs(q.y-68.)<2.6 && q.x%17.3>1.3 {return line;}
+        }
+    }else if q.y<111.{
+        if announcing {ink=vec3f(.319,.991,.534);}
+        alpha+=cab_word(q,select(cab_status(i.caption,i.settings.x),51u,announcing),vec2f(128.,95.),191.,level);
     }
     return mix(paper,ink,clamp(alpha*1.35,0.,1.));
 }

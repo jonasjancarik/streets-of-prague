@@ -135,6 +135,11 @@ impl Button {
             Self::Emergency | Self::Rescue => 0.034,
             Self::Open | Self::First | Self::Release | Self::Close => 0.0105,
             Self::TurnLeft | Self::TurnRight => 0.037,
+            Self::ApexDispatch
+            | Self::ApexMenu
+            | Self::ApexAnnounce
+            | Self::ApexStop
+            | Self::ApexDestination => 0.0015,
             Self::Bell => 0.,
             _ => 0.0026,
         }

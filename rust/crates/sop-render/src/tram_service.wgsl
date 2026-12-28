@@ -59,6 +59,7 @@ struct TramOutput {
         o.caption=u32(pose.text.z);
         let motion=u32(pose.text.x);
         o.forward=vec3f(f32(motion&8191u)*.01,f32(motion>>13u)*.001-1.,pose.text.w);
+        if u32(glow)==2u {o.forward.x=pose.text.x;}
         o.settings=vec4u(vec3u(pose.control.zxw),u32(pose.text.y));
         let indications=u32(pose.control.y)>>3u;
         o.settings.x|=(indications&255u)<<24u;

@@ -78,6 +78,11 @@ define_controls! {
     Sander = (1, 40, 75, 19, 19),
     SandPedal = (4, 0, 0, 96, 145),
     BellPedal = (4, 0, 0, 96, 145),
+    ApexDispatch = (2, 47, 171, 55, 21),
+    ApexMenu = (2, 105, 171, 55, 21),
+    ApexAnnounce = (2, 163, 171, 55, 21),
+    ApexStop = (2, 76, 67, 118, 24),
+    ApexDestination = (2, 76, 93, 118, 24),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 5] = [

@@ -32,7 +32,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- assert.equal(layout.length,78);
+ assert.equal(layout.length,83);
  const panel=()=>manual().t15.panel;
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
@@ -287,6 +287,21 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  await click('Traction');
  assert.equal(panel().supply,'Traction');
  s=await shot('terminal','eye',-.83,-.23);
+ await click('ApexMenu');
+ assert.equal(panel().terminal,1);
+ if(deskOnly)await lens('upcoming-stops',-.79,-.14,3);
+ await click('ApexStop');
+ assert.equal(panel().terminal,0);
+ await click('ApexDispatch');
+ assert.equal(panel().terminal,2);
+ if(deskOnly)await lens('dispatch',-.79,-.14,3);
+ await click('ApexDestination');
+ assert.equal(panel().terminal,3);
+ await click('ApexDestination');
+ assert.equal(panel().terminal,0);
+ await click('ApexAnnounce');
+ assert(panel().announcement>0);
+ if(deskOnly)await lens('announcement',-.79,-.14,3);
  await click('Emergency');
  await advance({throttle:1},30);
  assert.equal(actor().speed,0);

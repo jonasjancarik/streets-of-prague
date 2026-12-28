@@ -344,12 +344,17 @@ impl Pictures {
                                     | (u32::from(p.vigilance.warning())<<8)
                                     | (u32::from(p.vigilance.tripped)<<9)
                                     | (u32::from(p.rescue_cutout)<<10)
+                                    | (u32::from(p.terminal)<<11)
                             })
                         }else{0},
                         instruments: if draw==sop_render::tram_service::cab::WIPER {
                             let mut blade = instruments;
                             if let Some(c)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
                                 blade[5]=windscreen(&c.panel.sweep);
+                                // The fixed auxiliaries share this pose with
+                                // the blade. APEX reads the scheduled stop and
+                                // destination without depending on blade travel.
+                                blade[7]=(((instruments[7] as u32)&63)|((destination as u32)<<6)) as f32;
                             }
                             blade
                         }else if draw==sop_render::tram_service::cab::LEVER {

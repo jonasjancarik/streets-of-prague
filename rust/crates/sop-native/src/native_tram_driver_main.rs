@@ -240,6 +240,10 @@ impl App {
         let kmh=v.speed*3.6;
         if p.supply==Supply::Disconnected &&
            !matches!(button,BatteryOn|Emergency|CabDoorClose|Close){return Ok(());}
+        if p.supply==Supply::Off && matches!(button,
+            Announce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination) {
+            return Ok(());
+        }
         if let Some(sound)=&self.sound {
             use crate::audio::TramKey;
             sound.tram_key(match button {
@@ -330,7 +334,15 @@ impl App {
                 let side=if button==TurnLeft {-1}else{1};
                 p.turn=if p.turn==side {0}else{side};
             }
-            Announce => {if d.duty.is_some(){p.announcement=4.;}}
+            Announce | ApexAnnounce => {if d.duty.is_some(){p.announcement=4.;}}
+            ApexDispatch | ApexMenu | ApexStop | ApexDestination => {
+                let page=match button {
+                    ApexDispatch=>2,
+                    ApexDestination=>3,
+                    _=>1,
+                };
+                p.terminal=if p.terminal==page {0} else {page};
+            }
             RailOne | RailTwo => p.rail_button(if button==RailOne {1}else{2}),
             Sander | SandPedal => {if p.supply==Supply::Traction {p.sand.press();}}
             Bell | BellPedal => {self.tram_driver_key(KeyCode::KeyQ)?;}

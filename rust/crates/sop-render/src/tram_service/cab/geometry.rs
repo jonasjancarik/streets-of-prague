@@ -234,9 +234,6 @@ impl Mesh<'_> {
                 }
                 self.face(local(0, 317, 130, 0.0015), 0.228, 0.171, BLACK, 1);
             }
-            if side == 2 {
-                self.face(local(side, 105, 119, 0.0015), 0.176, 0.132, BLACK, 2);
-            }
             if side.abs() == 2 {
                 let z = side.signum() as f32 * (w * 0.5 - 0.003);
                 self.tube(
@@ -268,7 +265,18 @@ impl Mesh<'_> {
         }
         for &button in BUTTONS {
             use Button::*;
-            if matches!(button, Bell | TurnLeft | TurnRight | SandPedal | BellPedal) {
+            if matches!(
+                button,
+                Bell | TurnLeft
+                    | TurnRight
+                    | SandPedal
+                    | BellPedal
+                    | ApexDispatch
+                    | ApexMenu
+                    | ApexAnnounce
+                    | ApexStop
+                    | ApexDestination
+            ) {
                 continue;
             }
             let (side, x, y, w, h) = button.key();
@@ -937,6 +945,8 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     m.controller();
     let blade = m.n as u32;
     m.wiper();
+    (m.base, m.rot) = plate(2);
+    m.face(local(2, 105, 119, 0.0015), 0.176, 0.132, BLACK, 2);
     [
         (0, lever),
         (lever, blade - lever),

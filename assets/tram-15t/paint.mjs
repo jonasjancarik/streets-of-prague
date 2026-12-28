@@ -282,6 +282,36 @@ export async function paint({font,width,height,stops}){
   buttons.SandPedal=[4,0,0,96,145];
   buttons.BellPedal=[4,0,0,96,145];
 
+  // APEX. These texels sit under the opaque centre glass, separated
+  // from its exposed frame by a gutter for filtered and mipmapped edges.
+  label('APEX',35,196,7.8,29,'#aaa',500);
+  g.setTransform(s,0,0,s,260*s,64*s);
+  g.fillStyle='black';g.fillRect(0,0,256,192);
+  const fields=['Příští zastávka','Cílová zastávka'];
+  fields.forEach((v,i)=>label(v,40,9+i*37,9.3,75,ink,490));
+  path('M4 78H252M4 111H252',ink,.65);
+  ['Hlásič','Orientace','Linka','Ev. číslo'].forEach((v,i)=>{
+    label(v,32+i*64,121,9.6,60,ink,500);
+    if(i>0)path('M'+(i*64)+' 116v32','#777',.75);
+  });
+  const softKeys=['Dispečer','Menu','Vyhlaš'];
+  const touch=['ApexDispatch','ApexMenu','ApexAnnounce'];
+  for(const [k,v] of softKeys.entries()){
+    const x=43+k*85;
+    box(x,171,80,31,2,'#0e0e0e',ink,1.4);
+    label(v,x+9,171,11.8,53,ink,645);
+    g.save();g.translate(x-28,171);
+    if(k===0)path('M-7 -5L7 -2V2L-7 5ZM-4 5L-3 8H0L-1 5',ink,1,ink);
+    else if(k===1){
+      box(0,0,13,13,1,null,ink);
+      path('M-4 -3H4M-4 0H4M-4 3H4',ink,1.2);
+    }else symbol('speaker',0,0,.91);
+    g.restore();
+    button(touch[k],Math.round(17+x*176/256),171,55,21);
+  }
+  button('ApexStop',76,67,118,24);
+  button('ApexDestination',76,93,118,24);
+
   // LCD underprint. Bold numerals and rules retain their weight at cab distance.
   g.setTransform(s,0,0,s,440*s,320*s);
   g.fillStyle='black';g.fillRect(0,0,424,320);

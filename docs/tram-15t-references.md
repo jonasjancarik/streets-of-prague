@@ -66,6 +66,8 @@ and estimated physics are documented separately and are not operating instructio
   identifies the APEX touch fields, intercom and display fault messages.
   The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
   has a dark theme and includes an additional row for departure information.
+  The game follows the later screen and uses its middle row for live
+  service status. The stop list and local report are game-specific pages.
 * [Page 13](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
   shows the F menu, arrow and enter key selection, sand levels, cameras,
   drive groups and saloon heating / ventilation.

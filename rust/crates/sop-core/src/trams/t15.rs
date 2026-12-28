@@ -47,6 +47,8 @@ pub struct Panel {
     pub camera_lcd: u8,
     pub page: u8,
     pub announcement: f32,
+    /// 0 home, 1 upcoming stops, 2 dispatch information, 3 destination.
+    pub terminal: u8,
     pub rail_stage: u8,
     pub rail_left: f32,
     /// The player inherits an energised desk when taking the shift.
@@ -200,6 +202,10 @@ impl Panel {
         }
         // Opening the battery circuit never re-enables power on reconnection.
         self.supply = next;
+        if matches!(next, Supply::Disconnected | Supply::Off) {
+            self.announcement = 0.;
+            self.terminal = 0;
+        }
         if matches!(next, Supply::Standby | Supply::Off) {
             self.rescue_cutout = false;
         }

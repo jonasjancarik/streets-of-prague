@@ -115,9 +115,15 @@ and back down for the full windscreen. A new shift starts at normal zoom.
   glass cycle backlight level and toggle automatic brightness. F and the
   arrows beside the LCD select additional status pages. The dot key shows
   trip distance and E clears it when stopped. These auxiliary pages are
-  simplified. The right terminal displays the scheduled destination, stop,
-  clock and service status. The announcement key shows a visual cue and
-  gives a short confirmation tone.
+  simplified.
+* **APEX.** Tap the next stop or Menu for the following stops in this
+  direction. Tap the destination for a larger sign. Dispečer brings up
+  the current vehicle and line information for a report. It does not
+  contact a dispatcher. Tap the same field again to return. The number
+  is the one on the vehicle exterior. Vyhlaš and the separate announcement
+  key both show a visual cue and give a short confirmation tone. Route
+  fields stay linked to the active duty, with local detail pages in place
+  of the real system's line programming and radio network.
 * **Sound.** The driver's switches, treadles, turn relay, warning pulses,
   sand and wiper motor are generated in the native Trams mixer. The desk
   volume key controls electronic alerts. The passenger door signal and
@@ -166,12 +172,12 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For the whole route, append `--pilot` instead. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 78 controls using
+settings. It waits for the scheduled 15T, exercises all 83 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes door operations, station errors and time spent over the speed limit.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 78
+to position the isolated foot save at Újezd for a shorter test of all 83
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
 
