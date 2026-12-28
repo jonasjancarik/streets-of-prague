@@ -130,6 +130,24 @@ test('anticipate an oncoming turn and hold the brake across marginal samples',()
   assert(!frame(next,5.25).emergency);
 });
 
+test('keep off power between a turning SUV and a second vehicle from the same street',()=>{
+  // Readings taken on the Arbesovo – Švandovo run. The first rear
+  // bumper moves clear while the van behind is still approaching.
+  const suv={...car,class:'suv',x:10.9,y:2.7,h:Math.acos(-.99),
+    vx:-5.7,vy:.5,angular_velocity:.16};
+  const van={...car,class:'van',x:22.2,y:-5,h:Math.acos(-.21),vx:-.3,vy:1.2};
+  for(const [x,y,vx,vy,cos] of [[22.2,-5,-.3,1.2,-.21],[20.4,-4.5,-.3,1.1,-.22],
+    [18.7,-4.1,-.4,1.4,-.24],[16.7,-3.4,-.7,1.9,-.27]]){
+    const traffic=[suv,{...van,x,y,vx,vy,h:Math.acos(cos)}];
+    const sight=straight(0,4.1,traffic,-.007);
+    assert(!sight.emergency);
+    const step=driverStep({speed:4.1,front:8320,distance:225,handle:0,
+      grade:-.007,limits:[[0,50]],road:sight.limit});
+    assert(step.throttle<=0,'power before the following van clears');
+  }
+  assert.equal(straight(0,4.1,[suv],-.007).limit,Infinity);
+});
+
 test('the same obstruction on wet rails can require the emergency input sooner',()=>{
   const stalled={...car,x:16,y:0,vx:0};
   assert(!straight(0,5,[stalled],0,0).emergency);

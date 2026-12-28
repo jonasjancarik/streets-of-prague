@@ -97,7 +97,15 @@ export function lookout(pts){
         // An oncoming driver turning broadside gradually ceases to
         // close head-on. A binary heading threshold pumps the brake.
         const closing=Math.max(0,-forward)*Math.min(1,Math.max(0,(-parallel-.22)/.58));
-        const vmax=Math.sqrt(2*brake*remaining+closing**2)-closing;
+        // When a side-street vehicle is already pointing partly
+        // towards us, leave room for the rest of the turn and some
+        // acceleration. Otherwise we power up in the gap between
+        // two cars as the first one finishes turning onto its lane.
+        const turning=parallel<-.12 && forward<-.20 && Math.abs(across)>.35 &&
+          (enters || Math.abs(left)<radius);
+        const reserveSpeed=turning ? Math.min(5,Math.hypot(forward,across)*.9+1.6) : 0;
+        const approach=Math.max(closing,reserveSpeed);
+        const vmax=Math.sqrt(2*brake*remaining+approach**2)-approach;
         limit=Math.min(limit,vmax);
         // A vehicle can still enter too late for service braking. Use
         // the actual emergency input while it occupies or is closing on
