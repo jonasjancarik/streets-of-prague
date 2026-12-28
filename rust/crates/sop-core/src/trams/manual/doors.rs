@@ -1,6 +1,7 @@
 /// Progress of a rostered driver. Station and halt remain in line coordinates.
 #[derive(Debug, Default, serde::Serialize)]
 pub struct Duty {
+    pub timing: Option<super::Timing>,
     pub served: u32,
     pub missed: u32,
     pub exchanged: bool,

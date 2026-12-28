@@ -133,8 +133,8 @@ and estimated physics are documented separately and are not operating instructio
   identifies the APEX touch fields, intercom and display fault messages.
   The later [in-service terminal](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
   has a dark theme and includes an additional row for departure information.
-  The game follows the later screen and uses its middle row for live
-  service status. The stop list and dispatch screens are adaptations.
+  The game follows the later screen for the departure row. The stop
+  list and dispatch screens are adaptations.
 * [Page 13](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=13)
   shows the F menu, arrow and enter key selection, sand levels, cameras,
   drive groups and saloon heating / ventilation. The game follows the
@@ -150,6 +150,28 @@ and estimated physics are documented separately and are not operating instructio
   cabinet switch. For practice, the game lets the player choose an axle
   with the arrows and confirm HP1 on the display. The extra torque reserve
   on the working pairs is an estimate.
+
+## Journey times on the service terminal
+
+The [DPP line 9 stop posters via PID](https://pid.cz/zastavkove-jizdni-rady/?cid=9&from=1799017200&type=tram)
+valid from **4 January 2027** give approximate journey times in minutes.
+This edition matches the sequence of 76 calls in the game. The two
+successive platforms called Nákladové nádraží Žižkov occur in both
+directions. The following links are to specific sheets, so that a later
+diversion need not change the simulation.
+
+* [From Sídliště Řepy, 612/3](https://jrportal.dpp.cz/DataFTP/JRPortalData/__9/20270104/9_%28612_3%29T.pdf)
+  gives 55 minutes to Spojovací.
+* [From Spojovací, 694/1](https://jrportal.dpp.cz/DataFTP/JRPortalData/__9/20270104/9_%28694_1%29Z.pdf)
+  gives 56 minutes back. The two directions have different running times.
+* [From Anděl, 1040/1](https://jrportal.dpp.cz/DataFTP/JRPortalData/__9/20270104/9_%281040_1%29T.pdf)
+  confirms the pilot's offsets of 0, 1, 2, 3, 6 and 8 minutes.
+
+The [terminal photograph](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg)
+shows the position and format of the time and place. The photo predates
+these posters. The game uses the field for the next booked departure.
+The starting minute, colour cues, last departure measurement, loop
+allowance and four-row timetable are game conventions.
 
 ## Radio and dispatch
 

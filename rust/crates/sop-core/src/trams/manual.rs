@@ -264,7 +264,10 @@ pub struct Controls {
     pub aim: Option<(f64, f64)>,
 }
 mod doors;
+mod line9;
+mod timing;
 pub use doors::Duty;
+pub use timing::Timing;
 
 pub struct Drive {
     pub duty: Option<Duty>,

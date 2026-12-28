@@ -560,7 +560,10 @@ impl Service {
         let car = self.actor(id).unwrap();
         controller.locate(self.line_for(car), self.front(car), 0.);
         drive.t15 = Some(controller);
-        drive.duty = Some(manual::Duty::default());
+        let mut run = manual::Duty::default();
+        run.timing = manual::Timing::for_relief(&self.line_for(car).halts, car.halt,
+            self.schedule.clock_t, car.dwell, car.late);
+        drive.duty = Some(run);
         drive.options.clear();
         drive.junction = f64::INFINITY;
         let v = self.actor_mut(id).unwrap();
@@ -720,11 +723,15 @@ impl Service {
             let front = v.station + HALF;
             if v.speed > line.consist_limit(front) + 0.28 { run.overspeed_s += dt; }
             let distance = line.ahead(front, line.halts[v.halt].station);
+            if let Some(t) = &mut run.timing {
+                t.motion(self.schedule.clock_t, v.speed, run.exchanged);
+            }
             // The first notch may only align a doorway or close a short
             // gap. Keep this platform and its single passenger exchange until
             // the front actually leaves the same zone used for handover.
             if distance > line.length / 2. && distance < line.length - 9. {
                 if !run.exchanged { run.missed += 1; }
+                if let Some(t) = &mut run.timing { t.leave(); }
                 run.exchanged = false;
                 v.halt = (v.halt + 1) % line.halts.len();
                 v.dwell = 0.;
