@@ -24,7 +24,7 @@ the tram ahead. It does not identify the cab being photographed.
 | [Controller](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg) and [lever in context](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg) | Roller housing, polished shaft, black grip with metal collar, pushbutton on the inboard end |
 | [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
 | [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
-| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Two four-way screens, numbered from the centre cross. Left 4/1 over 5/6, right 2/3 over 7/8. Rear view on 5 and three saloons on 6–8 |
+| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Two four-way screens, numbered from the centre cross. Left 4/1 over 5/6, right 2/3 over 7/8. Track in front on 5 and three saloons on 6–8 |
 
 ### Matching the photographed desk
 
@@ -72,6 +72,23 @@ Compare the lower step, exterior mirror height, window mullions and blade
 position. [The later left side](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-zvenku.jpg)
 shows 9401 in a special livery. Use it for geometry only.
 
+### View over the nose
+
+Barbora Hájková, ČVUT Faculty of Transportation Sciences, 2015,
+[printed pages 64–65, figures 41–43 and table 10](https://k622.fd.cvut.cz/downloads/zaverecne_prace/DP-2015-Hajkova-Barbora.pdf#page=65).
+Figure 41 shows the track directly in front of the vehicle on both overhead
+screens. Figure 42 is a panorama from the seat. The study measured a
+visibility boundary at heights of 1.60, 1.33 and 1.05 m at distances of
+0.05, 1 and 2 m ahead of the front. That is one seated observer. Seat
+adjustment and posture matter. The often quoted 77 cm is the crossing
+of this line with a 1.40 m target, not the distance to visible pavement.
+
+Compare the [camera locations on page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9)
+with the 5L symbol at the nose in the [service LCD photo](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg)
+and channel 5 on the [left monitor](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg).
+The game uses a wide downward lens on the leading car. A projection test
+checks both monitors and the LCD against all three measured positions.
+
 ## Electronic map and the main display
 
 Rostislav Horňák, *EMA umí mazat či omezit rychlost*, DP kontakt 1/2018,
@@ -107,6 +124,18 @@ starts a duty with an estimated 56 passengers because the incoming service
 has no manifest. Every actual transfer then updates the count. The higher
 standing density, individual weights and their distribution between axles
 are outside this model.
+
+The [power model](../rust/crates/sop-core/src/trams/t15/electrical.rs)
+treats 1,200 A as the ceiling for the whole draw including auxiliaries.
+The estimated feeder is 648 V open-circuit with 0.04 Ω series resistance.
+It drops to 600 V at maximum demand. Efficiencies (91% motoring and 78%
+regenerating), individual appliance loads, the 24 V, 100 Ah battery,
+its discharge curve and the 21.5 V warning threshold are game parameters.
+Printed pages [2–3](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=2)
+specify charging in ZAPNUTO, an audible and visible warning and protection
+below 18 V. [Page 6](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6)
+describes cutting draw and regeneration for a currentless switch. Compare
+the two small supply meters in the [working cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg).
 
 ## Control functions
 

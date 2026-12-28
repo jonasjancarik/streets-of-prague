@@ -45,6 +45,17 @@ restriction in metres and the active intervention. Compare `handle` with
 `effort` for the difference between lever demand and the commanded force ratio.
 Acceleration there is the drive model output before obstacle correction.
 
+The two green bars marked **SÍŤ** and **BAT** follow the simulated line
+and battery voltages. At the collector, power includes climate, lighting,
+charging and the drive. The electrical brake can return power to a
+receptive line. Magnetic and disc brakes cannot. Use
+`panel.electrical` for line current (negative on return), voltages, charge
+fraction and the separate `drawn_kwh` and `returned_kwh` counters. These
+are model estimates for the current duty. With the collector down,
+the battery supplies low-voltage consumers. The amber undervoltage light
+and an audible alert precede the automatic cut below 18 V. VÝHYBKA 0
+briefly blocks draw and return while retaining a line-voltage reading.
+
 ### 15T desk
 
 See the [15T reference index](tram-15t-references.md) for individual cab views, control groups and handbook pages.
@@ -132,8 +143,9 @@ starts seated.
 * **CCTV.** Look up to see the two monitors above the windscreen. The
   initial view is AUTO4, with eight feeds split across two screens. The
   door-side views (1–3) and saloon views (6–8) follow the individual cars.
-  Camera 4 shows the left flank and 5 the track behind the tram. The
-  render targets are shared with the mirrors. The split updates one pair
+  Camera 4 shows the left flank. Camera 5 looks down just ahead of
+  the nose. To check the blind area on both screens, select 5 on each
+  with the L and P keys. The render targets are shared with the mirrors. The split updates one pair
   per frame, so all eight views refresh over four frames. The cameras show
   the current reduced-detail scene including platform traffic. They do
   not add a separate population inside the model.
@@ -315,7 +327,7 @@ coordinates of the isolated foot save to Anděl A, preserving clock and traffic
 settings. It waits for the scheduled 15T, exercises all 103 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
-includes battery contact times, passengers, vehicle mass, door operations,
+includes battery contact times, energy readings, passenger transfers, vehicle mass, door operations,
 station errors, departure times, vehicles beside
 all three sections, track positions and waits of nearby trams and time
 spent over the speed limit. Both runs fail if

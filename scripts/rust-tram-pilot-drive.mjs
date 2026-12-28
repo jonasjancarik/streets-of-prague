@@ -85,6 +85,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
  if(!routeOnly)assert.equal(layout.length,103);
  const panel=()=>manual().t15.panel;
+ const meters=()=>panel().electrical;
+ const checkPower=()=>{
+   const p=meters();
+   assert(p.charging && p.battery_v>24 && p.battery_v<30,'24 V charging circuit');
+   assert(p.line_v>=600 && p.line_v<=750 && Math.abs(p.line_a)<=1200.01,'DC feeder limits');
+   assert(p.aux_kw>0 && p.aux_kw<=60,'auxiliary demand');
+   return p;
+ };
  const awaitClosure=async max=>{
    for(let j=0;manual().locked&&j<max;j++){
      if(run().held!==0){
@@ -252,6 +260,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().announcement,0);
    await click('MirrorRelease');
    assert(!manual().locked && !run().demand);
+   assert.equal(meters().battery_v,0);
+   assert.equal(meters().line_a,0);
    await capture('battery-cut');
    s=await shot('battery','eye',.58,-.16);
    await click('Traction');
@@ -339,6 +349,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await advance({throttle:1},150);
    assert(!equipment().collector_up);
    assert.equal(equipment().collector,0);
+   assert.equal(meters().line_v,0);
+   assert.equal(meters().line_a,0);
+   assert(!meters().charging && meters().battery_v>18);
+   trace('battery-only',meters());
    assert.equal(actor().speed,0);
    assert.equal(equipment().reboot,0);
    if(deskOnly){
@@ -351,6 +365,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(actor().speed,0);
    await advance({},96);
    assert.equal(equipment().collector,1);
+   trace('wire-restored',checkPower());
    assert.equal(actor().speed,0);
    if(deskOnly)await capture('collector-on-wire','third');
    s=await shot('systems-on','eye',.58,-.16);
@@ -384,6 +399,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('PointCoast');
    assert.equal(panel().point,1);
    await advance({throttle:1},15);
+   assert.equal(meters().line_a,0);
+   assert(!meters().charging && meters().line_v>0);
+   trace('currentless',meters());
    assert.equal(actor().speed,0);
    await click('Single');
    assert.equal(panel().sweep.washes,1);
@@ -439,14 +457,22 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().camera_lcd,1);
    if(deskOnly)s=await shot('camera-lcd','eye',0,-.18);
    await click('CameraLeft');
-   await click('CameraRight');
+   if(deskOnly){
+     // The published photo has both monitors showing the nose. Reach
+     // the same arrangement with the real channel keys, including wrap.
+     for(let k=0;k<6;k++)await click('CameraRight');
+     assert.deepEqual(panel().camera,[5,5]);
+     s=await shot('front-pair','eye',-.11,.8,2);
+     await capture('back-to-desk');
+     for(let k=0;k<3;k++)await click('CameraRight');
+   }else await click('CameraRight');
    await click('CameraLeft');
    assert.deepEqual(panel().camera,[6,8]);
    assert.equal(panel().camera_auto,0);
    assert.equal(panel().camera_lcd,0);
    assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
    if(deskOnly)await lens('manual-six-eight',0,-.18,3);
-   if(deskOnly)s=await shot('rear-and-doors','eye',-.11,.8);
+   if(deskOnly)s=await shot('saloon-pair','eye',-.11,.8);
    await capture('road-mirrors');
    for(let i=1;i<=3;i++){
      await click('Plus');
@@ -686,7 +712,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=a.station+15.55;
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade);
-       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,time:s.progress.clock,
+       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,beside:alongside(a.parts,s.traffic),parts:a.parts,
          nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
@@ -774,7 +800,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      if(i>0)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
    }
    aboard+=s.trams.runtime.passengers.on-s.trams.runtime.passengers.off;
-   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),
+   trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;
@@ -829,6 +855,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  else assert.deepEqual([...layout].filter(k=>!clicked.has(k)),[]);
  assert.equal(panel().sweep.phase,0);
  assert.equal(panel().sweep.washes,0);
+ if(!deskOnly){
+   const {drawn_kwh,returned_kwh}=checkPower();
+   assert(drawn_kwh>0 && returned_kwh>0,'complete drive must include regeneration');
+   trace('energy',{drawn_kwh,returned_kwh});
+ }
  const overspeed=run().overspeed_s;
  await capture('finished');
  s=await call({op:'tram',key:'interact'});

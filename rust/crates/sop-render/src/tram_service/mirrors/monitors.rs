@@ -242,11 +242,13 @@ impl Plan {
                 dvec3(-1., -0.48, -0.65),
                 1.12,
             ),
+            // 5L sits above the nose on the DPP diagram. The wide, steep
+            // view covers the ground hidden behind the sill (ČVUT fig. 41).
             5 => (
-                self.parts[2],
-                dvec3(-5.43, 2.52, 0.),
-                dvec3(-1., -0.60, 0.),
-                1.32,
+                self.parts[0],
+                dvec3(5.26, 2.83, 0.),
+                dvec3(1., -1.23, 0.),
+                1.54,
             ),
             6..=8 => {
                 let part = channel as usize - 6;
@@ -364,6 +366,42 @@ mod tests {
     }
 
     #[test]
+    fn lens_five_resolves_the_hidden_zone_in_front_on_both_monitors() {
+        let front = DMat4::from_translation(dvec3(-4438., 14.5, -1371.))
+            * DMat4::from_rotation_y(1.245)
+            * DMat4::from_rotation_z(-0.035);
+        let mut plan = Plan {
+            display: Display::Pair([5, 5]),
+            car: 7,
+            cab: front,
+            parts: [front, DMat4::IDENTITY, DMat4::IDENTITY],
+            trim: [[0.; 2]; 2],
+            controls: 0,
+            heated: false,
+        };
+        let origin = front.w_axis.truncate();
+        for screen in 0..3 {
+            if screen == 2 {
+                plan.display = Display::Desk(5);
+            }
+            let frame = plan.project(origin.to_array(), screen % 2, None);
+            let clip = glam::Mat4::from_cols_array_2d(&frame.relative).as_dmat4();
+            // The first three points are the tops of the rods in table
+            // 10. Include the rails and the feet directly at the bumper.
+            for (d, y) in [(0.05, 1.60), (1., 1.33), (2., 1.05), (0.05, 0.), (7., 0.)] {
+                for z in [-0.7175, 0., 0.7175] {
+                    let p = front.transform_point3(dvec3(5.375 + d, y, z)) - origin;
+                    let h = clip * p.extend(1.);
+                    assert!(
+                        h.w > 0. && h.x.abs() < h.w && h.y.abs() < h.w && h.z > 0. && h.z < h.w,
+                        "{d} {y} {z} {h:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn four_way_contains_every_channel_and_uses_each_car() {
         assert_eq!(CHANNELS, [[4, 1, 5, 6], [2, 3, 7, 8]]);
         let mut all = CHANNELS.concat();
@@ -391,7 +429,7 @@ mod tests {
                 assert_eq!(frame.extent, [W, H / 4]);
                 let x = frame.eye[0];
                 assert!(match ch {
-                    5 => x < -25.,
+                    5 => (5.2..5.375).contains(&x),
                     3 | 8 => (-17. ..-15.).contains(&x),
                     2 | 7 => (-10. ..-4.).contains(&x),
                     _ => x > 0.,
