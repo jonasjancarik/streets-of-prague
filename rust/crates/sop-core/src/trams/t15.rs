@@ -37,7 +37,11 @@ pub struct Panel {
     pub shade_target: u8,
     pub sweep: Wiper,
     pub camera: [u8; 2],
-    pub camera_auto: bool,
+    /// 0 manual, 1..=3 automatic presets, 4 both four-way monitors.
+    pub camera_auto: u8,
+    pub programmed: [[u8; 2]; 4],
+    /// Central display camera. Zero restores instruments.
+    pub camera_lcd: u8,
     pub page: u8,
     pub announcement: f32,
     pub rail_stage: u8,
@@ -131,6 +135,49 @@ impl Wiper {
 }
 
 impl Panel {
+    // The DPP handbook distinguishes standing, serving, pulling away and
+    // running in AUTO3. Assignments are game defaults, editable per phase.
+    fn traffic_phase(kmh: f64, open: bool) -> usize {
+        if open {
+            1
+        } else if kmh == 0. {
+            0
+        } else if kmh <= 2. {
+            2
+        } else {
+            3
+        }
+    }
+    pub fn camera_pair(&self, kmh: f64, open: bool) -> [u8; 2] {
+        let phase = Self::traffic_phase(kmh, open);
+        match self.camera_auto {
+            1 => [[4, 7], [1, 3], [2, 3], [4, 5]][phase],
+            2 => [[5, 7], [1, 2], [3, 4], [4, 6]][phase],
+            3 => self.programmed[phase],
+            _ => self.camera,
+        }
+    }
+    pub fn next_pair(&mut self, side: usize, kmh: f64, open: bool) {
+        self.camera_lcd = 0;
+        if self.camera_auto == 3 {
+            let channel = &mut self.programmed[Self::traffic_phase(kmh, open)][side];
+            *channel = *channel % 8 + 1;
+        } else {
+            self.camera = self.camera_pair(kmh, open);
+            self.camera_auto = 0;
+            self.camera[side] = self.camera[side] % 8 + 1;
+        }
+    }
+    pub fn next_auto(&mut self) {
+        self.camera_auto = self.camera_auto % 4 + 1;
+        self.camera_lcd = 0;
+    }
+    pub fn next_display(&mut self, speed: f64) {
+        if speed == 0. {
+            self.camera_lcd = (self.camera_lcd + 1) % 9;
+        }
+    }
+
     pub fn interlocked(&self) -> bool {
         self.supply != Supply::Traction || self.cab_open || self.cab_stroke > 0. || self.point != 0
     }
@@ -145,6 +192,7 @@ impl Panel {
         self.supply = next;
         if next == Supply::Disconnected {
             self.heaters.fill(0.);
+            self.camera_lcd = 0;
             self.exterior = Exterior::Off;
             self.high_beam = false;
             self.hazards = false;
@@ -225,6 +273,9 @@ impl Default for Controller {
             panel: Panel {
                 night: true,
                 volume: 2,
+                camera: [4, 1],
+                camera_auto: 4,
+                programmed: [[4, 5], [1, 2], [1, 3], [4, 7]],
                 footrest: 2,
                 ..Panel::default()
             },
@@ -276,6 +327,9 @@ impl Controller {
     pub fn step(&mut self, speed: f64, dt: f64, movement: f64, emergency: bool) -> f64 {
         // Keyboard commands slew through the range; neutral returns to coast.
         let mut target = movement.clamp(-1., 1.);
+        if speed > 0. || target > 0. {
+            self.panel.camera_lcd = 0;
+        }
         if self.panel.interlocked() {
             target = target.min(0.);
             self.handle = self.handle.min(0.);
@@ -379,6 +433,33 @@ mod tests {
         assert_eq!(c.panel.limit, 0);
         c.grade = -0.08;
         assert!(c.step(60. / 3.6, 0.2, 1., false) * 3.6 <= 60.0001);
+    }
+    #[test]
+    fn cctv_is_independent_of_mirror_trim_and_follows_operating_phase() {
+        let mut c = Controller::default();
+        let p = &mut c.panel;
+        assert_eq!(p.camera_auto, 4);
+        for n in 1..=3 {
+            p.next_auto();
+            assert_eq!(p.camera_auto, n);
+        }
+        p.adjust(0, 1);
+        p.next_pair(1, 0., true);
+        assert_eq!(p.camera_pair(0., true), [1, 3]);
+        assert_eq!(p.camera_pair(0., false), [4, 5]);
+        assert_eq!(p.camera_pair(1.7, false), [1, 3]);
+        assert_eq!(p.camera_pair(2.1, false), [4, 7]);
+        p.next_auto();
+        p.next_pair(0, 0., false);
+        assert_eq!(p.camera_auto, 0);
+        assert_eq!(p.camera, [5, 1]);
+        assert_eq!(p.mirrors, [[1, 0], [0, 0]]);
+        p.next_display(0.2);
+        assert_eq!(p.camera_lcd, 0);
+        p.next_display(0.);
+        assert_eq!(p.camera_lcd, 1);
+        c.step(0., 0.1, 1., false);
+        assert_eq!(c.panel.camera_lcd, 0);
     }
     #[test]
     fn desk_supply_door_and_points_cannot_create_uncommanded_traction() {

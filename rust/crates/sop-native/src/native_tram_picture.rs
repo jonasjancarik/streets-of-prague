@@ -46,10 +46,9 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (((ctl.brightness+3) as u32)<<13)
         | (u32::from(ctl.emergency_latched)<<16)
         | (u32::from(ctl.pressed)<<17);
-    let presets=if panel.camera_auto {[u8::from(d.doors||d.locked);2]}else{panel.camera};
     let mirrors=panel.mirrors.into_iter().flatten().enumerate()
         .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)))
-        | (u32::from(presets[0])<<20) | (u32::from(presets[1])<<22);
+        | (u32::from(panel.camera_lcd)<<20);
     let settings=u32::from(panel.limit)
         | (u32::from(panel.night)<<6)
         | (u32::from(panel.right)<<7)
@@ -73,7 +72,7 @@ fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64
         | (((panel.shade*255.).round() as u32)<<12)
         | (u32::from(panel.rail_stage)<<20)
         | ((destination as u32)<<22)
-        | (u32::from(panel.camera_auto)<<23);
+        | (u32::from(panel.camera_auto!=0)<<23);
     let stop=run.map_or(37,|_|sop_render::tram_service::cab::stop_index(&line.halts[v.halt].name));
     let limit=(line.speed_limit(front)*3.6).round().clamp(0.,63.) as u32;
     let trip=((panel.trip_m/10.) as u32)%4096;
@@ -347,6 +346,15 @@ impl Pictures {
                                 blade[5]=windscreen(&c.panel.sweep);
                             }
                             blade
+                        }else if draw==sop_render::tram_service::cab::LEVER {
+                            // This word is only needed on the CPU to choose the two
+                            // auxiliary projections. The hand lever never reads it.
+                            let mut lever = instruments;
+                            if let Some(d)=v.manual.as_ref() && let Some(c)=d.t15.as_ref() {
+                                let [l,r]=c.panel.camera_pair(v.speed*3.6,d.doors||d.locked);
+                                lever[5]=(u32::from(l)|(u32::from(r)<<4)|(u32::from(c.panel.camera_auto)<<8)) as f32;
+                            }
+                            lever
                         }else if surface==Surface::Cab {instruments} else {[0.;8]},
                         destination,
                     });

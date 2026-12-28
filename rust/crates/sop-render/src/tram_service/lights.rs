@@ -107,8 +107,9 @@ mod tests {
         assert_eq!((source.metadata.labels.len(),source.images.len(),MAX_INSTANCES),(37,184,442*32));
         let storage=quote(&source,crate::road_pose::Mode::Storage)?;
         let portable=quote(&source,crate::road_pose::Mode::UintTexture)?;
-        let desk = 36_000 * 60;
-        let cameras = 2 * (80 + 320 + 80);
+        // Exchange six reserved cab vertices for two projected four-corner screens.
+        let desk = (36_000 - 6) * 60;
+        let cameras = 2 * (80 + 320 + 80) + 8 * 20;
         let extra = desk + cameras + 2 * 176 * 304 * (4 * 12 + 8);
         assert_eq!((storage.resident_gpu,portable.resident_gpu),(66_130_540+extra,66_132_588+extra));
         assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824+cameras,1_357_824+cameras));

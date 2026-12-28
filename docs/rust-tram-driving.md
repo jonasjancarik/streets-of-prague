@@ -66,10 +66,24 @@ and release the same control. The bell moves with the handle.
   the same cap again to simulate the twist release. Space stays momentary.
   C clears the display page and speed selection. Both latches survive C.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
-  The last two numbered keys below the LCD cycle road, near platform and
-  rear views for each side. At up to 5 km/h key 7 selects automatic framing
-  for both sides on door release, and key 8 switches display pages. These
-  are gameplay views from two live exterior cameras with reduced detail.
+  Each mirror follows the front car and keeps its horizontal and vertical
+  adjustment when the driver looks away or switches camera programmes.
+* **CCTV.** Look up to see the two monitors above the windscreen. The
+  initial view is AUTO4, with eight feeds split across two screens. The
+  three door-side views and three saloon views follow the individual cars.
+  The other two show the left flank and the track behind the tram. The
+  render targets are shared with the mirrors. The split updates one pair
+  per frame, so all eight views refresh over four frames. The cameras show
+  the current reduced-detail scene including platform traffic. They do
+  not add a separate population inside the model.
+* **Camera keys.** At up to 5 km/h, key 7 cycles AUTO1 through AUTO4.
+  AUTO1 and AUTO2 choose a pair based on speed and door state. AUTO3
+  remembers separate choices when stopped, serving passengers, leaving
+  at up to 2 km/h and running. Use 9 (L) or 0 (P) to advance the channel
+  on the corresponding monitor. Outside AUTO3 this switches to manual.
+  At rest, 8 (DISP) cycles cameras on the driving display. C, a departure
+  command or another camera selection restores the instruments. The
+  programme defaults, lens positions and fields of view are estimates.
 * **Points.** The 0 and 1 keys on the right wing cut power briefly. In
   free driving they select through running or a different branch at the
   next switch. A duty follows the booked route. There is no simulation of
@@ -95,14 +109,16 @@ and release the same control. The bell moves with the handle.
 * **Visibility.** Use the two sunblind keys under the mirror pad to move
   the hem in four steps. The wiper selector has intermittent, off, slow
   and fast settings and a single sweep. Wash requests three strokes. The motor parks
-  the blade after finishing the current cycle.
+  the blade after finishing the current cycle. The pane uses the crank angle
+  and time since the last pass to clear droplets and let them accumulate
+  again. Wash operates the pump. A single wipe leaves the pump off.
 
 The [artwork](../assets/tram-15t/paint.mjs) and millimetre positions feed
 the same generated control table used for geometry and pointer picking.
 Rebuild the one-channel print and tables with
 `node assets/tram-15t/bake.mjs`. Unassigned legends are scenery. The
 line terminal, camera modes, brake pulses and message pages use game logic.
-The game does not simulate a full electrical system or onboard CCTV.
+The game models electrical interlocks without a full electrical network.
 
 Test with `node scripts/rust-worktree.mjs cargo test --release --locked -p sop-core --lib trams::t15`.
 

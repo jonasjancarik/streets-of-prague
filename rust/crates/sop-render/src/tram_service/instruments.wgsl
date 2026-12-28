@@ -448,6 +448,14 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=polish*abs(.5+grain+lines)+residue;
         return (i.c*(1.+grain*.092+brushed*.051)*room+sky*(glow+day*glint))*side*lip*ao;
     }
+    if tag==55u {
+        if r>1. {discard;}
+        let lip=smoothstep(.72,.74,r)*(1.-smoothstep(.97,.995,r));
+        let brass=vec3f(.28,.183,.124)*(.35+day)+sky*day*.39*max(0.,-d.y);
+        let globe=vec3f(.29,.26,.23)*room*(.28+.51*r*r)+warm*cabin*1.41;
+        return mix(globe,brass,lip);
+    }
+    if tag==56u {return vec3f(.003,.005,.009)+sky*(.011+.054*fresnel)*day;}
     if tag==54u {
         let value=cab_number(i.uv*vec2f(106.,45.),28u,2u,vec2f(76.,23.),36.,1.);
         let led=distance(fract(i.uv*vec2f(6.,1.)),vec2f(.5));

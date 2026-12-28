@@ -6,7 +6,8 @@ use crate::{
     source_scene::{OutputFormat, SCENE_FORMAT, SourceExtent},
 };
 use anyhow::Result;
-use glam::{DMat4, DVec3, dvec3};
+mod monitors;
+pub(crate) use monitors::{Display, SCREEN_BYTES, Strip};
 use std::sync::{Mutex, MutexGuard};
 
 const W: u32 = 176;
@@ -22,10 +23,15 @@ pub(crate) struct Side {
 }
 pub(crate) struct Views {
     pub sides: [Side; 2],
+    car: u64,
+    display: Display,
+    next: u32,
+    valid: u32,
     samples: u32,
 }
 pub(crate) struct Mirrors {
     pub cameras: [ReadyMirror; 2],
+    pub screens: wgpu::Buffer,
     pipeline: [wgpu::RenderPipeline; 2],
     views: Mutex<Option<Views>>,
 }
@@ -36,6 +42,12 @@ impl Mirrors {
             r.prepare_source_mirror(samples).await?,
         ];
         let device = &r.device;
+        let screens = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("15T projected camera screens"),
+            size: SCREEN_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("15T rear views"),
             source: wgpu::ShaderSource::Wgsl(include_str!("mirrors.wgsl").into()),
@@ -65,7 +77,11 @@ impl Mirrors {
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some("vertex"),
-                    buffers: &[],
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<monitors::Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0=>Float32x4,1=>Uint32],
+                    })],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -74,7 +90,10 @@ impl Mirrors {
                     targets: &[Some(format.format().into())],
                     compilation_options: Default::default(),
                 }),
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
                 depth_stencil: None,
                 multisample: Default::default(),
                 multiview_mask: None,
@@ -83,6 +102,7 @@ impl Mirrors {
         });
         Ok(Self {
             cameras,
+            screens,
             pipeline,
             views: Mutex::default(),
         })
@@ -135,7 +155,14 @@ impl Mirrors {
                     bind,
                 }
             });
-            *views = Some(Views { sides, samples });
+            *views = Some(Views {
+                sides,
+                samples,
+                car: 0,
+                display: Display::Mirrors,
+                next: 0,
+                valid: 0,
+            });
         }
         views
     }
@@ -151,41 +178,16 @@ impl Mirrors {
         let height = (h * 0.272).min(w * 0.30);
         let width = height * W as f32 / H as f32;
         pass.set_pipeline(&self.pipeline[index]);
-        for (i, s) in views.sides.iter().enumerate() {
-            let x = if i == 0 { w * 0.012 } else { w * 0.988 - width };
-            pass.set_viewport(x, h * 0.26, width, height, 0., 1.);
+        pass.set_vertex_buffer(0, self.screens.slice(..));
+        for (i, s) in views.sides[..views.count()].iter().enumerate() {
+            if views.display == Display::Mirrors {
+                let x = if i == 0 { w * 0.012 } else { w * 0.988 - width };
+                pass.set_viewport(x, h * 0.26, width, height, 0., 1.);
+            }
             pass.set_bind_group(0, &s.bind, &[]);
-            pass.draw(0..3, 0..1);
+            let start = 4 * i as u32;
+            pass.draw(start..start + 4, 0..1);
         }
         pass.set_viewport(0., 0., w, h, 0., 1.);
-    }
-}
-/// Driver sits 34 cm left of centre. Aim down the body with a slight
-/// outward cant so the side panels occupy the inboard edge of each image.
-pub(crate) fn camera(cab: DMat4, origin: [f64; 3], side: f64, (trim,mode):([f64;2],u32)) -> MirrorFrame {
-    let eye = cab.transform_point3(dvec3(1.05, 0.68, 0.34 + side * 1.72));
-    // Wide road view, first platform edge or the rear of the consist.
-    // Moving the hand control keeps its fine adjustment across presets.
-    let (fall,cant,fov) = match mode {
-        1 => (-0.65,0.22,1.24),
-        2 => (-0.17,0.115,0.74),
-        _ => (-0.31,0.185,1.13),
-    };
-    let direction = cab.transform_vector3(dvec3(-1.,fall+trim[1],side*cant+trim[0]));
-    let view = DMat4::look_to_rh(eye, direction, DVec3::Y);
-    let projection = DMat4::perspective_rh(fov, W as f64 / H as f64, 0.09, 115.);
-    let vp = projection * view;
-    MirrorFrame {
-        view_projection: vp.as_mat4().to_cols_array_2d(),
-        eye: eye.extend(1.).as_vec4().to_array(),
-        projection: projection.as_mat4().to_cols_array_2d(),
-        view: view.as_mat4().to_cols_array_2d(),
-        origin,
-        relative: (vp * DMat4::from_translation(origin.into()))
-            .as_mat4()
-            .to_cols_array_2d(),
-        extent: [W, H],
-        plane: 0.,
-        texture: glam::Mat4::IDENTITY.to_cols_array_2d(),
     }
 }

@@ -100,6 +100,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert.equal(actor().speed,0);
  await click('Single');
  assert.equal(panel().sweep.washes,1);
+ assert.equal(panel().sweep.spray,0);
  await advance({},105);
  assert.equal(panel().sweep.washes,0);
  assert.equal(panel().sweep.phase,0);
@@ -136,21 +137,39 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  await click('Fifty');
  assert.equal(panel().limit,0);
+ // Exterior mirror adjustments and the two CCTV monitors are independent.
+ assert.equal(panel().camera_auto,4);
+ if(deskOnly) {
+   await call({op:'orbit',yaw:-.11,pitch:.8});
+   for(let j=0;j<6;j++)await advance({},3); // populate all four strips
+   s=await shot('eight-channels','eye',-.11,.8);
+   await capture('mirror-return');
+ }
  await click('Plus');
- assert(panel().camera_auto);
+ assert.equal(panel().camera_auto,1);
  assert.equal(panel().limit,0);
  await click('Minus');
+ assert.equal(panel().camera_lcd,1);
+ if(deskOnly)s=await shot('camera-lcd','eye',0,-.18);
+ await click('CameraLeft');
+ await click('CameraRight');
+ await click('CameraLeft');
+ assert.deepEqual(panel().camera,[6,8]);
+ assert.equal(panel().camera_auto,0);
+ assert.equal(panel().camera_lcd,0);
+ assert.deepEqual(panel().mirrors,[[0,0],[0,0]]);
+ if(deskOnly)s=await shot('rear-and-doors','eye',-.11,.8);
+ await capture('road-mirrors');
+ for(let i=1;i<=3;i++){
+   await click('Plus');
+   assert.equal(panel().camera_auto,i);
+ }
+ await click('CameraRight');
+ assert.deepEqual(panel().programmed[0],[4,6]);
+ await click('Plus');
+ assert.equal(panel().camera_auto,4);
+ await click('Functions');
  assert.equal(panel().page,1);
- await click('CameraLeft');
- await click('CameraRight');
- await click('CameraLeft');
- assert.deepEqual(panel().camera,[2,1]);
- assert(!panel().camera_auto);
- await capture('rear-and-doors');
- await click('CameraLeft');
- await click('CameraRight');
- await click('CameraRight');
- assert.deepEqual(panel().camera,[0,0]);
  await click('PageDown');
  assert.equal(panel().page,2);
  await click('PageUp');
@@ -184,6 +203,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  await click('Wash');
  assert.equal(panel().sweep.washes,3);
+ assert(panel().sweep.spray>0);
  assert(panel().fog && panel().hazards && panel().high_beam);
  await click('RailOne');
  assert.equal(panel().rail_stage,1);

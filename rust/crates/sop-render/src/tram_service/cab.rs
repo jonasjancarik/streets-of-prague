@@ -9,8 +9,11 @@ pub const DESK: usize = 80;
 pub const LEVER: usize = DESK + 1;
 pub const WIPER: usize = DESK + 2;
 // Keep the original 36k-vertex reservation. Spend the difference on print.
-pub(super) const VERTICES: usize = 14_160;
-const _: () = assert!(VERTICES * size_of::<Vertex>() + mask::BYTES == 36_000 * 60);
+pub(super) const VERTICES: usize = 14_154;
+const _: () = assert!(
+    VERTICES * size_of::<Vertex>() + mask::BYTES + super::mirrors::SCREEN_BYTES as usize
+        <= 36_000 * 60
+);
 pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     geometry::fill(vertices)
 }
@@ -177,6 +180,24 @@ fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
         0.130 - y as f32 * 0.001,
         (x as f32 - 0.5 * width(side) as f32) * 0.001,
     )
+}
+
+const HEADER: Vec3 = vec3(0.454, 0.539, 0.075);
+fn header_angle() -> Quat {
+    Quat::from_rotation_z(0.39)
+}
+
+/// Shared by the real bezels and the projected, perspective-correct picture.
+/// Slot 2 is the driving display when DISP is requested at rest.
+pub(super) fn screen(slot: usize) -> (Vec3, Quat, [f32; 2]) {
+    if slot < 2 {
+        let q = header_angle();
+        let pos = HEADER + q * vec3(-0.018, 0., if slot == 0 { -0.145 } else { 0.145 });
+        (pos, q, [0.228, 0.16])
+    } else {
+        let (p, q) = plate(0);
+        (p + q * local(0, 317, 130, 0.0015), q, [0.224, 0.167])
+    }
 }
 
 /// Assign parked travel at a standstill. The graphics cannot feed back into

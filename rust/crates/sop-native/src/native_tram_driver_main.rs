@@ -241,6 +241,9 @@ impl App {
         if p.supply==Supply::Disconnected &&
            !matches!(button,BatteryOn|Emergency|Rescue|CabDoorClose|Close){return Ok(());}
         if button==Close {p.cab_open=false;}
+        if matches!(button,Reset|Enter|Help|PageDown|PageUp|Functions|Trip|Volume){
+            p.camera_lcd=0;
+        }
         match button {
             BatteryOn => {
                 if p.supply==Supply::Disconnected {p.power(Supply::Off,v.speed);}
@@ -286,12 +289,11 @@ impl App {
             }
             // Soft keys 7 and 8 change their legends and jobs at walking speed.
             Plus | Minus if kmh>5. => p.trim_speed(kmh,if button==Plus {1}else{-1}),
-            Plus => p.camera_auto=!p.camera_auto,
-            Minus | Functions => p.page=if p.page==0 {1}else{0},
+            Plus => p.next_auto(),
+            Minus => p.next_display(v.speed),
+            Functions => p.page=if p.page==0 {1}else{0},
             CameraLeft | CameraRight => {
-                let side=usize::from(button==CameraRight);
-                p.camera_auto=false;
-                p.camera[side]=(p.camera[side]+1)%3;
+                p.next_pair(usize::from(button==CameraRight),kmh,d.doors||d.locked);
             }
             PageUp => p.page=(p.page+3)%4,
             PageDown => p.page=(p.page+1)%4,

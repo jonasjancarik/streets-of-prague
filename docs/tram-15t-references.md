@@ -40,7 +40,10 @@ and estimated physics are documented separately and are not operating instructio
 * [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8) shows the two left panels, including the adjustable footrest, cab door,
   automatic heater cutouts and the battery circuit.
 * [Page 9](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=9) identifies the top strip, the speed selectors, the low-speed functions of
-  keys 7 and 8, and left and right monitor controls.
+  keys 7 and 8, and left and right monitor controls. The plan view provides
+  the camera positions. AUTO3 has four operating phases and the fourth
+  press gives two four-way pictures. The game estimates camera numbering
+  and the default channel pairs from these sources.
 * [Page 10](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=10) covers the right panel, mirror adjustment and brake display.
 
 ## Earlier comparison

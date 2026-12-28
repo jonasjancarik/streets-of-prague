@@ -811,6 +811,43 @@ impl Mesh<'_> {
         );
     }
 
+    fn overhead(&mut self) {
+        // The screens sit in front of the blind mechanism, in the driver's
+        // line of sight when looking up. All sizes in metres.
+        self.place(HEADER, header_angle());
+        self.block(
+            vec3(0.051, 0.042, 0.),
+            vec3(0.09, 0.338, 0.604),
+            RED,
+            LACQUER,
+        );
+        self.block(
+            vec3(0.032, 0.122, 0.),
+            vec3(0.073, 0.004, 0.604),
+            DARK,
+            SEAL,
+        );
+        self.block(
+            vec3(0.022, 0.17, 0.),
+            vec3(0.071, 0.088, 0.604),
+            RED,
+            LACQUER,
+        );
+        for z in [-0.226, -0.093, 0.093, 0.226] {
+            self.face(vec3(-0.016, 0.164, z), 0.066, 0.066, STEEL, 55);
+        }
+        for side in 0..2 {
+            let (origin, q, [w, h]) = screen(side);
+            self.place(origin, q);
+            self.block(vec3(0.011, 0., 0.), vec3(0.02, 0.209, 0.267), DARK, SEAL);
+            self.face(Vec3::ZERO, w, h, BLACK, 56);
+            for z in [-0.125, 0.125] {
+                self.face(vec3(-0.0008, -0.095, z), 0.006, 0.006, STEEL, SCREW);
+            }
+        }
+        self.place(Vec3::ZERO, Quat::IDENTITY);
+    }
+
     fn controller(&mut self) {
         self.place(Vec3::ZERO, Quat::IDENTITY);
         self.turned(
@@ -887,6 +924,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     };
     m.plates();
     m.shell();
+    m.overhead();
     m.cabinet();
     let lever = m.n as u32;
     m.controller();

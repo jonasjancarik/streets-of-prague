@@ -17,7 +17,7 @@ pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const DRAWS: usize = cab::WIPER + 1;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
-const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES;
+const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
     + (cab::VERTICES * size_of::<sop_world::models::tram_service::Vertex>() + cab::mask::BYTES) as u64;
 const MIPS: u32 = 9;
@@ -278,12 +278,6 @@ pub struct Admission<'a> {
     _bank: &'a ReadyTrams,
 }
 impl ReadyTrams {
-    pub(crate) fn mirror_trim(&self,side:usize)->([f64;2],u32) {
-        let Some(row)=self.frame.input.iter().find(|r|r.draw==cab::DESK) else {return ([0.;2],0)};
-        let packed=(row.instruments[5] as u32)>>(side*10);
-        let mode=(row.instruments[5] as u32>>(20+side*2))&3;
-        ([packed&31,(packed>>5)&31].map(|v|(f64::from(v)-8.)*0.024),mode)
-    }
     pub(crate) fn cab_view(&self, eye: [f64;3]) -> Option<glam::DMat4> {
         if self.frame.ranges[cab::DESK].is_empty() { return None; }
         let row = self.frame.input.iter().find(|r| r.draw == cab::DESK)?;

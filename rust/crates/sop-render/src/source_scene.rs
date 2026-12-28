@@ -1657,6 +1657,7 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
         let cab_origin=camera.eye;
+        let cab_camera=camera;
         let cab_look=(glam::DVec3::from(camera.target)-glam::DVec3::from(camera.eye)).normalize();
         #[cfg(not(target_arch="wasm32"))]
         let gi_camera = camera;
@@ -2151,22 +2152,23 @@ impl Renderer {
         }
         let rear_views = if let Some(tram) = self.tram_service.as_ref()
             && let Some(cab) = tram.cab_view(cab_origin)
-            // Looking down at the wing places the exterior mirrors outside
-            // the field of view. Leave the key faces clear for the pointer.
-            && cab.x_axis.truncate().dot(cab_look)>0.936
             && !packet.navigation_map
+            && let Some(plan) = tram.cab_plan(cab,cab_look)
         {
             let mirrors = &tram.mirrors;
-            let targets = mirrors.targets(&self.device, source.sample_count());
+            let mut targets = mirrors.targets(&self.device, source.sample_count());
+            let views=targets.as_mut().unwrap();
+            let (projection,view)=cab_camera.matrices(output.extent.aspect());
+            let strip=views.update(&plan,projection*view,&self.queue,&mirrors.screens);
             let shared = &self.shared_atmosphere.as_ref().context("15T atmosphere")?.bind;
-            for (i, side) in targets.as_ref().unwrap().sides.iter().enumerate() {
-                let frame = crate::tram_service::mirrors::camera(cab,cab_origin,if i==0 {-1.} else {1.},tram.mirror_trim(i));
+            for (i,side) in views.sides[..views.count()].iter().enumerate() {
+                let frame=plan.project(cab_origin,i,strip);
                 let m = &mirrors.cameras[i];
                 let families = m.prepare_families(&self.device,&frame,stone.map(|(kit,f,_)|(kit,f)),self.signal_heads.as_ref())?;
                 m.upload(&self.queue,&frame);
                 m.upload_families(&self.queue,&families);
                 self.encode_secondary(&mut encoder,source,m,SecondaryTarget{
-                    cab:true, colour:&side.colour, resolve:side.resolve.as_ref(), depth:&side.depth, shared,
+                    cab:true, strip, colour:&side.colour, resolve:side.resolve.as_ref(), depth:&side.depth, shared,
                     #[cfg(not(target_arch="wasm32"))] probe:None,
                 },&frame,&families,packet,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut DrawStats::default())?;
             }
@@ -3226,6 +3228,7 @@ pub(crate) struct MirrorFacades<'a> {
 /// face attachment is copied into the working cube after the pass.
 struct SecondaryTarget<'a>{
  cab:bool,
+ strip:Option<crate::tram_service::mirrors::Strip>,
  colour:&'a wgpu::TextureView,resolve:Option<&'a wgpu::TextureView>,depth:&'a wgpu::TextureView,shared:&'a wgpu::BindGroup,
  #[cfg(not(target_arch="wasm32"))]probe:Option<&'a crate::car_probe::Ready>,
 }
@@ -3293,7 +3296,7 @@ impl Renderer {
   let families=if let Some(face)=camera{
    let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
    let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;
-   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{cab:false,colour:&probe.colour,resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
+   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{cab:false,strip:None,colour:&probe.colour,resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
    probe.finish_face(encoder,face.layer);
    Some(families)
   }else{None};
@@ -3319,7 +3322,7 @@ impl Renderer {
  #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
  fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
   let shared=self.shared_atmosphere.as_ref().map(|a|&a.bind).context("mirror shared atmosphere owner absent")?;
-  self.encode_secondary(encoder,source,m,SecondaryTarget{cab:false,colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
+  self.encode_secondary(encoder,source,m,SecondaryTarget{cab:false,strip:None,colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
  }
  #[allow(clippy::too_many_arguments,reason="same checked Source MIRROR layer and dedicated target owners")]
  fn encode_secondary(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,secondary:SecondaryTarget<'_>,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
@@ -3331,11 +3334,16 @@ impl Renderer {
   let signal_bind=binds.signal().filter(|_|families.signal_ready());
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
     label:Some(if secondary.is_probe(){"Source car probe: MIRROR layer without car readers"}else{"Source wet-street mirror: MIRROR_LAYER from the reflected camera"}),
-    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:secondary.colour,depth_slice:None,resolve_target:secondary.resolve,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:if secondary.resolve.is_some(){wgpu::StoreOp::Discard}else{wgpu::StoreOp::Store}}})],
+    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:secondary.colour,depth_slice:None,resolve_target:secondary.resolve,ops:wgpu::Operations{load:if secondary.strip.is_some_and(|s|s.preserve){wgpu::LoadOp::Load}else{wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)},store:if secondary.resolve.is_some() && secondary.strip.is_none(){wgpu::StoreOp::Discard}else{wgpu::StoreOp::Store}}})],
     depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:secondary.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),
     timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
   pass.set_bind_group(0,m.camera_bind(),&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,shared,&[]);
   if secondary.cab {
+   if let Some(strip)=secondary.strip {
+    let [w,h]=frame.extent;
+    pass.set_viewport(0.,(strip.row*h) as f32,w as f32,h as f32,0.,1.);
+    pass.set_scissor_rect(0,strip.row*h,w,h);
+   }
    // Unlike a puddle, a rear view needs both the sky and street. Use
    // the mirror-off material binding to avoid reading the main reflection.
    if packet.atmospheric().is_some_and(|a| a.uniform.show_dome()) && let Some(sky)=&source.dome {
