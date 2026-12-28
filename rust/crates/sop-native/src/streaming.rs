@@ -1428,11 +1428,13 @@ impl Streaming {
                     // loses the input for traffic arriving from behind.
                     live_page || cold_neighbor || startup || opening_support
                     || worker_pool::near_source(player, centre, index.tile, radius)
-                    // Placement requests precede the wider startup cohort.
-                    // Keep the live view and cap speculative collision work
-                    // at the smaller of the placement and accepted view radii.
-                    || destination.is_some_and(|(point, limit)|
-                        worker_pool::near_source(point,centre,index.tile,radius.min(limit)))))
+                    || destination.is_some_and(|(point, limit)| {
+                        let support = !opening && !constructor && retry_reserved == 0
+                            && self.cache.resident(ticket.tile)
+                                .is_some_and(|r| r.cpu_required() && !r.gpu_requested());
+                        worker_pool::arrival_source(point, centre, index.tile, radius.min(limit),
+                            support, prepared.as_ref().map(|(_, _, budget)| *budget))
+                    })))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)| {
                     // A separately charged projection or speculative cook
                     // does not overlap this worker's permit. Capture the

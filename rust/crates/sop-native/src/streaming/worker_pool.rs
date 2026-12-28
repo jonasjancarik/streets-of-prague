@@ -23,6 +23,19 @@ pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64, radius:
         && edge(0).hypot(edge(1)) <= radius
 }
 
+/// A transfer can already be building CPU-only streets for traffic just
+/// outside the arrival area. Keep their collision input within one tile
+/// of its edge, but only on a full decode. This never requests a tile or
+/// enlarges a loan. The caller still checks both workers' reserves.
+pub(super) fn arrival_source(
+    point: [f64; 2], centre: [f64; 2], side: f64, radius: f64,
+    support: bool, recipe: Option<sop_world::tile_job::physics_budget::WorkerBudget>,
+) -> bool {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let extra = support && recipe == Some(WorkerBudget::Generated) && radius > 0.;
+    near_source(point, centre, side, if extra { radius + side } else { radius })
+}
+
 /// Use the actual traveller to prioritise the more expensive shape cook.
 pub(super) fn street_velocity(game: &sop_core::play::Game) -> Option<[f64; 2]> {
     if game.driving {
@@ -1334,6 +1347,22 @@ mod tests {
         assert!(cache.finish_prepared(ticket, Ok(((), RETAINED_BYTES)), permit));
         assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
     }
+    #[test]
+    fn arrival_source_keeps_paid_traffic_neighbours_without_upgrading_ground_jobs() {
+        use sop_world::tile_job::physics_budget::WorkerBudget::{Generated, SourceGround};
+        // Bartolomějská. Traffic later needs the street just south of the arrival.
+        let target = [-3417.096, 2612.796];
+        let centre = |row: f64| [56.5 * 250. - 17313.84, (row + 0.5) * 250. - 13069.33];
+        let capture = |row, support, recipe|
+            arrival_source(target, centre(row), 250., 300., support, Some(recipe));
+        assert!(capture(61., false, SourceGround));
+        assert!(capture(60., true, Generated));
+        assert!(!capture(60., false, Generated));
+        assert!(!capture(60., true, SourceGround));
+        assert!(!capture(59., true, Generated));
+        assert!(!arrival_source(target, centre(60.), 250., 300., true, None));
+    }
+
     #[test]
     fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
         use sop_world::tile_job::physics_budget::WorkerBudget;
