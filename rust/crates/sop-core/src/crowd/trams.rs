@@ -3,49 +3,64 @@
 //! pass. Move off the line at walking pace, keeping the route and the signal.
 //! No changes to the tram's obstacle tests, collisions or departure rules.
 use super::{Error, Person, Queries};
-use crate::{traffic::Obstacle, trams::MAX_TRAMS};
+use crate::trams::{MAX_TRAMS, Part};
 
 #[derive(Clone, Copy, Default)]
 struct Approach {
-    nose: [f64; 2],
-    heading: [f64; 2],
+    points: [[f64; 2]; 4],
+    forward: [f64; 2],
     reach: f64,
     level: i32,
 }
 impl Approach {
-    fn from_circles(q: &Queries<'_>, body: &[Obstacle; 21]) -> Option<Self> {
-        // The last seven circles are on the front section. The middle of
-        // these is its pivot, the last still lies one radius inside the end.
-        let (pivot, tip) = (body[17], body[20]);
-        let dx = tip.x - pivot.x;
-        let dy = tip.y - pivot.y;
-        let length = dx.hypot(dy);
-        if length < 0.1 {
-            return None;
-        }
-        let (x, y) = (dx / length, dy / length);
-        let nose = [tip.x + x * tip.r, tip.y + y * tip.r];
-        let level = q
-            .get(None, || Ok(q.env.rail_level(nose[0], nose[1])))
-            .unwrap_or(0);
-        Some(Self {
-            nose,
-            heading: [x, y],
-            reach: 4.6 + (tip.vx * x + tip.vy * y).clamp(0., 13.) * 1.35,
-            level,
-        })
-    }
-
-    fn crossing(&self, x: f64, y: f64, level: i32) -> Option<(f64, f64)> {
-        let dx = x - self.nose[0];
-        let dy = y - self.nose[1];
+    // Do not extrapolate the long, rigid front section. On Anděl's curve
+    // the first clearance check can lie 40 cm away from that tangent.
+    fn crossing(&self, x: f64, y: f64, level: i32) -> Option<(f64, f64, [f64; 2])> {
+        let [a, b] = self.points[0];
+        let dx = x - a;
+        let dy = y - b;
         if level != self.level || dx.abs() > self.reach + 3. || dy.abs() > self.reach + 3. {
             return None;
         }
-        let [fx, fy] = self.heading;
-        let d = dx * fx + dy * fy;
-        let side = dx * fy - dy * fx;
-        ((-0.8..self.reach).contains(&d) && side.abs() < 2.65).then_some((d, side))
+        let [ux, uy] = self.forward;
+        let before = dx * ux + dy * uy;
+        let mut nearest = 2.65 * 2.65;
+        let mut result = None;
+        if before < 0. && before >= -1.8 {
+            let side = dx * uy - dy * ux;
+            if side * side < nearest {
+                nearest = side * side;
+                result = Some((1. + before, side, self.forward));
+            }
+        }
+        for (n, pair) in self.points.windows(2).enumerate() {
+            let start = 1. + n as f64 * 3.5;
+            if start > self.reach {
+                break;
+            }
+            let [x0, y0] = pair[0];
+            let tx = pair[1][0] - x0;
+            let ty = pair[1][1] - y0;
+            let length = tx * tx + ty * ty;
+            if length < 0.01 {
+                continue;
+            }
+            let (ax, ay) = (x - x0, y - y0);
+            let u = (ax * tx + ay * ty) / length;
+            let t = u.clamp(0., 1.);
+            let d = start + 3.5 * t;
+            if (n == 0 && before < -1.8) || d > self.reach || u > 1. {
+                continue;
+            }
+            let d2 = (ax - tx * t).powi(2) + (ay - ty * t).powi(2);
+            if d2 >= nearest {
+                continue;
+            }
+            nearest = d2;
+            let inv = length.sqrt().recip();
+            result = Some((d, (ax * ty - ay * tx) * inv, [tx * inv, ty * inv]));
+        }
+        result
     }
 }
 
@@ -57,19 +72,28 @@ pub(super) struct Approaches {
 }
 impl Approaches {
     pub(super) fn new(q: &Queries<'_>) -> Result<Self, Error> {
-        let bodies = q.env.rail_bodies();
-        if bodies.len() > MAX_TRAMS {
-            return Err(Error::Limit("crowd tram bodies"));
-        }
         let mut out = Self {
             rows: [Approach::default(); MAX_TRAMS],
             count: 0,
         };
-        for body in bodies {
-            if let Some(row) = Approach::from_circles(q, body) {
-                out.rows[out.count] = row;
-                out.count += 1;
+        let mut overflow = false;
+        q.env.rail_paths(&mut |path: [Part; 4], speed| {
+            if out.count == MAX_TRAMS {
+                overflow = true;
+                return;
             }
+            let p = path[0];
+            let level = q.get(None, || Ok(q.env.rail_level(p.x, p.y))).unwrap_or(0);
+            out.rows[out.count] = Approach {
+                points: path.map(|p| [p.x, p.y]),
+                forward: [p.angle.cos(), p.angle.sin()],
+                reach: (4.6 + speed * 1.35).min(11.5),
+                level,
+            };
+            out.count += 1;
+        });
+        if overflow {
+            return Err(Error::Limit("crowd tram bodies"));
         }
         Ok(out)
     }
@@ -115,15 +139,14 @@ impl Approaches {
         let mut closest = None;
         let mut distance = f64::INFINITY;
         for row in &self.rows[..self.count] {
-            if let Some((along, side)) = row.crossing(x, y, level)
+            if let Some((along, side, heading)) = row.crossing(x, y, level)
                 && along < distance
             {
                 distance = along;
-                closest = Some((row, side));
+                closest = Some((heading, side));
             }
         }
-        let (row, side) = closest?;
-        let [fx, fy] = row.heading;
+        let ([fx, fy], side) = closest?;
         let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
         let reach = 1.99 + 0.52 * spread;
         // Hold the crossing gate just outside the dynamic envelope.
@@ -131,7 +154,7 @@ impl Approaches {
         let travel = (reach - side.abs())
             .min(dt * (speed * 1.45).clamp(1.45, 2.4))
             .min(0.18);
-        if travel <= 0. || dt <= 0. {
+        if travel < 1e-6 || dt <= 0. {
             return Some([0.; 2]);
         }
         let sign = if side.abs() < 0.03 {
@@ -180,38 +203,33 @@ fn clear_step(q: &Queries<'_>, [x, y]: [f64; 2], [nx, ny]: [f64; 2], height: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        crowd::{Environment, Obstruction, ObstructionKind},
-        traffic::ObstacleKind,
-    };
+    use crate::crowd::{Environment, Obstruction, ObstructionKind};
+    #[derive(Default)]
     struct Street {
-        body: [[Obstacle; 21]; 1],
         wall: bool,
         car: bool,
-    }
-    impl Default for Street {
-        fn default() -> Self {
-            let body = std::array::from_fn(|i| Obstacle {
-                x: -1.25 + (i as f64 - 20.) * (3.85 / 3.),
-                y: 0.,
-                r: 1.25,
-                kind: ObstacleKind::Tram,
-                vx: 0.,
-                vy: 0.,
-                z: None,
-                car_key: None,
-                piece_key: None,
-            });
-            Self {
-                body: [body],
-                wall: false,
-                car: false,
-            }
-        }
+        curve: bool,
     }
     impl Environment for Street {
-        fn rail_bodies(&self) -> &[[Obstacle; 21]] {
-            &self.body
+        fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
+            if self.curve {
+                let pts = [
+                    [-4422.168, 1373.173],
+                    [-4419.081, 1374.854],
+                    [-4416.21, 1376.86],
+                    [-4413.7, 1379.27],
+                ];
+                visit(pts.map(|[x, y]| Part { x, y, angle: 0.427 }), 0.);
+            } else {
+                visit(
+                    std::array::from_fn(|i| Part {
+                        x: 1. + 3.5 * i as f64,
+                        y: 0.,
+                        angle: 0.,
+                    }),
+                    0.,
+                );
+            }
         }
         fn cell(&self, _: f64, _: f64) -> Result<u8, Error> {
             Ok(0)
@@ -271,6 +289,26 @@ mod tests {
                 None
             );
         }
+    }
+    #[test]
+    fn andel_curve_leaves_the_first_rail_probe_unobstructed() {
+        let street = Street {
+            curve: true,
+            ..Street::default()
+        };
+        let q = Queries::new(&street, 10000);
+        let rail = Approaches::new(&q).unwrap();
+        let mut at = [-4422.58, 1374.76];
+        let distance = |at: [f64; 2]| (at[0] + 4422.168).hypot(at[1] - 1373.173);
+        assert!(distance(at) < 1.70);
+        for _ in 0..60 {
+            let [x, y] = rail
+                .displacement(&q, at, 0, None, 1, 1.3, 1. / 60.)
+                .unwrap();
+            at[0] += x;
+            at[1] += y;
+        }
+        assert!(distance(at) > 1.95);
     }
     #[test]
     fn fence_and_adjacent_car_still_block_a_side_step() {

@@ -85,6 +85,7 @@ struct Velocity {
 }
 #[derive(Clone, Copy)]
 struct HostVelocities<'a> {
+    trams:Option<&'a crate::native_tram_service::State>,
     turn_pull: Option<&'a crowd::TurnPull<'a>>,
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
@@ -105,9 +106,6 @@ struct NativeEnvironment<'a, G> {
     foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
-    fn rail_bodies(&self) -> &[[sop_core::traffic::Obstacle;21]] {
-        self.traffic.map_or(&[],NativeTraffic::rail_bodies)
-    }
     fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.ground.tram_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.traffic?.pedestrian_signals()
@@ -181,11 +179,21 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
 }
 /// The street with the metro stairs in it, which the map does not know.
 struct Walled<'a, E> {
+    trams:Option<&'a crate::native_tram_service::State>,
     street: E,
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
-    fn rail_bodies(&self) -> &[[sop_core::traffic::Obstacle;21]] {self.street.rail_bodies()}
+    fn rail_paths(&self,visit:&mut dyn FnMut([sop_core::trams::Part;4],f64)) {
+        let Some(trams)=self.trams else{return;};
+        for body in trams.bodies(){
+            let Some(actor)=trams.service.actor(body.key.id()) else {continue;};
+            let front=trams.service.front(actor);
+            // Match the probes used by Service::clear, also on a switch
+            // or on the player's actual detached route.
+            visit(std::array::from_fn(|i|trams.service.path_at(actor,front+1.+i as f64*3.5)),actor.speed);
+        }
+    }
     fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.street.rail_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.street.signals()
@@ -807,6 +815,7 @@ impl NativeCrowd {
         &mut self,
         graph: &WalkGraph,
         turn_pull: Option<&crowd::TurnPull<'_>>,
+        trams:Option<&crate::native_tram_service::State>,
         ground: &impl Ground,
         host: &impl crate::native_motion::HostBodies,
         traffic: &NativeTraffic,
@@ -876,6 +885,7 @@ impl NativeCrowd {
             seen,
             true,
             Some(HostVelocities {
+                trams,
                 turn_pull,
                 original: original.map(|car| [car.vx, car.vy]),
                 city,
@@ -966,7 +976,7 @@ impl NativeCrowd {
                     self.velocity(id, v[0], v[1])?;
                 }
             }
-            let env = Walled { stairs: &self.stairs, street: NativeEnvironment {
+            let env = Walled { trams:host.and_then(|h|h.trams), stairs: &self.stairs, street: NativeEnvironment {
                 ground,
                 traffic: Some(traffic),
                 velocities: Some(&self.velocities),

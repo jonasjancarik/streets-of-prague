@@ -5734,6 +5734,7 @@ impl App {
                     crowd.update_owned_before_contacts(
                         &stream.navigation.walk,
                         if weighted {Some(&turn_density)} else {None},
+                        self.tram_service.owner.as_ref(),
                         $ground,
                         &bodies,
                         traffic,

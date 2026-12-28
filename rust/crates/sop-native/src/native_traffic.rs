@@ -1142,9 +1142,6 @@ impl NativeTraffic {
         if values.capacity()!=count{return Err(NetworkError::Limit("tram traffic snapshot capacity"))}
         self.tram_obstacles=values;self.tram_memory=Some(memory);Ok(())
     }
-    pub(super) fn rail_bodies(&self) -> &[[Obstacle; 21]] {
-        self.tram_obstacles.as_chunks::<21>().0
-    }
     /// Copy the genuine pre-Traffic frozen rail circles in source order. Complete
     /// validation precedes replacement, so a failed provider retains the last frame.
     pub fn set_trams(&mut self,values:&[Obstacle],ride:&sop_core::trams::Ride)->Result<(),NetworkError>{
