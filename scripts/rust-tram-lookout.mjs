@@ -56,7 +56,7 @@ export function lookout(pts){
       // three-metre margin. Include the approach from the side street
       // when it is on course to enter the swept width.
       const enters=left*across<0 && Math.abs(parallel)<.67 && Math.abs(across)>.8;
-      if(closest>11&&!enters)continue;
+      if(closest>11 && !enters && !(Math.abs(parallel)<.49 && left*across<0))continue;
       const meeting=Math.min(enters?3.2:2.2,Math.max(0,gap)/Math.max(1,speed-forward));
       // The rest of the 31 m car is still crossing after the cab
       // reaches this point. Look up to one more second into a side
@@ -84,8 +84,21 @@ export function lookout(pts){
       // on a clear parallel lane go, and never demand the rail brake here.
       const passing=rider && left<0 && -left<radius+2.35 && parallel>.88 &&
         forward>.45 && across>-.16 && forward<speed+1.5;
-      const caution=c.braking===true && ahead<39 && (oncoming||passing);
-      if(caution)limit=Math.min(limit,passing?Math.max(4.35,forward-.8):4.35);
+      const slowing=c.braking===true && ahead<39 && (oncoming||passing);
+      if(slowing)limit=Math.min(limit,passing?Math.max(4.35,forward-.8):4.35);
+      // A bicycle curling back towards the opposite rail can face away
+      // for two observations. Keep the handle off power until it settles.
+      const curling=rider && ahead<19 && Math.abs(yaw)>.86 &&
+        Math.abs(left)<radius+4.1 && Math.hypot(across,forward)>2;
+      if(curling)limit=Math.min(limit,2.25);
+      // A car can check its speed for a pedestrian and then start across
+      // the line again. Give it some room to accelerate into the crossing.
+      // This only eases the approach. A stationary queue cannot block us.
+      const t=Math.min(3.2,Math.max(0,gap)/Math.max(1,speed)+.75);
+      const starting=Math.abs(parallel)<.49 && left*across<0 && Math.abs(across)>.27 &&
+        Math.abs(left)<radius+Math.abs(across)*t+.68*t*t;
+      if(starting)limit=Math.min(limit,Math.max(3.4,Math.sqrt(2*brake*Math.max(0,gap-3-.55*speed))));
+      const caution=slowing||curling||starting;
       let brakeNow=false;
       if(conflicting){
         // A turning vehicle can stop broadside with its rear still on the
@@ -122,7 +135,13 @@ export function lookout(pts){
           Math.abs(across)>.6 && Math.abs(yaw)<.45;
         const intrusion=imminent || sweep || Math.abs(left)<radius && !separating;
         const active=previous.some(p=>p.brakeNow && p.id===c.id.slot && p.gen===c.id.generation);
-        const margin=gap+extra-1.42-.21*speed-.36*closing;
+        // A faster car overtaking us and cutting in still merits service
+        // braking. For an emergency decision credit only its first 300 ms
+        // of forward movement under immediate hard braking at 8 m/s².
+        const pullingAway=parallel>.955 && Math.abs(yaw)<.35 && forward>speed+1.5 &&
+          forward>3.5 && gap>2 && !c.braking;
+        const clearance=pullingAway ? Math.max(extra,forward*.30-.36) : extra;
+        const margin=gap+clearance-1.42-.21*speed-.36*closing;
         const reserve=active?Math.max(.7,.25*speed):0;
         brakeNow=intrusion && speed>1.1 && margin<speed*speed/(2*hard)+reserve;
         if(brakeNow)emergency=true;

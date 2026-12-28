@@ -343,9 +343,12 @@ It reads both the car and two-wheel pose lists. On an incident it also
 records bodies transferred out of traffic near the three sections. It
 allows for the gradient and controller travel on descents and waits for
 the tail of a turning car to clear the rails. It eases off when catching
-up with a braking rider on the right. For side streets it looks up
-to 3.2 seconds ahead, including possible contact just behind the cab.
-It keeps service braking for a car leaving the crossing and uses a small
+up with a braking rider on the right or watching a bicycle turn back
+across the track. For side streets it looks up to 3.2 seconds ahead,
+allowing for a slow car picking up speed and possible contact behind
+the cab. If an overtaking car cuts in, service braking continues. The
+emergency estimate credits up to 0.3 seconds of its forward movement
+under hard braking while the car is pulling away. The pilot uses a small
 release margin for an emergency stop against the same vehicle. The trace
 identifies the cause with `brakeNow` on individual vehicles. An imminent
 collision inside the estimated service

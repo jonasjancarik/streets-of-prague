@@ -148,6 +148,37 @@ test('keep off power between a turning SUV and a second vehicle from the same st
   assert.equal(straight(0,4.1,[suv],-.007).limit,Infinity);
 });
 
+test('stay off power while a fast turn curls back towards the opposite rail',()=>{
+  const rider={...car,kind:'bike',class:'bike',vx:-4.2,vy:2.4,x:12.9,y:4.7,
+    h:Math.acos(-.8),angular_velocity:1.31};
+  const scan=straight(0,2.5,[rider]);
+  assert(scan.cars[0].caution && !scan.emergency);
+  assert(scan.limit<=2.5);
+  assert.equal(straight(0,2.5,[{...rider,angular_velocity:.06}]).limit,Infinity);
+  const back={...rider,x:7.05,y:5.16,vx:-4.16,vy:-1.62,h:-Math.acos(-.976)};
+  assert(straight(0,3.3,[back]).emergency);
+  assert(!straight(0,2.25,[back]).emergency);
+});
+
+test('allow for a hesitant driver resuming a crossing at Národní divadlo',()=>{
+  const creep={...car,x:32,y:-10.4,h:Math.PI/2,vx:0,vy:1.28};
+  const early=straight(0,8,[creep]);
+  assert(early.cars[0].caution && early.limit<7.3 && !early.emergency);
+  assert.equal(straight(0,8,[{...creep,vy:0}]).limit,Infinity);
+  assert.equal(straight(0,8,[{...creep,vy:-1.3}]).limit,Infinity);
+  assert(straight(0,7.9,[{...creep,x:23.76,y:-8.96,vy:2.47}]).emergency);
+});
+
+test('service brake for the overtaking MPV while its tail is still pulling away',()=>{
+  const mpv={...car,class:'mpv',x:7.40,y:-3.10,
+    h:Math.acos(.994),vx:9.74,vy:1.28,angular_velocity:.154};
+  const sight=straight(0,3.62,[mpv]);
+  assert(sight.limit<1.6 && sight.cars[0].sweep && !sight.emergency);
+  for(const changed of [{vx:3.9},{braking:true},{angular_velocity:.49},{x:4}]){
+    assert(straight(0,3.62,[{...mpv,...changed}]).emergency);
+  }
+});
+
 test('the same obstruction on wet rails can require the emergency input sooner',()=>{
   const stalled={...car,x:16,y:0,vx:0};
   assert(!straight(0,5,[stalled],0,0).emergency);
