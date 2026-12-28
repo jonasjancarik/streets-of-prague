@@ -6,6 +6,7 @@ mod fittings;
 mod grab;
 mod header;
 mod moulding;
+mod seat;
 mod wings;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -1133,6 +1134,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     m.wings();
     m.overhead();
     m.cabinet();
+    m.seat();
     let lever = m.count as u32;
     m.controller();
     let blade = m.count as u32;

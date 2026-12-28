@@ -69,8 +69,11 @@ scroll up for up to 3× magnification around the direction of your gaze
 and back down for the full windscreen. Scrolling further down from the
 normal position pulls the eye up and back for an overview of both wings,
 similar to the photographs taken over the seat. The switches and controller
-still work. Scroll up to return to the seat. Each direction stops at the
-normal driving position before starting the other movement. A new shift
+still work. A second pullback moves just behind the upholstered headrest,
+as in [the photograph over the chair](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg).
+Lower the blind with the lower sunshade key under the mirror controls.
+Scroll up to return to the seat. Each direction stops at the normal
+driving position before starting the other movement. A new shift
 starts seated. The seated sight line is fitted to the
 [ČVUT measurements](tram-15t-references.md#view-over-the-nose).
 Check the space just in front of the tram with camera 5.

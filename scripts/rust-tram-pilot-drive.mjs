@@ -199,6 +199,24 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(panel().help);
      await click('Help');
      assert(!panel().help);
+     await click('ShadeDown');
+     await click('ShadeDown');
+     await advance({},38);
+     await capture('sunshade-over-seat');
+     const high=s.camera.eye;
+     await wheel(500);
+     await click('ShadeDown');
+     await advance({},24);
+     s=await shot('over-shoulder','eye',0,0);
+     assert.equal(panel().shade,.75);
+     assert.equal(s.camera.fov,fov);
+     assert(high[1]-s.camera.eye[1]>.12 && s.camera.eye[1]-eye[1]>.18);
+     for(const name of ['Open','ApexMenu','BatteryOn','Grip','ShadeUp']){
+       assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not behind seat '+name);
+     }
+     for(let i=0;i<3;i++)await click('ShadeUp');
+     await advance({},51);
+     assert.equal(panel().shade,0);
      await wheel(-500);
      s=await shot('seated-again','eye',0,0);
      assert.equal(s.camera.fov,fov);

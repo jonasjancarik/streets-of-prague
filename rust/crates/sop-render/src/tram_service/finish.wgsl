@@ -278,6 +278,28 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=.036*pow(shiny,72.)+.368*stripe+.12*skyline+.041*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
     }
+    if tag==87u {
+        // Moquette. Wrap a broken red and ochre band over the crown of the
+        // head support. Limit the fine loops by their projected footprint.
+        let u=p.z+.1*p.x;
+        let v0=p.y+.48*(p.x+.287)+.44*p.z*p.z;
+        let t=u+1.61*(v0-.18);
+        let wale=cos(u*567.)*.5+.5;
+        let loops=cos(u*4085.+v0*83.)*cos(v0*5260.);
+        let pile=loops*(1.-smoothstep(.00041,.0011,footprint));
+        let broken=1.-smoothstep(.028,.039,abs(t+.058));
+        let strip=1.-smoothstep(.011,.016,abs(t-.037));
+        let stripe=1.-smoothstep(.003,.005,abs(t-.076));
+        let backing=vec3f(.032,.030,.037)*(.79+.37*wale);
+        var yarn=mix(backing,vec3f(.315,.019,.012),max(broken,strip));
+        yarn=mix(yarn,vec3f(.397,.119,.024),broken*smoothstep(-.06,-.038,t));
+        yarn=mix(yarn,vec3f(.115,.108,.103),stripe);
+        let selvage=1.-smoothstep(.00058,.00146,abs(abs(p.z)-.134+.1*(p.y-.155)));
+        let loft=.74+.086*pile+.28*grain+.09*wale;
+        let edge=pow(1.-clamp(dot(n,v),0.,1.),3.)*.03;
+        let occlusion=.28+.64*smoothstep(-.12,.88,n.y);
+        return room*occlusion*(yarn*loft*(1.-.55*selvage)+sky*edge);
+    }
     if tag==86u {
         // Small satin plunger inset into the back of the right grab.
         let glint=pow(shiny,38.)*.15+.31*fresnel+.55*max(n.y,0.);
