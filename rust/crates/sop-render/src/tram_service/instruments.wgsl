@@ -17,14 +17,6 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
         at=vec3f(1.285-.206*yz.x-.121*yz.x*yz.x-.237*curve*curve+p.x,yz);
         at.y+=CAB_WINDOW_Y;
     }
-    if tag==52u {
-        let travel=f32((state.w>>8u)&255u)/255.;
-        let angle=-1.09*smoothstep(0.,1.,travel);
-        let hinge=vec2f(.208,1.525);
-        let q=p.xz-hinge;
-        let door=hinge+vec2f(q.x*cos(angle)-q.y*sin(angle),q.y*cos(angle)+q.x*sin(angle));
-        at=vec3f(door.x,p.y,door.y);
-    }
     let press=(flags>>17u)&127u;
     if (tag==12u || tag==53u || tag==72u || tag==9u) && p.y<-.9 {
         at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
@@ -49,6 +41,7 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
     if tag==79u && select(brake,rescue,p.z<0.) {at+=travel;}
     if tag==80u && u32(travel.z)==press {at.z+=pressure*travel.y;}
     if tag==86u && press==103u {at+=pressure*travel;}
+    if tag==96u && press==104u {at.z+=pressure*.0014;}
     return at;
 }
 

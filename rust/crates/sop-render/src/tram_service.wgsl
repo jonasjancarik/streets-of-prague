@@ -75,7 +75,9 @@ struct TramOutput {
         if pose.text.y>0. {at=vec3f(0.);}
     }
     if o.surface==1u && pose.text.y>0. {
-        o.settings.z=u32(pose.text.z);
+        // High bit marks ONLY the staffed leading body. Other sections
+        // also have a side wall at x = 3.9 m.
+        o.settings.z=u32(pose.text.z)|2147483648u;
         let switches=u32(pose.text.y)-1u;
         if p.x>5. && p.y<1.1 && glow>2. {
             let beam=switches&3u;
@@ -132,6 +134,25 @@ struct TramOutput {
         }
         var normal=n;
         at=cab_motion(p,n,opening,pressure,u32(glow),o.caption,o.settings,bitcast<f32>(pose.control));
+        if u32(glow)==52u || u32(glow)==97u {
+            // Door leaf and its glass share the exact same pivot. The rails
+            // and the independent door switch are fixed to the car.
+            let fraction=f32((o.settings.w>>8u)&255u)/255.;
+            let a=-1.53*smoothstep(0.,1.,fraction);
+            let rot=mat2x2f(cos(a),sin(a),-sin(a),cos(a));
+            let pin=vec2f(.207,1.567);
+            let q=pin+rot*(p.xz-pin);
+            at=vec3f(q.x,p.y,q.y);
+            let xz=rot*n.xz;
+            normal=vec3f(xz.x,n.y,xz.y);
+            if u32(glow)==97u {
+                // Transparent range of the same desk. Side-pane coordinates
+                // stay attached to the glass while the rain and clock run.
+                o.surface=10u;
+                o.local=p+vec3f(3.935,1.878,-.34);
+                o.settings=vec4u(1u+u32(pose.text.w*60.),0u,o.settings.w,0u);
+            }
+        }
         if u32(glow)==95u {
             // Expected deflection under the current longitudinal effort.
             // Rotate the bows, blades and tabs together around the shank.
@@ -180,20 +201,24 @@ if i.surface==7u {
 if i.surface==8u {
     return source_apply_fog(vec4f(saloon_passenger(i,v),1.),i.depth);
 }
+let footprint=length(fwidth(i.local));
+if i.surface==10u {
+    return cab_glass(i,normalize(i.local_n),v,footprint);
+}
+// Cut the interior lining as well as the continuous side window. This must
+// run before the material override on the saloon dado and sill.
+let front_cab=(i.surface==1u && (i.settings.z&2147483648u)!=0u) ||
+              (i.surface==2u && i.settings.x!=0u);
+if front_cab && i.local.x>3.60 && i.local.x<4.143 && i.local.z>1.088 &&
+   i.local.y>.286 && i.local.y<2.59 {discard;}
 if i.surface==1u && i.settings.w!=0u && i.local.y<3.01 &&
     i.local.y>.38 && abs(i.local.z)<1.198 && i.glow>0. {
     let lightness=saloon_fitting(i,v);
     if lightness.a>0. {return source_apply_fog(lightness,i.depth);}
 }
-// The standard shell has a single continuous side pane. Clear only the
-// driver's right-hand doorway, between the first passenger door and mirror.
-if (i.surface==1u || i.surface==2u) && ((i.settings.z>>8u)&255u)!=0u &&
-    i.local.x>3.60 && i.local.x<4.143 && i.local.z>1.088 &&
-    i.local.y>.665 && i.local.y<2.61 {discard;}
-let footprint=length(fwidth(i.local));
 if i.surface==2u && i.settings.x!=0u && i.local.x>3.32 {
     let section_eye=dot(camera.eye.xyz-i.world,i.forward)+i.local.x;
-    if abs(section_eye-3.799)<.35 && i.depth<2.6 {
+    if section_eye>3.32 && section_eye<4.2 && i.depth<2.6 {
         return cab_glass(i,n,v,footprint);
     }
 }

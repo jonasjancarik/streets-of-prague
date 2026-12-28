@@ -3,6 +3,7 @@
 use super::*;
 
 mod caps;
+mod door;
 mod fittings;
 mod grab;
 mod header;
@@ -404,6 +405,7 @@ impl Mesh<'_> {
                 button,
                 Bell | Grip
                     | RailAnnounce
+                    | CabDoorToggle
                     | Flash
                     | TurnLeft
                     | TurnRight
@@ -597,56 +599,7 @@ impl Mesh<'_> {
                 [0., 0., 1., 1.],
             );
         }
-        // Separate right-hand door, hinged at the front. X/Z rotate together in
-        // cab_motion, independently of the six passenger thresholds.
-        for x in [-0.321, 0.194] {
-            self.block(vec3(x, 0.155, 1.525), vec3(0.029, 0.927, 0.048), RUBBER, 52);
-        }
-        self.block(
-            vec3(-0.064, -0.824, 1.525),
-            vec3(0.543, 1.08, 0.052),
-            GREY,
-            52,
-        );
-        self.block(
-            vec3(-0.064, -0.306, 1.525),
-            vec3(0.543, 0.066, 0.089),
-            BLACK,
-            52,
-        );
-        self.block(
-            vec3(-0.064, 0.598, 1.525),
-            vec3(0.543, 0.041, 0.048),
-            BLACK,
-            52,
-        );
-        self.block(
-            vec3(-0.236, -0.415, 1.484),
-            vec3(0.072, 0.101, 0.036),
-            BLACK,
-            52,
-        );
-        self.tube(
-            vec3(-0.269, -0.414, 1.456),
-            vec3(-0.129, -0.414, 1.456),
-            0.011,
-            STEEL,
-            52,
-            10,
-        );
-        self.block(
-            vec3(-0.064, -1.318, 1.441),
-            vec3(0.543, 0.036, 0.21),
-            DARK,
-            VINYL,
-        );
-        self.block(
-            vec3(-0.064, -1.295, 1.401),
-            vec3(0.505, 0.006, 0.099),
-            STEEL,
-            SATIN,
-        );
-        self.place(Vec3::ZERO, Quat::IDENTITY);
+        self.entrance();
         // Rounded scuttle. The upper face disappears behind the desk when seated.
         self.block(
             vec3(1.01, -0.414, 0.34),
@@ -1198,7 +1151,7 @@ impl Mesh<'_> {
         );
     }
 }
-pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
+pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::super::CAB_RANGES] {
     let (out, tail) = vertices.split_at_mut(UNIQUE);
     let mut m = Mesh {
         out,
@@ -1229,10 +1182,13 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
     m.face(local(3, 145, 124, 0.0045), 0.180, 0.132, BLACK, 2);
     let traveller = m.count as u32;
     m.traveller();
+    let pane = m.count as u32;
+    m.entrance_glass();
     [
         (0, lever),
         (lever, blade - lever),
         (blade, traveller - blade),
-        (traveller, m.count as u32 - traveller),
+        (traveller, pane - traveller),
+        (pane, m.count as u32 - pane),
     ]
 }

@@ -91,8 +91,8 @@ fn cab_reflection(i:TramOutput,n:vec3f,v:vec3f,sky:f32,dust:f32)->vec3f {
 }
 
 fn cab_glass(i:TramOutput,n:vec3f,v:vec3f,pixel:f32)->vec4f {
-    let p=i.local.zy;
     let windshield=i.local.x>4.5;
+    let p=select(i.local.xy,i.local.zy,windshield);
     let time=f32(i.settings.x-1u)/60.;
     let front=select(0.,1.,windshield);
     let sky=1.-lamp_frame.control.y;

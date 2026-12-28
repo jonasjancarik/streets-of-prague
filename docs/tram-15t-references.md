@@ -90,6 +90,18 @@ Compare the lower step, exterior mirror height, window mullions and blade
 position. [The later left side](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-zvenku.jpg)
 shows 9401 in a special livery. Use it for geometry only.
 
+The [DPP training notes, pp. 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6)
+describe an outward-opening driver's door that increases the swept width.
+They distinguish the push-button at that door from the controls on
+the left panel. Both the red close button and tipping the controller
+right can close the cab along with the passenger doors. The
+[Škoda interview on Busportal](https://busportal.cz/clanek/skodovak-kveten-2008-tramvaj-ma-byt-jednim-ze-symbolu-prahy-4891)
+places the external steps over the bogie. The two treads below the
+threshold follow the side view of 9261. The game uses a front hinge,
+an estimated 88° arc and a one-second stroke. The exact linkage,
+position, colour and icon of the inside switch are unconfirmed.
+External chip access and the emergency locking pin are outside this model.
+
 ### View over the nose
 
 Barbora Hájková, ČVUT Faculty of Transportation Sciences, 2015,

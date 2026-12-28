@@ -103,6 +103,7 @@ define_controls! {
     ApexOperations = (3, 145, 121, 169, 22),
     MirrorRelease = (1, 39, 227, 19, 19),
     RailAnnounce = (7, 0, 0, 36, 26),
+    CabDoorToggle = (8, 0, 0, 38, 38),
 }
 
 pub(super) const TILES: [(i32, i32, i32, i32); 7] = [

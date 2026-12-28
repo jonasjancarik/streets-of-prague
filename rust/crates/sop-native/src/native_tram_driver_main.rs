@@ -258,7 +258,8 @@ impl App {
             p.startup.held_s=0.;
         }
         if (p.supply==Supply::Disconnected || p.starting()) &&
-           !matches!(button,BatteryOn|BatteryOff|Emergency|CabDoorClose|Close){return Ok(());}
+           !matches!(button,BatteryOn|BatteryOff|Emergency|CabDoorClose|Close)
+           && !(button==CabDoorToggle && p.cab_open) {return Ok(());}
         if !p.apex_powered() && matches!(button,
             Announce|RailAnnounce|ApexAnnounce|ApexDispatch|ApexMenu|ApexStop|ApexDestination|
             Distress|ApexTraffic|ApexVehicle|ApexOperations) {
@@ -270,7 +271,7 @@ impl App {
                 BellPedal | SandPedal => TramKey::Pedal,
                 Volume => TramKey::Preview,
                 Emergency | Rescue | BatteryOn | BatteryOff => TramKey::Latch,
-                Open | First | Close | Release | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
+                Open | First | Close | Release | CabDoorToggle | TurnLeft | TurnRight | Sander | Bell | Grip | Flash => TramKey::Cap,
                 _ => TramKey::Membrane,
             });
         }
@@ -304,8 +305,10 @@ impl App {
             },
             FootUp => p.footrest=(p.footrest+1).min(4),
             FootDown => p.footrest=p.footrest.saturating_sub(1),
-            CabDoorOpen => {if v.speed==0. {p.cab_open=true;}}
-            CabDoorClose => p.cab_open=false,
+            CabDoorOpen | CabDoorClose | CabDoorToggle => {
+                let open=button==CabDoorOpen || (button==CabDoorToggle && !p.cab_open);
+                c.request_cab(open,v.speed);
+            }
             Volume => {p.volume=(p.volume+1)%4;p.volume_left=2.;}
             Help => p.help=!p.help,
             PointCoast | PointThrow => {

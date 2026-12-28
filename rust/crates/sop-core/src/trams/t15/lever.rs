@@ -51,6 +51,20 @@ impl Panel {
 }
 
 impl Controller {
+    /// The cab switch is separate from all passenger door releases.
+    /// Closing is always possible. A stopped car on a downhill roll
+    /// release or with a live traction request is not yet parked.
+    pub fn request_cab(&mut self, open: bool, speed: f64) {
+        if !open
+            || (speed == 0.
+                && self.grip_position(speed) == -1.
+                && self.panel.supply != Supply::Disconnected
+                && !self.panel.starting())
+        {
+            self.panel.cab_open = open;
+        }
+    }
+
     /// A rightward tap has a single effect. Passenger exchange itself
     /// stays with the door command owner, including warning and obstruction.
     pub fn tip_right(&mut self, speed: f64, open: bool, locked: bool) -> bool {
@@ -63,8 +77,11 @@ impl Controller {
             p.vigilance.acknowledge();
         } else if speed > 0. {
             p.limit = 0;
-        } else if open {
-            return true;
+        } else if open || p.cab_open {
+            // The controller can be tipped even when only the driver's
+            // door is open. Do not release the holding brake on this tap.
+            p.cab_open = false;
+            return open;
         } else if !locked
             && !p.interlocked()
             && !p.vigilance.tripped
@@ -196,6 +213,41 @@ mod tests {
             assert!(!c.emergency_latched);
         }
     }
+    #[test]
+    fn jamb_and_tip_obey_the_parked_position_and_the_whole_door_stroke() {
+        let mut c = Controller::default();
+        c.grade = -0.024;
+        c.request_cab(true, 0.01);
+        assert!(!c.panel.cab_open);
+        c.handle = 0.1;
+        c.request_cab(true, 0.);
+        assert!(!c.panel.cab_open);
+        c.handle = 0.;
+        c.roll_release = 0.2;
+        c.request_cab(true, 0.);
+        assert!(!c.panel.cab_open);
+        c.roll_release = 0.;
+        c.request_cab(true, 0.);
+        assert!(c.panel.cab_open);
+        c.tick_panel(0.5);
+        assert_eq!(c.panel.cab_stroke, 0.5);
+        assert!(!c.tip_right(0., false, false));
+        assert!(!c.panel.cab_open);
+        assert_eq!(c.roll_release, 0.);
+        c.tick_panel(0.25);
+        assert!(c.panel.interlocked());
+        assert_eq!(c.step(0., 1. / 60., 1., false), 0.);
+        c.request_cab(true, 0.);
+        assert!(c.tip_right(0., true, true));
+        assert!(!c.panel.cab_open);
+        c.tick_panel(0.26);
+        assert_eq!(c.panel.cab_stroke, 0.);
+        assert!(!c.panel.interlocked());
+        c.panel.supply = Supply::Disconnected;
+        c.request_cab(true, 0.);
+        assert!(!c.panel.cab_open);
+    }
+
     #[test]
     fn lateral_tap_performs_one_action_and_respects_interlocks() {
         let mut c = Controller::default();

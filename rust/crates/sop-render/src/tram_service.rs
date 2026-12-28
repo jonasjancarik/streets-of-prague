@@ -18,7 +18,9 @@ mod vertices;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const SALOON: usize = cab::WIPER + 1;
-const DRAWS: usize = SALOON + 1;
+const CAB_PANE: usize = SALOON + 1;
+const DRAWS: usize = CAB_PANE + 1;
+const CAB_RANGES: usize = DRAWS - cab::DESK;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
 const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
@@ -294,6 +296,12 @@ impl Frame {
             self.ranges[SALOON]=input.len() as u32..self.rows.len() as u32;
         }
         self.status.saloon_figures=self.rows.len()-input.len();
+        if driver.is_some() {
+            // The one transparent cab range uses the very same pose and
+            // door fraction as the opaque leaf. No new instance or upload.
+            self.surfaces[CAB_PANE]=Surface::Glass;
+            self.ranges[CAB_PANE]=self.ranges[cab::DESK].clone();
+        }
         self.input.clear();
         self.input.extend_from_slice(input);
         self.status.sequence += 1;
@@ -393,7 +401,7 @@ impl ReadyTrams {
                 }
                 let (first, count) = self.geometry[d];
                 if d>=cab::DESK {
-                    // The last four draws use cab-relative indices. Rebase
+                    // The last draws use cab-relative indices. Rebase
                     // the slice so the portable path needs no baseVertex.
                     if !indexed {
                         let split=body+cab::INDEX_OFFSET;

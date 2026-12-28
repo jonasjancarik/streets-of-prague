@@ -20,7 +20,7 @@ pub(super) const VERTICES: usize = UNIQUE + TAIL;
 pub(super) const INDEX_OFFSET: u64 = (UNIQUE * super::vertices::STRIDE) as u64;
 pub(super) const BYTES: u64 = INDEX_OFFSET + (TAIL * size_of::<Vertex>()) as u64;
 const _: () = assert!(UNIQUE < u16::MAX as usize && INDEX_OFFSET.is_multiple_of(4));
-pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 4] {
+pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::CAB_RANGES] {
     geometry::fill(vertices)
 }
 
@@ -289,6 +289,7 @@ const BELL: Vec3 = vec3(0., 0.195, 0.036);
 const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
 const GRAB_TRAVEL: f32 = 0.003;
 const DECK: f32 = -1.160;
+const JAMB: Vec3 = vec3(-0.385, -0.369, 1.392);
 const TREAD: f32 = -0.988;
 const PLATE_HALF: f32 = 0.022;
 const PEDAL_OFFSET: f32 = 0.174;
@@ -515,6 +516,12 @@ impl Panel {
                 * DMat4::from_translation((BELL - Vec3::Z * travel).as_dvec3())
                 * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
         }
+        if key == Button::CabDoorToggle {
+            return self.clip * DMat4::from_rotation_translation(
+                glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+                (JAMB + Vec3::Z * travel).as_dvec3(),
+            );
+        }
         if key == Button::RailAnnounce {
             // The hand wraps over the top of the grab. Pick the near
             // lip directly in front of the small button on its inside.
@@ -623,6 +630,7 @@ mod tests {
                 (0., -0.35),
                 (0.74, -0.35),
                 (1.45, -1.85),
+                (8., -2.),
                 (0., -1.6),
             ] {
                 let v = DMat4::look_to_rh(glam::DVec3::ZERO, dvec3(1., pitch, yaw), glam::DVec3::Y);
@@ -747,11 +755,17 @@ mod tests {
         assert!(count <= points.len());
         // Lamps include 90..94, buttons use 100 + an index below 128.
         // These must never reach the traveller branch in vs_tram.
-        let (interior, _) = ranges[3];
+        let (interior, people) = ranges[3];
+        let (pane, glass) = ranges[4];
+        assert_eq!(glass, 6);
         for (index, &id) in active.iter().enumerate() {
             assert_eq!(
                 points[usize::from(id)].glow == 256.,
-                index >= interior as usize
+                (interior..interior + people).contains(&(index as u32))
+            );
+            assert_eq!(
+                points[usize::from(id)].glow == 97.,
+                (pane..pane + glass).contains(&(index as u32))
             );
         }
         for tri in active.chunks_exact(3) {

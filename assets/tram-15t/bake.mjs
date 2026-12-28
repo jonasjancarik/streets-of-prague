@@ -21,7 +21,7 @@ FootUp FootDown CabDoorOpen CabDoorClose Volume Help PointCoast PointThrow Sande
 ApexDispatch ApexMenu ApexAnnounce ApexStop ApexDestination
 ClimatePower ClimateMode ClimateFan ClimateVents ClimateFresh ClimateDown ClimateUp
 SalonLamps SalonAuto CollectorUp CollectorDown OisReset Grip Flash
-Distress ApexTraffic ApexVehicle ApexOperations MirrorRelease RailAnnounce`.split(/\s+/);
+Distress ApexTraffic ApexVehicle ApexOperations MirrorRelease RailAnnounce CabDoorToggle`.split(/\s+/);
 // Cumulative minutes in each direction from DPP, issue of 4 January 2027.
 // See docs/tram-15t-references.md. Both pairs of Žižkov platforms are
 // booked calls, even though each pair shares one atlas glyph strip.

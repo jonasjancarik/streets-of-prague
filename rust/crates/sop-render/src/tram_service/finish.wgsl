@@ -321,6 +321,27 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             (.55+.45*smoothstep(-.17,.029,p.x))*(1.-.7*smoothstep(.204,.261,abs(u))),pan);
         return room*shade*(yarn*nap+fuzz);
     }
+    if tag==52u {
+        let q=p.xy-vec2f(-.064,-.801);
+        let edge=1.-smoothstep(.20,.268,abs(q.x));
+        let kick=select(0.,1.,p.y< -1.01 && p.z<1.50);
+        let ribs=(.5+.5*cos(p.y*703.))*(1.-smoothstep(.002,.006,footprint));
+        let pads=length(vec2f(abs(p.x+.1625)-.0925,p.y+.64));
+        let shade=.6+.4*smoothstep(.021,.071,pads);
+        let metal=select(.017,.153,i.c.x>.255);
+        let gloss=sky*day*(.013+.09*fresnel+metal*pow(shiny,29.));
+        let ambient=.68+.32*edge-.24*kick*ribs;
+        return (i.c*(1.+grain*.07)*ambient*room+gloss)*shade;
+    }
+    if tag==96u {
+        // Pair of opposed door chevrons engraved in the amber plunger.
+        let q=abs((p.xy-vec2f(-.385,-.369))/.019);
+        let mark=max(abs(q.x+.86*q.y-.686)-.11,q.y-.442);
+        let icon=1.-smoothstep(-.044,.061,mark);
+        let lit=(i.settings.w&8388608u)!=0u;
+        let light=select(.012,.43,lit)+select(0.,.26,slot==104u);
+        return (i.c*(room+light)+sky*day*(.086*pow(shiny,31.)+.043*fresnel))*(1.-.94*icon);
+    }
     if tag==86u {
         // Small satin plunger inset into the back of the right grab.
         let glint=pow(shiny,38.)*.15+.31*fresnel+.55*max(n.y,0.);

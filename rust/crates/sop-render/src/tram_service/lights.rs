@@ -254,6 +254,8 @@ mod tests {
                 let blade=Instance{draw:cab::WIPER,..desk};
                 frame.prepare(&source,&[lever,desk,blade])?;
                 let hud=frame.rows[frame.ranges[cab::DESK].start as usize];
+                assert_eq!(frame.ranges[super::CAB_PANE],frame.ranges[cab::DESK]);
+                assert_eq!(frame.surfaces[super::CAB_PANE],Surface::Glass);
                 assert_eq!(hud.control,0xff800000);
                 assert_eq!(hud.aft,0xfeabcdef);
                 let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];

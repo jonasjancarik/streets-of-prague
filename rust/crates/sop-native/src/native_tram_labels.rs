@@ -168,6 +168,7 @@ pub(super) fn caption(
         FootDown => ("Lower footrest", "Snížit podnožku"),
         CabDoorOpen => ("Open cab door", "Otevřít dveře kabiny"),
         CabDoorClose => ("Close cab door", "Zavřít dveře kabiny"),
+        CabDoorToggle => ("Cab door at pillar", "Otevřít / zavřít dveře kabiny"),
         Volume => ("Display alert level", "Hlasitost displeje"),
         Help => ("Diagnostic help", "Nápověda při závadě"),
         PointCoast => ("Points 0 / coast", "Výhybka 0 a výběh"),

@@ -90,9 +90,12 @@ Check the space just in front of the tram with camera 5.
   a 60 s self-test, then shows the gauges. Select ZAPNUTO, then TRAKCE.
   A normal shift handover skips this sequence. The cab HUD shows the hold,
   cooldown and startup times in simulation seconds.
-  The upper K key opens the cab door at rest, the lower one closes it.
-  Red passenger close also closes the cab. The door blocks power through
-  the last part of its travel. The footrest has five positions. Each of
+  The upper K key opens the cab door when stopped with the controller
+  parked, the lower one closes it. Look right to use the amber button on
+  the rear door pillar. A second press reverses the moving leaf. The red
+  passenger close button or tipping the controller to the right closes
+  the cab as well. If only the cab is open this does not release the
+  holding brake on a slope. Traction stays blocked until the door seats. The footrest has five positions. Each of
   the three heating circuits has its own ten-minute timer in the game.
 * **Door cluster** on the right, top row. Green opens all doors at a stop
   or cancels an active warning. Red warns and closes. On the lower row,
@@ -360,7 +363,7 @@ runs lines 9, 10 and 15 on their mapped track through Anděl at 60 Hz.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
-settings. It waits for the scheduled 15T, exercises all 103 controls using
+settings. It waits for the scheduled 15T, exercises all 104 controls using
 pointer events, drives with throttle and brake inputs and serves each of
 the six stops before handing the vehicle back. The trace in `pilot.jsonl`
 includes battery contact times, energy readings, passenger transfers, vehicle mass, door operations,
@@ -375,7 +378,7 @@ the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`
-to position the isolated foot save at Újezd for a shorter test of all 103
+to position the isolated foot save at Újezd for a shorter test of all 104
 controls and handover, or combine
 `--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
 captures and `--clean` to omit the HUD from the PNGs only. For a separate

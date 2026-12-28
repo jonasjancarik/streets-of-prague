@@ -85,7 +85,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  const clicked=new Set();
  const layout=(await call({op:'status'})).pointer_ui.tram_keys;
- if(!routeOnly)assert.equal(layout.length,103);
+ if(!routeOnly)assert.equal(layout.length,104);
  const panel=()=>manual().t15.panel;
  const meters=()=>panel().electrical;
  const checkPower=()=>{
@@ -114,7 +114,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      // the current aspect and the bell travels with the parked handle.
      const left=['Bell','Flash','Grip','Rescue','Distress','CabHalf','CabReading','CabOff','CabFull','Traction','Standby','SystemOff','BatteryOn','BatteryOff','HeatGlass','HeatMirrors','HeatFoot','FootUp','FootDown'].includes(name);
      const rack=/^(Climate|Collector|Salon|Ois)/.test(name);
-     s=await shot('look-'+name,'eye',rack ? -.86 : left ? .62 : -.62,rack ? -.69 : -.25);
+     const jamb=name==='CabDoorToggle';
+     s=await shot('look-'+name,'eye',jamb ? -1.72 : rack ? -.86 : left ? .62 : -.62,rack ? -.69 : -.25);
      points=s.pointer_ui?.tram_panel;
    }
    assert(points?.[index],'key not visible '+name+' '+JSON.stringify(points));
@@ -142,7 +143,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(s.pointer_consumed);
    };
    clicked.add('Grip');
-   if(travel==='tip'){
+   if(travel==='cab-tip'){
+     await move(.5,0);
+     assert(panel().tilt>0 && !panel().cab_open);
+     assert(!manual().locked && !run().warning && !manual().t15.roll_release);
+   }else if(travel==='tip'){
      await move(.5,0);
      assert(panel().tilt>0 && run().warning>0);
      await move(.75,.6);
@@ -268,12 +273,29 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().cab_stroke,1);
    await drag('blocked');
    s=await shot('cab-door','eye',-1.6,-.26);
+   assert(s.pointer_ui.tram_panel[layout.indexOf('CabDoorToggle')]);
+   await click('CabDoorToggle');
+   assert(!panel().cab_open && !manual().locked);
+   await advance({throttle:1},24);
+   s=await shot('cab-ajar','eye',-1.6,-.26,1,6);
+   assert(actor().speed===0 && panel().cab_stroke>.45 && panel().cab_stroke<.55);
+   await click('CabDoorToggle');
+   assert(panel().cab_open && !manual().locked);
+   await advance({},36);
+   assert.equal(panel().cab_stroke,1);
    await capture('cab-interlock');
    await click('CabDoorClose');
    await advance({throttle:1},30);
    assert.equal(actor().speed,0);
    assert(panel().cab_stroke>0);
    await advance({},42);
+   assert.equal(panel().cab_stroke,0);
+   s=await shot('cab-closed','eye',-1.6,-.26);
+   await click('CabDoorToggle');
+   assert(panel().cab_open && !manual().locked);
+   await advance({},60);
+   await drag('cab-tip');
+   await advance({},65);
    assert.equal(panel().cab_stroke,0);
    s=await shot('switches','eye',.58,-.16);
    await click('BatteryOff');
@@ -287,6 +309,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await advance({},Math.ceil(panel().equipment.cooling_s*60)+2);
    }
    assert.equal(panel().supply,'Disconnected');
+   await click('CabDoorToggle');
+   assert(!panel().cab_open);
    await click('Distress');
    assert.equal(panel().radio.channel,'Idle');
    await click('RailAnnounce');

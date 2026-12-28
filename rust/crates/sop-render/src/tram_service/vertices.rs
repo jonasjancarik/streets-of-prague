@@ -41,7 +41,7 @@ impl Packed {
 
 /// Keep writes linear on write-combined mappings. Reuse one small batch
 /// for the source, complete group markings and the local indexed draws.
-pub(super) fn write(source: &PreparedTrams, mut copy: impl FnMut(usize, &[u8])) -> [(u32, u32); 4] {
+pub(super) fn write(source: &PreparedTrams, mut copy: impl FnMut(usize, &[u8])) -> [(u32, u32); super::CAB_RANGES] {
     let mut batch = vec![Packed::zeroed(); BATCH];
     let mut pack = |offset: usize, vertices: &[Vertex], mark: Option<f32>| {
         for (i, chunk) in vertices.chunks(BATCH).enumerate() {
