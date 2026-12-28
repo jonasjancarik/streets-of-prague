@@ -163,8 +163,17 @@ impl Passengers {
     pub fn at_vehicle(&self, service: &Service, id: TramId) -> Option<usize> {
         let v = service.actor(id)?;
         if v.on_duty() {
-            if service.line_for(v).stop_gap(v).abs() > 9. { return None; }
-            return self.stops.iter().position(|s| s.route == v.line && s.halt == v.halt);
+            let line = service.line_for(v);
+            if line.stop_gap(v).abs() > 9. { return None; }
+            // The sign index keeps one representative for coincident stops
+            // across lines. Resolve the scheduled marker by the same rule as
+            // new(), never by the approach direction or the current cab pose.
+            let halt = &line.halts[v.halt];
+            let p = line.at(halt.station);
+            return self.stops.iter().position(|s| {
+                service.lines()[s.route].halts[s.halt].name == halt.name
+                    && (s.part.x - p.x).hypot(s.part.y - p.y) <= 12.
+            });
         }
         let front = service.path_at(v, v.station + HALF);
         self.facing_stop(front, 9.)
@@ -205,6 +214,20 @@ impl Passengers {
             || self.at_vehicle(service, id).is_none()
         {
             return Ok(false);
+        }
+        // Reopening at the same platform must not create another group
+        // of people or draw from the world RNG a second time.
+        if let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut())
+            && d.duty.as_ref().is_some_and(|run| run.exchanged) {
+            self.vehicle = Some(id);
+            self.open_requested = None;
+            self.timer = 0.;
+            self.leaving = 0;
+            self.pending = None;
+            self.step_dt = None;
+            d.doors = true;
+            d.locked = true;
+            return Ok(true);
         }
         if crowd.tram_available()<7 || crowd.pending().is_some() {self.open_requested=Some(id);return Ok(false);}
         self.open_requested=None;

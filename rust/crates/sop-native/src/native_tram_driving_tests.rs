@@ -54,6 +54,8 @@ fn actual_driver(){
     v.halt = first;
     v.station = route.halts[first].station-sop_core::trams::HALF;
     for (i,name) in ["Anděl","Arbesovo náměstí","Švandovo divadlo","Újezd","Národní divadlo","Národní třída"].iter().enumerate() {
+        let sign = owner.passengers.at_vehicle(&owner.service,id).expect("shared platform must permit door release");
+        assert_eq!(owner.passengers.name(&owner.service,sign),*name);
         let v = owner.service.actor_mut(id).unwrap();
         assert_eq!(route.halts[v.halt].name,*name);
         assert!(route.stop_gap(v).abs()<=9. && v.speed==0.);
