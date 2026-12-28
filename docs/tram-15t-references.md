@@ -367,6 +367,12 @@ and estimated physics are documented separately and are not operating instructio
   The corresponding black key has no verified function in these sources
   and has no command in the simulation.
   The page also covers mirror adjustment and the emergency brake display.
+  [Page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8)
+  identifies the mirror heater. The game places the centre of each
+  reflection at the glass of the [modelled housing](../rust/crates/sop-render/src/tram_service/cab/geometry/wings.rs).
+  Its central ray follows the actual eye height and the two-axis trim.
+  The convex field of view, edge distortion, heating response and rain
+  film are estimates. The inset and the large view use the same lens.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the passenger handset, white
   radio microphone, separate coiled leads and seven cab

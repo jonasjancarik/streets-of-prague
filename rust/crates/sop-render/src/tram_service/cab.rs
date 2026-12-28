@@ -385,14 +385,19 @@ fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
     )
 }
 
-/// Anchor on the exterior model's two dark housings. Position in
-/// millimetres measured against the authored cab datum, then rotate the
-/// reflecting face part-way inwards, toward the seated driver's eye.
-pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
+/// Mount shared by the moulded housing and its rear view. Pan and tilt
+/// calibrate the reflected ray at the default seated eye. The housing
+/// stays still when the driver adjusts the glass inside it.
+pub(super) fn mirror_plane(side: usize, [pan, tilt]: [f64; 2]) -> (DVec3, DVec3) {
     let s = if side == 0 { -1. } else { 1. };
     let middle = dvec3(0.5737, 0.353 + view::WINDOW, 0.34 + s * 1.39);
     let toward = (view::SEATED - middle).normalize();
-    let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
+    let behind = dvec3(-1., -0.31 + tilt, s * 0.185 + pan).normalize();
+    (middle, (toward + behind).normalize())
+}
+
+pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
+    let (middle, normal) = mirror_plane(side, [0.; 2]);
     let right = DVec3::Y.cross(normal).normalize();
     let up = normal.cross(right);
     middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)

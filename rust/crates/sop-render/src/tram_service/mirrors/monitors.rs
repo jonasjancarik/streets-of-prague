@@ -30,7 +30,8 @@ pub(crate) struct Plan {
     cab: DMat4,
     parts: [DMat4; 3],
     trim: [[f64; 2]; 2],
-    heated: bool,
+    water: u32,
+    clock: u32,
     // Programme, intensity and F-page flag, copied from the lever pose.
     controls: u32,
 }
@@ -118,8 +119,9 @@ impl ReadyTrams {
             cab,
             parts,
             trim,
-            heated: aux & 8 != 0,
-            controls: channels >> 8,
+            water: (channels >> 15) & 63,
+            clock: (desk.instruments[3] * 32.) as u32 & 511,
+            controls: (channels >> 8) & 127,
         })
     }
 }
@@ -162,13 +164,13 @@ impl Views {
                 let face = wing(mount, x, y);
                 return Vertex {
                     position: (clip * plan.cab * face.extend(1.)).as_vec4().to_array(),
-                    settings: (u32::from(plan.heated) << 24) | (1 << 25),
+                    settings: plan.mirror_glass(mount),
                 };
             }
             if self.display == Display::Mirrors {
                 return Vertex {
                     position: [(x * 2. - 1.) as f32, (1. - y * 2.) as f32, 0., 1.],
-                    settings: u32::from(plan.heated) << 24,
+                    settings: plan.mirror_glass(side),
                 };
             }
             let slot = if matches!(self.display, Display::Desk(_)) {
@@ -211,6 +213,11 @@ impl Views {
 }
 
 impl Plan {
+    /// Keeping the low 16 bits zero selects the mirror fragment.
+    fn mirror_glass(&self, side: usize) -> u32 {
+        (self.water << 16) | ((side as u32) << 22) | (self.clock << 23)
+    }
+
     /// A single pose publication can be drawn repeatedly between ticks.
     /// Include every strip of AUTO4 so advancing the strip at draw time
     /// cannot remove people from a camera looking away from the driver.
@@ -289,19 +296,25 @@ impl Plan {
                 )
             }
             _ => {
-                let side = if i == 0 { -1. } else { 1. };
-                let [pan, tilt] = self.trim[i];
-                (
-                    self.cab,
-                    dvec3(1.05, 0.68 + cab::view::WINDOW, 0.34 + side * 1.72),
-                    dvec3(-1., -0.31 + tilt, side * 0.185 + pan),
-                    1.13,
-                )
+                // Trace the centre ray from the current driver's eye onto
+                // the silvered face. Use the same origin when selecting
+                // pedestrians and drawing the reflection. The convex
+                // field beyond the centre is approximated in mirrors.wgsl.
+                let (centre, normal) = cab::mirror_plane(i, self.trim[i]);
+                let eye = self.cab.inverse().transform_point3(origin.into());
+                let ray = (centre - eye).try_normalize().unwrap_or(-normal);
+                let reflected = ray - 2. * ray.dot(normal) * normal;
+                (self.cab, centre, reflected, 1.13)
             }
         };
         let eye = part.transform_point3(position);
         let direction = part.transform_vector3(dir);
-        let view = DMat4::look_to_rh(eye, direction, DVec3::Y);
+        let up = if channel == 0 {
+            part.y_axis.truncate().normalize()
+        } else {
+            DVec3::Y
+        };
+        let view = DMat4::look_to_rh(eye, direction, up);
         // Pixel aspect on the render target intentionally differs from the
         // physical display. Project to the final panel aspect in all modes.
         let aspect = match self.display {
@@ -347,6 +360,74 @@ mod tests {
             );
             assert!(wing(side, 0., 0.).y > wing(side, 0., 1.).y);
             assert!(wing(side, 0., 0.).z < wing(side, 1., 0.).z);
+        }
+    }
+
+    #[test]
+    fn mirrors_share_the_glass_anchor_and_follow_the_eye_on_a_grade() {
+        let car = DMat4::from_translation(dvec3(-4421., 11., -1371.))
+            * DMat4::from_rotation_y(1.37)
+            * DMat4::from_rotation_z(0.073);
+        let mut plan = Plan {
+            display: Display::Mirrors,
+            car: 3,
+            cab: car,
+            parts: [car; 3],
+            trim: [[0.; 2]; 2],
+            controls: 0,
+            water: 0,
+            clock: 0,
+        };
+        for side in 0..2 {
+            let mount = wing(side, 0.5, 0.5);
+            let world = car.transform_point3(mount);
+            let sign = if side == 0 { -1. } else { 1. };
+            for [pan, tilt] in [[0., 0.], [-0.17, 0.08], [0.12, -0.17]] {
+                plan.trim[side] = [pan, tilt];
+                let aim = dvec3(-1., -0.31 + tilt, sign * 0.185 + pan).normalize();
+                let mut high = None;
+                for y in [-0.04, 0., 0.04] {
+                    let head = cab::view::SEATED + DVec3::Y * y;
+                    let origin = car.transform_point3(head).to_array();
+                    let rear = plan.project(origin, side, None);
+                    let eye = glam::Vec4::from_array(rear.eye).truncate().as_dvec3();
+                    assert!(eye.distance(world) < 0.00055);
+                    let view = glam::Mat4::from_cols_array_2d(&rear.view).as_dmat4();
+                    let beam = car
+                        .inverse()
+                        .transform_vector3(view.inverse().transform_vector3(-DVec3::Z));
+                    if y == 0. {
+                        assert!(beam.distance(aim) < 1e-6);
+                    }
+                    // Raising the driver's eye directs the ray downwards.
+                    if let Some(prev) = high {
+                        assert!(beam.y < prev);
+                    }
+                    high = Some(beam.y);
+                    let bisector = (beam + (head - mount).normalize()).normalize();
+                    let normal = cab::mirror_plane(side, [pan, tilt]).1;
+                    assert!(normal.distance(bisector) < 1e-6);
+                    plan.display = Display::Wing(side);
+                    let enlarged = plan.project(origin, 0, None);
+                    plan.display = Display::Mirrors;
+                    assert_eq!(enlarged.view, rear.view);
+                }
+            }
+            plan.trim[side] = [0.; 2];
+            let observer = car.transform_point3(cab::view::SEATED).to_array();
+            let cull = plan.people_views(observer, 0.);
+            let rear = plan.project(observer, side, None);
+            let clip = glam::Mat4::from_cols_array_2d(&rear.relative).as_dmat4();
+            for back in [2., 6., 14., 27.] {
+                let passenger = car.transform_point3(mount + dvec3(-back, -0.93, sign * 0.57));
+                assert!(
+                    cull[side]
+                        .unwrap()
+                        .intersects(passenger.extend(1.).as_vec4())
+                );
+                let at = clip.project_point3(passenger - DVec3::from(observer));
+                assert!(at.x.abs() < 1. && at.y.abs() < 1., "passenger {at:?}");
+            }
         }
     }
 
@@ -405,7 +486,8 @@ mod tests {
             parts: [front, DMat4::IDENTITY, DMat4::IDENTITY],
             trim: [[0.; 2]; 2],
             controls: 0,
-            heated: false,
+            water: 0,
+            clock: 0,
         };
         let origin = front.w_axis.truncate();
         plan.display = Display::Quad;
@@ -459,7 +541,8 @@ mod tests {
             parts,
             trim: [[0.; 2]; 2],
             controls: 0,
-            heated: false,
+            water: 0,
+            clock: 0,
         };
         for (i, section) in parts.iter().enumerate() {
             plan.display = Display::Desk(6 + i as u32);
@@ -491,7 +574,8 @@ mod tests {
             parts: [0., -10., -20.].map(|x| DMat4::from_translation(dvec3(x, 0., 0.))),
             trim: [[0.; 2]; 2],
             controls: 4 | (3 << 3),
-            heated: false,
+            water: 0,
+            clock: 0,
         };
         for (side, channels) in CHANNELS.iter().enumerate() {
             for (row, &ch) in channels.iter().enumerate() {

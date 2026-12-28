@@ -158,6 +158,10 @@ Check the space just in front of the tram with camera 5.
 * **Mirrors.** Select L or P next to the directional pad to trim that side.
   Each mirror follows the front car and keeps its horizontal and vertical
   adjustment when the driver looks away or switches camera programmes.
+  The reflected view starts at the glass. Raising the seat tilts the central
+  ray towards the ground behind the tram. Rain beads on the two
+  mirrors independently of the wiper. Use the mirror heater on the
+  left wing to clear them gradually. Fresh drops continue to form in rain.
   Look out each side window to see the image on its arm. At a normal
   forward field of view two additional edge insets help with blind spots.
   Looking down or zooming into the controls clears these insets.

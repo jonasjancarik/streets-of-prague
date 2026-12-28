@@ -99,6 +99,29 @@ fn monitor(s:Screen)->vec3f{
     return mix(out*(1.-.6*shadow),vec3f(1.,.965,.821)*gain,max(key,mode));
 }
 
+// A field attached to the mirror, distinct from drops on the windscreen.
+// Six bits of water, one side bit and nine bits of 32 Hz phase. Each
+// droplet's lifetime divides the 16 s cycle. A new reflection does not
+// reset the water pattern when switching between a mirror and its inset.
+fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
+    var seed=fract(floor(p).xyx*vec3f(.1031,.1030,.0973));
+    seed+=dot(seed,seed.yzx+33.33);
+    let dice=fract((seed.xxy+seed.yzz)*seed.zyx);
+    let base=vec2f(.21+.58*dice.x,.17+.5*dice.y);
+    let life=fract(dice.z+phase*(2.+floor(3.*dice.y)));
+    let run=smoothstep(.35,1.,life)*(.06+.31*dice.x);
+    let offset=fract(p)-base-vec2f(.018*run,run);
+    let q=offset*vec2f(1.,1.-.41*run);
+    let radius=(.089+.127*dice.z)*(.61+.39*water);
+    let d=length(q)/radius;
+    let beading=smoothstep(0.,.26,life)*(1.-smoothstep(.76,1.,life))
+        *smoothstep(dice.x-.12,dice.x+.03,water);
+    let wet=(1.-smoothstep(.76,1.21,d))*beading;
+    let lip=(1.-smoothstep(.05,.4,abs(d-.8)))*beading;
+    let glare=(1.-smoothstep(.03,.52,length(q/radius-vec2f(-.21,-.5))))*beading;
+    return vec4f(q*wet,.28*lip,.31*glare+.081*lip);
+}
+
 @fragment fn fragment(s: Screen) -> @location(0) vec4f {
     if (s.settings&65535u)!=0u {return vec4f(monitor(s),1.);}
     let size=vec2f(textureDimensions(rear));
@@ -113,9 +136,19 @@ fn monitor(s:Screen)->vec3f{
         return vec4f(vec3f(seal*.94,seal,seal*1.12),1.);
     }
     let uv=.5+t*(.921+.23*dot(t,t));
-    let rgb=sample_picture(vec2f(1.-uv.x,uv.y),1.,0u);
+    let water=f32((s.settings>>16u)&63u)/63.;
+    var drop=vec4f(0.);
+    if water>0. {
+        let phase=f32(s.settings>>23u)/512.;
+        let shift=f32((s.settings>>22u)&1u)*52.;
+        drop=mirror_drop(s.uv*vec2f(17.,29.)+shift,water,phase);
+    }
+    let warped=uv+drop.xy*vec2f(.098,.058);
+    let rgb=sample_picture(vec2f(1.-warped.x,warped.y),1.,0u);
     let shadow=.66+.34*smoothstep(7.,15.,-rim);
-    let heated=(s.settings&16777216u)!=0u;
-    let water=select(.13,.006,heated)*smoothstep(.24,.59,length(t));
-    return vec4f(mix((rgb*vec3f(.94,.99,1.)+.022)*shadow,vec3f(.67,.698,.71),water),1.);
+    let silver=(rgb*vec3f(.94,.99,1.)+.022)*shadow;
+    let sheen=(.11+.87*rgb.g)*vec3f(.851,.92,1.);
+    let film=water*(.042+.23*smoothstep(.23,.59,length(t)));
+    let reflected=mix(silver,vec3f(.19,.235,.252)+.66*sheen,film);
+    return vec4f(reflected*(1.-drop.z)+sheen*drop.w,1.);
 }

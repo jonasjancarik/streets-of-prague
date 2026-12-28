@@ -88,6 +88,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  if(!routeOnly)assert.equal(layout.length,108);
  const panel=()=>manual().t15.panel;
  const meters=()=>panel().electrical;
+ const mirror=()=>panel().equipment.mirror;
+ const firstWater=mirror().water;
+ if(wetNight)assert(firstWater>.9,'rain on mirrors at relief');
+ else if(s.progress.weather.conditions.rain===0)assert.equal(firstWater,0);
+ const mirrorCheck=()=>{
+   trace('mirror-glass',{initial:firstWater,...mirror(),time:s.progress.clock});
+   if(wetNight)assert(mirror().water>0 && mirror().water<firstWater*.72,'heat must clear the rain film gradually');
+ };
  const checkPower=()=>{
    const p=meters();
    assert(p.charging && p.battery_v>24 && p.battery_v<30,'24 V charging circuit');
@@ -203,6 +211,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(panel().heaters.slice(0,2).every(t=>t>0));
    assert.equal(panel().exterior,'Dipped');
    assert.equal(panel().sweep.mode,2);
+   assert(mirror().water>firstWater*.95);
    assert(panel().sweep.phase>.1);
    await capture('wet-relief');
  }
@@ -310,6 +319,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    const dy=s.camera.eye[1]-seated[1];
    trace('seat',{dy,tab,folded});
    assert(Math.abs(dy-.04)<.001,'seat height '+dy);
+   if(deskOnly)await lens('seat-high-mirror',-1.18,.393,2.45);
    await fromDoor('seat-raised');
    for(let j=0;j<2;j++){
      await click('SeatLower');
@@ -514,6 +524,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('HeatMirrors');
    await click('HeatFoot');
    assert(panel().heaters.every(n=>n>0));
+   if(wetNight)assert(mirror().water>firstWater*.95);
    await click('FootUp');
    assert.equal(panel().footrest,3);
    s=await shot('footwell','eye',0,-.8);
@@ -887,6 +898,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Emergency');
    assert(!manual().t15.emergency_latched);
    await capture('ready');
+   if(deskOnly)await lens('heated-platform-mirror',-1.18,.393,2.45);
+   mirrorCheck();
  }
  for(const [i,[station,name]] of stops.entries()){
    if(i>0){
@@ -1091,6 +1104,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  if(routeOnly && wetNight){
    assert(s.progress.weather.conditions.rain>.9);
+   mirrorCheck();
    assert(panel().sweep.swept && panel().sweep.mode===2);
    await click('WiperOff');
    await advance({},110);
