@@ -49,6 +49,14 @@ impl Panel {
         self.help = false;
         self.volume_left = 0.;
         let down = key == Key::Down;
+        // In the read-only traction view the arrows keep their menu role.
+        if self.page == Drive
+            && self.supply == Supply::Standby
+            && matches!(key, Key::Up | Key::Down)
+        {
+            self.drives.scroll(down);
+            return;
+        }
         // A camera selected from F uses the real centre feed. Its arrow
         // controls are local and leave both overhead monitor banks alone.
         if self.page == Camera && matches!(key, Key::Up | Key::Down) {

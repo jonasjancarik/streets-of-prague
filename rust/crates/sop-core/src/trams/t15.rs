@@ -2,11 +2,13 @@
 mod assistance;
 mod dispatch;
 mod display;
+mod drives;
 mod equipment;
 mod lever;
 pub use assistance::{Sand, Vigilance};
 pub use dispatch::{Channel, Radio};
 pub use display::{DisplayKey, Page};
+pub use drives::Drives;
 pub use equipment::{Equipment, Mode};
 pub use lever::Lever;
 
@@ -66,6 +68,7 @@ pub struct Panel {
     pub terminal: u8,
     pub radio: Radio,
     pub equipment: Equipment,
+    pub drives: Drives,
     pub rail_stage: u8,
     pub rail_left: f32,
     /// The player inherits an energised desk when taking the shift.
@@ -207,6 +210,7 @@ impl Panel {
     pub fn interlocked(&self) -> bool {
         self.supply != Supply::Traction
             || !self.equipment.powered()
+            || self.drives.inhibited()
             || self.rescue_cutout
             || self.cab_open
             || self.cab_stroke > 0.
@@ -244,6 +248,7 @@ impl Panel {
             self.cabin = 0;
             self.sweep = Wiper::default();
             self.lamp_test = 0.;
+            self.drives.reset_hp();
         }
         if next != Supply::Traction {
             self.limit = 0;
@@ -443,8 +448,15 @@ impl Controller {
             self.handle = self.handle.min(0.);
         }
         // Selected speed is a ceiling, never a request to accelerate.
-        if self.panel.limit != 0 {
-            let error = f64::from(self.panel.limit) / 3.6 - speed;
+        let drives = self.panel.drives;
+        let ceiling = drives.max_kmh();
+        if self.panel.limit != 0 || ceiling < 60 {
+            let speed_key = if self.panel.limit == 0 {
+                ceiling
+            } else {
+                self.panel.limit.min(ceiling)
+            };
+            let error = f64::from(speed_key) / 3.6 - speed;
             target = target.min((error * 1.6).clamp(-1., 1.));
         }
         let rate = if target == 0. || self.handle * target < 0. {
@@ -464,7 +476,7 @@ impl Controller {
         };
         // Representative loaded mass, constant force followed by a power limit.
         let mass = Self::MASS;
-        let traction = self.handle.max(0.) * Self::available(speed);
+        let traction = self.handle.max(0.) * self.available(speed);
         let demand = (-self.handle).max(0.) * 68_000.;
         // Wheel/rail force saturates on wet rail. Magnetic track brakes don't
         // transmit force through the driven wheels.
@@ -477,13 +489,12 @@ impl Controller {
         let limit = raw + mass * 9.81 * 0.032 * wet * boost;
         // SKLUZ overrides powered slip control, never slide protection.
         // The physical adhesion bound also applies with protection disabled.
-        self.adhesion_limited = enabled && (skid || (!manual && traction > limit));
-        let brake = demand.min(limit);
-        self.electric_n = brake * (speed / 1.6).min(1.);
-        self.mechanical_n = brake - self.electric_n;
+        let drive_limit = limit * drives.powered_share();
+        self.adhesion_limited = enabled && (skid || (!manual && traction > drive_limit));
+        (self.electric_n, self.mechanical_n) = drives.brake(demand, limit, speed, emergency);
         if self.rescue_latched {
             // Independent rescue circuit, no electric blending.
-            self.mechanical_n = brake;
+            self.mechanical_n = demand.min(limit);
             self.electric_n = 0.;
         }
         self.rail_n = if emergency {
@@ -492,8 +503,11 @@ impl Controller {
             37_500. * f64::from(self.rail_stage())
         };
         let resistance = self.resistance(speed);
-        let force =
-            traction.min(limit) - self.electric_n - self.mechanical_n - self.rail_n - resistance;
+        let force = traction.min(drive_limit)
+            - self.electric_n
+            - self.mechanical_n
+            - self.rail_n
+            - resistance;
         let a = force / mass - 9.81 * self.grade;
         // At zero only an explicit lateral release permits a downhill roll.
         let release = self.roll_release > 0.;
@@ -501,7 +515,7 @@ impl Controller {
         let next = if speed == 0. && self.handle <= 0. && !release {
             0.
         } else {
-            (speed + a * dt).clamp(0., 60. / 3.6)
+            (speed + a * dt).clamp(0., f64::from(ceiling) / 3.6)
         };
         self.acceleration = if dt > 0. { (next - speed) / dt } else { 0. };
         next

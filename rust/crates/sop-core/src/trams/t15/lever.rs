@@ -103,13 +103,13 @@ impl Controller {
     pub(super) fn governed_thrust(&mut self, speed: f64, dt: f64) -> f64 {
         let kmh = *self.cruise.get_or_insert((speed * 3.6).max(5.));
         let error = kmh / 3.6 - speed;
-        let support =
-            (self.resistance(speed) + Self::MASS * 9.81 * self.grade) / Self::available(speed);
+        let support = (self.resistance(speed) + Self::MASS * 9.81 * self.grade)
+            / self.available(speed).max(1.);
         let target = (support + error * 0.94).clamp(0., 1.);
         // Entering with the handle fully forward must not carry the old
         // acceleration beyond the captured speed as the controller settles.
         let room = (support
-            + error.max(0.) * Self::MASS / (Self::available(speed) * dt.max(0.001)))
+            + error.max(0.) * Self::MASS / (self.available(speed).max(1.) * dt.max(0.001)))
         .max(0.);
         self.handle = self.handle.min(room);
         target
@@ -126,8 +126,8 @@ impl Controller {
     pub(super) fn resistance(&self, speed: f64) -> f64 {
         1_500. + 5. * speed * speed
     }
-    pub(super) fn available(speed: f64) -> f64 {
-        58_000_f64.min(720_000. / speed.max(1.))
+    pub(super) fn available(&self, speed: f64) -> f64 {
+        58_000_f64.min(720_000. / speed.max(1.)) * self.panel.drives.available_share()
     }
 }
 
