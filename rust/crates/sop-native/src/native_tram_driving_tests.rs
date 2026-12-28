@@ -1,6 +1,8 @@
 //! Actual map/model manual consumer; analytic flat support isolates the policy.
 //! Ordinary input, terrain, rendering and audio acceptance remains Root-owned.
 use super::*;
+#[path = "native_tram_crossing_tests.rs"]
+mod crossings;
 struct Flat;
 impl sop_core::play::Ground for Flat{
     fn height(&self,_:f64,_:f64)->f64{0.}

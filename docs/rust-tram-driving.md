@@ -284,6 +284,16 @@ stands still, to steer away within the available road width. Cars also
 check the next left turn for an approaching tram and wait for its tail
 before crossing the opposite track.
 
+At rail crossings, nearby automated trams look for the path of a
+moving staffed car up to 36 m ahead of its nose and through its rear
+section. If they can still stop, they leave space before entering that
+path. A car already crossing can finish. At a platform the claim ends
+at the stopped car. Parallel tracks retain normal following rules.
+This is a local traffic rule in the simulation. It does not model a
+Prague signalling installation. The native test
+`actual_line9_t15_clears_andels_triple_crossing_without_ghosting`
+runs lines 9, 10 and 15 on their mapped track through Anděl at 60 Hz.
+
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
 settings. It waits for the scheduled 15T, exercises all 101 controls using

@@ -6,6 +6,7 @@ use crate::{
     traffic::{CarKey, CarMode, Obstacle, ObstacleKind},
 };
 pub mod board;
+mod crossing;
 pub mod manual;
 pub mod t15;
 mod spatial;
@@ -701,10 +702,9 @@ impl Service {
                                 let dx = p.x - o.x;
                                 let dy = p.y - o.y;
                                 let along = dx * o.c + dy * o.s;
-                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
-                                    .hypot(dx * o.s - dy * o.c)
-                                    <= 1.5
-                                {
+                                let distance = (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c);
+                                if crossing::clearance(duty, p.angle, o.c, o.s, distance) {
                                     return Some((o.actor, d));
                                 }
                             }
@@ -1081,6 +1081,10 @@ impl Service {
                 self.file(i)?
             }
         }
+        // One immutable view of the current service. Detached free driving
+        // does not claim crossings on the public line.
+        let crossing = self.actors.iter().find(|v| v.on_duty())
+            .map(|v| crossing::Crossing::new(v, &self.lines[v.line]));
         for i in 0..self.actors.len() {
             let (before, current) = self.actors.split_at_mut(i);
             let (v, after) = current.split_first_mut().unwrap();
@@ -1093,6 +1097,7 @@ impl Service {
                 line,
                 before,
                 after,
+                crossing: crossing.as_ref(),
                 spatial: &self.spatial,
             };
             let p = v.parts[1];
@@ -1146,6 +1151,7 @@ struct RailStep<'a> {
     line: &'a Line,
     before: &'a [Actor],
     after: &'a [Actor],
+    crossing: Option<&'a crossing::Crossing>,
     spatial: &'a spatial::Pool,
 }
 impl RailStep<'_> {
@@ -1184,29 +1190,47 @@ impl RailStep<'_> {
         if v.ghost > 0. {
             v.ghost -= dt;
         }
+        let nearby = self.crossing.filter(|c| c.near(v.parts[1], look));
+        let approach = nearby.and_then(|c| {
+            let gap = c.approach(v.speed, look, |d| line.at(front + d))?;
+            Some((c.driver, gap))
+        });
         let mut d = 1.;
         while d <= look {
+            if let Some((driver, gap)) = approach && d >= gap {
+                v.wait_for = Some(driver);
+                v.stuck = 0.;
+                v.ghost = 0.;
+                return Ok(gap);
+            }
             let p = line.at(front + d);
-            if v.ghost <= 0. {
+            if v.ghost <= 0. || nearby.is_some() {
                 for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
                     for j in ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64 {
                         {
                             for o in self.spatial.cells(i * 131072 + j) {
-                                if o.actor == v.id {
+                                let duty = nearby.is_some_and(|c| c.driver == o.actor);
+                                if o.actor == v.id || v.ghost > 0. && !duty {
                                     continue;
                                 }
                                 let dx = p.x - o.x;
                                 let dy = p.y - o.y;
                                 let along = dx * o.c + dy * o.s;
-                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
-                                    .hypot(dx * o.s - dy * o.c)
-                                    > 1.5
-                                {
+                                let distance = (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c);
+                                if !crossing::clearance(duty, p.angle, o.c, o.s, distance) {
                                     continue;
                                 }
                                 let other = self
                                     .actor(o.actor)
                                     .ok_or(NetworkError::Invalid("tram spatial owner"))?;
+                                // A timeout or ID tie must never allow an NPC to
+                                // pass through the staffed tram.
+                                if duty {
+                                    v.wait_for = Some(other.id);
+                                    v.stuck = 0.;
+                                    return Ok(d);
+                                }
                                 if other.wait_for == Some(v.id)
                                     && (v.id.0 > other.id.0
                                         || other.manual.is_some() && other.rider)
