@@ -1,6 +1,8 @@
 //! Close-detail 15T desk. Material IDs are decoded by instruments.wgsl.
 //! Build once per tram bank. No per-frame tessellation or uploaded video.
 use super::*;
+
+mod wings;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 type Paint = [f32; 3];
@@ -87,8 +89,11 @@ impl Mesh<'_> {
         self.card(p, Vec3::Z * w, Vec3::Y * h, c, tag, [0., 0., 1., 1.]);
     }
     fn block(&mut self, p: Vec3, size: Vec3, c: Paint, tag: u32) {
+        self.extrusion(p, size, c, tag, true);
+    }
+    fn extrusion(&mut self, p: Vec3, size: Vec3, c: Paint, tag: u32, ends: bool) {
         let xyz = [Vec3::X * size.x, Vec3::Y * size.y, Vec3::Z * size.z];
-        for i in 0..3 {
+        for i in 0..(if ends { 3 } else { 2 }) {
             let d = xyz[i] * 0.5;
             let u = xyz[(i + 1) % 3];
             let v = xyz[(i + 2) % 3];
@@ -213,7 +218,13 @@ impl Mesh<'_> {
             (self.base, self.rot) = plate(side);
             let w = width(side) as f32 * 0.001;
             // Each wing is a separate sheet seated in the same return.
-            self.block(vec3(0.037, 0., 0.), vec3(0.072, 0.266, w + 0.001), DARK, 0);
+            self.extrusion(
+                vec3(0.037, 0., 0.),
+                vec3(0.072, 0.266, w + 0.001),
+                DARK,
+                0,
+                side.abs() == 2,
+            );
             if side != -2 {
                 self.panel_ink(
                     side,
@@ -227,11 +238,12 @@ impl Mesh<'_> {
             }
             // Continuous rolled red edge over black gasket and padded lower rail.
             let rails = self.n;
-            self.block(
+            self.extrusion(
                 vec3(0.021, 0.137, 0.),
                 vec3(0.064, 0.011, w + 0.003),
                 RED,
                 LACQUER,
+                side.abs() == 2,
             );
             self.tube(
                 vec3(-0.011, 0.136, -w * 0.5 - 0.002),
@@ -700,11 +712,14 @@ impl Mesh<'_> {
             );
             for j in -3..=3 {
                 let y = j as f32 * 0.011;
-                self.block(
-                    at(0.774, -0.57 + y, 0.342),
-                    vec3(0.092 - y.abs() * 0.8, 0.004, 0.006),
+                // Seven inclined vanes, with no hidden box backs.
+                self.card(
+                    at(0.774, -0.57 + y, 0.341),
+                    -s * Vec3::X * (0.092 - y.abs() * 0.84),
+                    vec3(0., 0.005, s * 0.0055),
                     BLACK,
                     SATIN,
+                    [0., 0., 1., 1.],
                 );
             }
             if s < 0. {
@@ -790,7 +805,7 @@ impl Mesh<'_> {
                 (0.068, 0.0053, BLACK, SATIN),
                 (0.069, 0., BLACK, 0),
             ],
-            10,
+            9,
         );
         self.block(
             vec3(-0.004, 0.004, 0.041),
@@ -1048,6 +1063,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
     };
     m.plates();
     m.shell();
+    m.wings();
     m.overhead();
     m.cabinet();
     let lever = m.n as u32;

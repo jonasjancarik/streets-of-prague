@@ -2,6 +2,7 @@
 //! The eight-way split refreshes one pair per frame. A change of car or view
 //! invalidates every strip. We never render the main scene eight times.
 use super::{H, MirrorFrame, Views, W};
+use crate::tram_service::cab::wing;
 use crate::tram_service::{ReadyTrams, Surface, cab};
 use glam::{DMat4, DVec3, dvec3};
 
@@ -29,19 +30,6 @@ pub(crate) struct Plan {
     trim: [[f64; 2]; 2],
     heated: bool,
     auto: u32,
-}
-
-/// Anchor on the exterior model's two dark housings. Position in
-/// millimetres measured against the authored cab datum, then rotate the
-/// reflecting face part-way inwards, toward the seated driver's eye.
-fn wing(side: usize, u: f64, v: f64) -> DVec3 {
-    let s = if side == 0 { -1. } else { 1. };
-    let middle = dvec3(0.5737, 0.353, 0.34 + s * 1.39);
-    let toward = (dvec3(-0.136, 0., 0.) - middle).normalize();
-    let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
-    let right = DVec3::Y.cross(normal).normalize();
-    let up = normal.cross(right);
-    middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
 }
 
 fn exterior_display(forward: f64, up: f64, lateral: f64, fov: f64) -> Option<Display> {

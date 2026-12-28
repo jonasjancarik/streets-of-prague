@@ -138,7 +138,7 @@ mod tests {
         let mut frame = Frame::new();
         assert_eq!(cab::collector_parts(&source).map(|p|p.len()),[108,72,36]);
         let fitted = cab::replaced_parts(&source);
-        assert_eq!(fitted.each_ref().map(|r| r.len()), [936,300,192], "street desk, raised plinth and fixed blade");
+        assert_eq!(fitted.each_ref().map(|r| r.len()), [936,300,192,240], "street desk, raised plinth, fixed blade and paired mirror mounts");
         assert!(fitted.into_iter().flatten().all(|j|source.vertices[j].uv==[0.;2]));
         for (kind, k) in source.metadata.kinds.iter().enumerate() {
             let matrix = glam::DMat4::from_translation(glam::dvec3(3., 5., -7.))

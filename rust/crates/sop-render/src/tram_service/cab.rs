@@ -1,6 +1,6 @@
 //! Praha 15T desk. Metres from the authored eye, X forward, Y up and Z right.
 //! See docs/tram-15t-references.md for the service car and build notes.
-use glam::{DMat4, Quat, Vec3, dvec3, vec3};
+use glam::{DMat4, DVec3, Quat, Vec3, dvec3, vec3};
 use sop_world::models::tram_service::Vertex;
 
 mod geometry;
@@ -23,7 +23,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); 3] {
 /// changes we keep the original part instead of deleting unknown faces.
 pub(super) fn replaced_parts(
     source: &sop_world::models::tram_service::PreparedTrams,
-) -> [std::ops::Range<usize>; 3] {
+) -> [std::ops::Range<usize>; 4] {
     let section = &source.metadata.kinds[0].sections[0];
     let body = &source.metadata.draws[section.body];
     let first = body.first as usize;
@@ -66,7 +66,30 @@ pub(super) fn replaced_parts(
         },
     );
     let blade = stock_wiper(source);
-    [dash, plinth, blade.start as usize..blade.end as usize]
+    // Two 48-vertex arms and two pairs of 36-vertex prisms.
+    let mirrors = group(
+        240,
+        |v| {
+            let [x, y, z] = v.position;
+            (4.564..4.565).contains(&x)
+                && (2.477..2.478).contains(&y)
+                && (-1.382..-1.381).contains(&z)
+        },
+        |v| {
+            let [x, y, z] = v.position;
+            (4.44..4.601).contains(&x)
+                && (2.237..2.479).contains(&y)
+                && (1.184..1.452).contains(&z.abs())
+                && v.glow == 0.
+                && ((0.019..0.02).contains(&v.colour[0]) || (0.304..0.306).contains(&v.colour[0]))
+        },
+    );
+    [
+        dash,
+        plinth,
+        blade.start as usize..blade.end as usize,
+        mirrors,
+    ]
 }
 
 /// Paired lower bars, upper bar and shoe of the canonical 15T. Match
@@ -243,6 +266,19 @@ fn local(side: i32, x: i32, y: i32, depth: f32) -> Vec3 {
         (if side == 5 { 0.302 } else { 0.130 }) - y as f32 * 0.001,
         (x as f32 - 0.5 * width(side) as f32) * 0.001,
     )
+}
+
+/// Anchor on the exterior model's two dark housings. Position in
+/// millimetres measured against the authored cab datum, then rotate the
+/// reflecting face part-way inwards, toward the seated driver's eye.
+pub(super) fn wing(side: usize, u: f64, v: f64) -> DVec3 {
+    let s = if side == 0 { -1. } else { 1. };
+    let middle = dvec3(0.5737, 0.353, 0.34 + s * 1.39);
+    let toward = (dvec3(-0.136, 0., 0.) - middle).normalize();
+    let normal = (toward + dvec3(-1., -0.31, s * 0.185).normalize()).normalize();
+    let right = DVec3::Y.cross(normal).normalize();
+    let up = normal.cross(right);
+    middle + right * ((u - 0.5) * 0.158) + up * ((0.5 - v) * 0.294)
 }
 
 const HEADER: Vec3 = vec3(0.454, 0.539, 0.075);

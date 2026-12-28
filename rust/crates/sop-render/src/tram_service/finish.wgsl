@@ -202,6 +202,21 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let finish=vec3f(.553,.568,.571)*(.76+.26*up+grain*.035);
         return (finish+sky*(.123*fresnel+.26*pow(shiny,28.)))*room;
     }
+    if tag==69u {
+        let bead=1.-smoothstep(.0,.002,abs(i.uv.x-.012));
+        let seam=1.-smoothstep(.001,.002,abs(i.uv.x-.017));
+        let sky_band=smoothstep(.04,.31,reflection.y);
+        return (i.c*(1.+grain*.07)+sky*(.022*sky_band+.14*fresnel+.088*pow(shiny,29.))+
+                vec3f(.029*bead))*(1.-.7*seam)*room;
+    }
+    if tag==70u {
+        // Fallback reflection at the edge of vision while the render
+        // targets belong to the saloon displays.
+        let rim=min(min(i.uv.x,1.-i.uv.x),min(i.uv.y,1.-i.uv.y)*1.86);
+        let shade=smoothstep(.023,.055,rim);
+        let glass=mix(vec3f(.105,.097,.083),sky*.38,1.-i.uv.y);
+        return mix(i.c,glass,shade)*room;
+    }
     if tag==12u || tag==19u {
         let rib=abs(fract(select(film.y*9.,film.x*23.,tag==19u))-.5);
         let comb=select(.13+.234*smoothstep(.15,.24,rib),.05+.71*smoothstep(.14,.28,rib),tag==19u);
