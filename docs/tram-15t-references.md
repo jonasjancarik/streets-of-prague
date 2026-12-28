@@ -62,6 +62,14 @@ the photos in pixels. It does not measure dimensional accuracy in millimetres.
 If the desk datum or source photos change, check the projections again
 before changing the camera values.
 
+The second wheel stop is the corresponding in-game view. Compare the
+centre crop at 4:3 with U7. The head cushion still needs to clear the
+camera, and the horizon stays level. To test that compromise, the same
+22 visible keys are picked again through the actual game camera at
+1280 × 960 using the U7 coordinates scaled by two thirds. This test
+includes the switch hit planes. The photo fit above remains independent
+of these game camera constraints.
+
 ### View from the door of car 9326
 
 [Jan Vašíček, K-Report, presentation at Pankrác in August 2015](https://k-report.net/clanky/nova-verze-tramvaje-15t-pro-prahu/)

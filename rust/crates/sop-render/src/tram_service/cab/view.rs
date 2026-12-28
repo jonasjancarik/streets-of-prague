@@ -17,12 +17,14 @@ pub(crate) const DIP: f64 = 0.246;
 const OVERVIEW: DVec3 = dvec3(-0.265, 0.397, 0.);
 // At the second stop the eye is just inside the partition. The first
 // stop stays high enough to press controls on both wings and the rack.
-const SHOULDER: DVec3 = dvec3(-0.350, 0.222, -0.024);
+// Centre the seat cushion as well as the keys. Use the same coordinates
+// throughout the inspection arc so that the mirror and input frusta agree.
+const SHOULDER: DVec3 = dvec3(-0.353, 0.21217, -0.00177);
 // Oblique view from the door. See the 9326 comparison in registration.rs.
 const BESIDE: DVec3 = dvec3(-0.15189, 0.16577, 0.44219);
 pub(super) const SIDE: f64 = 0.33;
 const STOP: f64 = 0.64;
-const REAR: f64 = 0.46;
+pub(super) const REAR: f64 = 0.46;
 
 /// A large wheel event can always return to normal in one movement.
 /// It cannot also start the opposite gesture.
@@ -64,11 +66,12 @@ pub fn apply(camera: &mut sop_core::Camera, frame: DMat4, zoom: f64, yaw: f64, p
                 .atan()
                 .to_degrees();
     } else {
-        camera.fov += (51. - camera.fov) * back + (56.619 - 51.) * beside;
+        camera.fov += (49.7 - camera.fov) * back + (56.619 - 49.7) * beside;
     }
-    let pitch =
-        (pitch - DIP - (0.548 - DIP) * lift + 0.058 * back - 0.27012 * beside).clamp(-1.54, 1.54);
-    let (s, c) = (yaw + 0.19571 * beside).sin_cos();
+    let shoulder = back - beside;
+    let tilt = DIP * (1. - lift) + 0.548 * (lift - back) + 0.46136 * shoulder + 0.76012 * beside;
+    let pitch = (pitch - tilt).clamp(-1.54, 1.54);
+    let (s, c) = (yaw - 0.01256 * shoulder + 0.19571 * beside).sin_cos();
     let forward = dvec3(c * pitch.cos(), pitch.sin(), -s * pitch.cos());
     camera.eye = eye.to_array();
     camera.target = (eye + frame.transform_vector3(forward)).to_array();

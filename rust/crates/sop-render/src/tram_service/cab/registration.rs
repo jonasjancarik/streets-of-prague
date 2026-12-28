@@ -84,6 +84,53 @@ fn split_desk_tracks_both_service_car_photos() {
     let rms = (sum / f64::from(count)).sqrt();
     eprintln!("{count} key centres, {rms:.2} px RMS");
     assert!(rms < 17.5, "{rms:.2} px RMS");
+
+    // Repeat the near view with the actual inspection detent. This point
+    // must also fit behind the headrest, inside the cab, with a level roll.
+    // Use a 2/3 scale reproduction of U7 at 1280 × 960.
+    use super::{Panel, lever, view};
+    let mut camera = sop_core::Camera {
+        eye: [0.; 3],
+        target: [0.; 3],
+        up: [0.; 3],
+        fov: 55.,
+        near: 0.02,
+    };
+    view::apply(
+        &mut camera,
+        glam::DMat4::from_translation(view::SEATED),
+        view::REAR,
+        0.,
+        0.,
+    );
+    let (p, v) = camera.matrices(4. / 3.);
+    let panel = Panel {
+        switches: Default::default(),
+        clip: p * v,
+        lever: p * v * lever(-1., 0.),
+        size: [1280., 960.],
+        footrest: 2,
+        dispatch: false,
+        calling: false,
+    };
+    let mut sq = 0.;
+    let mut hits = 0;
+    for (key, pos, _) in picks {
+        if let Some([a, b]) = pos {
+            let [x, y] = panel
+                .centre(key)
+                .unwrap_or_else(|| panic!("missing {key:?}"));
+            let error = (x - f64::from(a) / 1.5).hypot(y - f64::from(b) / 1.5);
+            assert!(error < 26., "{key:?} at {x:.1}, {y:.1}: {error:.1} px");
+            assert_eq!(panel.hit(x, y), Some(key));
+            sq += error * error;
+            hits += 1;
+        }
+    }
+    let rms = (sq / f64::from(hits)).sqrt();
+    eprintln!("{hits} key centres over the seat at 1280 × 960, {rms:.2} px RMS");
+    assert_eq!(hits, 22);
+    assert!(rms < 12., "{rms:.2} px RMS");
 }
 
 #[test]

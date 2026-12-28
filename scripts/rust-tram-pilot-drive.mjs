@@ -216,7 +216,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      await advance({},24);
      s=await shot('over-shoulder','eye',0,0);
      assert.equal(panel().shade,.75);
-     assert.equal(s.camera.fov,51);
+     assert(Math.abs(s.camera.fov-49.7)<1e-6);
      assert(high[1]-s.camera.eye[1]>.12 && s.camera.eye[1]-eye[1]>.18);
      for(const name of ['Open','ApexMenu','BatteryOn','Grip','ShadeUp']){
        assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not behind seat '+name);
