@@ -113,6 +113,24 @@ aspect ratio. The image edges move when fitting a different screen.
 Perspective away from the desk, especially depth in the footwell, is
 less certain. The camera offset and lens are estimates.
 
+### Lower panel, handset and shelf
+
+Use the lower right of [U7](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+and [9326](https://k-report.net/foto/i012703.jpg) together. In U7 resized
+to 1280 × 960, the climate power key is near (1102, 763), the two red
+digits near (1198, 812) and RESET OIS near (1147, 938). In 9326 the
+corresponding positions are approximately (699, 438), (736, 479) and
+(707, 586). Use [DPP p. 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
+to identify the rows. The display numbers are settings, not vehicle IDs.
+
+The game uses a single estimated 337 × 389 mm sheet below the APEX.
+Its local drawing units are scaled together with the handset, keys and
+pickable areas. The phone travels relative to that sheet. The test
+compares nine key centres in both views. The lower row in the oblique
+photo has the largest residual. Use the door view for the rolled red
+housing, dark shelf, pale skirt and round fasteners at the step.
+The exact depth, rake and extent of this cabinet are unknown.
+
 ## Cab access and glazing
 
 [Martin Chour, Tram-bus.cz, updated 10 May 2016](https://www.tram-bus.cz/mhd-praha/tramvaje/vozy/skoda-15t)

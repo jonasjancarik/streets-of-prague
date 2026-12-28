@@ -292,7 +292,10 @@ const GRAB: Vec3 = vec3(-0.084, -0.146, -0.092);
 const GRAB_TRAVEL: f32 = 0.003;
 const DECK: f32 = -1.160;
 const JAMB: Vec3 = vec3(-0.385, -0.369, 1.392);
-const LIFT_PHONE: Vec3 = vec3(-0.171, 0.224, -0.074);
+// The auxiliary sheet uses artwork units. Share one conversion between
+// the rack mesh, handset and ray casting, including the key extents.
+const RACK_SCALE: f32 = 0.648;
+const LIFT_PHONE: Vec3 = vec3(-0.218, 0.182, 0.130);
 const TREAD: f32 = -0.988;
 const PLATE_HALF: f32 = 0.022;
 const PEDAL_OFFSET: f32 = 0.174;
@@ -321,7 +324,7 @@ fn facet(side: i32) -> (i32, f32) {
         1 => (126, -0.06),
         2 => (352, -0.419),
         3 => (346, -0.913),
-        5 => (520, -0.74),
+        5 => (520, -1.055),
         _ => unreachable!("no desk facet for {side}"),
     }
 }
@@ -332,8 +335,8 @@ fn plate(side: i32) -> (Vec3, Quat) {
     if side == 5 {
         // Diagonal face beneath the APEX with a slight upward rake.
         return (
-            vec3(0.369, -0.781, 0.555),
-            Quat::from_rotation_y(facet(5).1) * Quat::from_rotation_z(-0.14),
+            vec3(0.535, -0.680, 0.654),
+            Quat::from_rotation_y(facet(5).1) * Quat::from_rotation_z(-0.118),
         );
     }
     let tilt = Quat::from_rotation_z(TILT);
@@ -527,9 +530,13 @@ impl Panel {
         if key == Button::Intercom {
             let (side, x, y, ..) = key.key();
             let (base, q) = plate(side);
-            let at = local(side, x, y, 0.067) + LIFT_PHONE * self.switches.handset;
+            let at = local(side, x, y, 0.067) * RACK_SCALE + LIFT_PHONE * self.switches.handset;
             return self.clip
-                * DMat4::from_rotation_translation(q.as_dquat(), (base + q * at).as_dvec3());
+                * DMat4::from_scale_rotation_translation(
+                    DVec3::splat(f64::from(RACK_SCALE)),
+                    q.as_dquat(),
+                    (base + q * at).as_dvec3(),
+                );
         }
         if key == Button::CabDoorToggle {
             return self.clip
@@ -557,8 +564,14 @@ impl Panel {
         }
         let (side, x, y, _, _) = key.key();
         let (base, q) = plate(side);
-        let centre = base + q * local(side, x, y, key.depth() - travel);
-        self.clip * DMat4::from_rotation_translation(q.as_dquat(), centre.as_dvec3())
+        let k = if side == 5 { RACK_SCALE } else { 1. };
+        let centre = base + q * local(side, x, y, key.depth() - travel) * k;
+        self.clip
+            * DMat4::from_scale_rotation_translation(
+                DVec3::splat(f64::from(k)),
+                q.as_dquat(),
+                centre.as_dvec3(),
+            )
     }
     pub fn centre(&self, key: Button) -> Option<[f64; 2]> {
         if !self.visible(key) {
@@ -774,7 +787,7 @@ mod tests {
         // These must never reach the traveller branch in vs_tram.
         let (interior, people) = ranges[3];
         let (pane, glass) = ranges[4];
-        let (bay,rails)=ranges[5];
+        let (bay, rails) = ranges[5];
         assert_eq!(glass, 6);
         for (index, &id) in active.iter().enumerate() {
             assert_eq!(

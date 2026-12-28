@@ -7,6 +7,27 @@ fn crown(z: f32) -> f32 {
     0.030 * (1. - t * t * (3. - 2. * t))
 }
 
+// The APEX end is a deep, rounded housing. The strip stays narrow over
+// the keys. Behind the turn, press its outer skin out over the shelf.
+// Transform normals as well as positions so a window reflection rolls
+// around the bulge instead of stopping at the mitre.
+fn fairing(p: Vec3) -> Vec3 {
+    let fraction = |t: f32| {
+        let a = t.clamp(0., 1.);
+        a * a * (3. - 2. * a)
+    };
+    let width = fraction((p.z - 0.039) / 0.131);
+    let far = fraction((p.x + 0.004) / 0.07);
+    let down = fraction((0.123 - p.y) / 0.26);
+    let arch = (1. - ((p.y + 0.008) / 0.172).powi(2)).max(0.);
+    let amp = width * far;
+    p + vec3(
+        (0.025 + 0.092 * arch) * amp,
+        -(0.002 + 0.015 * down) * amp,
+        0.013 * amp * arch - 0.012 * width * down,
+    )
+}
+
 impl Mesh<'_> {
     /// The backing sheet runs up into the lip, even above the centre LCD.
     /// Mitre the backing as well as the rail so there are no open folds.
@@ -79,6 +100,7 @@ impl Mesh<'_> {
                 mesh.vertex(position, normal, RED, LACQUER, [x, y], [0.; 3])
             })
         };
+        let base = self.n;
         let first = ring(self, end(-3, END));
         let mut last = first;
         let mut section = |knot| {
@@ -111,7 +133,27 @@ impl Mesh<'_> {
             }
         }
         for j in 0..=END {
+            if j == STEPS + 1 {
+                let (start, out, cap) = end(3, STEPS);
+                let (finish, _, _) = end(3, STEPS + 1);
+                for i in 1..12 {
+                    section((start.lerp(finish, i as f32 / 12.), out, cap));
+                }
+            }
             section(end(3, j));
+        }
+        let (origin, q) = plate(3);
+        for v in &mut self.out[base..self.n] {
+            let at = q.conjugate() * (Vec3::from(v.position) - origin);
+            if at.z <= 0.039 {
+                continue;
+            }
+            let n = q.conjugate() * Vec3::from(v.normal);
+            let dir = |a: Vec3| (fairing(at + a * 0.0001) - fairing(at - a * 0.0001)) * 5000.;
+            let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(dir);
+            let normal = y.cross(z) * n.x + z.cross(x) * n.y + x.cross(y) * n.z;
+            v.position = (origin + q * fairing(at)).to_array();
+            v.normal = (q * normal.normalize()).to_array();
         }
         for j in 2..profile.len() - 1 {
             self.emit(&[

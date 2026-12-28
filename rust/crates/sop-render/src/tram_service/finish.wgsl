@@ -360,6 +360,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let glint=.036*pow(shiny,72.)+.156*stripe+.055*skyline+.022*fresnel;
         return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
     }
+    if tag==229u || tag==230u {
+        // Rolled dashboard return, continuous up to the rubber glass seal.
+        let ledge=tag==230u;
+        let y=select(p.y+.181,p.y+.464,ledge);
+        let under=smoothstep(-.137,.005,y);
+        let grain2=tram_noise(vec2f(p.x*514.,p.y*317.+p.z*517.))-.5;
+        let fleck=grain2*(1.-smoothstep(.0008,.0032,footprint));
+        let blue=select(vec3f(.04,.053,.064),vec3f(.115,.143,.163),ledge);
+        let strip=.021*max(n.y,0.)+.084*pow(shiny,19.)+.027*fresnel;
+        let contact=1.-.73*smoothstep(.689,.918,p.x);
+        let pad=select(.68+.32*under,contact,ledge);
+        return room*pad*(blue*(.81+.16*under+.095*fleck+.079*grain)+sky*strip);
+    }
     if tag==228u {
         // Moulded aisle arm. UVs follow the axis of the hinged pad.
         let q=i.uv;
@@ -706,6 +719,12 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let latch=max(length(p.xy-lock)-.015,0.);
         let ao=.38+.62*smoothstep(.001,.017,min(min(socket,latch),vent-.055));
         let strip=1.-smoothstep(.67,.94,p.x)*.67;
+        if p.z>.42 {
+            let collar=length(vec2f(p.y+.557,min(abs(p.z-.861),abs(p.z-.934))));
+            let seam=(.32+.68*smoothstep(.012,.033,collar))*(.54+.46*wall);
+            let sill=1.-.65*smoothstep(.627,.89,-p.y);
+            return vec3f(.474,.529,.517)*room*seam*sill*(1.+grain*.059);
+        }
         let bounce=select(.76,.98,right)*(.51+.49*wall)*strip*depth*ao;
         let enamel=vec3f(.29,.354,.358)*(1.+grain*.031);
         let gloss=sky*(.016*fresnel+.012*pow(shiny,29.));

@@ -171,6 +171,70 @@ fn forward_view_clears_the_moulding_at_the_measured_heights() {
     }
 }
 
+// Direct picks on U7 and 9326. There is more parallax and uncertainty
+// below the APEX than on the main desk, especially at the bottom of K.
+#[test]
+fn lower_rack_matches_both_pictures_and_the_pickable_fascia() {
+    use super::{DMat4, Panel, lever, view};
+    use Button::*;
+    let keys = [
+        (ClimatePower, [1102., 763.], [699., 438.]),
+        (ClimateMode, [1117., 775.], [705., 445.]),
+        (ClimateFresh, [1160., 804.], [721., 467.]),
+        (ClimateUp, [1193., 829.], [736., 495.]),
+        (SalonLamps, [1120., 827.], [701., 492.]),
+        (SalonAuto, [1161., 861.], [717., 521.]),
+        (CollectorUp, [1108., 863.], [692., 523.]),
+        (CollectorDown, [1132., 883.], [703., 544.]),
+        (OisReset, [1147., 938.], [707., 586.]),
+    ];
+    for (rear, size, stop) in [
+        (true, [1280., 960.], view::REAR),
+        (false, [1024., 682.], view::SIDE),
+    ] {
+        let mut camera = sop_core::Camera {
+            eye: [0.; 3],
+            target: [0.; 3],
+            up: [0.; 3],
+            fov: 55.,
+            near: 0.02,
+        };
+        view::apply(
+            &mut camera,
+            DMat4::from_translation(view::SEATED),
+            stop,
+            0.,
+            0.,
+        );
+        let (p, v) = camera.matrices((size[0] / size[1]) as f32);
+        let panel = Panel {
+            switches: Default::default(),
+            clip: p * v,
+            lever: p * v * lever(-1., 0.),
+            size,
+            footrest: 2,
+            dispatch: false,
+            calling: false,
+        };
+        let mut err = 0.;
+        let mut count = 0;
+        for (key, u, k) in keys {
+            let [a, b] = if rear { u } else { k };
+            let [x, y] = panel
+                .centre(key)
+                .unwrap_or_else(|| panic!("missing {key:?}"));
+            err += (x - a).powi(2) + (y - b).powi(2);
+            if panel.hit(x, y) == Some(key) {
+                count += 1;
+            }
+        }
+        let rms = (err / keys.len() as f64).sqrt();
+        eprintln!("9 rack keys at {size:?}, {rms:.2} px RMS, {count} picked");
+        assert!(rms < if rear { 25. } else { 43. });
+        assert_eq!(count, keys.len());
+    }
+}
+
 // Hand picks in Jan Vašíček's 1024 × 682 view from the door of car 9326.
 // Use the actual third wheel stop and the pointer transform. A mismatch
 // between the photography and in-game view cannot pass via a second camera.

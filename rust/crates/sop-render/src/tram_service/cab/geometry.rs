@@ -3,6 +3,7 @@
 use super::*;
 
 mod caps;
+mod console;
 mod door;
 mod doorway;
 mod fittings;
@@ -589,56 +590,10 @@ impl Mesh<'_> {
                 BLACK,
                 VINYL,
             );
-            // Lower window return and the two demister outlets.
-            let ledge = vec3(0.942, -0.304, 0.34 + s * 0.916);
-            self.block(ledge, vec3(0.081, 0.072, 0.335), GRAPHITE, SATIN);
-            self.card(
-                ledge + Vec3::Y * 0.037,
-                Vec3::Z * 0.257,
-                Vec3::X * 0.041,
-                BLACK,
-                GRILLE,
-                [0., 0., 1., 1.],
-            );
         }
         self.entrance();
-        // Rounded scuttle. The upper face disappears behind the desk when seated.
-        self.block(
-            vec3(1.01, -0.414, 0.34),
-            vec3(0.18, 0.27, 1.606),
-            BLACK,
-            VINYL,
-        );
-        self.block(
-            vec3(0.704, -0.598, 1.098),
-            vec3(0.483, 0.27, 0.631),
-            GREY,
-            SATIN,
-        );
-        self.block(
-            vec3(0.35, -0.896, 1.104),
-            vec3(0.26, 0.87, 0.68),
-            IVORY,
-            SATIN,
-        );
-        self.block(
-            vec3(0.343, -0.474, 1.122),
-            vec3(0.292, 0.034, 0.691),
-            BLACK,
-            VINYL,
-        );
-        self.block(
-            vec3(0.708, -0.468, 1.12),
-            vec3(0.467, 0.022, 0.645),
-            GRAPHITE,
-            SATIN,
-        );
-        self.block(
-            vec3(0.41, -0.766, 0.889),
-            vec3(0.52, 0.586, 0.218),
-            BLACK,
-            VINYL,
-        );
+        self.scuttle();
+        self.rack_shell();
         self.block(
             vec3(0.874, -0.483, -0.657),
             vec3(0.123, 0.19, 0.29),
@@ -665,22 +620,6 @@ impl Mesh<'_> {
             );
             self.rail_joint(start, side);
         }
-        // Nonslip pad and thermoplastic return below the side window.
-        self.place(Vec3::ZERO, Quat::IDENTITY);
-        self.block(
-            vec3(0.35, -0.451, 1.116),
-            vec3(0.224, 0.012, 0.474),
-            DARK,
-            5,
-        );
-        self.card(
-            vec3(0.35, -0.444, 1.116),
-            Vec3::Z * 0.452,
-            Vec3::X * 0.209,
-            BLACK,
-            73,
-            [0., 0., 1., 1.],
-        );
         // The inner header, gasket and blind guide cables.
         self.place(WINDOW_FRAME, Quat::IDENTITY);
         self.block(
@@ -757,15 +696,16 @@ impl Mesh<'_> {
             let ceiling = top - 0.047;
             // Rounded leading edge projects into the footwell under the quadrant.
             let overhang = if s > 0. { 0. } else { 0.032 };
+            let cut = if s > 0. { 0.375 } else { 0. };
             self.block(
-                at(mid, (ceiling + floor) * 0.5, 0.58),
-                vec3(len, ceiling - floor, 0.455),
+                at(mid, (ceiling + floor) * 0.5, 0.58 - cut * 0.5),
+                vec3(len, ceiling - floor, 0.455 - cut),
                 IVORY,
                 ENAMEL,
             );
             self.block(
-                at(mid, top - 0.032, 0.585 - 0.5 * overhang),
-                vec3(len, 0.041, 0.485 + overhang),
+                at(mid, top - 0.032, 0.585 - 0.5 * (overhang + cut)),
+                vec3(len, 0.041, 0.485 + overhang - cut),
                 BLACK,
                 VINYL,
             );
@@ -778,8 +718,8 @@ impl Mesh<'_> {
                 16,
             );
             self.block(
-                at(mid, top - 0.008, 0.578 - 0.5 * overhang),
-                vec3(len - 0.007, 0.016, 0.456 + overhang),
+                at(mid, top - 0.008, 0.578 - 0.5 * (overhang + cut)),
+                vec3(len - 0.007, 0.016, 0.456 + overhang - cut),
                 GRAPHITE,
                 TOP,
             );
@@ -823,16 +763,14 @@ impl Mesh<'_> {
             if s < 0. {
                 self.controller_cover(top);
             } else {
-                for z in [0.382, 0.728] {
-                    self.card(
-                        at(0.702, top + 0.001, z),
-                        Vec3::Z * 0.014,
-                        Vec3::X * 0.014,
-                        STEEL,
-                        SCREW,
-                        [0., 0., 1., 1.],
-                    );
-                }
+                self.card(
+                    at(0.702, top + 0.001, 0.382),
+                    Vec3::Z * 0.014,
+                    Vec3::X * 0.014,
+                    STEEL,
+                    SCREW,
+                    [0., 0., 1., 1.],
+                );
             }
             // Short metal plungers in sockets on the moving chequer plate.
             // Only the inner cap moves vertically when pressed.
@@ -983,25 +921,8 @@ impl Mesh<'_> {
     }
 
     fn equipment(&mut self) {
-        // Close the diagonal under the APEX with a triangular lid
-        // between the rack lip and the two longitudinal shelf edges.
         let (origin, q) = plate(5);
-        let point = |depth, z| {
-            let at = origin + q * vec3(depth, 0.315, z);
-            vec3(at.x, -0.4681, at.z)
-        };
-        let a = point(-0.003, -0.258);
-        let b = point(-0.003, 0.258);
-        self.place(Vec3::ZERO, Quat::IDENTITY);
-        let [a, b, c, d, e] = [
-            a,
-            b,
-            vec3(b.x, b.y, 0.80),
-            vec3(0.644, b.y, 0.80),
-            vec3(0.644, a.y, a.z),
-        ]
-        .map(|p| self.vertex(p, Vec3::Y, BLACK, TOP, [p.z, p.x], [0.; 3]));
-        self.emit(&[a, b, c, c, d, a, d, e, a]);
+        let start = self.n;
         self.place(origin, q);
         // Sheet, folded top rail and mounting surround. The two printed
         // areas live on the same plane used for physical pointer tests.
@@ -1058,6 +979,11 @@ impl Mesh<'_> {
             self.face(local(5, x, 534, 0.014), 0.053, 0.06, RED, 58);
         }
         self.telephone();
+        // The laminate uses drawing units. The lift and cable travel
+        // are already expressed in cab metres, just like Panel::plane.
+        for v in &mut self.out[start..self.n] {
+            v.position = (origin + (Vec3::from(v.position) - origin) * RACK_SCALE).to_array();
+        }
     }
 
     fn wiper(&mut self) {
@@ -1118,7 +1044,7 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::super::CAB_RA
     m.traveller();
     let pane = m.count as u32;
     m.entrance_glass();
-    let bays=m.count as u32;
+    let bays = m.count as u32;
     m.doorway();
     [
         (0, lever),
