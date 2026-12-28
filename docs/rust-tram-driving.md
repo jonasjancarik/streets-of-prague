@@ -207,7 +207,12 @@ and the isolated save go to docs/evidence/tram-duty.
 
 For a normal passenger run, append `--route`. The driver uses the door
 keys at all six stops, observes the speed profile and returns the same
-vehicle at Národní třída. The trace also records police heat and takeovers.
+vehicle at Národní třída. The trace also records police heat, takeovers
+and road incidents. The scripted driver projects the visible traffic onto the
+upcoming track and uses the ordinary brake to yield. Check the lookahead
+with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers
+approaching an opposing tram use its section heading, including when it
+stands still, to steer away within the available road width.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic
@@ -222,7 +227,11 @@ the tight curve just beyond Anděl. Their crossing route remains active.
 This is a scripted, muted correctness run with live traffic. Use `--desk`
 to position the isolated foot save at Újezd for a shorter test of all 97
 controls and handover, or combine
-`--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200 captures.
+`--desk --pilot` to perform the same test at Anděl. Add `--hd` for 1920 × 1200
+captures and `--clean` to omit the HUD from the PNGs only. For a separate
+lighting and wiper check, `--desk --wet-night` sets rain and 20:35 in the
+isolated foot save before launching the game. It still has to find a live
+15T on the schedule. The regular route test keeps the original weather and time.
 
 ## Free driving
 

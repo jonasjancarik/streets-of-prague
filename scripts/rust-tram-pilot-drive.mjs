@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {lookout} from './rust-tram-lookout.mjs';
 
-export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly,routeOnly=false}){
+export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
+ const scan=lookout(track);
+ let lastNotice=s.police.runtime?.last_notice?.sequence??0;
  const manual=()=>s.trams.runtime.manual;
  const run=()=>manual().duty;
  const gap=station=>station-actor().station-15.55;
@@ -120,6 +123,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      s=await shot('desk-detail','eye',0,-.16);
      await lens('instruments',0,-.18,3);
      await lens('door-switches',-.48,-.17,2.7);
+     await lens('left-switches',.453,-.19,2.7);
      await lens('driver-mirror',.976,.372,2.45);
      await lens('platform-mirror',-1.18,.288,2.45);
      await lens('grip',.59,-.34,2.55);
@@ -258,6 +262,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Single');
    assert.equal(panel().sweep.washes,1);
    assert.equal(panel().sweep.spray,0);
+   if(wetNight)await capture('rain-sweep');
    await advance({},105);
    assert.equal(panel().sweep.washes,0);
    assert.equal(panel().sweep.phase,0);
@@ -369,8 +374,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Beam');
    await click('TurnLeft');
    assert.equal(panel().turn,-1);
+   if(deskOnly)await lens('stalk-left',-.56,-.22,3);
    await click('TurnRight');
    assert.equal(panel().turn,1);
+   if(deskOnly)await lens('stalk-right',-.56,-.22,3);
    await click('TurnRight');
    assert.equal(panel().turn,0);
    for(const [name,mode] of [['Intermittent',1],['Slow',2],['Fast',3]]){
@@ -454,7 +461,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
        const {grade,handle,acceleration}=manual().t15;
+       const sight=scan(a.station+15.55,a.speed,s.traffic.poses);
+       const {last_notice:notice}=s.police.runtime;
+       if(notice && notice.sequence>lastNotice){
+         trace('notice',{...notice,time:s.progress.clock});
+         lastNotice=notice.sequence;
+       }
        const sample={name,distance,speed:a.speed,grade,handle,acceleration,time:s.progress.clock,
+         cars:sight.cars,roadLimit:sight.limit,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
        if(k===35 && i===4)await capture('bridge');
@@ -471,9 +485,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          else if(at-front<55)cruise=Math.min(cruise,Math.sqrt((kmh/3.6-.5)**2+1.6*Math.max(0,at-front-7)));
          else break;
        }
-       const target=Math.min(cruise,Math.sqrt(Math.max(0,1.5*(distance-3))));
-       const throttle=a.speed>target+.1||distance<=3?-1:a.speed<target-.3?1:0;
-       await advance({throttle},waiting&&a.speed===0?90:distance<50?12:30);
+       const target=Math.min(cruise,sight.limit,Math.sqrt(Math.max(0,1.5*(distance-3))));
+       const throttle=a.speed>target+.1||distance<=3||target<.2?-1:a.speed<target-.3?1:0;
+       await advance({throttle},a.speed===0&&(waiting || target<.2)?60:distance<50||sight.limit<cruise?12:30);
      }
    }
    assert.equal(actor().speed,0);
@@ -526,6 +540,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(!manual().locked,'door lock '+JSON.stringify(run()));
    assert.equal(run().served,i+1);
    assert.equal(run().missed,0);
+   if(routeOnly)assert.equal(run().overspeed_s,0,'speeding at '+name);
    trace('service',{name,gap:gap(station),time:s.progress.clock,duty:run(),
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){

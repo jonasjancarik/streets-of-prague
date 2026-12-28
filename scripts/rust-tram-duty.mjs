@@ -31,7 +31,11 @@ async function relief({call,step,shot,id,before}){
  assert.equal(start,passenger(prior,id).station);
  s=await shot('cab','eye');
  check(s);
- if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,deskOnly,routeOnly});
+ if(wetNight){
+   assert(s.progress.weather.conditions.rain>.9);
+   assert(s.progress.clock%86400>=20*3600);
+ }
+ if(pilot)return drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight});
  await key('doors');
  s=await step({},60);
  check(s);
@@ -94,11 +98,14 @@ async function relief({call,step,shot,id,before}){
 const root=resolve(import.meta.dirname,'..');
 const deskOnly=process.argv.includes('--desk');
 const hd=process.argv.includes('--hd');
+const wetNight=process.argv.includes('--wet-night');
+const clean=process.argv.includes('--clean');
+assert(!wetNight || deskOnly,'--wet-night requires --desk');
 const routeOnly=process.argv.includes('--route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'Use --route on its own or with --hd');
 const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
-const [bank,seed,bin]=process.argv.slice(2).filter(a=>a!=='--hd'&&a!=='--next-stop'&&a!=='--pilot'&&a!=='--route'&&a!=='--desk');
-if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd]');
+const [bank,seed,bin]=process.argv.slice(2).filter(a=>!['--hd','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+if(!bank||!seed)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK FOOT_SAVE [EXE] [--next-stop|--pilot|--route|--desk] [--hd] [--clean] [--wet-night]');
 const sourceSlot=Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,'');
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(/^hand:\d+$/.test(slot));
@@ -106,7 +113,7 @@ const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
 const dest=join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json');
-let platform,stops,limits;
+let platform,stops,limits,track;
 if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
@@ -114,6 +121,7 @@ if(pilot){
  const start=line.stops.findIndex(([,name])=>name==='Anděl');
  stops=line.stops.slice(start,start+6);
  limits=line.speed;
+ track=line.pts;
  assert.deepEqual(stops.map(a=>a[1]),['Anděl','Arbesovo náměstí','Švandovo divadlo','Újezd','Národní divadlo','Národní třída']);
  if(ujezd)stops=stops.slice(3,4);
  const [station,name,letter]=stops[0];
@@ -123,7 +131,13 @@ if(pilot){
  // position. Leave the live vehicle, timetable and pedestrian flow intact.
  const point=ujezd?[-4360.46,2317.59]:[-4451.65,1366.08];
  const [lon,lat]=proj4(projection,'EPSG:4326',point);
- writeFileSync(dest,JSON.stringify({...JSON.parse(readFileSync(seed)),lon,lat,street:null}));
+ const startOnFoot={...JSON.parse(readFileSync(seed)),lon,lat,street:null};
+ if(wetNight){
+   // Weather acceptance is deliberately separate from an ordinary run.
+   startOnFoot.clock=Math.floor(startOnFoot.clock/86400)*86400+20*3600+35*60;
+   startOnFoot.weather={kind:'rain',fixed:true};
+ }
+ writeFileSync(dest,JSON.stringify(startOnFoot));
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
@@ -168,11 +182,11 @@ try{
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.
    for(let frame=1;frame<frames;frame++){
-     validateReadinessFaults(await call({op:'capture',path:join(out,label+'-'+frame+'.png')}));
+     validateReadinessFaults(await call({op:'capture',path:join(out,label+'-'+frame+'.png'),hide_hud:clean}));
      await step({},1);
    }
    const path=join(out,label+'.png');
-   const s=validateReadinessFaults(await call({op:'capture',path}));
+   const s=validateReadinessFaults(await call({op:'capture',path,hide_hud:clean}));
    assert(readFileSync(path).length>1000);
    return s;
  }
