@@ -10,20 +10,21 @@ originals. The photos and handbook are not distributed with the game.
 ## In-service details
 
 [Jan Švandrlík, USPORNE.info, 31 December 2021](https://www.usporne.info/11974-test-tramvaj-skoda-15t-nejdrazsi-elektricky-vuz-skoda/)
-photographed a Prague 15T from the driver's position. Use this set first for
+photographed a Prague 15T from the driver's position. The links go to the
+full-size files so the fine print is legible. Use this set first for
 the fascia. The fleet number visible **through** the windscreen belongs to
 the tram ahead. It does not identify the cab being photographed.
 
 | View | What to compare |
 | --- | --- |
-| [Whole cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12-800x445.jpg) and [seated view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7-800x445.jpg) | Screen size relative to the centre plate, continuous red return, two stop buttons, blind, side cabinets and footwell |
-| [Lamp test](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6-800x445.jpg) | Lit groups, unlit keys, foreground handrail and left desk |
-| [Left wing](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9-800x445.jpg) and [corner](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani-800x445.jpg) | Battery, drive selection, heater and cabin light groups, printed key surrounds, panel gaps and fasteners |
-| [Left front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani8-800x445.jpg) | Two rows of telltales, separate lamp intensity keys, hazard and exterior lighting controls |
-| [Controller](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10-800x445.jpg) and [lever in context](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2-800x445.jpg) | Roller housing, polished shaft, black grip with metal collar, pushbutton on the inboard end |
-| [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11-800x445.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
-| [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5-800x445.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4-800x445.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, wiper selector and line terminal |
-| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13-600x450.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
+| [Whole cab](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg) and [seated view](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg) | Screen size relative to the centre plate, continuous red return, two stop buttons, blind, side cabinets and footwell |
+| [Lamp test](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6.jpg) | Lit groups, unlit keys, foreground handrail and left desk |
+| [Left wing](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9.jpg) and [corner](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani.jpg) | Battery, drive selection, heater and cabin light groups, printed key surrounds, panel gaps and fasteners |
+| [Left front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani8.jpg) | Two rows of telltales, separate lamp intensity keys, hazard and exterior lighting controls |
+| [Controller](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani10.jpg) and [lever in context](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani2.jpg) | Roller housing, polished shaft, black grip with metal collar, pushbutton on the inboard end |
+| [Central display](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani11.jpg) | Four motor bars, speed arc, red park ring, plan of car, messages, illuminated soft keys and clock |
+| [Right front](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg) and [right fold](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg) | Brake indicators, mirror pad, sunblind, wheel slip, door buttons, indicator stalk, five wiper keys around the wash key, small door LEDs and line terminal |
+| [Overhead monitors](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani13.jpg) | Paired four-way screens above the windscreen, distinct from the exterior mirrors |
 
 ## Control functions
 
