@@ -234,54 +234,85 @@ impl App {
         let Some(v)=owner.ride.vehicle.and_then(|id|owner.service.actor_mut(id)) else {return Ok(())};
         let Some(d)=v.manual.as_mut() else {return Ok(())};
         let Some(c)=d.t15.as_mut() else {return Ok(())};
+        use sop_core::trams::t15::Exterior;
         c.feedback(button as u8+1);
-        // Door commands are directional. A second click on Open must
-        // never start the warning while a passenger is still entering.
-        let key=match button {
+        let p=&mut c.panel;
+        let kmh=v.speed*3.6;
+        match button {
             Dim | Bright => {
-                c.panel.automatic=false;
-                c.brightness=(c.brightness+if button==Bright {1}else{-1}).clamp(-3,3);
-                None
+                p.lamp_level=(p.lamp_level+if button==Bright {1}else{-1}).clamp(-3,3);
             }
-            Day => {c.panel.night=!c.panel.night;None}
+            Day => p.night=!p.night,
             Brightness => {
-                c.panel.automatic=false;
+                p.automatic=false;
                 c.brightness=if c.brightness==3 {-3}else{c.brightness+1};
-                None
             }
-            AutoBrightness => {c.panel.automatic=!c.panel.automatic;None}
-            Test => {c.panel.lamp_test=2.;None}
-            Left | Right => {c.panel.right=button==Right;None}
-            West | East => {c.panel.adjust(0,if button==East{1}else{-1});None}
-            Up | Down => {c.panel.adjust(1,if button==Up{1}else{-1});None}
+            AutoBrightness => p.automatic=!p.automatic,
+            Test => p.lamp_test=2.,
+            Left | Right => p.right=button==Right,
+            West | East => p.adjust(0,if button==East{1}else{-1}),
+            Up | Down => p.adjust(1,if button==Up{1}else{-1}),
             Ten | Fifteen | Twenty | Thirty | Forty | Fifty => {
-                let kmh=[10,15,20,30,40,50][button as usize-Ten as usize];
-                c.panel.limit=if c.panel.limit==kmh {0}else{kmh};
-                None
+                p.select_speed([10,15,20,30,40,50][button as usize-Ten as usize]);
             }
-            Plus | Minus => {
-                let start=if c.panel.limit==0 {(v.speed*3.6).round() as u8}else{c.panel.limit};
-                c.panel.limit=if button==Plus {(start+5).min(65)}else{start.saturating_sub(5)};
-                None
+            // Soft keys 7 and 8 change their legends and jobs at walking speed.
+            Plus | Minus if kmh>5. => p.trim_speed(kmh,if button==Plus {1}else{-1}),
+            Plus => p.camera_auto=!p.camera_auto,
+            Minus | Functions => p.page=if p.page==0 {1}else{0},
+            CameraLeft | CameraRight => {
+                let side=usize::from(button==CameraRight);
+                p.camera_auto=false;
+                p.camera[side]=(p.camera[side]+1)%3;
             }
-            Bell => Some(KeyCode::KeyQ),
-            Emergency => {c.emergency_latched=true;None}
-            Reset if v.speed==0. => {c.emergency_latched=false;c.panel.limit=0;None}
+            PageUp => p.page=(p.page+3)%4,
+            PageDown => p.page=(p.page+1)%4,
+            Trip => p.page=if p.page==3 {0}else{3},
+            Enter => {
+                if p.page==3 && v.speed==0. {p.trip_m=0.;}
+                p.page=0;
+            }
+            Reset => {p.page=0;p.limit=0;}
+            Hazard => p.hazards=!p.hazards,
+            Fog => {
+                if p.exterior!=Exterior::Off {p.fog=!p.fog;}
+            }
+            LightsOff => {p.exterior=Exterior::Off;p.high_beam=false;p.fog=false;}
+            Position => {p.exterior=Exterior::Position;p.high_beam=false;}
+            Dipped => {p.exterior=Exterior::Dipped;p.high_beam=false;}
+            Beam => {p.exterior=Exterior::Dipped;p.high_beam=!p.high_beam;}
+            ShadeUp => p.shade_target=p.shade_target.saturating_sub(1),
+            ShadeDown => p.shade_target=(p.shade_target+1).min(4),
+            WiperOff | Intermittent | Slow | Fast => p.sweep.select(button as u8-WiperOff as u8),
+            Wash => p.sweep.wash(),
+            CabOff | CabHalf | CabFull | CabReading => p.cabin=button as u8-CabOff as u8,
+            TurnLeft | TurnRight => {
+                let side=if button==TurnLeft {-1}else{1};
+                p.turn=if p.turn==side {0}else{side};
+            }
+            Announce => {if d.duty.is_some(){p.announcement=4.;}}
+            RailOne | RailTwo => p.rail_button(if button==RailOne {1}else{2}),
+            Bell => {self.tram_driver_key(KeyCode::KeyQ)?;}
+            // The second action represents twisting the head to release.
+            // Neither C nor releasing the keyboard brake unlatches either.
+            Emergency => c.emergency_latched=!c.emergency_latched || v.speed>0.,
+            Rescue => {
+                c.rescue_latched=!c.rescue_latched || v.speed>0.;
+                if c.rescue_latched {self.tram_driver_key(KeyCode::KeyQ)?;}
+            }
             Automatic => {
                 if let Some(run)=&mut d.duty {run.automatic=!run.automatic;}
-                None
             }
+            // Door commands are directional. A second click on Open must
+            // never start the warning while a passenger is still entering.
             Open | First | Release if !d.doors && !d.locked && !owner.passengers.open_pending() && v.speed==0. => {
                 return self.tram_door_command(button);
             }
-            Close if d.doors || owner.passengers.open_pending() => Some(KeyCode::KeyX),
+            Close if d.doors || owner.passengers.open_pending() => {self.tram_driver_key(KeyCode::KeyX)?;}
             Open if d.doors => {
                 if let Some(run)=&mut d.duty {run.released=0;run.demand=false;run.warning=0.;}
-                None
             }
-            _=>None,
-        };
-        if let Some(key)=key {self.tram_driver_key(key)?;}
+            Open | First | Release | Close => {}
+        }
         Ok(())
     }
     fn tram_door_command(&mut self, button:sop_render::tram_service::cab::Button) -> Result<()> {

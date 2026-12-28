@@ -1,5 +1,5 @@
 //! Line 9 driving prototype. SI units, estimated curves, not certified vehicle data.
-#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Controller {
     pub handle: f64,
     pub emergency_latched: bool,
@@ -134,6 +134,31 @@ impl Panel {
         *v = (*v + delta).clamp(-8, 8);
     }
 }
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            handle: 0.,
+            emergency_latched: false,
+            rescue_latched: false,
+            panel: Panel {
+                night: true,
+                ..Panel::default()
+            },
+            brightness: 0,
+            pressed: 0,
+            feedback_left: 0.,
+            grade: 0.,
+            emergency: false,
+            wet: 0.,
+            adhesion_limited: false,
+            electric_n: 0.,
+            mechanical_n: 0.,
+            rail_n: 0.,
+            acceleration: 0.,
+        }
+    }
+}
+
 impl Controller {
     pub fn feedback(&mut self, button: u8) {
         self.pressed = button;

@@ -1666,8 +1666,9 @@ impl App {
             let (decrease,increase)=layout.and_then(|l|l.menu_arrows(row,text)).map_or((None,None),|[a,b]|(Some(a),Some(b)));
             serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.slider_item(current,i))),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
         }).collect();
-        let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.map(|key|panel.centre(key)));
-        serde_json::json!({"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
+        let desk=self.driver_panel().map(|(panel,_)|sop_render::tram_service::cab::BUTTONS.iter().map(|&key|panel.centre(key)).collect::<Vec<_>>());
+        let keys=desk.as_ref().map(|_|sop_render::tram_service::cab::BUTTONS.iter().map(|key|key.name()).collect::<Vec<_>>());
+        serde_json::json!({"tram_keys":keys,"tram_panel":desk,"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"menu":layout.and_then(|l|l.menu_header()).map(|(tabs,back,close)|serde_json::json!({"tabs":tabs,"back":back,"close":close})),"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }

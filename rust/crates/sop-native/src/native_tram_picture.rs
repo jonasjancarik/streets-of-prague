@@ -13,6 +13,65 @@ use sop_render::{
 };
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::mem::size_of;
+/// Cab pose rows use integer fields exactly representable in f32 (24 bits).
+/// These match cab_motion/cab_finish in sop-render's instruments.wgsl. Clock,
+/// SI motion, door animations and the timetable all come from this same frame.
+fn desk_readings(v:&sop_core::trams::Actor,line:&sop_core::trams::Line,front:f64,destination:usize,clock:f64)->[f32;8]{
+    let Some(d)=v.manual.as_ref() else {return [0.;8]};
+    let Some(ctl)=d.t15.as_ref() else {return [0.;8]};
+    let run=d.duty.as_ref();
+    let panel=&ctl.panel;
+    let warning=run.is_some_and(|r|r.warning>0. || r.closing>0.);
+    let released=if let Some(r)=run && r.closing>0.{
+        r.strokes.iter().enumerate().fold(0u32,|mask,(j,t)|mask|(u32::from(*t>0.)<<j))
+    }else if d.doors {
+        run.filter(|r|r.released!=0).map_or(63,|r|u32::from(r.released))
+    }else{0};
+    let flags = u32::from(d.doors) | (u32::from(warning)<<1)
+        | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
+        | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
+        | (u32::from(run.is_some())<<5) | (u32::from(d.locked)<<6)
+        | (u32::from(run.map_or(0, |r| r.obstructed))<<7)
+        | (((ctl.brightness+3) as u32)<<13)
+        | (u32::from(ctl.emergency_latched)<<16)
+        | (u32::from(ctl.pressed)<<17)
+        | (u32::from(panel.night)<<23);
+    let presets=if panel.camera_auto {[u8::from(d.doors||d.locked);2]}else{panel.camera};
+    let mirrors=panel.mirrors.into_iter().flatten().enumerate()
+        .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)))
+        | (u32::from(presets[0])<<20) | (u32::from(presets[1])<<22);
+    let settings=u32::from(panel.limit)
+        | (u32::from(panel.right)<<7)
+        | (u32::from(panel.automatic)<<8)
+        | (released<<9)
+        | (u32::from(run.is_some_and(|r|r.automatic))<<15)
+        | (u32::from(panel.lamp_test>0.)<<16)
+        | (((panel.lamp_level+3) as u32)<<17)
+        | (u32::from(ctl.rescue_latched)<<20)
+        | (u32::from(panel.cabin)<<21)
+        | (u32::from(panel.announcement>0.)<<23);
+    let signals=panel.exterior as u32
+        | (u32::from(panel.high_beam)<<2)
+        | (u32::from(panel.fog)<<3)
+        | (u32::from(panel.turn<0)<<4)
+        | (u32::from(panel.turn>0)<<5)
+        | (u32::from(panel.hazards)<<6)
+        | (u32::from(panel.sweep.mode)<<7)
+        | (u32::from(panel.sweep.washes>0)<<9)
+        | (u32::from(panel.page)<<10)
+        | (((panel.shade*255.).round() as u32)<<12)
+        | (u32::from(panel.rail_stage)<<20)
+        | ((destination as u32)<<22)
+        | (u32::from(panel.camera_auto)<<23);
+    let stop=run.map_or(37,|_|sop_render::tram_service::cab::stop_index(&line.halts[v.halt].name));
+    let limit=(line.speed_limit(front)*3.6).round().clamp(0.,63.) as u32;
+    let trip=((panel.trip_m/10.) as u32)%4096;
+    let extra=stop|(limit<<6)|(trip<<12);
+    debug_assert!([flags,settings,mirrors,signals,extra].iter().all(|v|*v<(1<<24)));
+    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32,
+     settings as f32,mirrors as f32,signals as f32,extra as f32]
+}
+
 #[derive(Clone)]
 struct Retained {
     id: TramId,
@@ -198,6 +257,7 @@ impl Pictures {
             };
             row.detailed = detailed;
             let destination = usize::from(!v.scheduled()||line.headsign(service.front(v)) == line.to);
+            let instruments=desk_readings(v,line,service.front(v),destination,clock);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
                 let a = service.path_at(v,c + spec.pivot);
@@ -229,27 +289,6 @@ impl Pictures {
                     glam::DMat4::from_translation(glam::dvec3(xy[0], (hf + hb) / 2., -xy[1]))
                         * glam::DMat4::from_rotation_y(heading)
                         * glam::DMat4::from_rotation_z(pitch);
-                let instruments = v.manual.as_ref().and_then(|d|d.t15.map(|ctl| {
-                    let warning=d.duty.as_ref().is_some_and(|run|run.warning>0.);
-                    let flags = u32::from(d.doors) | (u32::from(warning)<<1)
-                        | (u32::from(ctl.emergency)<<2) | (u32::from(ctl.adhesion_limited)<<3)
-                        | (u32::from(ctl.mechanical_n>0. || v.speed==0.)<<4)
-                        | (u32::from(d.duty.is_some())<<5) | (u32::from(d.locked)<<6)
-                        | (u32::from(d.duty.as_ref().map_or(0, |r| r.obstructed))<<7)
-                        | (((ctl.brightness+3) as u32)<<13)
-                        | (u32::from(ctl.emergency_latched)<<16)
-                        | (u32::from(ctl.pressed)<<17)
-                        | (u32::from(ctl.panel.night)<<22)
-                        | (u32::from(ctl.panel.lamp_test>0.)<<23);
-                    let mirrors=ctl.panel.mirrors.into_iter().flatten().enumerate()
-                        .fold(0u32,|bits,(i,x)|bits|(((x+8) as u32)<<(5*i)));
-                    let settings=u32::from(ctl.panel.limit)
-                        | (u32::from(ctl.panel.right)<<7)
-                        | (u32::from(ctl.panel.automatic)<<8)
-                        | d.duty.as_ref().map_or(0,|r|(u32::from(r.released)<<9)
-                            | (u32::from(r.automatic)<<15));
-                    [(v.speed*3.6) as f32,ctl.handle as f32,flags as f32,clock.rem_euclid(86400.) as f32,settings as f32,mirrors as f32]
-                })).unwrap_or_default();
                 // Each 15T section has a forward and aft portal. During
                 // closure the simulation clock owns the six leaf positions.
                 let [forward_door, aft_door] = v.manual.as_ref().and_then(|d| d.duty.as_ref())
@@ -272,9 +311,11 @@ impl Pictures {
                         draw,
                         surface,
                         model: matrix.to_cols_array_2d(),
-                        opening: forward_door as f32,
+                        opening: if surface==Surface::Cab && draw==sop_render::tram_service::cab::WIPER {
+                            v.manual.as_ref().and_then(|d|d.t15).map_or(0.,|c|c.panel.sweep.position())
+                        }else{forward_door as f32},
                         aft_opening: aft_door as f32,
-                        instruments: if surface==Surface::Cab {instruments} else {[0.;6]},
+                        instruments: if surface==Surface::Cab {instruments} else {[0.;8]},
                         destination,
                     });
                     Ok(())
@@ -289,10 +330,8 @@ impl Pictures {
                         use glam::{DMat4, dvec3};
                         let eye = rigid * DMat4::from_translation(dvec3(seat[0]+0.1, seat[1]+0.78, seat[2]));
                         push(cab::DESK, Surface::Cab, eye)?;
-                        push(cab::LEVER, Surface::Cab, eye * DMat4::from_translation(cab::PIVOT.into())
-                            * DMat4::from_rotation_z(-0.48 * control.handle))?;
-                        push(cab::GRIP, Surface::Cab, eye * DMat4::from_translation(cab::PIVOT.into())
-                            * DMat4::from_rotation_z(-0.48 * control.handle))?;
+                        push(cab::LEVER, Surface::Cab, eye * cab::lever(v.speed,control.handle))?;
+                        push(cab::WIPER, Surface::Cab, eye)?;
                     }
                     push(spec.glass, Surface::Glass, rigid)?;
                     for d in &spec.displays {

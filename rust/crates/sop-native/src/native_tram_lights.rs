@@ -221,18 +221,21 @@ impl State {
         }
         let f = b.parts[2];
         let angle = b.picture.fitted.map_or(f.angle, |p| p.heading);
-        let front_added=self.pool(
+        let switches=b.picture.switches.unwrap_or(2);
+        let dipped=switches&3==2;
+        let high=switches&4!=0;
+        let front_added=dipped && self.pool(
             origins[3],
             b.ground[2],
             b.below[3],
             1.,
             [angle.cos(), angle.sin()],
-            [28., 5.],
+            if high {[42.,6.]}else{[28., 5.]},
             head,
-            1.8,
+            if high {2.35}else{1.8},
         );
         if front_added&&self.shadow_level==3{self.pools.last_mut().unwrap().colour[3]=b.picture.fitted.map_or(0.9,|p|((p.lenses[0][1]+p.lenses[1][1])*0.5-b.ground[2])as f32);}
-        self.pool(
+        if switches&3!=0 {self.pool(
             origins[4],
             b.ground[0],
             b.below[4],
@@ -240,16 +243,21 @@ impl State {
             [0., 1.],
             [2.6, 2.6],
             tail,
-            0.5,
-        );
+            if switches&8!=0 {1.6}else{0.5},
+        );}
         // Source emits left then right BEFORE each glow-cap break. Reuse
         // the actual fitted lenses from this same accepted tram publication.
+        if dipped {
+        let reach=if high {32.}else{18.};
         for(step,(i,side))in [(1usize,-1.),(0,1.)].into_iter().enumerate(){
             let at=b.picture.fitted.map_or([f.x+f.angle.cos()*(SECTION/2.+0.1)-f.angle.sin()*side*0.9,b.ground[2]+0.9,-(f.y+f.angle.sin()*(SECTION/2.+0.1)+f.angle.cos()*side*0.9)],|p|p.lenses[i]);
-            emit(sop_render::light_fx::Emitter{at:[at[0],-at[2],at[1]],direction:[angle.cos(),angle.sin()],length:18.,width:2.,colour:[head[0],head[1],head[2],1.],dip:0.04,reach:18.,owner:b.id.0})?;
+            emit(sop_render::light_fx::Emitter{at:[at[0],-at[2],at[1]],direction:[angle.cos(),angle.sin()],length:reach,width:2.,colour:[head[0],head[1],head[2],1.],dip:if high{0.01}else{0.04},reach,owner:b.id.0})?;
             if self.glows.len()+step>=self.limits[1]{break;}
         }
+        }
         for (i, side) in [1., -1.].into_iter().enumerate() {
+            let flashing=switches&(64 | if i==0 {32}else{16})!=0;
+            if switches&3==0 && !flashing {continue;}
             if self.glows.len() >= self.limits[1] {
                 self.status.clipped_glows += 1;
                 continue;
@@ -268,7 +276,10 @@ impl State {
             );
             self.glows.push(Glow {
                 at: [at[0] as f32, at[1] as f32, at[2] as f32, 1.],
-                colour: [head[0] * 0.8, head[1] * 0.8, head[2] * 0.8, 0.],
+                colour: if flashing {[1.,0.27,0.01,0.]}else{
+                    let intensity=if high {1.2}else if dipped {0.8}else{0.23};
+                    [head[0]*intensity,head[1]*intensity,head[2]*intensity,0.]
+                },
             });
         }
         self.status.pools = self.pools.len();
@@ -323,7 +334,20 @@ mod tests {
                 sequence: 1,
                 kind: 0,
                 fitted: None,
+                switches: None,
             },
+        }
+    }
+    #[test]
+    fn driver_can_cut_the_beam_or_select_markers_and_high_beam() {
+        let mut s=State::new(true).unwrap();
+        for (bits,pools,glows,throw) in [(0,3,0,0.),(16,3,1,0.),(64,3,2,0.),(1,4,2,0.),(2,5,2,28.),(6,5,2,42.)]{
+            let mut b=body();
+            b.picture.switches=Some(bits);
+            s.begin(1.,[0.,0.,100.],[0,0]).unwrap();
+            s.push(b).unwrap();
+            assert_eq!((s.status.pools,s.status.glows),(pools,glows));
+            if throw>0. {assert_eq!(s.pools[3].shape[2],throw);}
         }
     }
     #[test]
