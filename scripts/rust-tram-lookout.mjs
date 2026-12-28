@@ -41,7 +41,21 @@ export function lookout(pts){
       const meeting=Math.min(2.2,Math.max(0,gap)/Math.max(1,speed-forward));
       const side=left+across*meeting;
       const nearest=left*side<0 ? 0 : Math.min(Math.abs(left),Math.abs(side));
-      const conflicting=(nearest<radius+.12 && Math.abs(left)<radius+3);
+      // A yielding lane can become a crossing as the car starts to turn.
+      // Bound the short extrapolation to the next part of the manoeuvre.
+      const yaw=c.angular_velocity??0;
+      const horizon=Math.min(1.35,meeting);
+      const turnIn=parallel<-.80 && left*yaw>0 && left*across<0 &&
+        Math.abs(yaw)>.08 && Math.abs(left)<radius+1.6;
+      const predicted=left+horizon*(across+.5*forward*yaw*horizon);
+      const sweep=turnIn && (predicted*left<=0 ||
+        Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
+      const conflicting=sweep || (nearest<radius+.12 && Math.abs(left)<radius+3);
+      // Approach a braking car on the opposite track at a speed that
+      // leaves a margin for a turn. Release once it stops clear of us.
+      const caution=c.braking===true && ahead<39 && left>0 &&
+        left<radius+1.23 && parallel<-.92 && forward<-1.2 && across<.1;
+      if(caution)limit=Math.min(limit,4.35);
       if(conflicting){
         // Brake for occupied track. Give an oncoming car time and space
         // to steer clear. A car already leaving the rails can roll clear.
@@ -54,9 +68,9 @@ export function lookout(pts){
           limit=Math.min(limit,vmax);
         }
       }
-      if(conflicting || Math.abs(left)<radius+.9){
+      if(conflicting || caution || Math.abs(left)<radius+1.16){
         cars.push({id:c.id.slot,gen:c.id.generation,kind:c.class,
-          ahead,left,parallel,forward,across,conflicting});
+          ahead,left,parallel,forward,across,yaw,conflicting,sweep,caution});
       }
     }
     return {limit,cars};

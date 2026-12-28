@@ -15,6 +15,20 @@ test('driver slows for a standing oncoming car and releases after it steers clea
   assert.equal(straight(25,4,[car]).limit,Infinity);
 });
 
+test('a braking estate starts to turn across the track at Arbesovo náměstí',()=>{
+  const estate={...car,class:'estate',x:35.48,y:3.1,vx:-4.59,vy:.032,braking:true};
+  const careful=straight(0,3.8,[estate]);
+  assert.equal(careful.limit,4.35);
+  assert(!careful.cars[0].conflicting);
+  const crossing={...estate,x:16.12,vy:-.275,angular_velocity:.22};
+  const turning=straight(0,6.29,[crossing]);
+  assert(turning.cars[0].sweep);
+  assert(turning.limit<careful.limit);
+  for(const clear of [{vx:0,vy:0},{vy:.5},{y:-3.1},{braking:false}]){
+    assert.equal(straight(0,5,[{...estate,...clear}]).limit,Infinity);
+  }
+});
+
 test('check both directions of crossing traffic and a departing lane',()=>{
   for(const sign of [-1,1]){
     const cut={...car,x:14,y:4*sign,h:-sign*Math.PI/2,vx:0,vy:-3.5*sign};

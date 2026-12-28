@@ -212,11 +212,16 @@ and the isolated save go to docs/evidence/tram-duty.
 For a normal passenger run, append `--route`. The driver uses the door
 keys at all six stops, observes the speed profile and returns the same
 vehicle at Národní třída. The trace also records police heat, takeovers
-and road incidents. The scripted driver projects the visible traffic onto the
-upcoming track and uses the ordinary brake to yield. Check the lookahead
+and road incidents. A new police report during the run fails the check
+even if the search has ended by the last stop. The scripted driver projects
+visible traffic and short turning movements onto the upcoming track, slows
+for braking vehicles in the adjoining lane and applies the ordinary brake
+to yield. Check the lookahead
 with `node --test scripts/rust-tram-lookout.test.mjs`. Physical drivers
 approaching an opposing tram use its section heading, including when it
-stands still, to steer away within the available road width.
+stands still, to steer away within the available road width. Cars also
+check the next left turn for an approaching tram and wait for its tail
+before crossing the opposite track.
 
 To combine the cab tests and the whole run, append `--pilot`. The runner sets the starting
 coordinates of the isolated foot save to Anděl A, preserving clock and traffic

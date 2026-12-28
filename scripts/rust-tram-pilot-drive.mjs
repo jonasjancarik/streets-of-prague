@@ -9,11 +9,20 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const actor=()=>passenger(s,id);
  const scan=lookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
+ const incidents=[];
+ const observeIncident=()=>{
+   const notice=s.police.runtime?.last_notice;
+   if(notice && notice.sequence>lastNotice){
+     trace('notice',{...notice,time:s.progress.clock});
+     incidents.push(notice.crime);
+     lastNotice=notice.sequence;
+   }
+ };
  const manual=()=>s.trams.runtime.manual;
  const run=()=>manual().duty;
  const gap=station=>station-actor().station-15.55;
- const advance=async (input,count)=>{s=await step(input,count);};
- const capture=async (label,view='eye')=>{s=await shot(label,view);};
+ const advance=async (input,count)=>{s=await step(input,count);observeIncident();};
+ const capture=async (label,view='eye')=>{s=await shot(label,view);observeIncident();};
  const lens=async (label,yaw,pitch,magnification)=>{
    const fov=s.camera.fov;
    const scroll=async delta_y=>{
@@ -481,23 +490,23 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  for(const [i,[station,name]] of stops.entries()){
    if(i>0){
-     let waiting=null,still=0;
+     let waiting=null,still=0,bridge=false;
      for(let k=0;k<1100;k++){
        const a=actor(),distance=gap(station);
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
        const {grade,handle,acceleration}=manual().t15;
        const sight=scan(a.station+15.55,a.speed,s.traffic.poses);
-       const {last_notice:notice}=s.police.runtime;
-       if(notice && notice.sequence>lastNotice){
-         trace('notice',{...notice,time:s.progress.clock});
-         lastNotice=notice.sequence;
-       }
        const sample={name,distance,speed:a.speed,grade,handle,acceleration,time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,
          waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        trace('drive',sample);
-       if(k===35 && i===4)await capture('bridge');
+       // Between the two riverbanks on the Újezd – Národní divadlo leg.
+       // Count distance to the platform, independent of queues and braking.
+       if(i===4 && !bridge && distance<=333){
+         bridge=true;
+         await capture('bridge');
+       }
        if(k%100===0||waiting!==a.wait_for)console.log(name,Math.round(distance),a.speed.toFixed(1),a.wait_for);
        waiting=a.wait_for;
        still=a.speed===0?still+1:0;
@@ -618,5 +627,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert(!returned[0].rider);
  assert.equal(s.trams.runtime.takeovers,0);
  await capture('handover');
- console.log('Pilot passed, handed back',id);
+ trace('handed-back',{id,controls:clicked.size,incidents,time:s.progress.clock});
+ if(routeOnly)assert.deepEqual(incidents,[],'reported incident during passenger service');
+ console.log('Pilot passed, handed back',id,'controls',clicked.size,'incidents',incidents);
 }
