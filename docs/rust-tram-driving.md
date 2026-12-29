@@ -543,6 +543,26 @@ and work from 68,403 to 25,786 within the existing 65,536 limit.
 Both scans found the same six contacts. The replay uses the original
 standing population because the log omits earlier falls.
 
+### Support on long runs
+
+The next failure, after Olšanské náměstí, filled all 49 collision tiles
+with 62 loose objects along the line. The native streaming pass can now
+disable a settled, isolated fallen sign, street lamp or overhead line pole
+in Rapier beyond 550 m. It stays in the same 160-object arena, at its actual
+pose, with the original identity, damage and collider. A sign may borrow a
+free slot up to its 128-entry roster limit. Reaching the 375 m return radius
+or approaching with any remote actor requests the floor through the normal
+support barrier before integration. Other props, awake bodies and groups
+within 3 m of each other stay live. Ordinary sleeping bodies still need their
+floor. No support or shape budget changes.
+
+The duty receipt stores complete samples at the highest observed number of
+collision tiles, suspended posts and physical props in `track.route.sourcePeak`,
+`postPeak` and `propPeak`. The `stream_posts::` CPU tests cover all 62
+isolated positions on separate tiles, a refused wake, an approaching actor
+away from the camera and a real second contact after removing and restoring
+the floor.
+
 ### Reproducing the pilot
 
 Run `node scripts/tram-line9-pilot.mjs BANK/praha_now/lines.json` to print

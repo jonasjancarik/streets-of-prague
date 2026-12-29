@@ -89,6 +89,16 @@ export function routeSurvey(pts,trace) {
     // Keep the heaviest sampled tree search between platforms without
     // retaining every multi-megabyte world snapshot. Record one complete
     // observation, not unrelated maxima for the number of bodies and work.
+    const scene=s.physics?.scene;
+    if(scene?.suspended_posts!==undefined){
+      const {chunks,chunk_limit:limit,detached,suspended_posts:suspended,props,prop_limit:capacity}=scene;
+      assert([chunks,limit,detached,suspended,props,capacity].every(x=>Number.isSafeInteger(x)&&x>=0));
+      assert(chunks<=limit&&suspended<=detached&&detached<=props&&props<=capacity,'invalid source support receipt');
+      const sample={front,halt:vehicle.halt,chunks,limit,suspended,detached,props,capacity};
+      if(!stats.sourcePeak||chunks>stats.sourcePeak.chunks)stats.sourcePeak=sample;
+      if(!stats.postPeak||suspended>stats.postPeak.suspended)stats.postPeak=sample;
+      if(!stats.propPeak||props>stats.propPeak.props)stats.propPeak=sample;
+    }
     const tree=s.physics?.trunks?.selection_required_new_bodies_work_peak;
     if(tree){
       const [required,added,bodies,work]=tree;

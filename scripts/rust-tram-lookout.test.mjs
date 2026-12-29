@@ -386,6 +386,18 @@ test('measure all six bogies through the loop origin and count roadside heads on
     path.observe(state,.2,tram,{parts});
   }
   assert.equal(path.stats.treeSamples,3);
+  const scene={chunks:27,chunk_limit:49,props:97,prop_limit:160,suspended_posts:34,detached:62};
+  state.physics={scene};
+  path.observe(state,.2,tram,{parts});
+  scene.chunks=14;scene.suspended_posts=39;scene.props=90;
+  path.observe(state,.2,tram,{parts});
+  assert.equal(path.stats.sourcePeak.chunks,27);
+  assert.equal(path.stats.propPeak.props,97);
+  assert.equal(path.stats.postPeak.suspended,39);
+  assert.equal(path.stats.postPeak.chunks,14);
+  scene.suspended_posts=63;
+  assert.throws(()=>path.observe(state,.2,tram,{parts}),/support receipt/);
+  delete state.physics;
   assert.deepEqual(path.stats.treePeak,{front:.2,halt:0,required:4,added:1,bodies:73,work:14280,chunks:25});
   assert(path.stats.maxActorOffset<1e-8);
   assert(path.stats.maxOffset<1e-8);

@@ -36,6 +36,7 @@ pub mod bins;
 pub mod foot_bin;
 pub mod loose_effects;
 mod stream_bins;
+mod stream_posts;
 pub mod boards;
 pub mod wire_poles;
 pub mod lamp_posts;
@@ -262,6 +263,7 @@ pub struct Status {
     pub static_collider_limit: usize,
     pub detached: usize,
     pub sleeping: usize,
+    pub suspended_posts: usize,
     pub fault: bool,
     pub owned_bytes: usize,
     pub shape_reservation_bytes: usize,
@@ -1028,8 +1030,21 @@ impl Scene {
     }
     fn prepare_pins_pair(&mut self,extra:Option<[f64;3]>,proxy:Option<&HatchProxy>,
         physical:Option<pins::Footprint>,second:Option<pins::Footprint>)->Result<(),Error>{
+        self.prepare_pins_for_posts(extra, proxy, physical, second, None)
+    }
+    fn prepare_pins_for_posts(
+        &mut self,
+        extra: Option<[f64; 3]>,
+        proxy: Option<&HatchProxy>,
+        physical: Option<pins::Footprint>,
+        second: Option<pins::Footprint>,
+        inactive: Option<&stream_posts::Inactive>,
+    ) -> Result<(), Error> {
         let radius = DVec3::from_array(self.assets.half()).length() + 1.;
-        let props = self.props.iter().map(|p| {
+        let bodies = &self.backend.world.bodies;
+        let props = self.props.iter().enumerate().filter(|(i, p)| {
+            inactive.map_or_else(|| !p.detached_post() || bodies[p.body.body].is_enabled(), |cold| !cold[*i])
+        }).map(|(_, p)| {
             let (c, _) = self.backend.pose(p.body);
             let v = self.backend.velocity(p.body);
             let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w,_)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Pole(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{sop_world::tram_wires::POLE_R+1.}),PropSource::Lamp(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{crate::native_lamp_post_source::RADIUS+1.}),PropSource::Sign(w,_)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
@@ -1074,6 +1089,9 @@ impl Scene {
                 pins::Error::Outside(p) => Error::Outside(p),
                 _ => Error::Invalid,
             })?;
+        if let Some(inactive) = inactive {
+            self.apply_post_residency(inactive);
+        }
         for demand in self.pins.demands() {
             if !self
                 .chunks
@@ -1230,6 +1248,7 @@ impl Scene {
             static_colliders: self.static_colliders(),
             static_collider_limit: self.limits.colliders,
             detached: self.props.iter().filter(|p| p.detached).count(),
+            suspended_posts: self.props.iter().filter(|p| self.post_suspended(p)).count(),
             sleeping: self
                 .props
                 .iter()

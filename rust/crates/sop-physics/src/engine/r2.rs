@@ -405,10 +405,44 @@ impl Scene {
         self.prepare_r2_support_original(Some((car,matrix)),owned)
     }
     pub fn prepare_r2_support_original(&mut self,original:Option<(&Car,[[f64;4];4])>,owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
-        let next=[original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,owned.map(|(c,m)|source_support_footprint(c,m)).transpose()?];
-        self.r2_primary_footprints=next;
-        self.r2_primary_id=self.r2.as_ref().and_then(|r|r.owned.as_ref()).map(|v|v.id);
-        self.prepare_pins_pair(None,None,next[0],next[1])
+        self.prepare_r2_actor_support(original, owned, None)
+    }
+
+    /// The host has published current Walker, rail and ridden footprints.
+    /// Include fresh kinematic inputs before admitting any support changes.
+    pub fn prepare_r2_streamed_support(
+        &mut self,
+        epoch: u64,
+        original: Option<(&Car, [[f64; 4]; 4])>,
+        owned: Option<(&Car, [[f64; 4]; 4])>,
+        anchor: [f64; 2],
+        input: &actors::Inputs,
+    ) -> Result<(), Error> {
+        if self.memory_profile != SceneMemoryProfile::NativeFullCityCache49
+            || !self.r2_acknowledged(epoch)?
+        {
+            return Err(Error::ForeignSource);
+        }
+        self.prepare_r2_actor_support(original, owned, Some((anchor, input)))
+    }
+
+    fn prepare_r2_actor_support(
+        &mut self,
+        original: Option<(&Car, [[f64; 4]; 4])>,
+        owned: Option<(&Car, [[f64; 4]; 4])>,
+        stream: Option<([f64; 2], &actors::Inputs)>,
+    ) -> Result<(), Error> {
+        let next = [
+            original.map(|(c, m)| source_support_footprint(c, m)).transpose()?,
+            owned.map(|(c, m)| source_support_footprint(c, m)).transpose()?,
+        ];
+        let idle = stream.map(|(at, actors)| self.stream_posts(at, actors, next)).transpose()?;
+        let result = self.prepare_pins_for_posts(None, None, next[0], next[1], idle.as_ref());
+        if matches!(result, Ok(()) | Err(Error::Support(_))) {
+            self.r2_primary_footprints = next;
+            self.r2_primary_id = self.r2.as_ref().and_then(|r| r.owned.as_ref()).map(|v| v.id);
+        }
+        result
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
     pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)).map(|r|r.id)}

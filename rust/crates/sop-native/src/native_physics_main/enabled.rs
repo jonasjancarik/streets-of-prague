@@ -551,11 +551,18 @@ impl State {
         scene.set_r2_walker_support(walker).map_err(|e|anyhow::anyhow!("R2 Walker support footprint: {e:?}"))?;
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
         let home=self.home.context("R2 bin Home absent")?;
-        let support=scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m)));
+        let streamed = cache.is_some()
+            && scene.memory_profile() == crate::native_physics::SceneMemoryProfile::NativeFullCityCache49;
+        let pair = owned.map(|(_, c, m)| (c, m));
+        let support = if streamed {
+            scene.prepare_r2_streamed_support(epoch, original, pair, [anchor[3][0], -anchor[3][2]], input)
+        } else {
+            scene.prepare_r2_support_original(original, pair)
+        };
         // Once R2 has the actual current footprints, reconciliation below
         // owns bin admission. A later support retry must not reinsert every
         // distant fixed Home row and crowd out a nearby collider.
-        if support.is_ok() && cache.is_some() && scene.memory_profile() == crate::native_physics::SceneMemoryProfile::NativeFullCityCache49 {
+        if support.is_ok() && streamed {
             self.streamed_bins = true;
         }
         match support.and_then(|()|match cache{

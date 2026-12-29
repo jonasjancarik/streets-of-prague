@@ -1843,7 +1843,7 @@ impl Scene {
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra))?;
         }
-        for p in self.props.iter().filter(|p| p.detached) {
+        for p in self.props.iter().filter(|p| p.detached && !self.post_suspended(p)) {
             refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
             let c = &self.backend.world.colliders[p.body.collider];
             let at = *self.backend.world.bodies[p.body.body].position()
