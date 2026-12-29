@@ -994,6 +994,55 @@ separating gap of 0.844 m. The crossing test west of Slánská checks
 both track polylines, the 1.7 m rail margin, and an extra 0.35 m of
 paved braking room. These checks do not replace the live routes.
 
+### Line 9 on the separate Mac checkout
+
+The last Windows route on c983e9f30, `1798565655231-17052`, served
+14/38 from Spojovací. Both Nákladové nádraží Žižkov platforms,
+Olšanská and Hlavní nádraží were served, then a queue on Senovážné
+náměstí held the tram 352.7 m short of Jindřišská. The independent
+High comparison on that build, `1798565674779-40700` and
+`1798566344416-40700`, matched all six groups at 9,850 fixed steps
+for 660 commands. Over 164.167 simulated seconds the window drew 983
+frames in 92.822 s and the headless process drew none in 92.768 s.
+All 660 differences in residency and the two in view were outside
+the driving observations. These timings include the full audit.
+
+Subsequent line 9 tests use the Mac over SSH. Use an isolated target
+and the native executable from `cargo build --release --locked --offline
+-p sop-native --bin sop-native` through `scripts/rust-worktree.mjs`.
+Keep the checkout at the recorded commit for the entire lease. From
+that checkout use `node scripts/rust-tram-duty.mjs "$BANK" --line9=out
+"$EXE" --headless --graphics=high --decisions` or switch to
+`--line9=back`. The script takes the Mac game lock. Keep test
+`SOP_NATIVE_PUBLIC/data/praha_now` and `SOP_NATIVE_TRAM_BANK` from
+the same export and provide the matching `trams.glb` and
+`car-drivers.glb` at the test public root. The other local
+`lines.json` has 11,162 points and 12,193 edges in the rail graph.
+The test bank expects 11,163 points and 12,181 edges.
+
+Initial M5 results at c983e9f30, all High, 60 Hz and zero frames.
+Wall time covers the driving interval. Only the intentional miss
+drill ended in a handover.
+
+| Local evidence | From | Steps | Simulated s | Wall s | Rate | Last observation |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `1798565869101-24583` | Řepy | 28,006 | 466.77 | 71.19 | 6.56× | 6/38, detached prop sweep at Motol |
+| `1798565991460-24955` | Spojovací | 36,748 | 612.47 | 99.42 | 6.16× | 6/38, queue 91.75 m before Biskupcova |
+| `1798566118018-25405` | Řepy | 9,712 | 161.87 | 27.92 | 5.80× | Intentional miss, 81 returned to service on Slánská |
+| `1798566530254-26839` | Řepy | 49,684 | 828.07 | 114.55 | 7.23× | 8/38, 253 bus beside hatch on Plzeňská |
+| `1798566550622-26935` | Spojovací | 45,652 | 760.87 | 120.82 | 6.30× | 6/38, stopped hatch 106.77 m before Biskupcova |
+| `1798567077036-30630` | Řepy | 46,966 | 782.77 | 105.40 | 7.43× | 8/38, damaged bus next to parked cars before Poštovka |
+
+These are separate traffic histories. The rates apply to those
+intervals only. At Biskupcova the driver treated a stopped 3.90 × 1.75 m
+hatch as a 4.70 × 1.90 m car. With a 1.25 m tram half-width the actual
+horizontal clearance on the straight was about 23 cm. The driver
+now requires two observations of a braked compact car, an upright
+body, room for both bogies over the straight and a 20 cm reserve
+before creeping at a target of 0.75 m/s. Moving traffic, uncertain
+poses and bends retain the standard check. The collision shapes and
+responses in the world are unchanged.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
