@@ -1185,8 +1185,8 @@ impl App {
                 if sleeping_overlap(p)? {
                     return Ok(Some("sleeping contact"));
                 }
-                if parked_contacts::beside_resting(resting.as_ref(), motion,
-                    crate::native_physics::driver::ParkedProbe::parked(p), p.support(), &world) {
+                let probe = crate::native_physics::driver::ParkedProbe::parked(p);
+                if parked_contacts::beside_resting(resting.as_ref(), motion, probe, p.support(), &world) {
                     return Ok(Some("resting contact"));
                 }
                 if p.car().requires_external_import() && p.car().external_motion.as_ref().is_some_and(|m|
@@ -1197,8 +1197,7 @@ impl App {
                 if burning && fire_relevant(p.id(), p.car(), p.support(), motion, traffic, provider)? {
                     return Ok(Some("fire"));
                 }
-                relevant(p.id(), crate::native_physics::driver::ParkedProbe::parked(p),
-                    p.support(), motion, traffic, &props, index.as_ref())
+                relevant(p.id(), probe, p.support(), motion, traffic, &props, index.as_ref())
             })?
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
