@@ -5,6 +5,16 @@
 use crate::App;
 use serde_json::{Value, json};
 
+// The walking survey checks a 7 m circle at each of our three sections.
+// A second probe can be 110 m away at another tram plus 16.55 m of
+// track and a 1.70 m circle. Keep a conservative square around the cab's
+// middle section. Only JSON construction sees this predicate.
+fn in_walk_survey(origin: Option<[f64; 2]>, x: f64, y: f64) -> bool {
+    origin.is_none_or(|[u, v]| {
+        !x.is_finite() || !y.is_finite() || !((x - u).abs() > 144. || (y - v).abs() > 144.)
+    })
+}
+
 pub(super) fn candidate(s: &Value) -> bool {
     let b = &s["batch"];
     let Some(n) = b["requested"].as_u64() else {
@@ -103,7 +113,13 @@ impl App {
         let mut v = json!({"requested":self.options.crowd, "state":{
             "fault":c.fault().map(|e|format!("{e:?}")),"active":people.len()
         }});
-        v["state"]["poses"]=Value::Array(people.iter().map(|p|json!({
+        let origin = self.tram_service.owner.as_ref().and_then(|owner| {
+            if !owner.driving() { return None; }
+            let p = owner.ride.actual(&owner.service).ok()?.parts[1];
+            Some([p.x, p.y])
+        });
+        v["state"]["poses"]=Value::Array(people.iter()
+            .filter(|p| in_walk_survey(origin, p.x, p.y)).map(|p|json!({
             "id":p.id,"x":p.x,"y":p.y,"height":p.height,"level":p.level,"state":p.state,"held":p.held
         })).collect());
         v
@@ -137,6 +153,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reduced_reply_keeps_walking_probes_on_both_rails() {
+        let centre = Some([-2270., 2420.]);
+        for degree in 0..360 {
+            let (s, c) = f64::from(degree).to_radians().sin_cos();
+            for distance in [0., 7., 17.4, 110. + 16.55 + 1.70, 144.] {
+                assert!(in_walk_survey(centre, -2270. + c * distance, 2420. + s * distance));
+            }
+        }
+        assert!(!in_walk_survey(centre, -2414.01, 2420.));
+        assert!(!in_walk_survey(centre, -2270., 2564.01));
+        assert!(in_walk_survey(None, 4000., -4000.));
+        assert!(in_walk_survey(centre, f64::NAN, -4000.));
+    }
+
     fn driving() -> Value {
         let mut s = json!({"batch":{"requested":12,"completed":12,"reason":"complete","dt":1./60.,"simulation_seconds":0.2},
            "game":{"paused":false,"driving":false},"ready":true,"ground_ready":true,
