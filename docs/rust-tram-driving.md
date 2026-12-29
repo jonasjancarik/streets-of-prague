@@ -433,6 +433,7 @@ is optional. It is checked byte for byte and is never loaded for driving.
 ```sh
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --early --again --prior=FOOT_SAVE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --miss
+node scripts/rust-tram-duty.mjs BANK --line9=back EXE --desk --wet-night --hd --graphics=high --clean
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --again
 node scripts/rust-tram-duty.mjs BANK --line9=back EXE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
@@ -456,8 +457,14 @@ The early check exercises pause, handover at the first platform and
 another launch. The separate `--miss` drill reopens the doors at the
 first stop, passes the second without serving it and hands over at the
 third. It requires two served calls and a single miss with no recorded
-departure. The other checks follow the entire working. The test
-driver reads the same limits, tram sections and road actors on every
+departure. Use `--desk` with either direction to exercise the 108
+controls on a fresh 15T at the starting platform. The low-speed handle
+check moves the car a short distance. Relief is on the same platform
+and should record one served stop. `--clean` hides the in-cab overlay
+for those photographs. Without `--line9`, the street test still waits
+for a tram in traffic before taking the seat.
+
+Full runs follow the entire working. The test driver reads the same limits, tram sections and road actors on every
 approach. It uses normal drive inputs and pointer actions. A
 [lane survey](../scripts/rust-tram-clearance.mjs) samples the mapped
 street lanes every metre. It allows cruising up to 46.4 km/h on clear

@@ -131,13 +131,13 @@ const sun=process.argv.includes('--summer-light');
 assert(!sun || (deskOnly&&!wetNight),'--summer-light requires --desk without --wet-night');
 const clean=process.argv.includes('--clean');
 const decisions=process.argv.includes('--decisions');
-const routeOnly=process.argv.includes('--route')||process.argv.some(a=>a.startsWith('--line9='));
+const card=process.argv.find(a=>a.startsWith('--line9='));
+const routeOnly=process.argv.includes('--route')||!!card&&!deskOnly;
 assert(!wetNight || deskOnly || routeOnly,'--wet-night requires --desk or --route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'--route already exercises the full drive, omit --desk and --pilot');
 const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
 const stills=process.argv.find(a=>a.startsWith('--stills='));
 if(stills)assert(/^--stills=[a-zA-Z0-9-]+(,[a-zA-Z0-9-]+)*$/.test(stills),'provide a comma-separated list of shot labels');
-const card=process.argv.find(a=>a.startsWith('--line9='));
 const direction=card?.slice('--line9='.length);
 const early=process.argv.includes('--early');
 const miss=process.argv.includes('--miss');
@@ -145,7 +145,9 @@ assert(!miss||card&&!early&&!wetNight,'--miss requires a separate daytime line 9
 const again=process.argv.includes('--again');
 const prior=process.argv.find(a=>a.startsWith('--prior='));
 assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
-assert(!card||!deskOnly&&!clean&&!process.argv.includes('--pilot'),'line 9 runs from the menu with its HUD visible');
+assert(!card||!sun&&!process.argv.includes('--pilot'),'line 9 uses the menu time and starting platform');
+assert(!card||!clean||deskOnly,'keep the duty card visible on a line 9 drive');
+assert(!card||!deskOnly||!miss&&!early,'the menu desk exercise includes the first exchange and handover');
 assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
 const city=!!card||process.argv.includes('--city');
 const graphics=process.argv.find(a=>a.startsWith('--graphics='));
@@ -170,7 +172,7 @@ if(card){
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
- if(!early)working.clearance=lineClearance(resolve(bank,'praha_now'),track,stops);
+ if(!early&&!deskOnly)working.clearance=lineClearance(resolve(bank,'praha_now'),track,stops);
 }else if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
@@ -204,7 +206,7 @@ if(card){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench',card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+const lease=await checkIn('bench',card&&deskOnly?'Native 15T controls from the duty roster':card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
 let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
@@ -327,7 +329,7 @@ try{
    return s;
  }
  if(card){
-   const session=dutySession({call,out,profile,...working,wetNight,early});
+   const session=dutySession({call,out,profile,...working,wetNight,early,deskOnly});
    unchanged=session.unchanged;
    let s=await session.go();
    s=await step({},6);
@@ -349,7 +351,7 @@ try{
      for(let i=0;s.trams.runtime.active&&i<30;i++)s=await step({},6);
      assert(!s.trams.runtime.active,'early handover');
    }else{
-     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
+     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working});
    }
    report=await session.results(id,again);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
@@ -362,7 +364,8 @@ try{
      assert.equal(m.aboard,p.at(-1).aboard);
      assert(m.peak>=Math.max(...p.map(c=>c.aboard??0)) && m.peak<=200);
      assert(Math.abs(m.distance_m-survey.track.metres)<.10,'meter distance against measured chainage');
-     assert(m.drawn_kwh>0 && m.returned_kwh>0,'final energy from 15T meter');
+     if(deskOnly)assert(m.distance_m>.5 && m.distance_m<9,'desk alignment before relief');
+     else assert(m.drawn_kwh>0 && m.returned_kwh>0,'final energy from 15T meter');
      report.calls.forEach((c,i)=>Object.assign(c,survey.platforms[i]));
    }
    session.unchanged();

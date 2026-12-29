@@ -999,7 +999,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // In the missed-call drill the same train drives past the second
  // platform without releasing its doors, then hands back at call three.
  const drill=!!working?.miss;
- const end=drill?2:stops.length-1;
+ const end=deskOnly?0:drill?2:stops.length-1;
  for(const [i,[station,name]] of stops.entries()){
    if(i>end)break;
    if(drill&&i===1){
@@ -1255,7 +1255,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      }
    }
  }
- if(working){
+ if(working&&!deskOnly){
    if(panel().sweep.mode)await click('WiperOff');
    if(clicked.has('WiperOff'))await advance({},110);
    const required=wetNight?['HeatGlass','HeatMirrors','Dipped','Slow','Open','Close','WiperOff']:['Open','Close'];
@@ -1281,9 +1281,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
  }
  if(working){
+   // A desk check includes the real 5 km/h handle detent. Count its
+   // short alignment before handing back on the very same platform.
+   if(deskOnly)profile.observe(s,nose());
    trace('track',profile.stats);
    assert(Math.abs(profile.stats.metres-(stops[end][0]-stops[0][0]))<=9);
-   if(!drill)assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
+   if(!drill&&!deskOnly)assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
  }
  const overspeed=run().overspeed_s;
  await capture('finished');
