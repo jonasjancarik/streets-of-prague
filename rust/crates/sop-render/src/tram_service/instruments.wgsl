@@ -19,10 +19,12 @@ fn cab_motion(p:vec3f,n:vec3f,travel:vec3f,pressure:f32,tag:u32,flags:u32,state:
         at.y+=CAB_WINDOW_Y;
     }
     let press=(flags>>17u)&127u;
-    if (tag==12u || tag==53u || tag==72u || tag==9u) && p.y<-.9 {
-        at.y+=(f32((state.w>>5u)&7u)-2.)*.026;
+    // LIFT_STEP and TREAD_ANGLE in cab.rs. The carriage rises vertically.
+    // The plungers themselves move into their tilted sockets.
+    if tag==12u || tag==53u || tag==72u || tag==9u {
+        at.y+=(f32((state.w>>5u)&7u)-2.)*.051;
         if (tag==12u || tag==72u) && ((p.z<0. && press==77u)||(p.z>0. && press==78u)) {
-            at.y-=.008*pressure;
+            at+=vec3f(sin(.164),-cos(.164),0.)*(.008*pressure);
         }
     }
     if tag>=100u && tag<228u && tag-99u==press {

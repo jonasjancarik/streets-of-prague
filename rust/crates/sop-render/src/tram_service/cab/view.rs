@@ -21,7 +21,7 @@ const OVERVIEW: DVec3 = dvec3(-0.265, 0.397, 0.);
 // throughout the inspection arc so that the mirror and input frusta agree.
 const SHOULDER: DVec3 = dvec3(-0.353, 0.21217, -0.00177);
 // Oblique view from the door. See the 9326 comparison in registration.rs.
-const BESIDE: DVec3 = dvec3(-0.15189, 0.16577, 0.44219);
+const BESIDE: DVec3 = dvec3(-0.20874, 0.24757, 0.50548);
 pub(super) const SIDE: f64 = 0.33;
 const STOP: f64 = 0.64;
 pub(super) const REAR: f64 = 0.46;
@@ -82,12 +82,12 @@ pub fn apply_seated(
                 .atan()
                 .to_degrees();
     } else {
-        camera.fov += (49.7 - camera.fov) * back + (56.619 - 49.7) * beside;
+        camera.fov += (49.7 - camera.fov) * back + (51.403 - 49.7) * beside;
     }
     let shoulder = back - beside;
-    let tilt = DIP * (1. - lift) + 0.548 * (lift - back) + 0.46136 * shoulder + 0.76012 * beside;
+    let tilt = DIP * (1. - lift) + 0.548 * (lift - back) + 0.46136 * shoulder + 0.76005 * beside;
     let pitch = (pitch - tilt).clamp(-1.54, 1.54);
-    let (s, c) = (yaw - 0.01256 * shoulder + 0.19571 * beside).sin_cos();
+    let (s, c) = (yaw - 0.01256 * shoulder + 0.25021 * beside).sin_cos();
     let forward = dvec3(c * pitch.cos(), pitch.sin(), -s * pitch.cos());
     camera.eye = eye.to_array();
     camera.target = (eye + frame.transform_vector3(forward)).to_array();
@@ -95,7 +95,7 @@ pub fn apply_seated(
         frame.y_axis.truncate().to_array()
     } else {
         let right = dvec3(s, 0., c);
-        let (sin, cos) = (0.07969 * beside).sin_cos();
+        let (sin, cos) = (0.05037 * beside).sin_cos();
         frame
             .transform_vector3(right.cross(forward) * cos - right * sin)
             .to_array()

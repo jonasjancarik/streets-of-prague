@@ -183,7 +183,7 @@ impl Mesh<'_> {
         // Retaining strip at the front of the moving tread plate. Side
         // tracks and stops remain attached to the fixed toe board.
         self.extrusion(
-            vec3(0.903, -0.686, 0.),
+            vec3(0.987, -0.670, 0.),
             vec3(0.019, 0.011, 0.694),
             BLACK,
             SATIN,
@@ -191,40 +191,40 @@ impl Mesh<'_> {
         );
         for z in [-0.334, 0.334] {
             self.block(
-                vec3(0.899, -0.949, z),
+                vec3(0.983, -0.932, z),
                 vec3(0.029, 0.514, 0.022),
                 DARK,
                 SEAL,
             );
             self.block(
-                vec3(0.902, -0.714, z),
+                vec3(0.986, -0.698, z),
                 vec3(0.038, 0.042, 0.034),
                 RUBBER,
                 VINYL,
             );
-            self.face(vec3(0.882, -0.715, z), 0.009, 0.009, STEEL, SCREW);
+            self.face(vec3(0.966, -0.699, z), 0.009, 0.009, STEEL, SCREW);
         }
         for z in [-0.286, 0., 0.286] {
-            self.face(vec3(0.914, -0.541, z), 0.014, 0.014, STEEL, SCREW);
-            self.face(vec3(0.914, -0.661, z), 0.011, 0.011, BLACK, SCREW);
+            self.face(vec3(0.998, -0.541, z), 0.014, 0.014, STEEL, SCREW);
+            self.face(vec3(0.998, -0.647, z), 0.011, 0.011, BLACK, SCREW);
         }
         // Fixed stainless kick plate with a dark return below it.
         self.block(
-            vec3(0.906, -0.793, 0.),
-            vec3(0.022, 0.195, 0.63),
+            vec3(0.994, -0.804, 0.),
+            vec3(0.014, 0.254, 0.63),
             STEEL,
             KICK,
         );
         self.block(
-            vec3(0.891, -0.884, 0.),
-            vec3(0.01, 0.012, 0.629),
+            vec3(0.988, -0.925, 0.),
+            vec3(0.006, 0.012, 0.629),
             DARK,
             SEAL,
         );
         for z in [-0.293, -0.198, 0., 0.198, 0.293] {
-            self.face(vec3(0.894, -0.731, z), 0.015, 0.015, STEEL, SCREW);
+            self.face(vec3(0.986, -0.718, z), 0.015, 0.015, STEEL, SCREW);
             if z != 0. && z.abs() < 0.26 {
-                self.face(vec3(0.894, -0.833, z), 0.012, 0.012, BLACK, SCREW);
+                self.face(vec3(0.986, -0.788, z), 0.012, 0.012, BLACK, SCREW);
             }
         }
         // Left service hatch, quarter-turn latch and dark socket plate.

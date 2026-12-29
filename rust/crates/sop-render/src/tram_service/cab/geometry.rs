@@ -663,38 +663,41 @@ impl Mesh<'_> {
             GREY,
             DECK_FINISH,
         );
+        self.place(tread(HEEL), Quat::from_rotation_z(TREAD_ANGLE));
+        let run = (TOE - HEEL) / TREAD_ANGLE.cos();
         self.block(
-            vec3(0.621, TREAD - PLATE_HALF, 0.),
-            vec3(0.554, 2. * PLATE_HALF, 0.650),
+            vec3(run * 0.5, -PLATE_HALF, 0.),
+            vec3(run, 2. * PLATE_HALF, 0.636),
             GRAPHITE,
             FLOOR,
         );
         self.tube(
-            vec3(0.346, TREAD - 0.004, -0.325),
-            vec3(0.346, TREAD - 0.004, 0.325),
+            vec3(0.002, -0.004, -0.318),
+            vec3(0.002, -0.004, 0.318),
             0.0042,
             STEEL,
             FLOOR,
             12,
         );
-        // Heel scuff rail and two supports under the moving tread.
-        for z in [-0.27, 0.27] {
+        // Brackets under the tray run into the fixed vertical guides.
+        for z in [-0.307, 0.307] {
             self.block(
-                vec3(0.642, -1.092, z),
-                vec3(0.363, 0.141, 0.029),
+                vec3(run * 0.56, -0.058, z),
+                vec3(run * 0.88, 0.032, 0.032),
                 BLACK,
-                SEAL,
+                FLOOR,
             );
         }
+        self.place(Vec3::ZERO, Quat::IDENTITY);
         self.block(
-            vec3(0.994, -0.83, 0.),
-            vec3(0.156, 0.8, 0.884),
-            GRAPHITE,
+            vec3(1.038, -0.83, 0.),
+            vec3(0.076, 0.8, 0.884),
+            IVORY,
             TOEBOARD,
         );
         self.block(
-            vec3(0.953, -0.488, 0.),
-            vec3(0.109, 0.042, 0.772),
+            vec3(0.980, -0.488, 0.),
+            vec3(0.166, 0.042, 0.772),
             BLACK,
             VINYL,
         );
@@ -713,8 +716,8 @@ impl Mesh<'_> {
             let overhang = if s > 0. { 0. } else { 0.032 };
             let cut = if s > 0. { 0.375 } else { 0. };
             self.block(
-                at(mid, (ceiling + floor) * 0.5, 0.58 - cut * 0.5),
-                vec3(len, ceiling - floor, 0.455 - cut),
+                at(mid + 0.047, (ceiling + floor) * 0.5, 0.58 - cut * 0.5),
+                vec3(len + 0.094, ceiling - floor, 0.455 - cut),
                 IVORY,
                 ENAMEL,
             );

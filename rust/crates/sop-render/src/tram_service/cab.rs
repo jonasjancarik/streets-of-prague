@@ -313,19 +313,29 @@ fn seat_tab(up: bool) -> Vec3 {
     vec3(if up { 0.166 } else { 0.111 }, -0.647, 0.260)
 }
 
-const TREAD: f32 = -0.988;
+// The lift moves the whole inclined tray vertically. Both switches are
+// normal to that tray. Dimensions here are a joint estimate from U7 and
+// 9326, not measurements of the adjustment mechanism.
+const HEEL: f32 = 0.344;
+const TOE: f32 = 0.976;
+const TREAD: f32 = -0.948;
+const TREAD_ANGLE: f32 = 0.164;
+const LIFT_STEP: f32 = 0.051;
 const PLATE_HALF: f32 = 0.022;
-const PEDAL_OFFSET: f32 = 0.174;
-const PEDAL_RUN: f32 = 0.759;
+const PEDAL_CENTRE: f32 = 0.058;
+const PEDAL_OFFSET: f32 = 0.149;
+const PEDAL_RUN: f32 = 0.825;
 const PEDAL_TOP: f32 = 0.023;
+
+fn tread(x: f32) -> Vec3 {
+    vec3(x, TREAD + (x - HEEL) * TREAD_ANGLE.tan(), 0.)
+}
+
 fn pedal(right: bool) -> (Vec3, Quat) {
+    let z = PEDAL_CENTRE + if right { PEDAL_OFFSET } else { -PEDAL_OFFSET };
     (
-        vec3(
-            PEDAL_RUN,
-            TREAD,
-            if right { PEDAL_OFFSET } else { -PEDAL_OFFSET },
-        ),
-        Quat::IDENTITY,
+        tread(PEDAL_RUN) + Vec3::Z * z,
+        Quat::from_rotation_z(TREAD_ANGLE),
     )
 }
 // A slightly raked common hinge keeps the printed sheets and the
@@ -623,8 +633,8 @@ impl Panel {
         }
         if matches!(key, Button::SandPedal | Button::BellPedal) {
             let (mut pos, q) = pedal(key == Button::BellPedal);
-            pos.y += (self.footrest as f32 - 2.) * 0.026 - travel;
-            pos += q * Vec3::Y * PEDAL_TOP;
+            pos.y += (self.footrest as f32 - 2.) * LIFT_STEP;
+            pos += q * Vec3::Y * (PEDAL_TOP - travel);
             return self.clip
                 * DMat4::from_rotation_translation(q.as_dquat(), pos.as_dvec3())
                 * DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2);

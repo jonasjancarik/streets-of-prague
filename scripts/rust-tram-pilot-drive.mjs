@@ -333,12 +333,31 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      for(const name of ['Open','ApexMenu','BatteryOn','Grip','ShadeUp']){
        assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not behind seat '+name);
      }
+     // Same two real inspection cameras at both extremes of lift. The
+     // projected points must move with the sloped tray and retrace the
+     // lift stroke. Keep the driver's original setting.
+     const liftTray=async(up,label)=>{
+       assert.equal(panel().footrest,2);
+       const feet=()=>['SandPedal','BellPedal'].map(name=>s.pointer_ui.tram_panel[layout.indexOf(name)]?.[1]);
+       const before=feet();
+       for(let i=0;i<2;i++)await click(up?'FootUp':'FootDown');
+       s=await shot(label,'eye',0,0);
+       assert.equal(panel().footrest,up?4:0);
+       const after=feet();
+       assert(after.every((y,i)=>(y-before[i])*(up?-1:1)>10),'both pedal strokes '+label);
+       trace('footboard',{label,before,after,notch:panel().footrest});
+       for(let i=0;i<2;i++)await click(up?'FootDown':'FootUp');
+       assert.equal(panel().footrest,2);
+       assert(feet().every((y,i)=>Math.abs(y-before[i])<1),'restored pedal centres');
+     };
+     await liftTray(true,'raised-tread');
      for(let i=0;i<3;i++)await click('ShadeUp');
      await advance({},51);
      assert.equal(panel().shade,0);
      await wheel(500);
      s=await shot('beside-seat','eye',0,0);
-     assert(Math.abs(s.camera.fov-56.619)<.001);
+     assert(Math.abs(s.camera.fov-51.403)<.001);
+     await liftTray(false,'lowered-tread');
      assert(Math.hypot(...s.camera.eye.map((x,i)=>x-eye[i]))>.48);
      for(const name of ['Open','CabDoorClose','ApexMenu','BatteryOn','Grip','Emergency']){
        assert(s.pointer_ui.tram_panel[layout.indexOf(name)],'not beside seat '+name);

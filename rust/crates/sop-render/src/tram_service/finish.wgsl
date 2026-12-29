@@ -765,17 +765,17 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     }
     if tag==99u {
         let q=p.zy;
-        let recess=length(vec2f(abs(q.x)-.198,q.y+.833));
+        let recess=length(vec2f(abs(q.x)-.198,q.y+.788));
         let seam=smoothstep(.26,.316,abs(q.x));
         let hair=tram_noise(q*vec2f(2361.,32.))-.5;
         let steel=vec3f(.263,.252,.21)*(1.+hair*.22+grain*.14);
         let window=.16*(1.-smoothstep(.007,.178,abs(q.x+.162+.24*reflection.y)));
         let shadow=.43+.53*smoothstep(.0,.041,recess);
-        let well=.19+.16*smoothstep(-.21,.19,q.x)*smoothstep(-.877,-.698,q.y);
+        let well=.25+.26*smoothstep(-.21,.19,q.x)*smoothstep(-.917,-.679,q.y);
         return room*(steel+window*sky+.14*fresnel)*(.82-.55*seam)*shadow*well;
     }
     if tag==9u && n.y<=.55 {
-        let roll=smoothstep(-1.006,-.989,p.y);
+        let roll=smoothstep(-.968,-.949,p.y);
         return (vec3f(.056,.057,.058)+sky*(.18*fresnel+.13*roll))*room;
     }
     if tag==9u && n.y>.55 {
@@ -795,9 +795,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let side=select(1.,-1.,fract((cell.x+cell.y)*.5)>.1);
         let glint=high*(.062-.063*along-(.221+.149*side*reflection.z)*across);
         let tread=mix(glint,.007,smoothstep(.0014,.006,footprint));
-        let pedal=length(vec2f(p.x-.759,abs(p.z)-.174));
+        let pedal=length(vec2f((p.x-.825)/cos(.164),abs(p.z-.058)-.149));
         let ao=(.24+.76*smoothstep(.021,.069,pedal))*(1.-smoothstep(.242,.36,abs(p.z))*.77)
-              *(1.-smoothstep(.731,.921,p.x)*.69);
+              *(1.-smoothstep(.801,.988,p.x)*.69);
         let wear=1.-smoothstep(.025,.205,pedal);
         let polish=.55+.65*wear+grain*.061;
         let patina=tram_noise(p.xz*vec2f(13.,23.));
@@ -816,8 +816,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let corners=smoothstep(.229,.356,abs(p.z));
         let shade=(.74+.37*ledge-.51*corners)*(1.-smoothstep(.719,1.22,height)*.72);
         let rub=tram_noise(p.zy*vec2f(53.,126.));
-        let paint=vec3f(.038,.035,.033)*(.95+grain*.12+rub*.11);
-        return (paint+sky*(.003*fresnel+.009*ledge+.019*rib))*room*shade*.46;
+        // The pale cross panel on 9326 goes into shadow below the lip.
+        // Leave the return below the stainless sheet in deep shade.
+        let enamel=vec3f(.251,.284,.272)*(.95+grain*.05+rub*.061);
+        let paint=mix(enamel,vec3f(.028,.031,.034),smoothstep(.66,.704,height));
+        return (paint+sky*(.006*fresnel+.012*ledge+.021*rib))*room*shade*.42;
     }
     if tag==82u {
         // Cool pale lacquered steel under the shelves. Window and hatch

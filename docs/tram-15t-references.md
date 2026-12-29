@@ -132,6 +132,23 @@ aspect ratio. The image edges move when fitting a different screen.
 Perspective away from the desk, especially depth in the footwell, is
 less certain. The camera offset and lens are estimates.
 
+### Adjustable footboard
+
+[U7 at 1280 × 960](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+places the centres of the two small metal switches near (577, 745) and
+(748, 749), just above the head cushion. Compare (413, 388) and (531, 426)
+in [9326 at 1024 × 682](https://k-report.net/foto/i012703.jpg). The
+checker plate has a rolled heel edge and a stainless sheet between the
+guides. [The 15T handbook, page 8](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=8)
+identifies the raise and lower controls.
+
+The photos do not specify lift height. The game uses an estimated 9.4°
+incline and 204 mm of vertical travel across five settings. Check the
+upper stop over the seat and the lower stop from the door. These are
+two reproducible comparisons, with no change of geometry between views.
+The pedal test in [registration.rs](../rust/crates/sop-render/src/tram_service/cab/registration.rs)
+also checks all ten contact positions and clearance above the stock floor.
+
 The same [door view](https://k-report.net/foto/i012703.jpg) shows the
 folded arm, striped cushion and coloured tabs. At this resolution the
 arm tip occupies roughly x 167–258, y 451–518. The red and yellow tabs

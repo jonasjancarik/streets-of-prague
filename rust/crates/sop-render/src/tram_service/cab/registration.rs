@@ -396,18 +396,94 @@ fn parked_controller_matches_both_photos_and_both_ends_remain_live() {
 // used to cut through the adjustable footboard and cover the pedal cups.
 #[test]
 fn all_footboard_stops_clear_the_cab_floor() {
-    use super::{DECK, PEDAL_TOP, PLATE_HALF, TREAD, pedal, view};
+    use super::{DECK, HEEL, LIFT_STEP, PEDAL_TOP, PLATE_HALF, TOE, TREAD, pedal, tread, view};
     let base = view::datum([3.835, 1.21, -0.34]).y as f32;
     assert!(base + DECK > 0.70);
     for notch in 0..=4 {
-        let travel = (notch as f32 - 2.) * 0.026;
+        let travel = (notch as f32 - 2.) * LIFT_STEP;
         let board = TREAD + travel;
         assert!(board - 2. * PLATE_HALF > DECK + 0.06);
+        // Keep the high toe below the rubber upper stops and the far
+        // lower edge clear of the return on the fixed stainless sheet.
+        assert!(tread(TOE).y + travel < -0.719);
         for right in [true, false] {
-            let (at, _) = pedal(right);
-            assert!(at.x > 0.344 + 0.027 && at.x < 0.898 - 0.027 && at.z.abs() < 0.325 - 0.027);
-            assert!((at.y + travel - board).abs() < 1e-6);
-            assert!(at.y + PEDAL_TOP - 0.008 > TREAD);
+            let (at, q) = pedal(right);
+            assert!(at.x > HEEL + 0.027 && at.x < TOE - 0.027 && at.z.abs() < 0.318 - 0.027);
+            let normal = q * glam::Vec3::Y;
+            assert!(TOE - normal.x * PLATE_HALF * 2. < 0.985);
+            let above = |p: glam::Vec3| (p - tread(HEEL)).dot(normal);
+            assert!(above(at).abs() < 1e-6);
+            assert!(above(at + normal * (PEDAL_TOP - 0.008)) > 0.014);
         }
     }
+}
+
+#[test]
+fn both_plungers_align_with_the_pictures_and_follow_every_lift_stop() {
+    use super::{DMat4, Panel, lever, view};
+    // The positions of the adjustable footboards in the photos are
+    // unknown. Compare the upper and lower stops as plausible settings.
+    let mut total = 0.;
+    for (zoom, size, notch, targets, limit) in [
+        (
+            view::REAR,
+            [1280., 960.],
+            4,
+            [[577., 745.], [748., 749.]],
+            14.,
+        ),
+        (
+            view::SIDE,
+            [1024., 682.],
+            0,
+            [[413., 388.], [531., 426.]],
+            31.,
+        ),
+    ] {
+        let mut camera = sop_core::Camera {
+            eye: [0.; 3],
+            target: [0.; 3],
+            up: [0.; 3],
+            fov: 55.,
+            near: 0.02,
+        };
+        view::apply(
+            &mut camera,
+            DMat4::from_translation(view::SEATED),
+            zoom,
+            0.,
+            0.,
+        );
+        let (p, v) = camera.matrices((size[0] / size[1]) as f32);
+        let mut last = [f64::INFINITY; 2];
+        for footrest in 0..=4 {
+            let panel = Panel {
+                switches: Default::default(),
+                clip: p * v,
+                lever: p * v * lever(-1., 0.),
+                size,
+                footrest,
+                dispatch: false,
+                calling: false,
+                insets: false,
+            };
+            for (i, key) in [Button::SandPedal, Button::BellPedal]
+                .into_iter()
+                .enumerate()
+            {
+                let [x, y] = panel.centre(key).unwrap();
+                assert_eq!(panel.hit(x, y), Some(key));
+                assert!(last[i] > y + 9., "{footrest} {key:?} {y}");
+                last[i] = y;
+                if footrest == notch {
+                    let [u, w] = targets[i];
+                    let error = (x - u).hypot(y - w);
+                    eprintln!("pedal {key:?} in {size:?} at {x:.1}, {y:.1}, gap {error:.1}");
+                    assert!(error < limit, "{key:?} at {x:.1},{y:.1}");
+                    total += error * error;
+                }
+            }
+        }
+    }
+    assert!((total / 4.).sqrt() < 19.);
 }
