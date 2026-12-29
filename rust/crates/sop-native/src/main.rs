@@ -82,6 +82,7 @@ mod native_urgent;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_surface;
+mod native_viewport;
 mod native_police_gpu;
 mod native_contact_audio;
 mod native_controlled_view;
@@ -678,6 +679,11 @@ struct Options {
     /// Advance simulation only through the opt-in test API
     #[arg(long)]
     scripted: bool,
+    /// Run the streamed city's fixed-step API without a window or frame draws.
+    /// The normal city renderer still owns the residency and upload budgets.
+    #[arg(long, requires_all=["scripted","mute","stream","test_port"],
+          conflicts_with_all=["capture","lifecycle_smoke"])]
+    headless: bool,
     /// Draw even fully hidden street chunks (Source ?cull=0 comparison).
     #[arg(long)]
     no_street_culling: bool,
@@ -1170,7 +1176,7 @@ struct App {
     runtime: tokio::runtime::Runtime,
     proxy: EventLoopProxy<Event>,
     display: winit::event_loop::OwnedDisplayHandle,
-    window: Option<Arc<Window>>,
+    window: Option<native_viewport::Viewport>,
     live_status: native_uia::Live,
     scene: Option<Arc<Scene>>,
     mvp: Option<Arc<Mvp>>,
@@ -6991,6 +6997,9 @@ impl App {
         let Some(window) = &self.window else {
             return;
         };
+        let size = window.inner_size();
+        let device_ratio=window.scale_factor();
+        let native_window=window.window().cloned();
         if self.scene.is_none() && self.mvp.is_none() {
             return;
         }
@@ -6998,8 +7007,7 @@ impl App {
             stream.refresh_before_renderer();
         }
         self.initializing = true;
-        let window = window.clone();
-        let show_loading = self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
+        let show_loading = !self.options.headless && self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
         if show_loading { self.loading_rows(Some(sop_app::load_progress::Stage::Graphics)); }
         let scene = self.scene.clone();
         let mvp = self.mvp.clone();
@@ -7241,8 +7249,7 @@ impl App {
                 wgpu::Dx12UseFrameLatencyWaitableObject::None;
         }
         let instance = wgpu::Instance::new(descriptor);
-        let size = window.inner_size();
-        let device_ratio=window.scale_factor();
+
         let target_inputs=(||->Result<_>{
             let render_samples=if source_atmosphere{sop_render::antialiasing::Choice::from_source(self.graphics_settings.inputs().samples)?.physical_samples()}else{1};
             let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?.with_scale(self.render_percent());
@@ -7270,7 +7277,7 @@ impl App {
         // Source blinkers (Native only): funded in the same Cache BEFORE the
         // kit exists. Refusal prepares no kit; the rest of the GPU is unchanged.
         let indicator_credit=if source_lighting{self.streaming.as_ref().and_then(|s|match native_navigation_indicators::Credit::reserve(&s.cache){Ok(c)=>Some(c),Err(error)=>{tracing::warn!(%error,"Source indicators unfunded; no kit prepared");None}})}else{None};
-        let surface = match instance.create_surface(window) {
+        let surface = match native_window.map(|w| instance.create_surface(w)).transpose() {
             Ok(surface) => surface,
             Err(error) => {
                 let _ = proxy.send_event(Event::Failed(
@@ -7330,7 +7337,7 @@ impl App {
                         || !mesh.visibility.is_empty());
                 let empty_mesh = sop_world::Mesh::default();
                 let mut renderer = Renderer::new(
-                    &instance, Some(&surface),
+                    &instance, surface.as_ref(),
                     if resident_pages { &empty_mesh } else { mesh }, profile,
                 ).await?;
                 stage("gpu_device_base");
@@ -7429,13 +7436,15 @@ impl App {
                 if prepare_city {
                     renderer.prepare_city_cars(mvp.as_ref().and_then(|m|m.traffic_bodies.as_deref()).context("ordinary traffic bodies absent")?).await?;
                 }
-                let mut config = surface
-                    .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
-                    .context("surface capabilities")?;
+                let mut config = match surface.as_ref() {
+                    Some(w) => w.get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
+                        .context("surface capabilities")?,
+                    None => native_viewport::surface_config(size, renderer.format),
+                };
                 config.format = renderer.format;
                 if immediate {
                     anyhow::ensure!(
-                        surface
+                        surface.as_ref().context("immediate mode requires a window")?
                             .get_capabilities(&renderer.adapter)
                             .present_modes
                             .contains(&wgpu::PresentMode::Immediate),
@@ -7443,7 +7452,7 @@ impl App {
                     );
                 }
                 if mailbox {
-                    anyhow::ensure!(surface.get_capabilities(&renderer.adapter)
+                    anyhow::ensure!(surface.as_ref().context("mailbox mode requires a window")?.get_capabilities(&renderer.adapter)
                         .present_modes.contains(&wgpu::PresentMode::Mailbox),
                         "mailbox presentation unsupported");
                 }
@@ -7467,9 +7476,9 @@ impl App {
                         config.view_formats.push(view_format);
                     }
                 }
-                if show_loading {surface.configure(&renderer.device,&config);}
-                let mut surface = native_loading::Surface::Ready(surface);
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface.as_ref().context("loading page has no window")?.configure(&renderer.device,&config);}
+                let mut surface = surface.map(native_loading::Surface::Ready);
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                 let mut sky_source = cached_sky;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
@@ -7528,7 +7537,7 @@ impl App {
                             .await?;
                         renderer.install_atmosphere(ready)?;
                         stage("gpu_city_atmosphere");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                         let mut materials = match preload {
                             Some(task) => {
                                 let result=task.await.context("local production materials worker")?;
@@ -7686,7 +7695,7 @@ impl App {
                         SourceProfile::BaseLightingNoPost
                     };
                     stage("gpu_streets");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, render_samples,
                     ).await?;
@@ -7776,7 +7785,7 @@ impl App {
                     renderer.install_native_wires(ready)?;
                 }
                 stage("gpu_effects");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -7915,12 +7924,17 @@ impl App {
                 }
                 stage("gpu_retained_actors");
                 renderer.set_profiling(profiling, repeat);
-                let surface = surface.reclaim(&mut renderer).await?;
-                if !show_loading {surface.configure(&renderer.device, &config);}
                 let info = renderer.adapter.get_info();
                 let software_graphics = native_start_screen::software_adapter(info.device_type, &info.name);
-                let surface = native_surface::Surface::new(surface,info.backend,config.present_mode,dx_wait)?;
-                stage("gpu_surface_ready");
+                let surface = if let Some(page) = surface {
+                    let raw = page.reclaim(&mut renderer).await?;
+                    if !show_loading {raw.configure(&renderer.device, &config);}
+                    stage("gpu_surface_ready");
+                    native_surface::Surface::new(raw,info.backend,config.present_mode,dx_wait)?
+                } else {
+                    stage("gpu_headless_ready");
+                    native_surface::Surface::headless()
+                };
                 let depth = if source_target.is_some() {
                     None
                 } else {
@@ -12084,7 +12098,7 @@ impl App {
                 gpu.renderer.device_loss().is_lost()));
         }
         let poll_only=self.gpu.as_ref().is_some_and(|gpu|native_scripted_batch::queue_poll_only(
-            self.options.scripted,self.options.mute,self.options.test_render_hz.is_some(),
+            self.options.scripted,self.options.mute,self.options.headless||self.options.test_render_hz.is_some(),
             gpu.renderer.source_simple_queue_waiting_on_gpu(),gpu.renderer.device_loss().is_lost(),self.options.test_queue_redraw));
         self.scripted_queue_poll.record(poll_only)
     }
@@ -12105,6 +12119,9 @@ impl App {
     }
 
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        if self.options.headless && matches!(&command,Command::Capture{..}) {
+            return serde_json::json!({"error":"capture is unavailable without a display"});
+        }
         if let Some((target, count, busy)) = self.replay_boundary()
             && !matches!(&command,Command::Status|Command::Shutdown|Command::Metrics)
         {
@@ -12127,6 +12144,9 @@ impl App {
             self.progress.wallet.observe_writes();
         }
         let mut value = self.execute_command(command, event_loop);
+        if self.options.headless && value.is_object() {
+            value["headless"] = true.into();
+        }
         if self.options.test_wallet_trace && value.get("game").is_some() {
             value["wallet_sequence"] = self.progress.wallet.observe_writes().into();
         }
@@ -12457,7 +12477,7 @@ impl App {
         } else if self.options.rapier_r1 && native_physics_main::clock::FixedClock::scripted(dt).is_err() {
             error=Some("R1 scripted steps require exactly1/60s".into());
         } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
-            if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),pad.is_some()) {
+            if native_scripted_batch::structured(explicit_count,count,self.options.headless||self.options.test_render_hz.is_some(),pad.is_some()) {
                 let budget=match native_scripted_batch::budget(self.options.test_step_budget_ms,self.options.scripted,self.options.mute){Ok(v)=>v,Err(error)=>return serde_json::json!({"error":error})};
                 let at = Instant::now();
                 let elapsed_before = self.game.elapsed;
@@ -13266,6 +13286,11 @@ impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
         self.observe_visibility();
+        if self.options.headless && self.window.is_none() {
+            let size = PhysicalSize::new(self.options.width, self.options.height);
+            self.window = Some(native_viewport::Viewport::Headless(size));
+            tracing::info!(?size, "headless viewport without window or swap chain");
+        }
         if self.window.is_none() {
             let fullscreen = self.options.interactive_display() && !self.options.windowed
                 && self.audio_preferences.fullscreen();
@@ -13277,7 +13302,7 @@ impl ApplicationHandler<Event> for App {
             ) {
                 Ok(window) => {
                     self.live_status.attach(&window);
-                    self.window = Some(Arc::new(window));
+                    self.window = Some(native_viewport::Viewport::Desktop(Arc::new(window)));
                 },
                 Err(e) => {
                     self.fail(event_loop, e.to_string());
@@ -14133,6 +14158,30 @@ impl ApplicationHandler<Event> for App {
         self.latch_scripted_product_error();
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.handle_view_event(event_loop, event);
+    }
+
+    fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
+        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
+    }
+    fn exiting(&mut self,_:&ActiveEventLoop){
+        self.statistics.collect(&mut self.progress.wallet);
+        self.statistics.milestone(native_statistics::Milestone::Left);
+        self.statistics.finish(&self.runtime);
+        // A rejected final write returns to the same live city.
+        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
+        if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
+        self.release_look();
+    }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.wait_for_work(event_loop);
+    }
+}
+
+impl App {
+    // All admission, streaming, fixed-step and publication work stays
+    // here. Only the desktop continues into extraction for presentation.
+    fn handle_view_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         self.latch_scripted_product_error();
         if let WindowEvent::KeyboardInput { event, is_synthetic, .. } = &event
             && !self.desktop.keyboard_event(
@@ -14433,7 +14482,7 @@ impl ApplicationHandler<Event> for App {
                         self.profiler.input("benchmark");
                     }
                     if let Some(size) = resize
-                        && let Some(w) = &self.window
+                        && let Some(w) = self.window.as_ref().and_then(|v| v.window())
                     {
                         let _ = w.request_inner_size(PhysicalSize::new(size[0], size[1]));
                     }
@@ -14823,8 +14872,17 @@ impl ApplicationHandler<Event> for App {
                     self.poll_radio_media();
                 }
                 sample.audio_ms = elapsed(audio_clock);
+                if self.options.headless {
+                    // refresh() can enqueue support/pose uploads needed by
+                    // the next fixed step. Submit them even without a render
+                    // pass and keep the ordinary completion/retirement path.
+                    if let Some(gpu) = &self.gpu {
+                        gpu.renderer.queue.submit([]);
+                    }
+                    return;
+                }
                 let paint_clock = self.profiler.clock();
-                let Some(window) = self.window.clone() else {
+                let Some(window) = self.window.as_ref().and_then(|v| v.window()).cloned() else {
                     return;
                 };
                 let size = window.inner_size();
@@ -15291,19 +15349,21 @@ impl ApplicationHandler<Event> for App {
             _ => {}
         }
     }
-    fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
-        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
+    fn frame_ready_for_input(&self) -> bool {
+        native_scripted_batch::presentation_settled(
+            self.started.is_some(),
+            self.initializing || self.menu_loading || self.startup_pending()
+                // A retained real fixed credit still needs required
+                // preparation even after the menu/Cache gates clear.
+                || self.r2_prefix.is_some() || self.city_continuation.is_some()
+                // The resident page can still be drawable while its
+                // mandatory successor needs actual per-frame uploads.
+                || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),
+            self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
+        )
     }
-    fn exiting(&mut self,_:&ActiveEventLoop){
-        self.statistics.collect(&mut self.progress.wallet);
-        self.statistics.milestone(native_statistics::Milestone::Left);
-        self.statistics.finish(&self.runtime);
-        // A rejected final write returns to the same live city.
-        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
-        if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
-        self.release_look();
-    }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+
+    fn wait_for_work(&mut self, event_loop: &ActiveEventLoop) {
         let _wait = native_cpu_phase("event_poll");
         #[cfg(windows)]
         self.uia_settings(event_loop);
@@ -15344,20 +15404,20 @@ impl ApplicationHandler<Event> for App {
             let elapsed = start.elapsed().as_millis();
             match self.smoke_step {
                 0 if elapsed > 500 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         let _ = w.request_inner_size(PhysicalSize::new(960, 540));
                     }
                     self.smoke_step = 1;
                 }
                 1 if elapsed > 1000 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         w.set_minimized(true);
                     }
                     self.smoke_step = 2;
                     tracing::info!("smoke: minimized");
                 }
                 2 if elapsed > 1500 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         w.set_minimized(false);
                     }
                     self.smoke_step = 3;
@@ -15387,8 +15447,12 @@ impl ApplicationHandler<Event> for App {
                     && self.window.as_ref().is_some_and(|w| w.is_minimized()!=Some(true)
                         && w.inner_size().width>0 && w.inner_size().height>0) => {},
                 Ok(false) => {
-                    let delay = if self.options.scripted { 8 } else { 1 };
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
+                    if self.options.headless {
+                        event_loop.set_control_flow(ControlFlow::Poll);
+                    } else {
+                        let delay = if self.options.scripted { 8 } else { 1 };
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
+                    }
                     if self.source_queue_needs_redraw() && let Some(window) = &self.window {
                         window.request_redraw();
                     }
@@ -15416,7 +15480,7 @@ impl ApplicationHandler<Event> for App {
             && (self.startup_pending() || (self.frames == 0 && self.options.stream
                 && (!self.physics.ready() || self.streaming.as_ref().is_some_and(|s|
                     !s.can_tick_with_options(&self.game, self.play_options())))))
-            && let Some(id) = self.window.as_ref().map(|w| w.id())
+            && let Some(id) = self.window.as_ref().and_then(|v| v.window()).map(|w| w.id())
         {
             let interval = Duration::from_millis(32);
             if self.last_frame.elapsed() >= interval {
@@ -15451,22 +15515,27 @@ impl ApplicationHandler<Event> for App {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
                 return;
             }
+            if self.options.headless {
+                // In scripted mode this services actual worker completions
+                // and the menu without ever advancing the fixed clock.
+                self.handle_view_event(event_loop, WindowEvent::RedrawRequested);
+                if self.failure.is_some() {
+                    event_loop.exit();
+                    return;
+                }
+                let waiting = self.replay_boundary().is_some_and(|(target,n,_)| n==target)
+                    || self.frame_ready_for_input();
+                // A TCP command or worker event wakes a settled viewport.
+                // Keep pumping required uploads until that point.
+                event_loop.set_control_flow(if waiting { ControlFlow::Wait } else { ControlFlow::Poll });
+                return;
+            }
             if let Some(hz) = self.options.test_render_hz {
                 // Optional detail work must not turn a scripted presentation
                 // limit into FIFO rendering. Actual required pages/lifecycle
                 // retain the fast pump; explicit preparation redraws and the
                 // Source simple Queue ACK poll above remain independent.
-                let settled = native_scripted_batch::presentation_settled(
-                    self.started.is_some(),
-                    self.initializing || self.menu_loading || self.startup_pending()
-                        // A retained real fixed credit still needs required
-                        // preparation even after the menu/Cache gates clear.
-                        || self.r2_prefix.is_some() || self.city_continuation.is_some()
-                        // The resident page can still be drawable while its
-                        // mandatory successor needs actual per-frame uploads.
-                        || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),
-                    self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
-                );
+                let settled = self.frame_ready_for_input();
                 if settled {
                     let period = Duration::from_secs_f64(1. / hz);
                     let due = self.last_redraw.map_or(Instant::now(), |at| at + period);
@@ -15537,6 +15606,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
     );
     options.validate_resume()?;
+    anyhow::ensure!(!options.headless || (options.frames == 0 && options.present == "fifo"
+        && options.width > 0 && options.height > 0 && options.diagnostics != "gpu"),
+        "--headless requires a nonzero viewport, default present mode and no frame/GPU capture");
     native_scripted_batch::budget(options.test_step_budget_ms,options.scripted,options.mute).map_err(anyhow::Error::msg)?;
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(

@@ -162,7 +162,7 @@ impl App {
     fn cursor_wake(&mut self, inside: bool) {
         if self.desktop.idle.wake(inside.then(std::time::Instant::now))
             && !self.desktop.grabbed
-            && let Some(w) = &self.window
+            && let Some(w) = self.window.as_ref().and_then(|v| v.window())
         {
             w.set_cursor_visible(true);
         }
@@ -188,7 +188,7 @@ impl App {
             || self.exit_after_source.is_some()
             || !self.cursor_over_game();
         if let Some(visible) = self.desktop.idle.poll(now, blocked)
-            && let Some(w) = &self.window
+            && let Some(w) = self.window.as_ref().and_then(|v| v.window())
         {
             w.set_cursor_visible(visible);
         }
@@ -248,7 +248,7 @@ impl App {
     pub(super) fn toggle_fullscreen(&mut self) {
         self.release_look();
         self.pointer.cancel();
-        if let Some(w) = &self.window {
+        if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
             let on = w.fullscreen().is_none();
             w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
             if self.options.interactive_display() {
@@ -260,7 +260,7 @@ impl App {
         self.desktop.drag = None;
         self.mouse_position = None;
         if std::mem::take(&mut self.desktop.grabbed)
-            && let Some(w) = &self.window
+            && let Some(w) = self.window.as_ref().and_then(|v| v.window())
         {
             if let Err(e) = w.set_cursor_grab(CursorGrabMode::None) {
                 tracing::warn!(%e,"cursor release");
@@ -297,7 +297,7 @@ impl App {
             return;
         }
         if button == MouseButton::Left && !self.desktop.modifiers.shift_key() {
-            let Some(w) = &self.window else { return };
+            let Some(w) = self.window.as_ref().and_then(|v| v.window()) else { return };
             // Winit exposes confined capture plus raw DeviceEvent on Windows.
             match w
                 .set_cursor_grab(CursorGrabMode::Locked)

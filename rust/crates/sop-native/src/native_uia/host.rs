@@ -58,7 +58,7 @@ impl App {
         let renderer = &self.gpu.as_ref()?.renderer;
         let rows = renderer.hud_lines()?;
         let layout = renderer.hud_layout()?;
-        let window = self.window.as_ref()?;
+        let window = self.window.as_ref()?.window()?;
         let size = window.inner_size();
         if (size.width, size.height) != (layout.width, layout.height)
             || layout.start_card
@@ -176,7 +176,7 @@ impl App {
         let panel = picture.panel;
         let page = picture.page;
         if !picture.controls.is_empty()
-            && let Some(window) = &self.window
+            && let Some(window) = self.window.as_ref().and_then(|v| v.window())
         {
             link.status.wake.get_or_init(|| {
                 let window = std::sync::Arc::downgrade(window);
