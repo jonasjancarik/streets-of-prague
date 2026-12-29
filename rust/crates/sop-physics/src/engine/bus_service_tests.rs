@@ -159,13 +159,39 @@ mod traffic_rail_tests;
 
 #[test]
 fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
-    postovka(false);
-    postovka(true);
+    postovka(false, false);
+    postovka(true, false);
 }
 
-fn postovka(restart: bool) {
-    // The single vehicle isolates tyre and road contact from cars that
-    // occasionally nudged the stranded bus during the full line 9 drive.
+#[test]
+fn actual_253_restarts_beside_waiting_car_on_plzenska() {
+    postovka(true, true);
+}
+
+fn postovka(restart: bool, queue: bool) {
+    use sop_core::{
+        driving::Car,
+        traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind},
+        vehicle::{FourWheelClass, profile},
+    };
+    // A car reached the side of the stalled bus from the west. Hold
+    // it at its first observed stop. Do not let the bus push it aside.
+    let car = Car::from_profile(
+        profile(FourWheelClass::Hatch, None).unwrap(),
+        -8271.26,
+        946.81,
+        -0.05,
+    )
+    .unwrap();
+    let driver = ExternalCar {
+        key: CarKey(38654705675),
+        mode: CarMode::Traffic,
+        h: car.h,
+        length: car.dimensions().length,
+        working: false,
+        bin_round: false,
+    };
+    let mut minimum = f64::INFINITY;
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let id = TileId(36, 56);
@@ -243,11 +269,29 @@ fn postovka(restart: bool) {
             assert!(d < 3.);
         }
         step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
-        let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
+        let waiting = queue && stop_start.is_some_and(|at| frame >= at + 180);
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            if waiting {
+                for offset in car.collision_offsets() {
+                    buffer.push(Obstacle {
+                        x: car.x + offset * car.h.cos(),
+                        y: car.y + offset * car.h.sin(),
+                        z: Some(77.889),
+                        r: car.collision_radius(),
+                        vx: 0.,
+                        vy: 0.,
+                        kind: ObstacleKind::Car,
+                        car_key: Some(driver.key),
+                        piece_key: None,
+                    })?;
+                }
+            }
+            Ok(())
+        };
         let mut source = ControllerInputs {
             near: &mut near,
             parked_cars: None,
-            external_cars: &[],
+            external_cars: std::slice::from_ref(&driver),
             emergencies: &[],
             signals: SignalProvider::Absent,
         };
@@ -265,10 +309,32 @@ fn postovka(restart: bool) {
         let c = &a.vehicle().car;
         let edge = a.route().legs()[0].edge().map(|e| e.raw().id.as_str());
         assert_eq!(c.external_motion.unwrap().sequence, scene.steps());
+        if waiting {
+            // Check the whole oriented body, including both overhangs.
+            let mut gap = f64::NEG_INFINITY;
+            for h in [c.h, car.h] {
+                for (u, v) in [(h.cos(), h.sin()), (-h.sin(), h.cos())] {
+                    let extent = |a: &Car| {
+                        let d = a.dimensions();
+                        (d.length * (a.h.cos() * u + a.h.sin() * v).abs()
+                            + d.width * (a.h.cos() * v - a.h.sin() * u).abs())
+                            * 0.5
+                    };
+                    let distance = ((c.x - car.x) * u + (c.y - car.y) * v).abs();
+                    gap = gap.max(distance - extent(c) - extent(&car));
+                }
+            }
+            minimum = minimum.min(gap);
+            assert!(gap > 0.1, "car clearance {gap} at frame {frame}");
+        }
         let clear = c.x > -8244. && c.h.cos() > 0.9;
         crossed |= edge == Some("8001215645>67409028>0");
         drain(&mut scene);
         if clear {
+            if queue {
+                assert!(minimum.is_finite());
+                eprintln!("Postovka queue clearance {minimum:.3} m");
+            }
             assert!(crossed);
             assert_eq!(restart, stop_start.is_some());
             assert_eq!(edge, Some("67409028>12042378657>0"));
