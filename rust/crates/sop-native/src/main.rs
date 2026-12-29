@@ -4465,6 +4465,17 @@ impl App {
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
+            if let (Some(fleet), Some(t), Some((motion, _)), Some(stream)) = (
+                &mut self.tram_service.owner, &mut self.city_traffic, &mut self.city_motion, &self.streaming,
+            ) {
+                // Commit after the actual solve and before publishing the movement
+                // receipts. A held or repeated preparation never transfers a body.
+                fleet.resume_shared_lane(stamp, motion, t, &stream.navigation.drive, |id| {
+                    self.r2_ridden_plan.ids().any(|k| k == id)
+                        && !self.physics.r2_contacts().any(|c| c.source == Some(id)
+                            || c.key == native_physics::actors::Key::Car(Some(id)))
+                }, &mut || self.random.draw())?;
+            }
             if let Some(t)=self.city_traffic.as_mut(){t.install_r2_movers(stamp.0,stamp.1,self.r2_ridden_plan.ids()).map_err(|e|anyhow::anyhow!("R2 Traffic readback: {e:?}"))?;}
             if let Some(p)=self.police.owner.as_mut(){p.install_r2_movers(stamp.0,stamp.1,self.physics.r2_police_ids()).map_err(|e|anyhow::anyhow!("R2 Police readback: {e:?}"))?;}
             if let Some(m)=self.medical.owner.as_deref_mut(){let mut ids=[None;sop_core::ambulance::RETAINED_RIGS];let mut len=0;for id in self.physics.r2_ridden_ids(){if m.vehicle(id).is_some(){anyhow::ensure!(len<ids.len(),"actual medical mover full-ID envelope");ids[len]=Some(id);len+=1;}}m.install_r2_movers(stamp.0,stamp.1,ids.into_iter().flatten())?;}

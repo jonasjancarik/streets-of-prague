@@ -182,7 +182,79 @@ fn on_path(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
     })
 }
 
+// When rails occupy the whole lane, the driver's road continues
+// along the track. A transverse queue still needs a clear exit.
+fn shared_lane(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
+    (0..=SIGHT * 2).any(|n| {
+        let d = f64::from(n) * 0.5;
+        let [x, y] = at(d);
+        let [u, v] = lane.local(x, y);
+        if u.abs() > 0.55 || v.abs() > 1.8 {
+            return false;
+        }
+        let [a, b] = at(d + 5.);
+        let [along, side] = lane.local(a, b);
+        along - u > 4.75 && (side - v).abs() < 1.4
+    })
+}
+
 impl State {
+    /// Resume under the full road controller only when there is no
+    /// active clearance manoeuvre or contact. The same solved wheels
+    /// and body must be admitted to Traffic in the current frame.
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn resume_shared_lane(
+        &mut self,
+        stamp: (u64, u64),
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        graph: &sop_core::network::DriveGraph,
+        isolated: impl FnOnce(CityActorId) -> bool,
+        random: &mut dyn FnMut() -> f64,
+    ) -> anyhow::Result<()> {
+        let Some(request) = self.clearance.request else { return Ok(()) };
+        let elapsed = stamp.1.saturating_sub(request.since);
+        if request.crossing.is_some() || request.turn.is_some()
+            || elapsed < BACKING_DELAY || elapsed % 60 != 0
+            || motion.reserved_returns() != 0 || motion.has_external_contacts()
+        {
+            return Ok(());
+        }
+        let id = request.driver;
+        let Some(body) = motion.loose().iter().find(|b| b.vehicle().id() == id) else {
+            return Ok(());
+        };
+        let vehicle = body.vehicle();
+        let c = &vehicle.car;
+        if body.held() || !eligible(vehicle) || c.speed() > 0.15 || c.w.abs() > 0.08
+            || c.external_motion.is_none_or(|m| (m.owner, m.sequence) != stamp)
+            || !c.source_loose().is_member() || !isolated(id)
+        {
+            return Ok(());
+        }
+        let Some(tram) = self.service.actors().iter().find(|t| t.id == request.tram) else {
+            return Ok(());
+        };
+        let front = self.service.front(tram);
+        if tram.speed > 0.1 || tram.dwell > 0. || tram.ghost > 0.
+            || !shared_lane(Corridor::new(c), |s| {
+                let p = self.service.path_at(tram, front + s);
+                [p.x, p.y]
+            })
+        {
+            return Ok(());
+        }
+        let Ok(transfer) = motion.take_for_control(id) else { return Ok(()) };
+        let (vehicle, reservation, state) = transfer.into_parts();
+        match traffic.resume_shared_lane(graph, vehicle, random) {
+            Ok(()) => self.clearance.request = None,
+            Err(original) => motion
+                .return_cancelled_entry(reservation.attach_with_state(original, state))
+                .map_err(|e| anyhow::anyhow!("restore refused shared lane handover: {:?}", e.error))?,
+        }
+        Ok(())
+    }
+
     fn stopped_behind(&self, lane: Corridor, height: f64) -> Option<TramId> {
         self.service
             .actors()
@@ -465,6 +537,24 @@ mod tests {
         )
         .unwrap();
         assert!(choose_exit(&bus, BACKING_DELAY, back).is_none());
+    }
+
+    #[test]
+    fn only_a_shared_lane_in_the_same_direction_can_resume_the_road_route() {
+        use sop_core::vehicle::{FourWheelClass, profile};
+        for (x, y, h, fx, fy, heading) in [
+            (-2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
+            (-2684.224, 2676.650, 0.85876, -2690.877, 2672.778, 0.80028_f64),
+        ] {
+            let car = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(), x, y, h).unwrap();
+            let lane = Corridor::new(&car);
+            assert!(shared_lane(lane, |s| {
+                [fx + (s + 5.) * heading.cos(), fy + (s + 5.) * heading.sin()]
+            }));
+            assert!(!shared_lane(lane, |s| [x - s * h.cos(), y - s * h.sin()]));
+            assert!(!shared_lane(lane, |s| [x - s * h.sin(), y + s * h.cos()]));
+            assert!(!shared_lane(lane, |s| [x + 3. * h.sin() + s * h.cos(), y - 3. * h.cos() + s * h.sin()]));
+        }
     }
 
     #[test]
