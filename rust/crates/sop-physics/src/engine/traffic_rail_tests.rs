@@ -296,8 +296,15 @@ fn actual_vodickova_driver_rejoins_with_the_same_solved_car_and_stops_in_queue()
     let world = world.as_ref();
     let (x, y, h) = (-2921.4848879962806, 2399.2607463984023, -2.403930837471726_f64);
     let v = traffic.vehicle_mut(actor).unwrap();
-    v.car = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(), x, y, h).unwrap();
+    // Keep the actual traffic constructor variant. A generic Mini
+    // without a variant is not an admitted R2 road body.
+    v.car.x = x;
+    v.car.y = y;
+    v.car.h = h;
+    v.car.vx = 0.;
+    v.car.vy = 0.;
     v.car.damage = 2.;
+    assert!(ridden::admitted(&v.car));
     let held = MotionIntent {
         speed: 0., heading: h, target: [x + h.cos() * 3., y + h.sin() * 3.], braking: true,
     };
