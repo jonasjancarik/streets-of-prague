@@ -161,6 +161,14 @@ variation in eye height. The photograph does not establish what the
 tabs operate. Using them for height, the five positions, ±40 mm travel,
 arm movement, timing and requiring a standstill are game choices.
 
+The shoulder rises behind the folded pad in 9326. The
+[view over the backrest](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
+bounds its crown near y 750 of 960 and shows a narrow coloured band above
+the dark rear fabric. The mesh rounds the front edges towards the sitter.
+The upholstery pattern turns over the top, then fades into the backing.
+The same mesh must clear the seated eye at all five heights. The photographs
+are from different cars and do not determine the depth of the padding.
+
 ### Seat and lower cabinets at the 15T4 launch
 
 [Ondřej Matěj Hrubeš, MHD86, Pankrác, 24 August 2015](https://mhd86.cz/2015/08/24/dpp-predstavil-nove-tramvaje-skoda-15t4-pro-prahu/)

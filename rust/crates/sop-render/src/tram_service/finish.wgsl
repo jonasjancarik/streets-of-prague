@@ -511,7 +511,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let twill=vec3f(.18,.149,.301)*(.84+.19*cords+.14*warp);
         var yarn=mix(vec3f(.092,.102,.136),twill,1.-smoothstep(-.001,.001,hem));
         let pitch=mix(.049,.074,crown);
-        let bands=fract((x+.001-.009*crown)/pitch);
+        // In the rear sight line the last red bar rolls over the crown
+        // and disappears behind the seam. The rear backing is unprinted.
+        let bands=fract((x+.001-.023*crown)/pitch);
         let print=(1.-smoothstep(.209,.251,abs(bands-.5)))*accent;
         let amber=1.-smoothstep(.012,.014,abs(u-.004));
         let colours=mix(vec3f(.523,.001,.006),vec3f(.749,.157,.003),amber);
@@ -519,8 +521,19 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         yarn=mix(yarn,colours*(.29+.71*tip),print);
         let seam=1.-smoothstep(.0006,.0023,abs(hem));
         yarn*=1.-seam*.65-.23*binding+.41*stripe;
-        let insert=clamp(face+crown*.18,0.,1.);
+        let insert=clamp(face+crown*.18*smoothstep(-.318,-.283,p.x),0.,1.);
         yarn=mix(vec3f(.026,.029,.037),yarn,insert);
+        if !pan {
+            // Violet woven shoulder facing, with a bound joint at the
+            // dark rear shell. The seam follows the curved shoulder.
+            let shoulder=smoothstep(.147,.184,abs(u))*(1.-crown);
+            let along=p.x-.38*u*u+.270;
+            let front=smoothstep(-.004,.003,along);
+            let join=1.-smoothstep(.0008,.0027,abs(along));
+            let cloth=vec3f(.122,.102,.195)*(.94+.09*cords);
+            yarn=mix(yarn,mix(vec3f(.037,.042,.047),cloth,front),shoulder);
+            yarn*=1.-.52*join*shoulder;
+        }
         let fuzz=sky*(.01+.038*fresnel+.016*max(n.y,0.));
         let back=(.32+.17*smoothstep(-.15,.88,n.y))*
             (1.-.84*crown*(1.-smoothstep(-.285,-.224,p.x)));

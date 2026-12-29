@@ -17,15 +17,15 @@ impl Mesh<'_> {
             (-0.568, -0.270, 0.074, 0.218, 0.048),
             (-0.502, -0.275, 0.090, 0.235, 0.052),
             (-0.431, -0.288, 0.085, 0.243, 0.054),
-            (-0.333, -0.309, 0.065, 0.222, 0.051),
-            (-0.262, -0.317, 0.054, 0.212, 0.048),
-            (-0.219, -0.324, 0.044, 0.188, 0.035),
-            (-0.165, -0.329, 0.048, 0.184, 0.041),
-            (-0.125, -0.332, 0.043, 0.168, 0.036),
-            (-0.066, -0.335, 0.034, 0.135, 0.029),
-            (-0.036, -0.336, 0.034, 0.127, 0.030),
-            (-0.010, -0.330, 0.037, 0.122, 0.033),
-            (0.023, -0.316, 0.047, 0.130, 0.043),
+            (-0.333, -0.293, 0.062, 0.243, 0.047),
+            (-0.262, -0.298, 0.062, 0.243, 0.051),
+            (-0.219, -0.303, 0.061, 0.241, 0.043),
+            (-0.165, -0.310, 0.060, 0.239, 0.045),
+            (-0.116, -0.310, 0.058, 0.239, 0.045),
+            (-0.052, -0.311, 0.059, 0.239, 0.045),
+            (0.002, -0.312, 0.060, 0.229, 0.043),
+            (0.024, -0.305, 0.060, 0.202, 0.042),
+            (0.042, -0.303, 0.059, 0.171, 0.040),
             (0.070, -0.297, 0.055, 0.134, 0.046),
             (0.144, -0.284, 0.056, 0.125, 0.043),
             (0.158, -0.282, 0.053, 0.120, 0.040),
@@ -161,8 +161,22 @@ impl Mesh<'_> {
             let arc =
                 (depth - radius) * face * if quadrant % 2 == 0 { shift } else { 1. } + radius * cs;
             let bow = if surface == ARM_REST { 0. } else { z * z };
-            let curve = if pan { -0.48 } else { 0.38 };
-            orient(x + arc + curve * bow, y - 0.44 * bow, z)
+            if pan {
+                return orient(x + arc - 0.48 * bow, y - 0.44 * bow, z);
+            }
+            // The side of the seat on 9326 rises behind the folded arm.
+            // Roll the shoulder pads forward outside the centre insert.
+            // Leave the head cushion and the driver's eyeline alone.
+            let span = ((y + 0.48) / 0.25).min((0.102 - y) / 0.079).clamp(0., 1.);
+            let edge = ((z.abs() - 0.087) / 0.108).clamp(0., 1.);
+            let wrap = span * edge * edge * (3. - 2. * edge);
+            let section = arc + 0.38 * bow;
+            let face = ((section + 0.018) / 0.06).clamp(0., 1.);
+            vec3(
+                x + section + (0.008 + 0.049 * face) * wrap,
+                y - 0.44 * bow + 0.013 * wrap,
+                z,
+            )
         };
         let mut last = [0; N];
         for i in 0..section.len() {
@@ -233,12 +247,23 @@ mod tests {
             (512. * (1. + uv.x), 341. * (1. - uv.y))
         };
         let mut tip = [1024_f64, 0., 682., 0.];
+        let mut shoulder = 0_f64;
         for v in &vertices[..UNIQUE] {
+            if v.glow == FABRIC as f32 {
+                let (x, y) = pixel(v.position.into());
+                if (490.0..620.).contains(&y) {
+                    shoulder = shoulder.max(x);
+                }
+            }
             if v.glow == ARM_REST as f32 && v.uv[1] >= 0.421 {
                 let (x, y) = pixel(v.position.into());
                 tip = [tip[0].min(x), tip[1].max(x), tip[2].min(y), tip[3].max(y)];
             }
         }
+        assert!(
+            (120.0..200.).contains(&shoulder),
+            "bolster behind arm {shoulder}"
+        );
         eprintln!("tip of armrest 9326 {tip:?}");
         for (a, b) in tip.into_iter().zip([167., 258., 451., 518.]) {
             assert!((a - b).abs() < 18.);
