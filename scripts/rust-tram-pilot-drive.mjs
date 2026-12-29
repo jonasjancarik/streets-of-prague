@@ -1097,7 +1097,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      continue;
    }
    if(i>0){
-     let waiting=null,still=0,bridge=false,previous=[];
+     let waiting=null,still=0,bridge=false,previous=[],box=null;
      const checkProgress=legWatch(s.progress.clock,nose());
      for(let k=0;;k++){
        const a=actor(),distance=gap(station);
@@ -1116,12 +1116,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          continue; // recompute live gaps and controller after the capture
        }
        const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
-       const sight=scan(front,a.speed,liveDrivers(s.traffic,s.motion),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic,s.motion),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead,
+         working?{clock:s.progress.clock,last:box}:null);
+       box=sight.box;
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
        const separate=working?.clearance?.(front,Math.max(32,a.speed*4))??false;
        const sample={name,distance,speed:a.speed,front,separate,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
-         cars:sight.cars,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
+         cars:sight.cars,box:box??undefined,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
          otherDeck:sight.otherDeck.length?sight.otherDeck:undefined,
          rail,nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        if(!working || k%6===0 || distance<10 || waiting!==a.wait_for || sight.emergency || rail?.emergency || sight.otherDeck.length)trace('drive',sample);

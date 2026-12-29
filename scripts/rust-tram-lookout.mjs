@@ -118,16 +118,39 @@ function clearDeck(vehicle,lead,ahead,speed){
   return Math.min(road,pose)-rail>roof+margin || rail-Math.max(road,pose)>4.3+margin;
 }
 
+// Don't put the middle section across the entry when the exit of a
+// two-way road crossing is queued. Use only visible poses on our deck.
+// Remember both approaches while the first lane clears. Time is the
+// game clock, independent of how fast the diagnostic client polls.
+function keepClear(front,clock,crossing,last){
+  let hold=last;
+  if(hold && (front>hold.entry+2 || clock<hold.seen))hold=null;
+  if(!hold){
+    let best=Infinity;
+    for(const a of crossing)for(const b of crossing){
+      if(a.side===b.side || a.ahead<4 || a.ahead>=best ||
+         b.ahead<a.ahead+3 || b.ahead>a.ahead+19)continue;
+      best=a.ahead;
+      hold={entry:front+best,exit:front+b.ahead,seen:clock};
+    }
+  }
+  if(!hold)return null;
+  if(crossing.some(c=>front+c.ahead>=hold.entry-6 && front+c.ahead<=hold.exit+6)){
+    return {...hold,seen:clock};
+  }
+  return clock-hold.seen<1.6 ? hold : null;
+}
+
 export function lookout(pts,clearance=null){
   const segments=centreline(pts);
-  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null)=>{
+  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null,junction=null)=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+(lineDuty?185:60));
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
     const service=Math.min(68000/mass,9.81*(.20-.10*wet));
     const brake=Math.min(1,Math.max(.48,service-.1+9.81*grade));
     let emergency=false;
-    const cars=[],otherDeck=[];
+    const cars=[],otherDeck=[],crossing=[];
     let limit=Infinity;
     for(const c of traffic){
       let closest=Infinity,lane;
@@ -196,6 +219,9 @@ export function lookout(pts,clearance=null){
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
       const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
+      if(junction && conflicting && Math.abs(parallel)<.8){
+        crossing.push({ahead,side:Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy)});
+      }
       // Approach a braking car on the opposite track at a speed that
       // leaves a margin for a turn. Release once it stops clear of us.
       const turningAcross=steering && across<-.32 && left<radius+3.8;
@@ -284,7 +310,14 @@ export function lookout(pts,clearance=null){
           ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow});
       }
     }
-    return {limit,cars,emergency,otherDeck};
+    const box=junction && keepClear(front,junction.clock,crossing,junction.last);
+    if(box){
+      // An oblique lane may cross the centreline several metres
+      // before the observed car. Leave space for the turning tail.
+      const distance=box.entry-front-9.5-.55*speed;
+      limit=Math.min(limit,Math.sqrt(2*brake*Math.max(0,distance)));
+    }
+    return {limit,cars,emergency,otherDeck,box};
   };
 }
 

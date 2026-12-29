@@ -138,6 +138,27 @@ test('a braking estate starts to turn across the track at Arbesovo náměstí',(
   }
 });
 
+test('wait outside both lanes of a queued crossing before Slánská',()=>{
+  // The head of the queue had to cross at 505 m. A stop at 517 m
+  // left the middle car across its lane, with a taxi blocking the cab.
+  const scan=lookout([[0,0],[470,0],[504,0],[536,0],[625,0]]);
+  const near={...car,x:510.4,y:1.6,h:-Math.acos(.3),vx:.7,vy:-2.7};
+  const far={...car,id:{slot:13,generation:2},x:521.2,y:1.4,h:Math.acos(.3),vx:.3,vy:1.2};
+  const read=(x,speed,cars,clock,last=null)=>scan(x,speed,cars,0,0,48000,[],true,null,{clock,last});
+  const first=read(495,4.5,[far,near],29192.8);
+  assert(first.box && first.box.entry===near.x && first.box.exit===far.x);
+  assert(first.limit<3);
+  assert.equal(first.emergency,false);
+  const queued={...far,x:519,y:-2.6,h:Math.acos(.7),vx:0,vy:0};
+  const still=read(501,0,[queued],29197.6,first.box);
+  assert.equal(still.limit,0);
+  assert.equal(read(501,0,[],29198.8,still.box).limit,0);
+  assert.equal(read(501,0,[],29199.3,still.box).limit,Infinity);
+  assert.equal(read(501,0,[queued],29200).box,null);
+  assert.equal(read(501,0,[near,{...queued,h:near.h}],29200).box,null);
+  assert.equal(read(516,0,[queued],29200,still.box).box,null);
+});
+
 test('check both directions of crossing traffic and a departing lane',()=>{
   for(const sign of [-1,1]){
     const cut={...car,x:14,y:4*sign,h:-sign*Math.PI/2,vx:0,vy:-3.5*sign};
