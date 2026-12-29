@@ -114,6 +114,31 @@ grey foil. The first-door key has no corner pilot. Compare
 `--desk` test the three `wiper-mode-1` through `wiper-mode-3` views
 show the selected point after the test has expired.
 
+### Checking label contrast in daylight
+
+The [finish shader](../rust/crates/sop-render/src/tram_service/finish.wgsl)
+separates the grey foil from the filtered white lettering. The underside
+of the grab bar is in shade. The red moulding reflects the broad sky and
+the sun separately. Compare the 08:05 departure on a clear summer day in
+Řepy with [U9](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani9.jpg)
+and [U5](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg).
+Use `--line9=out --desk --hd --clean --graphics=high` and retain
+`left-switches,door-switches`. The two photographs are 1920 × 1440.
+The game views are 1920 × 1200. Coordinates below are pixel bounds
+from the upper left, excluding the last row and column.
+
+| Area | Photo crop | Game crop | Photo | Previous game | Revised game |
+| --- | --- | --- | ---: | ---: | ---: |
+| ŘÍZENÍ | U9 (328, 1018)–(582, 1060) | (695, 859)–(847, 886) | 0.34 | 0.17 | 0.30 |
+| DVEŘE and adjacent legends | U5 (812, 809)–(1125, 894) | (690, 564)–(931, 639) | 0.32 | 0.28 | 0.32 |
+
+For a repeatable comparison take the median and 99th percentile of
+`0.2126 R + 0.7152 G + 0.0722 B` in the encoded image. Divide their
+difference by their sum. Sample from the top left at a stride of
+`max(1, floor(sqrt(area / 1600)))` on both axes. This compares local
+lettering with its substrate at the selected zoom. It cannot establish
+paint reflectance or light output from photographs with different exposures.
+
 ### View from the door of car 9326
 
 [Jan Vašíček, K-Report, presentation at Pankrác in August 2015](https://k-report.net/clanky/nova-verze-tramvaje-15t-pro-prahu/)
