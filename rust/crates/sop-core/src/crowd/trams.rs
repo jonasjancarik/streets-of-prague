@@ -247,22 +247,47 @@ impl Approaches {
         }
         // Fan out slightly along the platform. Try the other shoulder of
         // the escape path if a fence, parked vehicle or adjacent tram blocks it.
-        let mut against_tram = false;
+        let mut barrier = None;
+        let following =
+            ahead > 0.5 && distance < 1.7 && dot(a, heading.map(|v| f64::from(v) / 127.)) > 0.96;
         for along in [spread * 0.68 - 0.34, 0., 0.9, -0.9] {
             let stride = travel / (1. + along * along).sqrt();
             let dx = (right[0] + fx * along) * stride;
             let dy = (right[1] + fy * along) * stride;
             match step_blocker(q, [x, y], [x + dx, y + dy], height) {
-                None => return Some([dx, dy]),
-                Some(ObstructionKind::Tram) if along == 0. => against_tram = true,
+                None => {
+                    if following {
+                        *exit = heading;
+                    }
+                    return Some([dx, dy]);
+                }
+                obstacle if along == 0. => barrier = obstacle,
                 _ => {}
+            }
+        }
+        // A stopped car can close the nearer exit while the opposite
+        // track is occupied. Follow the side of that car away from the
+        // halted nose. Start only while holding its first probe and try a
+        // normal side step again at every stride, including at the bumper.
+        if barrier == Some(Block::StillCar)
+            && (following || (holds_probe && ahead > 0.5))
+            && dot(right, second) >= -0.5
+        {
+            for inward in [0_f64, 0.15, 0.38, 0.72, 1.2] {
+                let step = stride / inward.hypot(1.);
+                let dx = (a[0] - right[0] * inward) * step;
+                let dy = (a[1] - right[1] * inward) * step;
+                if step_blocker(q, [x, y], [x + dx, y + dy], height).is_none() {
+                    *exit = a.map(|v| (v * 127.).round() as i8);
+                    return Some([dx, dy]);
+                }
             }
         }
         // Once two trams have passed nose to nose the other *flank* can
         // close the entire gap. It has no forward probes here any more.
         // Return across the stationary nose only from clear space in front
         // of it, while we ourselves hold its 1 m probe. Check every stride.
-        if against_tram && holds_probe && dot(right, second) >= -0.5 {
+        if barrier == Some(Block::Tram) && holds_probe && dot(right, second) >= -0.5 {
             if ahead >= 0.95 {
                 return Some(cross_nose(right.map(|v| -v)).unwrap_or([0.; 2]));
             }
@@ -281,19 +306,25 @@ impl Approaches {
         Some([0.; 2])
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Tram,
+    StillCar,
+    Other,
+}
 fn step_blocker(
     q: &Queries<'_>,
     [x, y]: [f64; 2],
     [nx, ny]: [f64; 2],
     height: Option<f64>,
-) -> Option<ObstructionKind> {
+) -> Option<Block> {
     if q.blocked(nx, ny, 0.) || !q.charge() {
-        return Some(ObstructionKind::Other);
+        return Some(Block::Other);
     }
     let mut blocked = None;
     if let Err(e) = q.env.obstacles(nx, ny, 3., &mut |o| {
         if !q.charge() {
-            blocked = Some(ObstructionKind::Other);
+            blocked = Some(Block::Other);
             return;
         }
         if o.height
@@ -304,15 +335,24 @@ fn step_blocker(
         }
         let d = (o.x - nx).hypot(o.y - ny);
         if d < o.radius + 0.42 && d < (o.x - x).hypot(o.y - y) {
-            // A wall, other traffic or an exhausted query budget takes
-            // precedence over the tram-only fallback.
-            if blocked.is_none() || o.kind != ObstructionKind::Tram {
-                blocked = Some(o.kind);
-            }
+            // A detour needs a single kind of obstruction. Never steer
+            // around live traffic, into overlapping bodies or on a fault.
+            let obstacle = match o.kind {
+                ObstructionKind::Tram => Block::Tram,
+                ObstructionKind::Car if o.vx.hypot(o.vy) < 0.1 && d > o.radius + 0.18 => {
+                    Block::StillCar
+                }
+                _ => Block::Other,
+            };
+            blocked = Some(if blocked.is_none_or(|b| b == obstacle) {
+                obstacle
+            } else {
+                Block::Other
+            });
         }
     }) {
         q.fault.set(Some(e));
-        return Some(ObstructionKind::Other);
+        return Some(Block::Other);
     }
     blocked
 }
@@ -329,6 +369,7 @@ mod tests {
         crossing: bool,
         pinch: Option<f64>,
         passing: Option<f64>,
+        hatch: Option<f64>,
     }
     // Front sections of lines 6 and 9 at Václavské náměstí. Their noses
     // are already 18 m apart and the axes are just under 3 m apart.
@@ -336,10 +377,28 @@ mod tests {
         (-2834.795716, 2514.619943, 0.967408674),
         (-2841.656675, 2509.915251, -2.174587422),
     ];
+    // Two passing nines on Spálená before Lazarská. A pushed hatchback
+    // has stopped alongside the leading section, just off the rail axis.
+    const LAZARSKA: [(f64, f64, f64); 2] = [
+        (-3286.854780, 2391.879419, 1.817624359),
+        (-3291.572292, 2397.355424, -1.319716555),
+    ];
+    impl Street {
+        fn sections(&self) -> [(f64, f64, f64); 2] {
+            if self.hatch.is_some() { LAZARSKA } else { CARS }
+        }
+        fn hatch_circles() -> [(f64, f64, f64); 3] {
+            let [length, width] = crate::vehicle::saved_body_dimensions("mini").unwrap();
+            let radius = width / 2. + 0.02;
+            let (s, c) = 1.835809106_f64.sin_cos();
+            let end = length / 2. - radius;
+            [-end, 0., end].map(|d| (-3287.251380 + d * c, 2398.964294 + d * s, radius))
+        }
+    }
     impl Environment for Street {
         fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
             if let Some(speed) = self.passing {
-                for (x, y, angle) in CARS {
+                for (x, y, angle) in self.sections() {
                     visit(
                         std::array::from_fn(|i| {
                             let d = 6.1 + 3.5 * i as f64;
@@ -437,7 +496,7 @@ mod tests {
             visit: &mut dyn FnMut(Obstruction),
         ) -> Result<(), Error> {
             if let Some(speed) = self.passing {
-                for (x, y, angle) in CARS {
+                for (x, y, angle) in self.sections() {
                     for section in [0., -10.45, -20.90] {
                         for i in [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85] {
                             let d = section + i;
@@ -452,6 +511,19 @@ mod tests {
                             });
                         }
                     }
+                }
+            }
+            if let Some(v) = self.hatch {
+                for (x, y, radius) in Self::hatch_circles() {
+                    visit(Obstruction {
+                        x,
+                        y,
+                        radius,
+                        vx: 0.,
+                        vy: v,
+                        height: None,
+                        kind: ObstructionKind::Car,
+                    });
                 }
             }
             if self.car {
@@ -723,6 +795,83 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn lazarska_walkers_go_around_the_stalled_hatchback_to_the_free_side() {
+        let (x, y, a) = LAZARSKA[0];
+        let (s, c) = a.sin_cos();
+        let street = Street {
+            passing: Some(0.),
+            hatch: Some(0.005),
+            ..Street::default()
+        };
+        for start in [[-3288.147577, 2397.731019], [-3288.057251, 2397.582466]] {
+            for hz in [30., 60.] {
+                for serial in 0..6 {
+                    let q = Queries::new(&street, 500_000);
+                    let rail = Approaches::new(&q).unwrap();
+                    let mut at = start;
+                    let mut exit = [0; 2];
+                    let side = |[px, py]: [f64; 2]| (px - x) * s - (py - y) * c;
+                    let along = |[px, py]: [f64; 2]| (px - x) * c + (py - y) * s - 5.1;
+                    for _ in 0..(5. * hz) as usize {
+                        let [dx, dy] = rail
+                            .displacement(&q, at, 0, Some(15.29), serial, 1.3, 1. / hz, &mut exit)
+                            .unwrap();
+                        let next = [at[0] + dx, at[1] + dy];
+                        assert!(dx.hypot(dy) <= 1.89 / hz);
+                        assert!(
+                            along(next) > 0.5 && side(next) > -0.1,
+                            "moved into the gap between two trains {next:?}"
+                        );
+                        for (px, py, r) in Street::hatch_circles() {
+                            let d = |[a, b]: [f64; 2]| (a - px).hypot(b - py);
+                            assert!(d(next) >= d(at).min(r + 0.42) - 1e-10, "cut into hatch");
+                        }
+                        at = next;
+                        if side(at) >= 1.78 {
+                            break;
+                        }
+                    }
+                    assert!(
+                        side(at) >= 1.78,
+                        "walker {serial} at {hz} Hz from {start:?} stuck {:.3} m ahead, {:.3} m aside",
+                        along(at),
+                        side(at)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lazarska_detour_needs_a_stationary_nose_and_a_stationary_car_and_free_ground() {
+        for (tram, car, wall) in [(0.01, 0., false), (0., 0.3, false), (0., 0., true)] {
+            let street = Street {
+                passing: Some(tram),
+                hatch: Some(car),
+                wall,
+                ..Street::default()
+            };
+            let q = Queries::new(&street, 1000);
+            let rail = Approaches::new(&q).unwrap();
+            let mut exit = [0; 2];
+            assert_eq!(
+                rail.displacement(
+                    &q,
+                    [-3288.147577, 2397.731019],
+                    0,
+                    Some(15.29),
+                    0,
+                    1.3,
+                    1. / 60.,
+                    &mut exit
+                ),
+                Some([0., 0.])
+            );
+            assert_eq!(exit, [0; 2]);
         }
     }
 

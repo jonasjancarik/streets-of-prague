@@ -744,6 +744,12 @@ allows. They pace a slower leader instead of cutting through the
 oncoming stream. The [crossing test](../rust/crates/sop-core/tests/crowd.rs)
 uses both arrival orders, three starting lane patterns and 20 walkers.
 The signal, single-file and moving tram checks still apply.
+If a stopped hatchback blocks the nearer side of a stopped tram, a walker
+holding its first probe can [follow the car](../rust/crates/sop-core/src/crowd/trams.rs)
+until a lateral step is clear. The Spálená test puts both walkers, both
+trams and the hatchback back at the positions from a stalled run before
+Lazarská. It checks every step at 30 and 60 Hz. A moving car, an approaching
+tram or blocked ground prevents starting this manoeuvre.
 
 The [person contact](../rust/crates/sop-core/src/trams/person.rs) keeps
 a continuous side at the two joints. On the outside ends it uses a 1.60 m
