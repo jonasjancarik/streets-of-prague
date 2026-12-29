@@ -34,14 +34,30 @@ impl Display {
         }
     }
 
-    // One or two full scene passes per frame. The two mirrors share a
-    // refresh, so left and right never show different instants.
-    pub(crate) fn cameras(self, strip: Option<Strip>) -> usize {
-        match self {
-            Self::Desk(_) | Self::Wing(_) => 1,
-            Self::RoadPreview(_) if strip.is_some_and(|s| s.row == 1) => 1,
-            _ => 2,
-        }
+    // The pair of mirrors always samples one instant. On entering preview
+    // we also need the selected channel in this very frame, otherwise
+    // the speedometer flashes through the video when a glance ends.
+    // Reuse the lower half of target zero after writing both upper halves.
+    pub(crate) fn projections(
+        self,
+        strip: Option<Strip>,
+    ) -> impl Iterator<Item = (usize, Option<Strip>)> {
+        let pair = !matches!(self, Self::Desk(_) | Self::Wing(_))
+            && !(matches!(self, Self::RoadPreview(_)) && strip.is_some_and(|s| s.row == 1));
+        let prime = matches!(self, Self::RoadPreview(_)) && strip.is_some_and(|s| !s.preserve);
+        [
+            Some((0, strip)),
+            pair.then_some((1, strip)),
+            prime.then_some((
+                0,
+                Some(Strip {
+                    row: 1,
+                    preserve: true,
+                }),
+            )),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     fn refresh(self, next: &mut u32, valid: &mut u32) -> Option<Strip> {
@@ -52,7 +68,11 @@ impl Display {
         let row = *next;
         let preserve = *valid > 0;
         *next = (row + 1) % n;
-        *valid = (*valid + 1).min(n);
+        *valid = if matches!(self, Self::RoadPreview(_)) {
+            2
+        } else {
+            (*valid + 1).min(n)
+        };
         Some(Strip { row, preserve })
     }
 }
@@ -654,14 +674,24 @@ mod tests {
                 let strip = combined.refresh(&mut next, &mut valid).unwrap();
                 assert_eq!(strip.row, n % 2);
                 assert_eq!(strip.preserve, n > 0);
-                assert_eq!(valid, (n + 1).min(2));
+                assert_eq!(valid, 2);
                 assert_eq!(plan.people_views(origin, 0.).iter().flatten().count(), 3);
-                let count = combined.cameras(Some(strip));
-                assert_eq!(count, if n % 2 == 0 { 2 } else { 1 });
-                for side in 0..count {
+                let passes = combined.projections(Some(strip));
+                let expected: &[(usize, u32, bool)] = if n == 0 {
+                    &[(0, 0, false), (1, 0, false), (0, 1, true)]
+                } else if n % 2 == 0 {
+                    &[(0, 0, true), (1, 0, true)]
+                } else {
+                    &[(0, 1, true)]
+                };
+                let mut count = 0;
+                for (side, row) in passes {
+                    let row = row.unwrap();
+                    assert_eq!((side, row.row, row.preserve), expected[count]);
+                    count += 1;
                     plan.display = combined;
-                    let actual = plan.project(origin, side, Some(strip), [W, H]);
-                    plan.display = if n % 2 == 0 {
+                    let actual = plan.project(origin, side, Some(row), [W, H]);
+                    plan.display = if row.row == 0 {
                         Display::Mirrors
                     } else {
                         Display::Desk(channel)
@@ -671,6 +701,7 @@ mod tests {
                     assert_eq!(actual.view_projection, full.view_projection);
                     assert_eq!(actual.extent, [W, H / 2]);
                 }
+                assert_eq!(count, expected.len());
             }
         }
         let (mut next, mut valid) = (0, 0);
@@ -678,7 +709,7 @@ mod tests {
             let strip = Display::Quad.refresh(&mut next, &mut valid).unwrap();
             assert_eq!(strip.row, n % 4);
             assert_eq!(valid, (n + 1).min(4));
-            assert_eq!(Display::Quad.cameras(Some(strip)), 2);
+            assert_eq!(Display::Quad.projections(Some(strip)).count(), 2);
         }
     }
 

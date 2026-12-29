@@ -23,7 +23,7 @@ const BAYS: usize = CAB_PANE + 1;
 const DRAWS: usize = BAYS + 1;
 const CAB_RANGES: usize = DRAWS - cab::DESK;
 // Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
-const CAMERA_BYTES: u64 = 2 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
+const CAMERA_BYTES: u64 = 3 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
     + 2_159_640; // original allowance for desk, mask and indices
 const MIPS: u32 = 9;

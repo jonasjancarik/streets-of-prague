@@ -276,8 +276,11 @@ Check the space just in front of the tram with camera 5.
   zooming into the controls clears these insets. A glance turns the
   head at the current seat height and leaves the mirror setting alone.
   A selected camera preview remains on the central LCD while the two
-  insets stay live. In that view both mirrors refresh together, alternating
-  with the LCD. Holding an inset returns the relevant mirror to full target
+  insets stay live. The first frame after a head turn or channel change
+  draws all three views into the two existing targets. This costs one
+  extra camera pass on that frame and 480 bytes of separate projection
+  data. Then the mirrors refresh together, alternating with the LCD.
+  Holding an inset returns the relevant mirror to full target
   resolution. Its aim and the selected camera survive the turn.
 * **Grab handle.** Click the upper lip near the left end of the right
   grab to press the duplicate announcement key inside the opening. It

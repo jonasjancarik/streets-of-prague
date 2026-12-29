@@ -44,7 +44,10 @@ pub(crate) struct Views {
     samples: u32,
 }
 pub(crate) struct Mirrors {
-    pub cameras: [ReadyMirror; 2],
+    // Each projection needs its own camera/facade/signal uniforms
+    // until the common command buffer is submitted. The third slot
+    // primes the LCD on a mode change without a third colour target.
+    pub cameras: [ReadyMirror; 3],
     pub screens: wgpu::Buffer,
     pipeline: [wgpu::RenderPipeline; 2],
     views: Mutex<Option<Views>>,
@@ -52,6 +55,7 @@ pub(crate) struct Mirrors {
 impl Mirrors {
     pub async fn prepare(r: &Renderer, samples: u32) -> Result<Self> {
         let cameras = [
+            r.prepare_source_mirror(samples).await?,
             r.prepare_source_mirror(samples).await?,
             r.prepare_source_mirror(samples).await?,
         ];

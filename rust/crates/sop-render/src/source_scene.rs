@@ -2161,8 +2161,9 @@ impl Renderer {
             let (projection,view)=cab_camera.matrices(output.extent.aspect());
             let strip=views.update(&plan,cab_origin,projection*view,&self.queue,&mirrors.screens);
             let shared = &self.shared_atmosphere.as_ref().context("15T atmosphere")?.bind;
-            for (i,side) in views.sides[..plan.display.cameras(strip)].iter().enumerate() {
-                let frame=plan.project(cab_origin,i,strip,views.extent);
+            for (i,(target,strip)) in plan.display.projections(strip).enumerate() {
+                let side=&views.sides[target];
+                let frame=plan.project(cab_origin,target,strip,views.extent);
                 let m = &mirrors.cameras[i];
                 let families = m.prepare_families(&self.device,&frame,stone.map(|(kit,f,_)|(kit,f)),self.signal_heads.as_ref())?;
                 m.upload(&self.queue,&frame);
