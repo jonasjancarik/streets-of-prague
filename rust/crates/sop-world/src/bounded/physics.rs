@@ -491,7 +491,7 @@ impl World {
         let h = if parts.is_empty() { raw() } else {
             self.grades.sample(parts, raw, point, 0, side, reference)
         };
-        crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, reference, h)
+        self.after_grade(point, side, h)
     }
 
     /// Source heightSampler clamps its genuine retained lattice at the tile

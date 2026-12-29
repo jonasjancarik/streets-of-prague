@@ -486,6 +486,22 @@ these posters. The game uses the field for the next booked departure.
 The starting minute, colour cues, last departure measurement, loop
 allowance and four-row timetable are game conventions.
 
+## Line 9 through U Bulhara
+
+* [The Bolzanova portal](https://commons.wikimedia.org/wiki/File:Bolzanova%2C_tramvajov%C3%BD_podjezd.jpg)
+  shows both tracks curving between retaining walls under Wilsonova.
+  [The other approach](https://commons.wikimedia.org/wiki/File:Vinohrady%2C_tramvajov%C3%BD_podjezd_U_Bulhara.jpg)
+  shows a recessed double track with flush grooves. These photographs
+  are visual references. No image is shipped with the game.
+* [Pražské tramvaje on the route from Žižkov](https://www.prazsketramvaje.cz/view.php?cisloclanku=2006041621)
+  describes the change from descent to ascent in the curved underpass.
+* The working geometry comes from the two line 9 polylines, the survey of
+  levels and terrain, and the 19 December 2026 Prague map's corrected
+  `deckRails` and tunnel boundaries in tiles `60_63` and `61_63`. The current
+  service bank predates that map change. The short shared vertical curve is
+  a fit to these data. Its slopes and the simulated clearances are estimates.
+  The original data producer is in commit `c9f53b486`.
+
 ## Radio and dispatch
 
 * [DORIS, Pražské tramvaje](https://www.prazsketramvaje.cz/view.php?cisloclanku=2013010201)

@@ -563,6 +563,40 @@ isolated positions on separate tiles, a refused wake, an approaching actor
 away from the camera and a real second contact after removing and restoring
 the floor.
 
+### U Bulhara underpass
+
+The two tracks curve through the [underpass beneath Wilsonova](tram-15t-references.md#line-9-through-u-bulhara).
+The 17 December native map stops drawing the rails at the mouths and
+leaves part of the track towards Řepy outside the tunnel. Loading those
+specific two incomplete tiles restores the surveyed rail strips and floor
+boundary from the later Prague map in memory. Both recognised editions use
+one fitted vertical profile under both tracks and on the approaches.
+Ordinary terrain, the upper road and the elevated Wilsonova decks continue
+to use their own levels. These are game map heights, with no claim to a
+measured track gradient.
+
+For the CPU regression set `SOP_PRAGUE_DATA` to the directory containing
+`index.json`, `lines.json` and `tiles/`. Repeat with the other map when available.
+
+```sh
+node scripts/rust-worktree.mjs cargo test --release --locked -p sop-world --test tram_line9_ground -- --ignored --nocapture --test-threads=1
+```
+
+The check follows both directions with the real support tracker, checks four
+rail heads across the tile boundary and pitches a section on a seven metre
+wheelbase. It checks the collision mesh every metre and samples the rails
+at 10 cm intervals across each portal. Include
+`wilsonova-in,wilsonova,wilsonova-out,wilsonova-overhead` in the
+`--stills` list of a full working to check the moving camera and the view
+from above. These captures leave the tram on its route. The duty receipt
+keeps the largest absolute bogie slope, its sign, the section index and the
+corresponding front position in `track.sections`, keyed by stop index.
+
+The 17 and 19 December maps passed all three ground spacing settings. The
+largest floor discrepancy at the four portals was 2.8 mm over the sampled
+points. The two longer runs, including the uphill street, peaked at 15.8 mm
+of discrepancy and 7.98% longitudinal grade over a seven metre wheelbase.
+
 ### Reproducing the pilot
 
 Run `node scripts/tram-line9-pilot.mjs BANK/praha_now/lines.json` to print

@@ -30,6 +30,7 @@ impl World {
                 .iter()
                 .filter(|e| e.level == k)
                 .map(|e| e.pts.clone()).chain(tracks.map(|r|r.pts.clone()))
+                .chain(m.deck_rails.iter().flatten().filter(|r|r.level==s.level).map(|r|r.pts.clone()))
                 .collect::<Vec<_>>();
             let (mut floor, mut shell) = if let Some(c) = capture.as_deref_mut() {
                 let mut geometry = crate::drape::Geometry::polygons(&s.polys)?;

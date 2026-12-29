@@ -1595,7 +1595,7 @@ impl World {
     ) -> Result<()> {
         if let Some(tin)=&self.tin {
             return tin.surface_source(p, lift, self.index.reference(),
-                !self.tiles[0].metadata.magistrala.is_empty(),
+                !self.tiles[0].metadata.magistrala.is_empty() || self.tiles[0].metadata.bulhar,
                 |point, label, h| self.ground_profile(point, Some(label), || h), emit);
         }
         if cross(p[0], p[1], p[2]) < 0. {
@@ -1881,11 +1881,19 @@ impl World {
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
         let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,
             ||self.surveyed(x,y,side,||self.raw_ground_on(x,y,side)),[x,y],side,self.index.reference());
-        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h);
+        let h=self.after_grade([x,y],side,h);
         self.landing_base(x,y,side,h)
     }
-    fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{
-        if self.landings.is_empty()&&self.tram_parts.no_tips(){return h}
+    // Shared by point samples, clipped roads and the TIN vertices used
+    // both as a collision witness and as the default terrain picture.
+    fn after_grade(&self,point:[f64;2],side:Option<u8>,h:f64)->f64{
+        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),point,side,self.index.reference(),h);
+        if self.tiles[0].metadata.bulhar && side.unwrap_or_default()==0 {
+            let [x,y]=point;
+            crate::bulhar::approach(x,y,h,||self.tram_depth(x,y,false))
+        }else{h}
+    }
+    fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{        if self.landings.is_empty()&&self.tram_parts.no_tips(){return h}
         // Consumers apply their own kerb term after the shared terrain sample.
         let depth=self.tram_depth(x,y,false);
         let z=crate::path_bridges::sample(&self.landings,x,y,side,h-depth);
@@ -2261,6 +2269,11 @@ impl World {
         x: f64,
         y: f64,
     ) -> f64 {
+        if s.level == -1 && self.tiles[0].metadata.bulhar
+            && let Some(h) = crate::bulhar::floor(x,y)
+        {
+            return h;
+        }
         self.grades.sample(
             &self.tiles[0].metadata.magistrala,
             || {
@@ -2374,6 +2387,7 @@ impl World {
                     .flat_map(|span| crate::roads::clip_line(&span.pts, m.r#box))
                     .chain(m.walk.iter().filter(|e|e.tunnel&&e.pts.len()>1&&e.level.is_none_or(|v|v==s.level)).map(|e|e.pts.clone()))
                     .chain(m.station.as_ref().and_then(|s|s.bridge_tracks.as_ref()).or(m.bridge_tracks.as_ref()).into_iter().flatten().filter(|r|r.level<0&&r.level==s.level).map(|r|r.pts.clone()))
+                    .chain(m.deck_rails.iter().flatten().filter(|r|r.level==s.level).map(|r|r.pts.clone()))
                     .collect()
             })
             .collect()

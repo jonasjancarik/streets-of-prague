@@ -82,6 +82,7 @@ pub mod road_surfaces;
 pub mod bridge_preview;
 pub mod roads;
 mod rokytka;
+mod bulhar;
 pub mod roof_surface;
 pub mod sign_placement;
 pub mod signals;
@@ -370,6 +371,8 @@ pub struct IprCounts {
 }
 #[derive(Debug, Deserialize)]
 pub struct TileMetadata {
+    #[serde(skip)]
+    pub(crate) bulhar: bool,
     #[serde(default,rename="pathBridges")]
     pub path_bridges: Vec<path_bridges::Path>,
     #[serde(default,rename="nativePaint")]
@@ -500,6 +503,7 @@ impl TileMetadata {
             );
         }
         rokytka::fit(&mut t);
+        bulhar::fit(&mut t,index);
         Ok(t)
     }
 }
