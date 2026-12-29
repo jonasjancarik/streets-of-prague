@@ -344,7 +344,7 @@ try{
      for(let i=0;s.trams.runtime.active&&i<30;i++)s=await step({},6);
      assert(!s.trams.runtime.active,'early handover');
    }else{
-     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working});
+     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain});
    }
    report=await session.results(id,again);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;

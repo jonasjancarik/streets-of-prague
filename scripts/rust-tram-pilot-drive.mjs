@@ -5,11 +5,19 @@ import {join} from 'node:path';
 import {railProfile} from './rust-tram-line9.mjs';
 import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
-export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null}){
+export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
  const profile=working&&railProfile(id,trace,track);
  const platforms=[];
+ // Optional moving frames on the same live service. Keep the camera and
+ // timing of the normal run unchanged when no portal views were requested.
+ const portals=working&&retain?[
+   ['wilsonova-in',working.first?23001:11789],
+   ['wilsonova',working.first?23029:11836],
+   ['wilsonova-out',working.first?23060:11865],
+   ['wilsonova-overhead',working.first?23084:11890,'overhead'],
+ ].filter(([name])=>retain.has(name)):[];
  const scan=lookout(track,working?.clearance);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
@@ -1028,6 +1036,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=nose();
        profile?.observe(s,front);
+       if(portals.length && front>=portals[0][1]){
+         const [label,at,view]=portals.shift();
+         assert(front-at<24,'passed camera position '+label);
+         s=await shot(label,view??null,0,0,1,1);
+         observeIncident();
+         if(view)await call({op:'view',view:'eye'});
+         continue; // recompute live gaps and controller after the capture
+       }
        const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead);
        previous=sight.cars;
