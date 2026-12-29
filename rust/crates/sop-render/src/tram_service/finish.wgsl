@@ -133,7 +133,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // narrow screened keylines. Bare graphite under the wing takes
         // cooler light from the windows. The ink is a single R8 channel.
         let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.342,.591,mask));
-        let vinyl=vec3f(.292,.248,.168)*satin;
+        let vinyl=vec3f(.342,.273,.139)*satin;
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.081*lamp_power*(1.-day)*select(0.,1.,(i.settings.w&3u)>1u);
         let ink_lit=smoothstep(.35,.91,mask);
@@ -233,8 +233,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let dome=.91-.14*d.y+.121*max(0.,1.-r*r);
             let amber=id==24u || id==25u;
             let yellow=id==19u || id==13u || id==11u || (id>=27u && id<=30u) || id==34u;
-            let pigment=select(select(.393,.714,yellow),.678,door||miniature);
-            let shell=room*(colour*pigment+vec3f(.016))*rim*dome*face;
+            let pigment=select(select(.393,.761,yellow),.678,door||miniature);
+            let paint=select(colour*pigment+vec3f(.016),colour*pigment*vec3f(1.055,.905,.66)+vec3f(.014,.010,.006),yellow);
+            let shell=room*paint*rim*dome*face;
             // A thin highlight on the clear cover, with the printed
             // symbol below it. Keep the centre transparent to the bulb.
             let glint=1.-smoothstep(.02,.17,abs(d.y+.76-.24*d.x*d.x+.065*reflection.y));
@@ -246,16 +247,21 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 // Red optical filter over a circular emitter (U4–U6).
                 // The printed shaft crosses the lit part of the window.
                 // At high intensity the filament clips before the filter.
-                let core=1.-smoothstep(.056,.274+pixel*.27,r);
+                let flare=select(smoothstep(.86,1.55,lamp_power),1.,(settings&65536u)!=0u);
+                // Away from the lamp test the strongest reflection is a
+                // small off-axis point behind the red filter (U5).
+                let spot=length(d-vec2f(.133,.065)*(1.-flare));
+                let core=1.-smoothstep(.027+.03*flare,.163+.109*flare+pixel*.29,spot);
                 let ring=1.-smoothstep(.787,.961,r);
                 let inner=1.-smoothstep(.016,.076+pixel*.28,abs(r-.493));
                 let rim_ring=1.-smoothstep(.016,.078+pixel*.26,abs(r-.79));
-                let lens_red=vec3f(1.40,.0007,.021);
-                let optic=.34+.66*ring+.15*(1.-min(r,1.))+.16*rim_ring-.091*inner;
-                let flare=select(smoothstep(.86,1.55,lamp_power),1.,(settings&65536u)!=0u);
-                let filament=mix(vec3f(1.42,.022,.035),vec3f(2.92,1.87,.88),flare);
-                let light=lens_red*optic*(.23+.77*face)+filament*core;
-                return shell*.133+light*lamp_power+edge_light*(.79-.52*ring);
+                let lens_red=vec3f(2.25,.0001,.020);
+                let optic=.155+.845*ring+.08*(1.-min(r,1.))+.18*rim_ring-.084*inner;
+                let filament=mix(vec3f(1.1,.07,.155),vec3f(2.92,1.87,.88),flare);
+                // The black axle symbol sits in front of the emitter.
+                // Keep its inner hairline distinct from the glowing ring.
+                let light=lens_red*optic*(.085+.915*symbol)+filament*core;
+                return shell*.11+light*lamp_power+edge_light*(.53-.435*ring);
             }
             // Narrow white emitter visible through the translucent
             // lens. Inactive inserts keep the colour of the plastic.
