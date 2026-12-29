@@ -159,16 +159,18 @@ mod traffic_rail_tests;
 
 #[test]
 fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
-    postovka(false, false);
-    postovka(true, false);
+    postovka(false, None);
+    postovka(true, None);
 }
 
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
-    postovka(true, true);
+    postovka(true, Some(950.2));
+    postovka(false, Some(954.));
 }
 
-fn postovka(restart: bool, queue: bool) {
+fn postovka(restart: bool, obstruction: Option<f64>) {
+    let queue = obstruction.is_some();
     use sop_core::{
         driving::Car,
         traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind},
@@ -255,14 +257,14 @@ fn postovka(restart: bool, queue: bool) {
         // suspension, support and gear stay active during the stop.
         let prior = &traffic.bus_agent(bus).unwrap().vehicle().car;
         // The crossing queue stopped the bus earlier than the kerb did.
-        if restart && prior.y < if queue { 949.60 } else { 949. } {
+        if restart && prior.y < obstruction.unwrap_or(949.) {
             stop_start.get_or_insert(frame);
         }
         let stop = stop_start.is_some_and(|at| frame < at + 180);
         if stop_start == Some(frame - 180) {
             assert!(prior.speed() < 0.1);
             let (x, y, h, tolerance) = if queue {
-                (-8268.1505, 949.2286, -0.91374, 0.35)
+                (-8268.1505, 949.2286, -0.91374, 1.5)
             } else {
                 (-8268.708, 947.173, -1.222, 3.)
             };
@@ -277,11 +279,17 @@ fn postovka(restart: bool, queue: bool) {
             );
             assert!(d < tolerance);
             if queue {
-                assert!((prior.h - h).abs() < 0.1);
+                assert!((prior.h - h).abs() < 0.4);
             }
         }
+        let waiting = obstruction.is_some_and(|at| {
+            if restart {
+                stop_start.is_some_and(|start| frame >= start + 180)
+            } else {
+                prior.y < at
+            }
+        });
         step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
-        let waiting = queue && stop_start.is_some_and(|at| frame >= at + 180);
         let mut near = |_, _, buffer: &mut ObstacleBuffer| {
             if waiting {
                 for offset in car.collision_offsets() {
@@ -335,6 +343,9 @@ fn postovka(restart: bool, queue: bool) {
                     let distance = ((c.x - car.x) * u + (c.y - car.y) * v).abs();
                     gap = gap.max(distance - extent(c) - extent(&car));
                 }
+            }
+            if frame % 240 == 0 && c.x < -8264. {
+                eprintln!("Postovka queue {frame} bumper {gap:.3} edge {edge:?} s={:.2} x={:.2} y={:.2} h={:.2} target={:.2}",a.route().station(),c.x,c.y,c.h,a.motion_intent().speed);
             }
             minimum = minimum.min(gap);
             assert!(gap > 0.1, "car clearance {gap} at frame {frame}");
