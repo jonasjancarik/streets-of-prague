@@ -854,6 +854,42 @@ refuses the step. The regression uses the observed speed and two test
 layouts. The original refusal did not retain the geometry needed to
 prove that this particular vehicle was disconnected.
 
+A later Řepy departure on the same c54c677cb binary
+(`1798558984377-10368`) reached Vodičkova B, 22/38 stops, with
+41 boarding, 20 alighting, no reported incident and no overspeed. It served
+Anděl, Arbesovo náměstí, Švandovo divadlo, Újezd, Národní divadlo and
+Národní třída in sequence. The service's own
+`trip.calls` measured these offsets against the scheduled **departure**.
+The pilot sample after closing can precede physical departure.
+
+| Call | Arrival (s) | Departure (s) |
+| --- | ---: | ---: |
+| Anděl A | +9 | +19 |
+| Arbesovo náměstí A | +41 | +51 |
+| Švandovo divadlo A | +26 | +36 |
+| Újezd B | +17 | +27 |
+| Národní divadlo A | +1 | +11 |
+| Národní třída A | −30 | +44 |
+| Lazarská B | +45 | +54 |
+| Vodičkova B | +33 | +43 |
+
+The run cleared Spálená and Lazarská. A single missing tile was
+reported at Vodičkova. The clock kept advancing. The pilot stopped for a
+refuse truck queued behind a hatch 94.91 m short of Václavské náměstí.
+The 120,487 steps took 897.595 s for 2,008.117 s simulated (2.237×).
+The four process samples spanned 3,981–5,803 MiB working set and
+2,096–2,352 MiB dedicated GPU memory. CPU time rose from 150.92 s to
+1,082.94 s over the 592 s sample interval.
+
+The 253 bus regression uses the turn from the Poštovka crossing onto
+Plzeňská. A three-second braking request followed by a restart exposed a
+front corner caught on a roadside barrier. The bus driver now looks up
+to one front overhang farther through sharp turns. The 12 m vehicle
+cleared the turn in 1,406 ticks without a stop and 1,792 ticks with
+the stop. The test uses the ordinary steering, tyres, road mesh and route.
+The separate 176 service test selects its actual line and Švandovo
+divadlo call and loads the approach roads from the game bank.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
