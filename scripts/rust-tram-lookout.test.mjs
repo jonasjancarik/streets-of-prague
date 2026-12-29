@@ -165,6 +165,33 @@ test('leave the oncoming taxi space to turn off Senovážné náměstí',()=>{
   assert(read(14,0,{...taxi,h:0,vx:0}).limit>0);
 });
 
+test('the queue above Slánská cannot reserve the track underneath the bridge',()=>{
+  // The actual 81/39/17 queue in the leading section's local axes.
+  // At 9.5 m the 14% grade envelope still overlaps the motorbike.
+  const scan=lookout([[0,0],[90,0]]);
+  const bike={...car,id:{slot:39,generation:5},class:'moto',x:9.48,y:1.55,h:-1.56847,
+    vx:0,vy:-.00635,level:1,height:166.46518,transform:{origin:[0,0,166.46518]}};
+  const far={...car,id:{slot:17,generation:6},x:25.7,y:-.67,h:1.57571,
+    vx:0,vy:-.00259,level:1,height:166.45727,transform:{origin:[0,0,166.46063]}};
+  const read=(x,clock,last=null,patch={})=>{
+    const lead={matrix:[[],[],[],[x-5.1,161.40656-.046*x,0,1]],
+      primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}}};
+    return scan(x,0,[{...bike,...patch},{...far,...patch}],-.05265,0,45375,[],true,lead,{clock,last});
+  };
+  const lower=read(0,40,null,{level:0});
+  assert.equal(lower.limit,0);
+  assert(lower.box);
+  const approach=read(0,42,lower.box);
+  assert.equal(approach.box,null);
+  assert(approach.limit>0 && approach.limit<4);
+  assert(approach.cars.some(c=>c.id===39 && c.conflicting));
+  assert.equal(approach.otherDeck.length,0);
+  assert.equal(read(6,45).otherDeck[0].id,39);
+  for(const patch of [{level:null},{height:161.8},{transform:null},{loose:true}]){
+    assert.equal(read(0,40,null,patch).limit,0);
+  }
+});
+
 test('wait outside both lanes of a queued crossing before Slánská',()=>{
   // The head of the queue had to cross at 505 m. A stop at 517 m
   // left the middle car across its lane, with a taxi blocking the cab.

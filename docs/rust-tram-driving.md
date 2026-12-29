@@ -532,6 +532,12 @@ allows for the cab length, a 14% slope ahead and a 45 cm margin. A
 vehicle on a clearly separate deck is recorded as `otherDeck`. Missing
 data, loose bodies and uncertain clearances retain the ordinary braking
 checks. This filter has no effect on the live traffic or physics.
+In run `1798559931992-12504`, the level 1 motorbike on Slánská
+at 166.47 m and a car in the other lane could keep renewing the
+two-lane reservation above the tram at 161.41 m. Elevated queues
+already clear of the cab at its current position no longer renew this
+advance reservation. Each vehicle still limits approach speed until
+the full grade envelope clears at its own distance.
 When two opposing streams cross a few metres apart, the driver remembers
 both approaches and holds outside the near lane until both are clear
 for 1.6 seconds. On the curved approach to Slánská, stopping behind a

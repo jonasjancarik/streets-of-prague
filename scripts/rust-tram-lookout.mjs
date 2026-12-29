@@ -219,7 +219,11 @@ export function lookout(pts,clearance=null){
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
       const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
-      if(junction && conflicting && Math.abs(parallel)<.8){
+      // A queue high above the cab cannot trap us at the advance
+      // reservation line. Keep each vehicle in all braking and speed
+      // checks until clearDeck proves clearance at its actual distance.
+      if(junction && conflicting && Math.abs(parallel)<.8 &&
+        !(c.level>0 && c.height>lead?.matrix?.[3]?.[1] && clearDeck(c,lead,0,speed))){
         crossing.push({ahead,side:Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy)});
       }
       // Approach a braking car on the opposite track at a speed that
