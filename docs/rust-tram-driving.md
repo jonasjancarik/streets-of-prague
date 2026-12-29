@@ -517,6 +517,32 @@ starts in rain at 22:30. Weather may change during the run. At stops the
 driver checks the glass, wipers and timed heaters. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
 extra screenshots. Menu and handover pictures are recorded separately.
 
+### Checking a standing-tree contact refusal
+
+A finished run keeps the most expensive sampled query in
+`duty.json` under `track.route.treePeak`. Its body count, work and
+position refer to the same observation. This samples the driver's
+decisions and stops. A failed physics step can fall between samples.
+
+For a native `sop_physics::standing` refusal, retain the log containing
+the `query` field and the matching city bank. The following PowerShell
+example replays the swept bounds against the original Source tiles.
+
+```powershell
+$env:SOP_PRAGUE_DATA = (Resolve-Path BANK/praha_now).Path
+$env:SOP_TRAM_STANDING_QUERY = (Resolve-Path docs/evidence/tram-duty/RUN/run.log).Path
+node scripts/rust-worktree.mjs cargo test --release --locked -p sop-physics --lib -- arbesovo --ignored --nocapture
+```
+
+Choose `run-tail.log` if it contains the refusal. The replay compares
+the ordered result to testing every tree and shrub in those tiles.
+On the Arbesovo náměstí recording it checks all 28,065 pivots in 32
+tiles against 75 swept bodies. Scoping the wrapping grid to the actual
+extents of each group reduced detailed candidates from 2,715 to 580
+and work from 68,403 to 25,786 within the existing 65,536 limit.
+Both scans found the same six contacts. The replay uses the original
+standing population because the log omits earlier falls.
+
 ### Reproducing the pilot
 
 Run `node scripts/tram-line9-pilot.mjs BANK/praha_now/lines.json` to print
