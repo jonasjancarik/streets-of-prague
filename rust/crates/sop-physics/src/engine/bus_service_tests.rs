@@ -159,21 +159,26 @@ mod traffic_rail_tests;
 
 #[test]
 fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
-    postovka(false, None);
-    postovka(true, None);
+    postovka(false, None, false);
+    postovka(true, None, false);
 }
 
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
-    postovka(true, Some(950.13));
+    postovka(true, Some(950.13), false);
+}
+
+#[test]
+fn actual_253_restarts_beside_a_driver_already_assigned_the_exit_edge() {
+    postovka(true, Some(950.13), true);
 }
 
 #[test]
 fn actual_253_approach_to_the_queue_on_plzenska() {
-    postovka(false, Some(970.));
+    postovka(false, Some(970.), false);
 }
 
-fn postovka(restart: bool, obstruction: Option<f64>) {
+fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
     let queue = obstruction.is_some();
     use sop_core::{
         driving::Car,
@@ -189,7 +194,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
         -0.05,
     )
     .unwrap();
-    let driver = ExternalCar {
+    let mut driver = ExternalCar {
         key: CarKey(38654705675),
         mode: CarMode::Traffic,
         h: car.h,
@@ -249,6 +254,29 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
     traffic.prepare_buses(&graph).unwrap();
     let mut random = || 0.5;
     let bus = traffic.add_bus(&graph, start, &mut random).unwrap();
+    if registered {
+        // Keep the observed stationary car and its assigned road edge.
+        // An external obstacle alone cannot exercise the routing/merge
+        // rule that retains a stopped driver on our outgoing edge.
+        use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+        let edge = graph.edges().iter()
+            .find(|e| e.raw().id == "67409028>12042378657>0")
+            .unwrap();
+        let roll = (6.926844675461524 - 4.) / (edge.path().length() - 8.);
+        let sampler = SpawnSampler::new(
+            &graph, vec![edge.clone()], SpawnKind::Explicit("hatch".into()),
+        ).unwrap();
+        let candidate = traffic.prepare_candidate(
+            &graph, &sampler, &mut || roll, &mut |_, _, _| true,
+        ).unwrap().unwrap();
+        assert!((candidate.station() - 6.926844675461524).abs() < 1e-6);
+        let SpawnOutcome::Spawned(id) = traffic.admit_vehicle(
+            &graph, candidate, &mut |_| true, &mut || 0.96, Default::default(),
+        ).unwrap() else { panic!("missing driver on Plzenska") };
+        let other = &mut traffic.vehicle_mut(id).unwrap().car;
+        (other.x, other.y, other.h) = (car.x, car.y, car.h);
+        driver.key = CarKey(id.encoded());
+    }
     traffic.track_support(world).unwrap();
     assert!(ridden::admitted(&traffic.vehicle_mut(bus).unwrap().car));
     let input = actors::Inputs::default();
@@ -334,7 +362,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
         let mut source = ControllerInputs {
             near: &mut near,
             parked_cars: None,
-            external_cars: std::slice::from_ref(&driver),
+            external_cars: if registered { &[] } else { std::slice::from_ref(&driver) },
             emergencies: &[],
             signals: SignalProvider::Absent,
         };
@@ -344,7 +372,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
                 DT,
                 &mut source,
                 &mut random,
-                &mut |_| true,
+                &mut |a| a.vehicle().id() == bus,
                 &mut |a| a.vehicle().id() == bus,
             )
             .unwrap();
@@ -366,9 +394,6 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
                     let distance = ((c.x - car.x) * u + (c.y - car.y) * v).abs();
                     gap = gap.max(distance - extent(c) - extent(&car));
                 }
-            }
-            if frame % 240 == 0 && c.x < -8264. {
-                eprintln!("Postovka queue {frame} bumper {gap:.3} edge {edge:?} s={:.2} x={:.2} y={:.2} h={:.2} target={:.2}",a.route().station(),c.x,c.y,c.h,a.motion_intent().speed);
             }
             minimum = minimum.min(gap);
             assert!(gap > 0.1, "car clearance {gap} at frame {frame}");
