@@ -1103,11 +1103,38 @@ or error. The timing excludes startup.
 | `1798573725169-52618` | Řepy | 23 | 145,705 | 2,428.42 | 495.61 | 4.90× | Seated small van before Jindřišská. One reported collision near Újezd with the cab at rest |
 | `1798574343251-54812` | Spojovací | 16 | 97,765 | 1,629.42 | 357.05 | 4.56× | SUV across the track on the approach to Vodičkova |
 | `1798575337397-57939` | Řepy | 18 | 100,252 | 1,670.87 | 287.89 | 5.80× | The first transfer implementation used a player return reservation and failed before Národní divadlo |
+| `1798576154491-60570` | Spojovací | 10 | 61,585 | 1,026.42 | 171.21 | 6.00× | Bus 175 behind an estate stopped at a signal post before Olšanské náměstí |
+| `1798576356741-61181` | Řepy | 22 | 120,046 | 2,000.77 | 380.50 | 5.26× | The closed tram at Vodičkova still counted as dwelling when a van blocked its departure |
+| `1798577029275-63169` | Spojovací | 10 | 53,431 | 890.52 | 149.17 | 5.97× | Bus yielded to a pedestrian beside the same junction. Still short of a metre at the cutoff |
+| `1798577417837-64492` | Řepy | 22 | 121,360 | 2,022.67 | 379.43 | 5.33× | Clearance requested, two stopped drivers side by side at the Školská lane join |
+| `1798578204835-67324` | Spojovací | 14 | 84,043 | 1,400.72 | 256.83 | 5.45× | Passed Olšanské náměstí. The 150 s test cutoff fired during a restart before Jindřišská |
 
 In the second run, 108,000 steps from the first timestamped traffic
 decision took 300.822 s, or 5.98×. A later overlapping interval of
 the same length took 386.540 s. Traffic, direction and residency
 vary between runs. Neither interval demonstrates a 10× speedup.
+
+For the two later 22-call runs the earliest logged 108,000-step
+windows took 346.052 s (step 9,361) and 323.036 s (step 1). They
+cover different portions of the trip. None of the five new attempts
+recorded a missed call, a cab incident or a speed violation at the
+point of failure. AI trams can still nudge road traffic. In the last
+run tram 301 displaced an oncoming sedan at Senovážné náměstí.
+
+The driver had restarted at 1.02 m/s when that last check failed.
+The monitor now allows up to three further seconds to complete
+the metre only while advancing at 0.15 m/s or more. A stationary
+tram still fails at 150 seconds. The 15-minute leg limit remains.
+All steps count toward the actual delay. At a platform, clearance
+requests can start after service, closing and door interlocks,
+before the first movement. The terminus hold stays in force.
+
+The short driving replies omit wheel pictures and paint for both
+traffic and loose four-wheel bodies. They retain the full transform,
+identity, braking, linear velocity, yaw rate and damage. Six full
+snapshots showed 37–69 KiB of these two fields per reply. Actual elapsed time
+also depends on city simulation and streaming.
+Recording, replay and full failure snapshots keep both fields.
 
 ### Matched input check on macOS
 
