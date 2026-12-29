@@ -154,6 +154,36 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn short_road_poses_drop_only_wheel_picture_and_paint() {
+        use crate::native_traffic::{CommandPoses, Pose};
+        use sop_core::{city_identity::CityIds, network::DriveGraph, presentation::Transform,
+            vehicle::FourWheelClass};
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 2).unwrap();
+        let owners = [ids.allocate().unwrap(), ids.allocate().unwrap()];
+        let sample = |i: usize| Pose {
+            id: owners[i].id(), class: FourWheelClass::Hatch, paint: [0.2; 4],
+            x: 10.1, y: -3.2, h: 1.2, height: 8.5, level: (i == 0).then_some(1),
+            vx: -1., vy: 0.21, angular_velocity: -0.5, braking: i == 1, loose: i == 1,
+            broken: 2, seated_after_crash: i == 1, wheel_picture: None,
+            transform: Transform {
+                origin: [10.1, -3.2, 8.46],
+                axes: [[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]],
+            },
+        };
+        let rows = [sample(1), sample(0)];
+        let mut expected = json!(rows);
+        assert_eq!(json!(CommandPoses(&rows, false)), expected);
+        for p in expected.as_array_mut().unwrap() {
+            let map = p.as_object_mut().unwrap();
+            map.remove("paint").unwrap();
+            map.remove("wheel_picture").unwrap();
+        }
+        assert_eq!(json!(CommandPoses(&rows, true)), expected);
+        assert_eq!(json!(CommandPoses(&[], true)), json!([]));
+    }
+
+    #[test]
     fn reduced_reply_keeps_walking_probes_on_both_rails() {
         let centre = Some([-2270., 2420.]);
         for degree in 0..360 {

@@ -12089,7 +12089,7 @@ impl App {
         value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["fire"]=self.fire_status();
         value["settings"] = self.settings_status();
         value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
-        value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
+        value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.command_status(m, brief_tram)).into();
         value["crowd"] = if brief_tram {
             self.tram_drive_crowd()
         } else { self.crowd_status() };
@@ -12098,7 +12098,7 @@ impl App {
         value["player_vehicle"] = self.player_vehicle_status();
         value["physics"] = if brief_tram { self.tram_drive_physics() } else { self.physics_status() };
         value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
-        "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
+        "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|native_traffic::CommandPoses(t.poses(), brief_tram)),
         "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
         "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
         "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
@@ -12186,9 +12186,7 @@ impl App {
                     return value;
                 }
                 // Restore all ordinary projections for the full error report.
-                value["trams"] = self.tram_status();
-                value["physics"] = self.physics_status();
-                value["crowd"] = self.crowd_status();
+                self.append_command_validation(&mut value, false);
             }
             native_scripted_wait::record_outer_status(&mut value,outer_status_at);
             if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}

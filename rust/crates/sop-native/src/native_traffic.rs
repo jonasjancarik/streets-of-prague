@@ -491,6 +491,44 @@ pub struct Pose {
     pub wheel_picture: Option<WheelPicture>,
     pub transform: Transform,
 }
+
+/// Project the same ordered road bodies for a short driving reply.
+/// Colour and wheel artwork are only needed by the full picture. In
+/// particular keep the solved transform, even for an overturned car.
+pub(crate) struct CommandPoses<'a>(pub &'a [Pose], pub bool);
+
+impl Serialize for CommandPoses<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !self.1 {
+            return self.0.serialize(serializer);
+        }
+        #[derive(Serialize)]
+        struct Movement<'a> {
+            id: CityActorId,
+            class: FourWheelClass,
+            x: f64,
+            y: f64,
+            h: f64,
+            height: f64,
+            level: Option<i32>,
+            vx: f64,
+            vy: f64,
+            braking: bool,
+            angular_velocity: f64,
+            loose: bool,
+            seated_after_crash: bool,
+            broken: u8,
+            transform: &'a Transform,
+        }
+        serializer.collect_seq(self.0.iter().map(|p| Movement {
+            id: p.id, class: p.class, x: p.x, y: p.y, h: p.h, height: p.height, level: p.level,
+            vx: p.vx, vy: p.vy, braking: p.braking, angular_velocity: p.angular_velocity,
+            loose: p.loose, seated_after_crash: p.seated_after_crash, broken: p.broken,
+            transform: &p.transform,
+        }))
+    }
+}
+
 struct Pending {
     candidate: SpawnCandidate,
     gate: Option<AdmissionGate>,
