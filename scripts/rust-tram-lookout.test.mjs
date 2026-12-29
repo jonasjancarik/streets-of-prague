@@ -17,6 +17,28 @@ test('driver slows for a standing oncoming car and releases after it steers clea
   assert.equal(straight(25,4,[car]).limit,Infinity);
 });
 
+test('Slánská taxi queue on the bridge clears the nose only with vertical clearance',()=>{
+  // The actual 81/35 encounter on the outbound C–B run in local track axes.
+  const cab={matrix:[[],[],[],[0,161.04963,0,1]],primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}}};
+  const taxi={...car,id:{slot:35,generation:5},class:'taxi',x:3.268,y:-.53,h:-1.567,
+    vx:0,vy:-.005,braking:true,level:1,height:166.42209,transform:{origin:[0,0,166.42220]}};
+  const sight=(patch={},p=cab)=>straight(0,0,[{...taxi,...patch}],-.056,0,48000,[],true,p);
+  const bridge=sight();
+  assert.equal(bridge.limit,Infinity);
+  assert.equal(bridge.otherDeck[0].id,35);
+  for(const patch of [{height:161},{height:165.1},{height:null},{transform:null},{loose:true},
+    {transform:{origin:[0,0,162]}}])assert.equal(sight(patch).limit,0);
+  assert.equal(sight({},null).limit,0);
+  assert.equal(sight({},{...cab,primitive:{Box:{}}}).limit,0);
+  assert.equal(sight({x:18}).otherDeck.length,0);
+  const below=y=>sight({height:y,transform:{origin:[0,0,y]}});
+  assert.equal(below(154).limit,Infinity);
+  assert.equal(below(156).limit,0);
+  const ramp={...taxi,height:161.8,transform:{origin:[0,0,161.8]}};
+  assert(straight(0,4,[ramp],0,0,48000,[],true,cab).emergency);
+  assert(!straight(0,4,[taxi],0,0,48000,[],true,cab).emergency);
+});
+
 test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   for(const kind of ['bike','moto']){
     const rider={id:{slot:38,generation:5},kind,x:30,y:.49,h:-Math.PI/2,vx:0,vy:-4.7};

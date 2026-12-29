@@ -56,16 +56,32 @@ export function railLookout(pts){
   };
 }
 
+// The crossing at Slánská is under a road. Bound the height interval
+// from the actual leading section, including the distance from its
+// centre to the cab, one physics tick of lag, the 14% survey threshold
+// and 45 cm of suspension and pitch margin. Keep the ordinary response
+// for loose bodies, uncertain heights and distant approaches.
+function clearDeck(vehicle,lead,ahead,speed){
+  if(!lead || vehicle.loose || ahead>24)return false;
+  const box=lead.primitive?.Box;
+  const rail=lead.matrix?.[3]?.[1],road=vehicle.height,pose=vehicle.transform?.origin?.[2];
+  if(!Number.isFinite(rail) || !Number.isFinite(road) || !Number.isFinite(pose) ||
+     !Number.isFinite(box?.half?.[0]) || !Number.isFinite(box.half[1]) || !Number.isFinite(box.offset?.[1]))return false;
+  const margin=.45+.14*(ahead+box.half[0]+Math.abs(speed)/60);
+  const roof=box.offset[1]+box.half[1];
+  return Math.min(road,pose)-rail>roof+margin || rail-Math.max(road,pose)>4.3+margin;
+}
+
 export function lookout(pts,clearance=null){
   const segments=centreline(pts);
-  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false)=>{
+  return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null)=>{
     const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+(lineDuty?185:60));
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
     const service=Math.min(68000/mass,9.81*(.20-.10*wet));
     const brake=Math.min(1,Math.max(.48,service-.1+9.81*grade));
     let emergency=false;
-    const cars=[];
+    const cars=[],otherDeck=[];
     let limit=Infinity;
     for(const c of traffic){
       let closest=Infinity,lane;
@@ -81,6 +97,10 @@ export function lookout(pts,clearance=null){
       if(closest>22)continue;
       const {p,left,ahead}=lane;
       if(ahead<0)continue;
+      if(clearDeck(c,lead,ahead,speed)){
+        otherDeck.push({id:c.id.slot,gen:c.id.generation,ahead,left,road:c.height,rail:lead.matrix[3][1]});
+        continue;
+      }
       const forward=p.fx*c.vx+p.fy*c.vy;
       const across=p.fx*c.vy-p.fy*c.vx;
       const parallel=Math.cos(c.h)*p.fx+Math.sin(c.h)*p.fy;
@@ -218,7 +238,7 @@ export function lookout(pts,clearance=null){
           ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow});
       }
     }
-    return {limit,cars,emergency};
+    return {limit,cars,emergency,otherDeck};
   };
 }
 

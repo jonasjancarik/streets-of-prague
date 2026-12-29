@@ -238,6 +238,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(manual().t15.cruise,5);
      assert(actor().speed>0 && actor().speed*3.6<6);
      trace('detent',{speed:actor().speed,time:s.progress.clock});
+     profile?.observe(s,nose());
      await move(0,-.8);
      for(let j=0;j<20&&actor().speed>0;j++)await advance({},12);
      assert.equal(actor().speed,0);
@@ -1016,14 +1017,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        assert(ema && ema.limit>0 && ema.ceiling<=ema.limit,'EMA route supervision');
        const front=nose();
        profile?.observe(s,front);
-       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working);
+       const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
+       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead);
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
        const separate=working?.clearance?.(front,Math.max(32,a.speed*4))??false;
        const sample={name,distance,speed:a.speed,front,separate,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
+         otherDeck:sight.otherDeck.length?sight.otherDeck:undefined,
          rail,nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
-       if(!working || k%6===0 || distance<10 || waiting!==a.wait_for || sight.emergency || rail?.emergency)trace('drive',sample);
+       if(!working || k%6===0 || distance<10 || waiting!==a.wait_for || sight.emergency || rail?.emergency || sight.otherDeck.length)trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
        // Count distance to the platform, independent of queues and braking.
        if((working ? name==='Národní divadlo'&&stops[i-1][1]==='Újezd' : i===4) && !bridge && distance<=333){

@@ -464,15 +464,21 @@ and should record one served stop. `--clean` hides the in-cab overlay
 for those photographs. Without `--line9`, the street test still waits
 for a tram in traffic before taking the seat.
 
-Full runs follow the entire working. The test driver reads the same limits, tram sections and road actors on every
-approach. It uses normal drive inputs and pointer actions. A
+Full runs follow the entire working. The test driver reads the same
+limits, tram sections and road actors on every approach. It uses normal
+drive inputs and pointer actions. A
 [lane survey](../scripts/rust-tram-clearance.mjs) samples the mapped
 street lanes every metre. It allows cruising up to 46.4 km/h on clear
 track when the timetable, physical braking distance and EMA permit.
 The driver keeps the ordinary precaution for adjacent traffic at turns,
 junctions and gaps in coverage. It only discounts a distant straight
 parallel lane when the car is moving steadily on separate pavement.
-Close-range braking and emergency checks run for every vehicle. A private
+At an overpass such as Slánská, the pilot checks the actual height of
+the leading section against both the road surface and the car pose. It
+allows for the cab length, a 14% slope ahead and a 45 cm margin. A
+vehicle on a clearly separate deck is recorded as `otherDeck`. Missing
+data, loose bodies and uncertain clearances retain the ordinary braking
+checks. This filter has no effect on the live traffic or physics. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. On a completed test, `duty.json` contains the platform
 log, the hash of the line bank and the save comparison. The full run
