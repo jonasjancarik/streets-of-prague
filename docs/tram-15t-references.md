@@ -95,6 +95,25 @@ camera, and the horizon stays level. To test that compromise, the same
 includes the switch hit planes. The photo fit above remains independent
 of these game camera constraints.
 
+### Right-hand switch panel under power
+
+Compare [the right-hand panel, U5](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani5.jpg)
+with [the lamp test, U6](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani6.jpg).
+The wiper fan has three small light points on C, 1/2 and 2/2. Their
+centres follow the arc along its outer edge. The game lights all three
+during the panel test and one for the selected continuous or intermittent
+mode. The single sweep, stop and wash keys have no steady pilot. The
+colours and brightness are visual estimates from the photographs.
+
+The four red brake lenses share a strip. The small red centre in U5
+appears much brighter in [U4](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani4.jpg).
+The game varies the centre highlight with intensity and lamp test.
+The three corner pilots on the door group cast a little light onto the
+grey foil. The first-door key has no corner pilot. Compare
+`door-switches` and `lamp-test-wing` at the same in-game zoom. In a
+`--desk` test the three `wiper-mode-1` through `wiper-mode-3` views
+show the selected point after the test has expired.
+
 ### View from the door of car 9326
 
 [Jan Vašíček, K-Report, presentation at Pankrác in August 2015](https://k-report.net/clanky/nova-verze-tramvaje-15t-pro-prahu/)

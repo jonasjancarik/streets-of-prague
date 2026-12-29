@@ -655,7 +655,13 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    await click('Test');
    assert(panel().lamp_test>0);
    await capture('lamp-test');
-   if(deskOnly)await lens('intercom-segments',-.62,-.69,2.4);
+   if(deskOnly){
+     // Compare the brake strip, door pilots and three wiper points at
+     // the exact viewing angle of the unlit switch bank in door-switches.
+     await lens('lamp-test-wing',-.442,-.206,2.85,4);
+     await lens('intercom-segments',-.62,-.69,2.4);
+     assert(panel().lamp_test>0);
+   }
    await click('Right');
    await click('Up');
    await click('East');
@@ -892,6 +898,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    for(const [name,mode] of [['Intermittent',1],['Slow',2],['Fast',3]]){
      await click(name);
      assert.equal(panel().sweep.mode,mode);
+     if(deskOnly){
+       assert.equal(panel().lamp_test,0);
+       await lens('wiper-mode-'+mode,-.598,-.247,3,4);
+       assert.equal(panel().sweep.mode,mode);
+     }
    }
    await click('Wash');
    assert.equal(panel().sweep.washes,3);

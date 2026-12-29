@@ -133,7 +133,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         // narrow screened keylines. Bare graphite under the wing takes
         // cooler light from the windows. The ink is a single R8 channel.
         let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.342,.591,mask));
-        let vinyl=vec3f(.218,.206,.167)*satin;
+        let vinyl=vec3f(.292,.248,.168)*satin;
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.081*lamp_power*(1.-day)*select(0.,1.,(i.settings.w&3u)>1u);
         let ink_lit=smoothstep(.35,.91,mask);
@@ -166,10 +166,16 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let pane=smoothstep(.05,.81,x)*sill*(1.-.44*mullion);
             let window=(.036+.064*satin+.037*fresnel)*pane;
             let coat=(.003+.009*side)*(1.-.59*ink_lit)+.002*grain;
+            // The broad wash from the upper glass falls across several
+            // adjacent sheets. Keep it continuous over the panel joints.
+            let softbox=1.-smoothstep(.0,.43,abs(abs(p.z+.084*lateral)-.218));
+            let sky_wash=(.008+.063*softbox)*(1.-smoothstep(.08,.72,film.y));
             let spill=sky*(coat+.017*side+.009*chamfer+window)+lip+
+                vec3f(.90,.92,1.)*sky_wash*(1.-.52*ink_lit)+
                 direct*(.017+.046*pow(shiny,15.));
             // Contact on the door group and stalk. Coordinates are in the
             // print's millimetres, relative to the upper left of tile 2.
+            var glow=vec3f(0.);
             var occlusion=1.;
             if i.uv.y>320. && i.uv.x<440. {
                 let mm=(i.uv-vec2f(0.,320.))*vec2f(352./440.,260./320.);
@@ -177,10 +183,20 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let button=smoothstep(16.6,22.7,length(centres));
                 let gaiter=smoothstep(16.8,25.9,length(mm-vec2f(212.,201.)));
                 occlusion=.37+.63*min(button,gaiter);
+                // Pilot lights at the top left of Open, Close and Release.
+                // The fourth key (First) has no pilot. The raised nickel
+                // collars mask the small pool of light on the laminate.
+                let dial=mm-vec2f(111.,150.);
+                let distance=length(abs(dial)-vec2f(31.,32.));
+                if distance<10. && (dial.x>0. || dial.y<0.) {
+                    let light_id=select(select(22u,23u,dial.x>0.),24u,dial.y>0.);
+                    if cab_lamp(light_id,i) {
+                        glow=cab_lens(light_id)*(.19*lamp_power*(1.-smoothstep(1.,10.,distance)));
+                    }
+                }
             }
             // Soft red spill from the four bulbs over the adjacent
             // silkscreen. Stay on the narrow brake plate (tile 1).
-            var glow=vec3f(0.);
             if i.uv.x>=580. && i.uv.x<=796. && i.uv.y<85. && cab_lamp(10u,i) {
                 let b=(i.uv-vec2f(688.,49.23))/vec2f(20.57,14.77);
                 let rim=length(vec2f(max(0.,abs(b.x)-3.),b.y));
@@ -191,7 +207,6 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         }
         let k=tag-100u;
         let pushed=key && slot==k+1u;
-        let selected_key=key && cab_active(k,i);
         let door=k==4u || k==5u || k==6u || k==8u;
         if lens || door || k==2u {
             let brake=tag==30u||tag==31u;
@@ -216,7 +231,9 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let face=mix(.022+.978*symbol,1.,transmission);
             let rim=1.-.41*smoothstep(.78,1.,shape);
             let dome=.91-.14*d.y+.121*max(0.,1.-r*r);
-            let pigment=select(.393,.678,door);
+            let amber=id==24u || id==25u;
+            let yellow=id==19u || id==13u || id==11u || (id>=27u && id<=30u) || id==34u;
+            let pigment=select(select(.393,.714,yellow),.678,door||miniature);
             let shell=room*(colour*pigment+vec3f(.016))*rim*dome*face;
             // A thin highlight on the clear cover, with the printed
             // symbol below it. Keep the centre transparent to the bulb.
@@ -226,20 +243,23 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let edge_light=sky*(band+.002+grain*.003+cover)*(.16+.84*day);
             if !on {return shell+edge_light;}
             if row {
-                // Four round emitters behind one red filter. Sunlight on
-                // the clear face still picks out the screen-printed brakes.
-                let core=1.-smoothstep(.019,.267+pixel*.25,r);
-                let ring=1.-smoothstep(.728,.947,r);
-                let fresnel_ring=1.-smoothstep(.007,.082+pixel*.37,abs(r-.716));
-                let bulb=vec3f(1.55,.004,.046)*(.109+.776*ring+.162*(1.-min(r,1.))+.163*fresnel_ring);
-                let centre=mix(vec3f(1.38,.092,.057),vec3f(1.52,.451,.19),smoothstep(1.12,1.55,lamp_power));
-                let light=bulb*(.33+.67*face)+centre*core;
-                return shell*.21+light*lamp_power+edge_light*.84;
+                // Red optical filter over a circular emitter (U4–U6).
+                // The printed shaft crosses the lit part of the window.
+                // At high intensity the filament clips before the filter.
+                let core=1.-smoothstep(.056,.274+pixel*.27,r);
+                let ring=1.-smoothstep(.787,.961,r);
+                let inner=1.-smoothstep(.016,.076+pixel*.28,abs(r-.493));
+                let rim_ring=1.-smoothstep(.016,.078+pixel*.26,abs(r-.79));
+                let lens_red=vec3f(1.40,.0007,.021);
+                let optic=.34+.66*ring+.15*(1.-min(r,1.))+.16*rim_ring-.091*inner;
+                let flare=select(smoothstep(.86,1.55,lamp_power),1.,(settings&65536u)!=0u);
+                let filament=mix(vec3f(1.42,.022,.035),vec3f(2.92,1.87,.88),flare);
+                let light=lens_red*optic*(.23+.77*face)+filament*core;
+                return shell*.133+light*lamp_power+edge_light*(.79-.52*ring);
             }
             // Narrow white emitter visible through the translucent
             // lens. Inactive inserts keep the colour of the plastic.
             let hotspot=1.-smoothstep(.054,.779,r);
-            let amber=id==24u || id==25u;
             let scatter=select(.126,.56,miniature||amber);
             let source=mix(colour,vec3f(1.),scatter*hotspot);
             let strength=select(1.51,2.62,miniature);
@@ -250,6 +270,21 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let selector=(k>=32u && k<=34u)||(k>=38u && k<=41u)||
             (k>=43u && k<=46u)||k==58u||(k>=61u && k<=63u);
         let soft=k==3u||k>=10u && k<=12u||k>=20u && k<=29u||k>=53u && k<=57u||k==71u||k==72u;
+        // Three small indicators on the outer corners of C, 1/2 and
+        // 2/2 (U5, U6). The other two wiper keys have no diode.
+        // Their physical key patch is 17 by 24 mm, including the bevel.
+        if k>=39u && k<=41u {
+            let at=array<vec2f,3>(vec2f(-5.96,-7.03),vec2f(-2.28,-9.22),vec2f(3.14,-8.53))[k-39u];
+            let mm=length(d*vec2f(8.5,12.)-at);
+            let aa=clamp(footprint*470.,.22,1.3);
+            let pin=1.-smoothstep(1.52-aa,1.52+aa,mm);
+            if pin>0. {
+                let on=cab_lamp(k-2u,i);
+                let white=room*vec3f(.42,.397,.363)+sky*.023*day;
+                let led=select(white,vec3f(1.85,1.24,1.28)*lamp_power,on);
+                return mix(surface,led,pin);
+            }
+        }
         // A rectangular pick target may cover a triangular or arc-shaped
         // membrane. Only the dark elastomer is raised above the printed foil.
         if (selector||pad) && mask>.152 {discard;}
@@ -260,7 +295,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let shoulder=smoothstep(.71,.95,r)*(1.-smoothstep(.955,1.,r));
         let sheen=.072*pow(shiny,36.)+.034*max(0.,reflection.y)+.034*fresnel;
         surface+=centre+day*sky*select(polish+.64*shoulder*sheen,.0,pad||selector||soft);
-        if selected_key && !pad && (i.settings.w&3u)!=0u{
+        if key && cab_active(k,i) && !pad && (i.settings.w&3u)!=0u{
             let led=length(d-vec2f(-.51,-.49));
             surface+=cab_green*lamp_power*(1.-smoothstep(.078,.267,led));
         }

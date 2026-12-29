@@ -894,7 +894,7 @@ mod tests {
         let tram = super::shader().unwrap();
         let fallback = super::shader_for(crate::road_pose::Mode::UintTexture).unwrap();
         eprintln!("tram shader {} bytes, {} bytes with portable poses", tram.len(), fallback.len());
-        for s in [tram, include_str!("tram_service/mirrors.wgsl").to_owned()] {
+        for s in [tram, fallback, include_str!("tram_service/mirrors.wgsl").to_owned()] {
         let m = wgpu::naga::front::wgsl::parse_str(&s)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
         wgpu::naga::valid::Validator::new(

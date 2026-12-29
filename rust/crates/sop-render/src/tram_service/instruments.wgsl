@@ -789,6 +789,7 @@ fn cab_lamp(id:u32,i:TramOutput)->bool{
                 (slot>=21u && slot<=30u) || (slot>=54u && slot<=58u) ||
                 slot==72u || slot==73u;
         }
+        case 37u,38u,39u:{return (signals>>7u&3u)==id-36u;}
         case 10u:{return (flags&16u)!=0u;}
         case 15u:{return (settings&128u)==0u;}
         case 16u:{return (settings&128u)!=0u;}
@@ -833,11 +834,6 @@ fn cab_active(k:u32,i:TramOutput)->bool{
         case 8u:{return (flags&3u)==1u && ((settings>>9u)&63u)!=63u;}
         case 12u:{return (settings&256u)!=0u;}
         case 14u,15u:{return (settings>>7u&1u)==k-14u;}
-        case 32u,33u,34u:{return (signals&3u)==k-32u;}
-        case 35u:{return (signals&4u)!=0u;}
-        case 38u,39u,40u,41u:{return (signals>>7u&3u)==k-38u;}
-        case 42u:{return (signals&512u)!=0u;}
-        case 43u,44u,45u,46u:{return (settings>>21u&3u)==k-43u;}
         case 50u,51u:{return (signals>>20u&3u)==k-49u;}
         case 69u:{return (i.settings.w&8388608u)!=0u;}
         case 72u:{return (i.settings.w&524288u)!=0u;}
