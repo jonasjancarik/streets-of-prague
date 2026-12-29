@@ -224,6 +224,27 @@ mod tests {
     use super::*;
     use crate::vehicle::{FourWheelClass, profile};
 
+    #[test]
+    fn only_a_separating_vehicle_can_start_beside_the_other_driver() {
+        let mut hatch = Car::from_profile(
+            profile(FourWheelClass::Hatch, None).unwrap(),
+            -3014.117307766, 2278.382515807, 1.0518362612,
+        ).unwrap();
+        let suv = Car::from_profile(
+            profile(FourWheelClass::Suv, None).unwrap(),
+            -3012.131463511, 2277.424870940, 1.2509895338,
+        ).unwrap();
+        let road = [-3008.2, 2281.0];
+        assert!(opening_side(&suv, &hatch, road));
+        assert!(!opening_side(&hatch, &suv, road));
+        assert!(!opening_side(&suv, &hatch, [-3014., 2282.]));
+        hatch.vy = 0.1;
+        assert!(!opening_side(&suv, &hatch, road));
+        hatch.vy = 0.;
+        hatch.x += 0.05;
+        assert!(!opening_side(&suv, &hatch, road));
+    }
+
     fn contact(mirror: f64) -> (Car, Car) {
         let a = Car::from_profile(
             profile(FourWheelClass::Hatch, None).unwrap(),
