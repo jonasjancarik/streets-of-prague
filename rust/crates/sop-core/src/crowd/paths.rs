@@ -426,9 +426,11 @@ impl Crowd {
             let i = (u.floor() as usize).min(n - 2);
             let f = u - i as f64;
             let k = if p.side > 0. { 0 } else { 1 };
-            // On a two-abreast path there is too little space to swap sides
-            // after meeting. Start on the right if the measured corridor fits.
-            if e.raw().hw == "footway" && (1.2..2.).contains(&e.raw().width) {
+            // Establish the same right-hand lanes as avoidance before a meeting.
+            // A short footway crossing can be split on the tracks, with each
+            // half recorded outwards. Waiting to share an edge is too late.
+            if e.raw().hw == "footway" && ((1.2..2.).contains(&e.raw().width)
+                || p.journey.passing > 0 && (2.0..=3.5).contains(&e.raw().width)) {
                 room(out, &e, m, i, f, usize::from(!p.forward));
                 let margin = if e.raw().width < 1.6 { 0.29 } else { 0.4 };
                 if out.lo == 0. && out.hi >= margin {

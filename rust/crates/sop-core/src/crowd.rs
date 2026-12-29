@@ -920,7 +920,7 @@ impl Crowd {
                         if self.indoor(&q, &p.edge, false) {
                             self.place(graph, &q, &mut p, r)
                         }
-                        self.avoid(&q, &mut p, i, player,tours.as_deref());
+                        self.avoid(&q, &mut p, i, player, tours.as_deref(), independent);
                     }
                     self.follow(&q, &mut p, dt);
                 }

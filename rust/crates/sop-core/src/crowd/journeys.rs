@@ -21,6 +21,8 @@ pub(super) struct Journey {
     pub(super) gate: f64,
     traffic: f64,
     leg: Option<Leg>,
+    /// Remaining avoidance updates to keep a two-way footway lane.
+    pub(super) passing: u8,
     /// Direction of an unfinished side step between two stationary trams.
     pub(super) rail_exit: [i8;2],
 }

@@ -52,7 +52,8 @@ impl Crowd {
         p: &mut Person,
         index: usize,
         player: Option<PlayerFoot>,
-        tours:Option<&tours::Tours>,
+        tours: Option<&tours::Tours>,
+        independent: bool,
     ) {
         let dir = if p.forward { 1. } else { -1. };
         let point = p.edge.path().at(p.station + dir * 1.5);
@@ -106,7 +107,10 @@ impl Crowd {
             }
         }
         let mut person_ahead = f64::INFINITY;
+        let share_lane = independent && (2.0..=3.5).contains(&p.edge.raw().width)
+            && p.edge.raw().hw == "footway";
         let mut meeting = false;
+        p.journey.passing = p.journey.passing.saturating_sub(1);
         let mut block_at = f64::INFINITY;
         let mut block_pace = 0.;
         let mut blocker = None;
@@ -184,6 +188,21 @@ impl Crowd {
                         continue;
                     }
                     let walking = o.state == State::Walk;
+                    let stream = share_lane && walking && od < 5. && o.edge.raw().hw == "footway";
+                    let shared = stream && Arc::ptr_eq(&o.edge, &p.edge);
+                    // Parallel, unconnected paths must never queue behind one another.
+                    let heading = if stream && !shared {
+                        let next = if p.forward { &p.edge.raw().v } else { &p.edge.raw().u };
+                        let other = o.edge.raw();
+                        if next == &other.u || next == &other.v {
+                            ux * o.heading.cos() + uy * o.heading.sin()
+                        } else { 0. }
+                    } else { 0. };
+                    if shared || heading < -0.85 {
+                        // Three seconds at the 15 Hz neighbour check carry a stream
+                        // across a short connector even as the edge normal flips.
+                        p.journey.passing = 45;
+                    }
                     if walking && o.forward != p.forward && Arc::ptr_eq(&o.edge, &p.edge)
                         && along >= 0. && od < 5. {
                         meeting = true;
@@ -203,6 +222,18 @@ impl Crowd {
                         o.vy
                     };
                     let toward = ovx * ux + ovy * uy;
+                    // Keep the queue on its half of a two-way footway while a
+                    // leader slows down at the next vertex. Treating the leader
+                    // as a parked object sends the following line into oncomers.
+                    let following = if shared { p.forward == o.forward } else { heading > 0.85 };
+                    if following && p.journey.passing > 0 && (0.25..1.7).contains(&along)
+                        && (ox * nx + oy * ny).abs() < 0.9
+                        && !tours.is_some_and(|t| t.grouped(self.people[other_index].id(), o.serial))
+                    {
+                        let headway = (toward.max(0.) + (along - 0.9) * 2.).max(0.);
+                        p.cap = p.cap.min(headway).min(((along - 0.68) * 6.).max(0.));
+                        continue;
+                    }
                     let closing = p.speed - toward;
                     let beside = along < 0.6;
                     if !beside && (closing < 0.1 || along > 5.5f64.min(1.2 + closing * 1.4)) {
