@@ -79,6 +79,23 @@ impl Crossing {
         if last - start > 17. {
             return None;
         }
+        // A connector turning OUT of a shared tram lane changes heading
+        // while it is still on the same rail. Its first transverse sample
+        // is not a new entry. Hold only if the previous lane actually
+        // had a gap outside the rail envelope in which to queue. Every
+        // sample before 'start' already failed the transverse test above.
+        let mut outside = false;
+        for i in 0..start as usize {
+            let p = at(i as f64)?;
+            let [fx, fy] = p.tangent;
+            if !world.crossing_rail(p.at[0], p.at[1], level, [-fy, fx]) {
+                outside = true;
+                break;
+            }
+        }
+        if !outside {
+            return None;
+        }
         Some(Self {
             first: start - 0.5,
             exit: last + 0.5 + length + 1.5,
@@ -206,6 +223,42 @@ mod tests {
             rail([-456.45, 2561.47], [-470.98, 2558.68]),
         ])
     }
+    #[test]
+    fn spalena_sedan_is_already_on_the_track_before_turning_into_ostrovni() {
+        let street = Street([
+            Rail {
+                kind: "tram".into(),
+                pts: vec![
+                    [-3291.05, 2395.33],
+                    [-3289.56, 2389.51],
+                    [-3281.23, 2352.68],
+                ],
+            },
+            Rail {
+                kind: "tram".into(),
+                pts: vec![[-3288.23, 2397.3], [-3286.51, 2390.60], [-3279.59, 2361.93]],
+            },
+        ]);
+        // Position and heading of the stopped sedan on 282761013>25657278.
+        // Its connector turns right towards the second driver in Ostrovní.
+        let at = |d: f64| {
+            let (s, c) = (-1.346688947507924_f64).sin_cos();
+            let turn = (d - 2.).clamp(0., 2.);
+            let angle = -1.346688947507924 - turn * 0.68;
+            let (v, u) = angle.sin_cos();
+            Some(Lane {
+                at: [
+                    -3290.424 + c * d.min(2.) + u * (d - 2.).max(0.),
+                    2393.375 + s * d.min(2.) + v * (d - 2.).max(0.),
+                ],
+                tangent: [u, v],
+            })
+        };
+        let turn = at(3.).unwrap();
+        assert!(street.crossing_rail(turn.at[0], turn.at[1], 0, turn.tangent));
+        assert!(Crossing::locate(&at, &street, 0, 2.3, 0., 4.6, 1.8).is_none());
+    }
+
     fn lane(d: f64) -> Option<Lane> {
         // Approach from ten metres before the recorded connector.
         let angle = 3.0550012347826_f64.atan2(-1.80000072753177);
