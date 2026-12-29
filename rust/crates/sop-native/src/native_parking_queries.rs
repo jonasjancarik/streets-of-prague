@@ -140,6 +140,28 @@ impl Frame{
         let id=self.bank.rows[row].id;
         Ok(self.live_row(row,id)?.map(|r|r.capsule.position))
     }
+    pub(super) fn start_column(&self, first: super::CellKey, last: super::CellKey) -> Option<usize> {
+        let circles = &self.bank.snapshot.circles;
+        let at = circles.partition_point(|c| c.cell < first);
+        circles.get(at).filter(|c| c.cell <= last).map(|_| at)
+    }
+
+    /// The caller merges parked homes before the live resting circles in
+    /// each cell. Resolve ownership here, never ahead of the actual visit.
+    pub(super) fn visit_column_cell(
+        &self, at: &mut usize, key: super::CellKey, last: super::CellKey,
+        visit: &mut impl FnMut(&Circle, Option<&Capsule>) -> Result<(), NetworkError>,
+    ) -> Result<bool, NetworkError> {
+        let circles = &self.bank.snapshot.circles;
+        while let Some(c) = circles.get(*at) {
+            if c.cell != key { return Ok(c.cell <= last); }
+            let (index, row) = self.bank.circle_row(c)?;
+            if self.live_row(index, row.id)?.is_some() { visit(c, Some(&row.capsule))?; }
+            *at += 1;
+        }
+        Ok(false)
+    }
+
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle,Option<&Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let key = super::CellKey::new(true, key);
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
@@ -249,7 +271,18 @@ mod tests {
                 assert!(bank.visit_near([990.,-230.],f64::INFINITY,&mut |_|Ok(())).is_err());
             }
         }
-        for i in 0..65 {
+        // Multiple rows in one home, gaps and equal cells. They must
+        // interleave with other homes and live resting cars in every column.
+        let cars = [-32., -0.5, 0., 0.1, 10., 28., 77.].map(|y| Car::new(0., y, 0.));
+        let circles = cars.iter().map(|c| Builder::circle_count(c).unwrap()).sum();
+        let mut builder = Builder::reserve(&cache, cars.len(), circles).unwrap();
+        for c in &cars {
+            let lease = pool.allocate().unwrap();
+            builder.push(lease.id(), c, &s).unwrap();
+            leases.push(lease);
+        }
+        frames.push(builder.finish(&map, 1, &pool).unwrap().frame());
+        for i in 0..64 {
             let lease=pool.allocate().unwrap();
             let x=match i%5 {0=>9.99,1=>-10.01,2=>0.,_=>i as f64*12.};
             let c=Car::new(x,if i%3==0 {10.}else{-0.01},i as f64*0.7);
@@ -271,9 +304,9 @@ mod tests {
         live.car(&Car::new(10.,10.,0.),BodyKey::City(primary.id()),Some(0.),false,true).unwrap();
         live.finish();
         let tag=|c:&Circle|(c.cell.resting(),c.cell.coords(),c.body,c.order);
-        for n in [0,1,49,64,65] {
+        for n in [0,1,2,49,64,65] {
             let banks=&frames[..n];
-            for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.)] {
+            for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.),([0.,0.],80.),([0., -15.],14.99)] {
                 let mut actual=Vec::new();
                 live.visit_combined(banks,p,r,&mut |c|{actual.push(tag(c));Ok(())}).unwrap();
                 let mut direct=Vec::new();
@@ -300,6 +333,17 @@ mod tests {
                     }}
                 }
                 assert_eq!(actual,expected);
+                if !expected.is_empty() {
+                    let stop = expected.len()/2 + 1;
+                    let mut prefix = Vec::new();
+                    let err = live.visit_combined(banks, p, r, &mut |c| {
+                        prefix.push(tag(c));
+                        if prefix.len() == stop { return Err(NetworkError::Invalid("halt query")); }
+                        Ok(())
+                    }).unwrap_err();
+                    assert!(matches!(err, NetworkError::Invalid("halt query")));
+                    assert_eq!(prefix, expected[..stop]);
+                }
             }
         }
         assert!(live.visit_combined(&frames,[0.;2],f64::NAN,&mut |_|Ok(())).is_err());

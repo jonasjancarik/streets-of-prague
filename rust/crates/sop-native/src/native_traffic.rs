@@ -709,34 +709,60 @@ impl Snapshot {
                 }
             }
         }
-        // Source SpatialHash.near: cell i outer, j inner, insertion order
-        // per cell. The sorted live snapshot needs one search per column.
+        // Source order is (moving/resting, x, y, home, insertion). Each
+        // immutable home now seeks once per x, then advances through the
+        // requested y range. Nothing is retained across queries or leases.
+        let mut cursors = [0usize; u64::BITS as usize];
         for resting in [false, true] {
+            let has_live = if resting {
+                self.circles.last().is_some_and(|c| c.cell.resting())
+            } else {
+                self.circles.first().is_some_and(|c| !c.cell.resting())
+            };
+            if !has_live && (!resting || (!scalar && homes == 0)) { continue; }
             for i in lo[0]..=hi[0] {
                 let start = CellKey::new(resting, [i, lo[1]]);
-                let mut at = self.circles.partition_point(|c| c.cell < start);
-                for j in lo[1]..=hi[1] {
-                    let key = [i, j];
-                    if resting {
+                let end = CellKey::new(resting, [i, hi[1]]);
+                let mut at = if has_live {
+                    self.circles.partition_point(|c| c.cell < start)
+                } else { self.circles.len() };
+                let mut active = 0u64;
+                let mut bits = if resting { homes } else { 0 };
+                while bits != 0 {
+                    let k = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if let Some(first) = parked[k].start_column(start, end) {
+                        cursors[k] = first;
+                        active |= 1 << k;
+                    }
+                }
+                // A moving column never includes parked rows. Once no
+                // home remains, the rest of the live slice is contiguous.
+                if active != 0 || (resting && scalar) {
+                    for j in lo[1]..=hi[1] {
+                        let target = CellKey::new(true, [i, j]);
                         if scalar {
-                            for frame in parked { frame.visit_cell(key, visit)?; }
+                            for frame in parked { frame.visit_cell([i, j], visit)?; }
                         } else {
-                            let mut bits = homes;
+                            let mut bits = active;
                             while bits != 0 {
-                                let index = bits.trailing_zeros() as usize;
+                                let k = bits.trailing_zeros() as usize;
                                 bits &= bits - 1;
-                                parked[index].visit_cell(key, visit)?;
+                                if !parked[k].visit_column_cell(&mut cursors[k], target, end, visit)? {
+                                    active &= !(1 << k);
+                                }
                             }
+                            if active == 0 { break; }
+                        }
+                        while let Some(c) = self.circles.get(at) && c.cell == target {
+                            visit(c, None)?;
+                            at += 1;
                         }
                     }
-                    let target = CellKey::new(resting, key);
-                    while let Some(c) = self.circles.get(at) {
-                        if c.cell != target {
-                            break;
-                        }
-                        visit(c,None)?;
-                        at += 1;
-                    }
+                }
+                for c in &self.circles[at..] {
+                    if c.cell > end { break; }
+                    visit(c, None)?;
                 }
             }
         }
