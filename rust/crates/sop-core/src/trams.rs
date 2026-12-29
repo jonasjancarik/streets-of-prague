@@ -263,8 +263,19 @@ impl Line {
     }
     /// Signed distance to the current stop. Negative values are overruns.
     pub fn stop_gap(&self, v: &Actor) -> f64 {
-        let d = self.ahead(v.station + HALF, self.halts[v.halt].station);
-        if d > self.length / 2. { d - self.length } else { d }
+        self.platform_gap(v.station + HALF, v.halt)
+    }
+    fn platform_gap(&self, front: f64, halt: usize) -> f64 {
+        let d = self.ahead(front, self.halts[halt].station);
+        let gap = if d > self.length / 2. { d - self.length } else { d };
+        // At stop zero the rear of the car lives on the previous lap.
+        // Rounding two wraps of a full loop can put the inclusive 9 m
+        // boundary a few ulps outside the door and handover zone.
+        if (gap.abs() - 9.).abs() <= 8. * f64::EPSILON * self.length {
+            9_f64.copysign(gap)
+        } else {
+            gap
+        }
     }
     fn before(&self, s: f64, halts: bool) -> usize {
         if halts {
@@ -748,18 +759,18 @@ impl Service {
             v.station = line.wrap(v.station);
             let front = v.station + HALF;
             if v.speed > line.consist_limit(front) + 0.28 { run.overspeed_s += dt; }
-            let distance = line.ahead(front, line.halts[v.halt].station);
+            let gap = line.platform_gap(front, v.halt);
             if let Some(t) = &mut run.timing {
                 t.motion(self.schedule.clock_t, v.speed, run.exchanged);
             }
             if let Some(t) = &mut trip {
-                let stopped = v.speed == 0. && (distance <= 9. || distance >= line.length - 9.);
+                let stopped = v.speed == 0. && gap.abs() <= 9.;
                 t.observe(run, self.schedule.clock_t, stopped, !drive.locked && !drive.doors);
             }
             // The first notch may only align a doorway or close a short
             // gap. Keep this platform and its single passenger exchange until
             // the front actually leaves the same zone used for handover.
-            if distance > line.length / 2. && distance < line.length - 9. {
+            if gap < -9. {
                 if !run.exchanged { run.missed += 1; }
                 if let Some(t) = &mut run.timing { t.leave(); }
                 if let Some(t) = trip { t.leave(run.timing.and_then(|m| m.last_delta_s)); }
@@ -768,7 +779,7 @@ impl Service {
                 v.dwell = 0.;
             } else if v.speed > 0. {
                 v.dwell = 0.;
-            } else if distance <= 9. || distance >= line.length - 9. {
+            } else if gap.abs() <= 9. {
                 v.dwell = 1.;
             }
         }
@@ -1550,9 +1561,14 @@ impl Ride {
         Ok(v.dwell > 0. && self.destination == Some(v.halt))
     }
     pub fn can_leave(&self, service: &Service) -> Result<bool, NetworkError> {
-        Ok(self.actual(service)?.manual.is_some()
-            || self.actual(service)?.dwell > 0.
-            || self.held > 10.)
+        let v = self.actual(service)?;
+        if let Some(d) = v.manual.as_ref().filter(|d| d.duty.is_some()) {
+            // Validate again at the actual handover. A pending surface
+            // lookup can outlive the keypress that requested the landing.
+            return Ok(v.speed == 0. && !d.locked && !d.doors
+                && service.line_for(v).stop_gap(v).abs() <= 9.);
+        }
+        Ok(v.manual.is_some() || v.dwell > 0. || self.held > 10.)
     }
     /// Call once per REAL frame, after all scaled world substeps (Source ride.watch).
     pub fn watch(&mut self, service: &Service, real_dt: f64) -> Result<(), NetworkError> {

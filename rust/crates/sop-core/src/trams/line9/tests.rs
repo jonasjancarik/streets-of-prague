@@ -167,6 +167,85 @@ fn same_vehicle_returns_once_on_early_relief() {
 }
 
 #[test]
+fn a_rejected_handover_keeps_the_driver_and_the_working_live() {
+    let (mut service, mut ride, _) = roster(Direction::ToSpojovaci);
+    let id = ride.vehicle.unwrap();
+    let at = service.actor(id).unwrap().station;
+    for (offset, speed, doors, locked) in [
+        (0., 0.05, false, false),
+        (0., 0., true, false),
+        (0., 0., false, true),
+        (9.01, 0., false, false),
+        (-9.01, 0., false, false),
+    ] {
+        let v = service.actor_mut(id).unwrap();
+        v.station = at + offset;
+        v.speed = speed;
+        let drive = v.manual.as_mut().unwrap();
+        drive.doors = doors;
+        drive.locked = locked;
+        assert!(!ride.can_leave(&service).unwrap());
+        assert!(ride.leave(&mut service).is_err());
+        assert_eq!(ride.vehicle, Some(id));
+        assert!(service.actor(id).unwrap().on_duty());
+        assert_eq!(service.trip().unwrap().phase, Phase::Boarding);
+    }
+    for edge in [-9., 9.] {
+        service.actor_mut(id).unwrap().station = at + edge;
+        assert!(ride.can_leave(&service).unwrap());
+        let v = service.actor(id).unwrap();
+        assert_eq!(service.line_for(v).stop_gap(v), -edge);
+    }
+    ride.leave(&mut service).unwrap();
+    assert_eq!(service.trip().unwrap().phase, Phase::Early);
+}
+
+#[test]
+fn passing_a_terminal_never_scores_the_return_platform_as_a_replacement() {
+    for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
+        let (mut service, mut ride, net) = roster(direction);
+        let id = ride.vehicle.unwrap();
+        let last = direction.last();
+        service.trip.as_mut().unwrap().halt = last;
+        let stop = service.line.halts[last].station;
+        let v = service.actor_mut(id).unwrap();
+        v.halt = last;
+        v.speed = 3.;
+        v.station = stop - HALF + 9.1;
+        service
+            .drive_steps(0.01, Some(id), Default::default(), &net)
+            .unwrap();
+        let t = service.trip().unwrap();
+        assert_eq!(t.phase, Phase::Overrun);
+        assert!(t.calls[COUNT - 1].missed);
+        assert_eq!(t.missed, 1);
+        assert!(!t.active_for(id));
+        assert!(ride.leave(&mut service).is_err());
+        let next = direction.reverse().first();
+        let stop = service.line.halts[next].station;
+        let v = service.actor_mut(id).unwrap();
+        assert_eq!(v.halt, next);
+        v.speed = 0.;
+        v.station = stop - HALF;
+        v.manual
+            .as_mut()
+            .unwrap()
+            .duty
+            .as_mut()
+            .unwrap()
+            .finish_exchange();
+        service
+            .drive_steps(0.01, Some(id), Default::default(), &net)
+            .unwrap();
+        ride.leave(&mut service).unwrap();
+        let t = service.trip().unwrap();
+        assert_eq!((t.phase, t.served, t.missed), (Phase::Early, 0, 1));
+        assert_eq!(t.halt, last);
+        assert_eq!(t.calls[COUNT - 1].arrival_s, None);
+    }
+}
+
+#[test]
 fn preview_comes_from_the_same_diagram_as_the_apex() {
     for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
         let (service, _, _) = roster(direction);

@@ -500,6 +500,22 @@ impl State {
                             }
                             let _=write!(self.rows[4],"   {} {}    {} {}",hud.text("SERVED","ODBAVENO"),t.served,hud.text("MISSED","VYNECHÁNO"),t.missed);
                         }
+                    }else if o.service.trip().is_some_and(|t|
+                        t.tram==v.id && t.phase==sop_core::trams::line9::Phase::Overrun
+                    ) {
+                        // This is the next safe landing on the loop. Its
+                        // timetable belongs to a different working.
+                        let h=&line.halts[v.halt];
+                        self.rows[1].clear();
+                        self.rows[2].clear();
+                        let _=write!(self.rows[1],"{}    |    {:.0} km/h",hud.text("MISSED TERMINUS","MINULI JSTE KONEČNOU"),line.consist_limit(o.service.front(v))*3.6);
+                        let _=write!(self.rows[2],"{}",h.name);
+                        if let Some(p)=&h.platform {let _=write!(self.rows[2]," {p}");}
+                        let _=write!(self.rows[2],"   {gap:.0} m");
+                        if gap.abs()>9. || v.speed>0. {
+                            self.rows[4].clear();
+                            self.rows[4].push_str(hud.text("HAND OVER AT THE NEXT STOP","PŘEDEJTE VŮZ V DALŠÍ ZASTÁVCE"));
+                        }
                     }
                     // Leaving the pointer on a switch must not hide the
                     // booked departure or the outcome of the last stop.
@@ -919,8 +935,7 @@ impl App {
             let id=self.tram_service.owner.as_ref().unwrap().ride.vehicle.context("tram passenger identity")?;
             let owner = self.tram_service.owner.as_ref().unwrap();
             let actor = owner.ride.actual(&owner.service)?;
-            if actor.on_duty() && (actor.speed > 0. || owner.service.line_for(actor).stop_gap(actor).abs() > 9.
-                || actor.manual.as_ref().is_some_and(|d| d.locked || d.doors) || owner.passengers.open_pending()) {
+            if actor.on_duty() && !owner.can_leave()? {
                 return Ok(true);
             }
             if self.defer_surface_action(native_surface_exit::Action::Tram(id,true)){return Ok(true);}

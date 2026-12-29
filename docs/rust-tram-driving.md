@@ -55,7 +55,10 @@ The car stays braked. Press **E** to hand the car back. The log measures
 departures at the first 37 calls and arrival at the last. The simulation
 counts a call as on time from 30 seconds early through 60 seconds late.
 Misses, incidents and time above the limit are separate. A handover at
-an earlier platform closes the run early. Use the left and right arrows
+an earlier platform closes the run early. If you drive through the
+unserved terminus, the card marks the overrun and shows the next safe
+handover point. Its platform belongs to the opposite direction and
+cannot replace the missed stop. Use the left and right arrows
 to read the four pages of calls. From the summary, **Left** goes directly
 to the operating totals. Distance and time cover the full period at
 the controls, including standstill. The desk trip reset has no effect

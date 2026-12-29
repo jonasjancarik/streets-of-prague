@@ -605,7 +605,8 @@ impl State {
         Ok(())
     }
     pub fn can_leave(&self) -> Result<bool> {
-        Ok(self.ride.can_leave(&self.service)?)
+        Ok(self.ride.can_leave(&self.service)?
+            && !(self.ride.actual(&self.service)?.on_duty() && self.passengers.open_pending()))
     }
     pub fn exit_point(&self) -> Result<Part> {
         Ok(self.ride.exit_point(&self.service)?)
