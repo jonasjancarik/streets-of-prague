@@ -678,7 +678,7 @@ impl Snapshot {
         self.circles
             .sort_unstable_by_key(|c| (c.cell, c.order));
     }
-    fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+    fn visit_combined(&self,parked:&parked_queries::Frozen,p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         self.visit_indexed(parked,p,radius,&mut |circle,_|visit(circle))
     }
     fn query_cells(&self,p:[f64;2],radius:f64)->Result<[[i32;2];2],NetworkError>{
@@ -694,21 +694,12 @@ impl Snapshot {
         let _ = count;
         Ok([lo,hi])
     }
-    fn visit_indexed(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,
+    fn visit_indexed(&self,frozen:&parked_queries::Frozen,p:[f64;2],radius:f64,
         visit:&mut impl FnMut(&Circle,Option<&sop_core::person_contact::Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let [lo,hi]=self.query_cells(p,radius)?;
-        // One mask for this query's 49 immutable homes. It can only omit
-        // banks with no circle in the entire cell range. Bits follow the
-        // original home order, and larger inputs retain the scalar walk.
-        let mut homes = 0u64;
+        let parked = frozen.frames();
         let scalar = parked.len() > u64::BITS as usize;
-        if !scalar {
-            for (i, frame) in parked.iter().enumerate() {
-                if frame.overlaps(lo, hi) {
-                    homes |= 1 << i;
-                }
-            }
-        }
+        let homes = if scalar { 0 } else { frozen.homes(lo, hi) };
         // Source order is (moving/resting, x, y, home, insertion). Each
         // immutable home now seeks once per x, then advances through the
         // requested y range. Nothing is retained across queries or leases.
@@ -918,7 +909,7 @@ pub struct NativeTraffic {
     picture: PictureGround,
     pub(crate) reused_ground_fits: u64,
     parking_sources:Vec<std::sync::Arc<parked_queries::Bank>>,
-    parking_frozen:Vec<parked_queries::Frame>,
+    parking_frozen: parked_queries::Frozen,
     _parking_frame_memory:sop_core::network::GraphMemory,
     refuse_birth: Option<refuse::Birth>,
     police_birth:Option<Box<police_birth::Birth>>,
@@ -1044,7 +1035,7 @@ impl NativeTraffic {
         let query=QueryMarks::new(graph.budget())?;
         let parking_frame_memory=graph.budget().reserve_memory(49*(std::mem::size_of::<std::sync::Arc<parked_queries::Bank>>()+std::mem::size_of::<parked_queries::Frame>())+2*std::mem::size_of::<usize>()+2*std::mem::size_of::<Vec<usize>>())?;
         let mut parking_sources=Vec::new();parking_sources.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked source references"))?;
-        let mut parking_frozen=Vec::new();parking_frozen.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked frozen references"))?;
+        let parking_frozen = parked_queries::Frozen::new()?;
         // Source frame events plus the same bounded loose-car union. Full-ID
         // retirement witnesses survive generation reuse until the frame drains.
         let retired_limit=limits.events+1024;
@@ -2061,7 +2052,7 @@ impl NativeTraffic {
         self.traffic.hold_unready(&mut admitted);
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
-        self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));
+        self.parking_frozen.publish(self.parking_sources.iter().map(|b|b.frame()));
         for a in self.traffic.agents() {
             self.snapshot.car(
                 &a.vehicle().car,
@@ -2166,7 +2157,7 @@ impl NativeTraffic {
             }
             out.push(c.value)
         });
-        let parked_car=|key|parked.iter().find_map(|f|f.car(key));
+        let parked_car=|key|parked.frames().iter().find_map(|f|f.car(key));
         let signal_time = self.signals.take_time();
         let mut signal_queries = signals::Queries::default();
         let mut signal_query = |route: &sop_core::routing::Route, front, speed, reckless| {

@@ -227,7 +227,7 @@ pub(super) fn wait_at(
     light: Option<SignalAhead>,
     world: &impl Ground,
     snapshot: &Snapshot,
-    parked: &[parked_queries::Frame],
+    parked: &parked_queries::Frozen,
 ) -> Result<Option<f64>, NetworkError> {
     let v = agent.vehicle();
     let c = &v.car;
