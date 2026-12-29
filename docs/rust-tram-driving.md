@@ -1081,6 +1081,34 @@ car after 1,786 steps with 0.203 m minimum separation between oriented
 body rectangles. This is a fixed-car regression test. The moving
 queue still needs the full duty run.
 
+### Why a driver can still block a shared lane
+
+A car released after a collision keeps its driver unless that driver
+actually leaves. A stopped car across the tracks can try a checked
+forward or reverse manoeuvre. On Vodičkova the lane itself follows
+the track. For a minor impact there, after an eight-second standstill,
+a seated driver on all four wheels can resume regular Traffic control.
+The current R2 solve must show no contact. The road must align within
+the driver's lane on the same deck. The controller receives the same
+body, city ID, pose, damage and wheel readback. A refused transfer
+preserves the original row, including its place in the loose-body list.
+
+The following High runs used ordinary traffic and no drawn frames.
+They all stopped early. The issue column describes the last obstacle
+or error. The timing excludes startup.
+
+| Local run | From | Calls | Steps | Simulated s | Wall s | Rate | Issue |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `1798573093286-50834` | Spojovací | 16 | 98,509 | 1,641.82 | 332.65 | 4.94× | Seated Mini 233 m before Vodičkova |
+| `1798573725169-52618` | Řepy | 23 | 145,705 | 2,428.42 | 495.61 | 4.90× | Seated small van before Jindřišská. One reported collision near Újezd with the cab at rest |
+| `1798574343251-54812` | Spojovací | 16 | 97,765 | 1,629.42 | 357.05 | 4.56× | SUV across the track on the approach to Vodičkova |
+| `1798575337397-57939` | Řepy | 18 | 100,252 | 1,670.87 | 287.89 | 5.80× | The first transfer implementation used a player return reservation and failed before Národní divadlo |
+
+In the second run, 108,000 steps from the first timestamped traffic
+decision took 300.822 s, or 5.98×. A later overlapping interval of
+the same length took 386.540 s. Traffic, direction and residency
+vary between runs. Neither interval demonstrates a 10× speedup.
+
 ### Matched input check on macOS
 
 At `246fb5824` the windowed run `1798570552527-41462` and headless
