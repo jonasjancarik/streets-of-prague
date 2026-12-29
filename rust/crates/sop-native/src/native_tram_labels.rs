@@ -4,6 +4,38 @@
 use crate::native_passenger_hud::PassengerHud;
 use sop_render::tram_service::cab::Button;
 
+/// A stationary mouse often stays over Close for the entire next leg.
+/// Restore passenger counts after a glance without changing hit testing.
+#[derive(Default)]
+pub(super) struct Hint {
+    button: Option<Button>,
+    since: f64,
+}
+
+impl Hint {
+    pub fn show(&mut self, button: Option<Button>, clock: f64) -> Option<Button> {
+        if self.button != button || clock < self.since {
+            self.button = button;
+            self.since = clock;
+        }
+        button.filter(|&b| b == Button::Grip || clock - self.since < 3.5)
+    }
+}
+
+#[test]
+fn the_parked_pointer_gives_the_card_back_to_the_driver() {
+    let mut hint = Hint::default();
+    let close = Some(Button::Close);
+    assert_eq!(hint.show(close, 30.), close);
+    assert_eq!(hint.show(close, 35.), None);
+    assert_eq!(hint.show(Some(Button::Open), 36.), Some(Button::Open));
+    assert_eq!(hint.show(None, 37.), None);
+    assert_eq!(hint.show(close, 38.), close);
+    assert_eq!(hint.show(close, 0.), close);
+    assert_eq!(hint.show(Some(Button::Grip), 2.), Some(Button::Grip));
+    assert_eq!(hint.show(Some(Button::Grip), 12.), Some(Button::Grip));
+}
+
 pub(super) fn caption(
     key: Button,
     hud: PassengerHud,

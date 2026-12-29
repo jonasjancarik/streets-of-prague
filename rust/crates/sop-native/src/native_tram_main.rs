@@ -118,6 +118,7 @@ pub struct State {
     pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
     pub(super) debrief: crate::native_line9::Debrief,
+    hint: crate::native_tram_labels::Hint,
     sampled: Option<BoardFrame>,
     frame: Option<TransitFrame>,
     pub world_step: bool,
@@ -151,6 +152,7 @@ impl Default for State {
             exit:None,takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
             debrief:Default::default(),
+            hint:Default::default(),
             sampled: None,
             frame: None,
             world_step: false,
@@ -501,7 +503,7 @@ impl State {
                     }
                     // Leaving the pointer on a switch must not hide the
                     // booked departure or the outcome of the last stop.
-                    if let Some(key)=hover {
+                    if let Some(key)=self.hint.show(hover,clock) {
                         self.rows[5].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6,d.t15.as_ref().map(|c|&c.panel)));
                     }else if d.doors && let Some(c)=d.t15.as_ref() {
                         let _=write!(self.rows[5],"{} {}   +{} / -{}",hud.text("ABOARD","VE VOZE"),c.load.aboard(),o.passengers.on,o.passengers.off);

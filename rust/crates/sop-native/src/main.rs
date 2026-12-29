@@ -10899,7 +10899,9 @@ impl App {
         let district_title=if self.game.paused || self.photo.active() {None}
             else if gi_notice.is_some() {gi_notice}
             else if notice.is_some() {notice}
-            else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
+            // Keep the road and signals unobscured from the driver's seat.
+            // The street name stays on the duty card. Leave notices intact.
+            else if at_desk || self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()};
         gpu.renderer.district_title(district_title);
         gpu.renderer.first_person_avatar(self.game.view==View::Eye && !self.game.driving && !self.photo.active());
