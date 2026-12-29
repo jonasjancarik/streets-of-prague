@@ -325,16 +325,20 @@ impl State {
     }
     #[cfg(target_arch="wasm32")]
     pub(crate) fn observe_buses(&mut self,traffic:&NativeTraffic){self.bus_standing(traffic);}
-    // On a manual working use the scheduled sign, including its letter.
+    // Every scheduled car serves one sign, including its platform letter.
     // Neighbouring platforms may have the same name and a different queue.
     #[cfg(not(target_arch="wasm32"))]
     fn tram_sign(&self,t:&native_tram_service::State,v:&sop_core::trams::Actor)->Option<Key>{
         let line=t.service.line_for(v);
         let halt=line.halts.get(v.halt)?;
         let p=line.at(halt.station);
+        self.platform_at(&p,halt,&line.reference)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn platform_at(&self,p:&sop_core::trams::Part,halt:&sop_core::trams::Halt,line:&str)->Option<Key>{
         self.stops.iter().filter(|s|s.key.kind==Kind::Tram && s.name==halt.name
             && (halt.platform.is_none() || s.platform==halt.platform)
-            && (s.angle-p.angle).cos()>0. && s.refs.contains(&line.reference))
+            && (s.angle-p.angle).cos()>0. && s.refs.iter().any(|r|r==line))
             .filter_map(|s|{
                 let d=(s.point[0]-p.x).hypot(s.point[1]-p.y);
                 (d<18.).then_some((s.key,d))
@@ -692,7 +696,7 @@ impl State {
     fn admit_standing(&mut self, s: Standing) {
         // StopWaiting.vehicle takes the first matching vehicle in Source
         // order. Only retain a row when at least one current platform can
-        // still select it. A single tram may serve several platform signs.
+        // still select it. Only a vehicle without a booked stop relies on proximity.
         if self.stops.iter().any(|stop| s.by(stop) && !self.standing.iter().any(|old|old.by(stop))) {
             debug_assert!(self.standing.len()<self.stops.len());
             self.standing.push(s);
@@ -801,20 +805,26 @@ impl State {
                 let convert=|p:&sop_core::trams::Part|Door{
                     point:[p.x,p.y],normal:[p.angle.sin(),-p.angle.cos()],
                 };
-                let (station,doors)=if v.on_duty() {
+                // The two exit platforms at Řepy are less than six metres
+                // apart. The old rectangular pickup window unloaded one
+                // arriving line 10 twice and blocked the queue for line 9.
+                let station=if v.scheduled() {
+                    let Some(key)=self.tram_sign(t,v) else {continue;};
+                    Some(key)
+                }else{None};
+                let doors=if v.on_duty() {
                     let Some((gates,open))=t.passengers.platform(&t.service,v) else {continue;};
                     if open==0 {continue;}
-                    let Some(key)=self.tram_sign(t,v) else {continue;};
                     let mut doors=Vec::with_capacity(open.count_ones() as usize);
                     for (i,p) in gates.iter().enumerate() {
                         if open&(1<<i)!=0 {doors.push(convert(p));}
                     }
-                    (Some(key),doors)
+                    doors
                 }else {
-                    (None,v.parts.iter().map(|p|Door{
+                    v.parts.iter().map(|p|Door{
                         point:[p.x+p.angle.sin()*1.6,p.y-p.angle.cos()*1.6],
                         normal:[p.angle.sin(),-p.angle.cos()],
-                    }).collect())
+                    }).collect()
                 };
                 self.admit_standing(Standing {
                     off:v.manual.is_none(),key: Vehicle::Tram(v.id),
@@ -1383,7 +1393,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let bytes=self._memory.as_ref().map_or(0,GraphMemory::bytes);
         #[cfg(not(target_arch="wasm32"))]let bytes=bytes+self.tram_memory.as_ref().map_or(0,GraphMemory::bytes);
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"stop_centre":self.discovery.centre,"stop_reach":self.discovery.reach,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.destination(w).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","live_tram_sign_appearance","player_tram_journey"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"stop_centre":self.discovery.centre,"stop_reach":self.discovery.reach,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"platform":q.stop.platform,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.destination(w).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","live_tram_sign_appearance","player_tram_journey"]})
     }
 }
 
@@ -1530,6 +1540,36 @@ mod tests{
             assert_eq!(found, (len == 4).then_some("d"));
             assert_eq!(draws, if len == 4 { 3 } else { 40 });
         }
+    }
+
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn repy_line_ten_alights_only_at_b_even_beside_line_nine_at_l() {
+        use sop_core::trams::{Halt, Part, TramId};
+        let mut state = State::default();
+        for (id, letter, line, point) in [
+            (18507, "L", "9", [-11995.8, 656.0]),
+            (20574, "B", "10", [-11995.7, 661.6]),
+        ] {
+            state.admit_stop(Stop {
+                key: Key { kind: Kind::Tram, id }, point, angle: 2.77,
+                name: "Sídliště Řepy".into(), platform: Some(letter.into()),
+                refs: vec![line.into()], along: [-22., 3.], out: [0.4, 2.6],
+                both: false, many: 1., open: true,
+            });
+        }
+        let p = Part { x: -11996.3, y: 659.1, angle: 2.77 };
+        let halt = Halt { station: 44858.3, name: "Sídliště Řepy".into(),
+            platform: Some("B".into()), dwell: 20., to: None };
+        let mut car = Standing { off: true, key: Vehicle::Tram(TramId(138)),
+            kind: Kind::Tram, reference: "10".into(), end: true, doors: vec![],
+            point: [p.x,p.y], angle: p.angle, length: 31.1, station: None };
+        assert!(state.stops.iter().all(|s| car.by(s)));
+        car.station = state.platform_at(&p, &halt, "10");
+        assert_eq!(car.station, Some(state.stops[1].key));
+        assert!(car.by(&state.stops[1]));
+        assert!(!car.by(&state.stops[0]));
+        assert_eq!(state.platform_at(&p, &halt, "9"), None);
     }
 
     #[test]

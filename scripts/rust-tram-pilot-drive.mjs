@@ -1146,6 +1146,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert(queued_on>=0 && queued_on<=on,'platform count at '+name);
      const q=s.stop_waiting;
      assert(q.ready && q.tram_catalog>0,'waiting platform catalogue at '+name);
+     const berthed=q.queues.map(row=>row.vehicle?.Tram).filter(id=>id!=null);
+     assert.equal(new Set(berthed).size,berthed.length,'one platform queue per tram at '+name);
      platforms.push({gap:gap(station),aboard,on,off,rain:s.progress.weather.conditions.rain,
        stop_s:s.trams.runtime.passengers.timer,queued_on,queues:q.queues.length,network_tram_boardings:q.boarded[1]});
    }
