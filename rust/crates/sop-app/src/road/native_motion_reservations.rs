@@ -3,6 +3,68 @@
 //! envelope; dropping this private slot permit only cancels reserved capacity.
 use super::*;
 
+#[test]
+fn refused_shared_lane_preserves_packed_order_and_global_lease_ranks() {
+    use sop_core::{
+        city_identity::CityIds, network::DriveGraph,
+        traffic::{SpawnKind, SpawnOutcome, SpawnSampler, Traffic},
+    };
+    struct Flat;
+    impl Ground for Flat {
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready(&self, _: f64, _: f64) -> bool { true }
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+    }
+    let raw: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph = DriveGraph::default();
+    let _roads = graph.add_batch(serde_json::from_value(raw["raws"].clone()).unwrap()).unwrap();
+    let ids = CityIds::new(graph.budget(), 3).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), graph.budget()).unwrap();
+    let lane = &graph.edges()[0];
+    let sampler = SpawnSampler::new(&graph, vec![lane.clone()], SpawnKind::Explicit("mini".into())).unwrap();
+    let [a, b, c] = [10., 30., 50.].map(|s| {
+        let SpawnOutcome::Spawned(id) = traffic.spawn(
+            &graph, &sampler, &mut || 0.5, &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("missing test car") };
+        let p = lane.path().at(s);
+        let mut v = traffic.detach_after_body_contact(id).unwrap();
+        assert!(v.complete_source_contact_release());
+        v.car.x = p.x;
+        v.car.y = p.y;
+        v.car.h = p.ang;
+        v.car.vx = 0.;
+        v.car.vy = 0.;
+        v.publish_source_loose().unwrap();
+        v
+    });
+    let order = [c.id(), a.id(), b.id()];
+    for v in [c, a, b] {
+        assert!(motion.insert_source_loose(v, &ids, &Flat).is_ok());
+    }
+    let id = order[0];
+    motion.loose[0].vehicle.car.h += 1.;
+    let scope = ids.source_loose_scope().unwrap();
+    let ordinal = |m: &NativeMotion| scope.position(m.vehicle(id).unwrap().car.source_loose()).unwrap();
+    let before = ordinal(&motion);
+    assert!(!motion.rejoin_shared_lane(id, &mut traffic, &graph, &mut || panic!("route draw")).unwrap());
+    assert_eq!(motion.loose.iter().map(|b| b.vehicle.id()).collect::<Vec<_>>(), order);
+    assert_eq!(ordinal(&motion), before);
+    assert_eq!(motion.reserved_returns(), 0);
+    assert_eq!(ids.available(), 0);
+    drop(scope);
+    motion.loose[0].vehicle.car.h -= 1.;
+    assert!(motion.rejoin_shared_lane(id, &mut traffic, &graph, &mut || 0.5).unwrap());
+    assert_eq!(traffic.agents()[0].vehicle().id(), id);
+    assert!(motion.vehicle(id).is_none());
+    for (i, &other) in order[1..].iter().enumerate() {
+        assert_eq!(motion.indices.get(&other), Some(&i));
+        assert_eq!(motion.vehicle(other).unwrap().id(), other);
+    }
+    assert_eq!(ids.available(), 0);
+}
+
 // Build only after a complete miss validates all sources. Each 16 m cell
 // records the sleeping origins whose strict 7 m box can reach it. Hash
 // collisions and shared bits across groups of 64 only add exact tests.
