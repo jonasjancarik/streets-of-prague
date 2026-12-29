@@ -65,6 +65,19 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
 });
 
+test('Spálená allows the released SUV but stops for the same car after it rolls back',()=>{
+  // Same slot, driver and undamaged chassis. The centreline bends
+  // slightly at the crosswalk. Keep the actual pose and yaw at each end.
+  const scan=lookout([[-3276.15,2170.05],[-3236.91,2168.02],[-3151.74,2164.52]]);
+  const driver={id:{slot:21,generation:32},class:'suv',loose:true,seated_after_crash:true,broken:0};
+  const here=(x,y,h,vx,vy)=>scan(28.994,0,[{...driver,x,y,h,vx,vy}]);
+  const stopped=here(-3234.24549,2165.37099,-.06664,.272925,-.016586);
+  assert(stopped.limit>2 && !stopped.cars.some(c=>c.conflicting));
+  const blocking=here(-3242.48118,2166.31326,.061206,-.016323,.000001);
+  assert(blocking.cars.some(c=>c.conflicting));
+  assert.equal(blocking.limit,0);
+});
+
 test('a hatchback pushed off the traffic list is still in the way on Spálená',()=>{
   const mini={id:{slot:37,generation:34},class:'mini',x:3.4,y:.85,h:0,vx:0,vy:0,loose:true};
   const retired={...mini,loose:false,x:18}, earlier={...mini,id:{slot:37,generation:30},x:50};

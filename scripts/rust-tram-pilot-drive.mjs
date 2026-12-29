@@ -15,6 +15,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const portals=working&&retain?[
    ...(working.first?[]:[
      ['slanska-west',478],['slanska-hill',573,'overhead'],['slanska-platform',665,'overhead'],['slanska-cab',685],
+     ['spalena-in',10297],['spalena-crossing',10318,'overhead'],
    ]),
    ['wilsonova-approach',working.first?22991:11782],
    ['wilsonova-in',working.first?23001:11789],
@@ -22,6 +23,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    ['wilsonova-out',working.first?23060:11865],
    ['wilsonova-depart',working.first?23078:11877],
    ['wilsonova-overhead',working.first?23084:11890,'overhead'],
+   ...(working.first?[
+     ['spalena-in',24538],['spalena-crossing',24561,'overhead'],
+   ]:[]),
  ].filter(([name])=>retain.has(name)):[];
  const scan=lookout(track,working?.clearance);
  const rails=working&&railLookout(track);

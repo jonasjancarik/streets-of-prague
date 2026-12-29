@@ -538,7 +538,9 @@ known, the attitude of the chassis and occupancy. Add
 `slanska-west,slanska-hill,slanska-platform,slanska-cab` to `--stills`
 to inspect the slope from Řepy, from overhead and from the seat. The
 [parking brake](rust-native-parking.md) stays applied to stationary parked
-cars when they enter the active physics scene.
+cars when they enter the active physics scene. Optional `spalena-in` and
+`spalena-crossing` views cover the crossing between Národní třída and
+Lazarská from the cab and from overhead in either direction.
 These are sampled candidates. The driver never changes a traffic signal,
 a vehicle or a pedestrian to resolve a queue.
 On a completed test, `duty.json` contains the platform
