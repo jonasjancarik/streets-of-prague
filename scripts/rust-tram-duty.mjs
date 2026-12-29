@@ -15,6 +15,7 @@ import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
+import {auditRun,nativeTestArgs} from './rust-tram-run.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {observeTram,passenger} from './rust-tram-passenger-check.mjs';
 
@@ -158,9 +159,20 @@ assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line
 const city=!!card||process.argv.includes('--city');
 const graphics=process.argv.find(a=>a.startsWith('--graphics='));
 if(graphics)assert(/^--graphics=(auto|medium|high|ultra)$/.test(graphics),'unsupported duty graphics preset');
-const argsOnly=process.argv.slice(2).filter(a=>a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const headless=process.argv.includes('--headless');
+const record=process.argv.includes('--record');
+const replay=process.argv.find(a=>a.startsWith('--replay='));
+const parity=!!(record||replay);
+const observeOnly=headless||parity;
+if(observeOnly){
+ assert(card&&!menuCheck&&!deskOnly&&!stills&&!clean,'use a line 9 working without stills, menu checks or desk inspection');
+ assert(!record||!replay,'record and replay are separate runs');
+ if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
+ if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
+}
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--record|--replay=RUN_ID] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -213,7 +225,7 @@ if(card){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench',menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+const lease=await checkIn('bench',menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?(headless?'Headless ':'Native ')+'line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
 let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
@@ -234,11 +246,11 @@ try{
    args[key+1]=missing; // Only this process points at a missing file. Never move a bank.
  }
  if(!menuCheck){
-   args.push('--scripted','--test-render-hz','5','--diagnostics','basic');
-   if(city)args.push('--test-step-budget-ms','250');
+   args.push(...nativeTestArgs({city,headless,parity}));
  }
  // The scripted 5 Hz observer can lead Auto to reduce detail. For a cab
  // comparison use the same session-only preset switch as the native game.
+ const processAt=performance.now();
  if(graphics)args.push(graphics);
  child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,sop_physics=warn,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
  done=new Promise(ok=>child.once('close',(code,signal)=>{
@@ -271,11 +283,30 @@ try{
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
  connected=true;
- const call=cmd=>{
+ const audit=parity?auditRun({out,from:replay?.slice(9),scenario:{
+   bank:basename(resolve(bank)),direction,early,miss,again,wetNight,graphics,hd,
+   prior:prior?createHash('sha256').update(readFileSync(dest)).digest('hex'):null,
+   timetable:createHash('sha256').update(readFileSync(resolve(bank,'praha_now','lines.json'))).digest('hex'),
+ }}):null;
+ let requests=0,lastFrames=0;
+ const native=async cmd=>{
    assert(child.exitCode===null&&!child.killed);
-   return send(cmd,port);
+   const s=await send(cmd,port);
+   requests++;
+   if(s.game){
+     assert.equal(s.headless===true,headless,'native presentation mode');
+     lastFrames=s.frames;
+     if(headless)assert.equal(lastFrames,0,'headless mode presented a frame');
+   }
+   return s;
  };
- const runner=fixedStepper({call,validate:validateReadinessFaults,fast:true});
+ // Read status at a photo marker without sending a capture or advancing
+ // the clock. Views and pointer commands still take the ordinary path.
+ const call=cmd=>{
+   const action=observeOnly&&cmd.op==='capture'?{op:'status'}:cmd;
+   return audit?audit.next(action,native):native(action);
+ };
+ const runner=fixedStepper({call:native,validate:validateReadinessFaults,fast:true});
  // Preserve one small readiness witness if a world query is repeatedly
  // deferred. Neither retry a game command nor extend the idle timeout.
  let stalledAt=0,lastWrite=0;
@@ -296,7 +327,11 @@ try{
    };
    writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
  };
- const step=card?(input,count)=>runner.step(input,count,{onReply}):runner.step;
+ const step=card?(input,count)=>{
+   const run=c=>runner.step(c.input,c.count,{onReply});
+   const controls={op:'step',input,count};
+   return audit?audit.next(controls,run):run(controls);
+ }:runner.step;
  if(!card){
   for(;;){
     const s=validateReadinessFaults(await call({op:'status'}));
@@ -323,6 +358,13 @@ try{
      await call({op:'orbit',yaw,pitch});
    }
    await step({},settle);
+   if(observeOnly){
+     for(let frame=1;frame<frames;frame++)await step({},1);
+     const s=validateReadinessFaults(await call({op:'status'}));
+     if(/^(blocked|no-release|interlock)-/.test(label))
+       writeFileSync(join(out,label+'.json'),JSON.stringify(s));
+     return s;
+   }
    if(card && !keep && frames===1) return validateReadinessFaults(await call({op:'status'}));
    // A fast batch advances simulation time, but may submit only one
    // render. Observe each actual refresh for interleaved camera displays.
@@ -340,9 +382,11 @@ try{
    unchanged=session.unchanged;
    report=await session.liveMenu();
  }else if(card){
-   const session=dutySession({call,out,profile,...working,wetNight,early,deskOnly});
+   const session=dutySession({call,out,profile,...working,wetNight,early,deskOnly,synchronized:parity});
    unchanged=session.unchanged;
    let s=await session.go();
+   const started=performance.now(),framesAtStart=lastFrames,requestsAtStart=requests;
+   audit?.start(s);
    s=await step({},6);
    const id=s.trams.runtime.vehicle;
    const check=s=>{
@@ -364,7 +408,15 @@ try{
    }else{
      survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain});
    }
+   const drivingMs=performance.now()-started;
+   const verification=audit?.finish();
+   const driving={headless,driving_ms:drivingMs,startup_ms:started-processAt,
+     frames:lastFrames-framesAtStart,requests:requests-requestsAtStart,completed:runner.stats.completed,
+     simulated_seconds:runner.stats.simulated_seconds,
+     realtime_ratio:runner.stats.simulated_seconds*1000/drivingMs,verification};
+   console.log('Drive clock',JSON.stringify(driving));
    report=await session.results(id,again);
+   report.driving=driving;
    if(!again)report.relief=await session.walkAway(step);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
    report.steps={completed,simulated_seconds,step_wall_ms,wait_reasons};

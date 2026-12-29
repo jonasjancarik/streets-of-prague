@@ -1,0 +1,130 @@
+// Compare the native game through its test port. Never feed city
+// snapshots back to the program. Only controller actions are replayed.
+import assert from 'node:assert/strict';
+import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
+import {gzipSync} from 'node:zlib';
+import {join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+import {checkpoint,replayState} from './rust-replay-checkpoint.mjs';
+
+export const sync = {
+  seed:11, placeEntropy:17, startMs:Date.parse('2026-12-29T07:04:30Z'), publications:96
+};
+
+export function nativeTestArgs({headless=false,parity=false,city=false}){
+  const flags=['--scripted','--diagnostics','basic'];
+  if(headless)flags.push('--headless');
+  if(!headless||parity)flags.push('--test-render-hz',parity?'60':'5');
+  if(city)flags.push('--test-step-budget-ms','250');
+  if(parity)flags.push('--test-replay-trace','--test-initial-time-ms',String(sync.startMs),
+    '--test-place-entropy',String(sync.placeEntropy),
+    '--test-session-seed',String(sync.seed),'--test-startup-publications',String(sync.publications));
+  return flags;
+}
+
+// Separate the full public game state from transient display and IO
+// metadata. A difference in the latter is also recorded and identified.
+export function serviceState(s) {
+  const base=replayState(s,sync.seed);
+  const {streaming,pointer,tram,...state}=base;
+  const {pictures,real_frames,...fleet}=tram;
+  const record=s.replay_checkpoint;
+  assert.equal(record?.start_synchronized,true,'missing native publication gate');
+  assert.equal(record.session_draws,state.random.session.draws);
+  assert.match(record.draw_order_sha256,/^[a-f0-9]{64}$/);
+  const physics=s.physics;
+  return {
+    ...state,
+    tram:fleet,
+    stops:s.stop_waiting,
+    cycles:s.traffic.cycle_poses,
+    collisions:s.tram_detachments,
+    rail:physics.r2?.tram_readbacks,
+    impacts:physics.r2?.prop_impacts,
+    props:physics.scene.detached,
+    wheels:physics.r2?.ridden_bikes,
+    stream:[streaming.collision_ready,streaming.required_missing,streaming.failed],
+    input:[record.input_owner,record.pending_input],
+    randomOrder:record.draw_order_sha256,
+    worldSteps:record.world_steps,
+    // These are observables too. Keep them out of the elapsed-time and
+    // motion groups so an async upload reports its own first difference.
+    view:{pointer,pictures,real_frames},
+    residency:streaming,
+  };
+}
+
+export function firstChange(before,after){
+  if(!before)return ['extra command'];
+  const result=[];
+  for(const key of ['command','name','tick','inputs','effective']){
+    if(!isDeepStrictEqual(before[key],after[key]))result.push(key);
+  }
+  for(const key of new Set([...Object.keys(before.groups),...Object.keys(after.groups)])){
+    if(before.groups[key]!==after.groups[key])result.push(key);
+  }
+  return result;
+}
+
+export function auditRun({out,from=null,scenario}){
+  if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
+  const log='controls.jsonl';
+  const file=join(out,log);
+  const manifest={version:1,sync,scenario};
+  const expected=from?readFileSync(join(out,'..',from,log),'utf8').trim().split('\n').map(s=>JSON.parse(s)):null;
+  if(expected)assert.deepEqual(expected.shift(),manifest,'replay must use the recorded scenario');
+  writeFileSync(file,JSON.stringify(manifest)+'\n',{flag:'wx'});
+  let active=false,number=0,first=null;
+  const note=(command,s)=>{
+    const state=serviceState(s);
+    // Preserve one starting witness so different initial conditions can
+    // be traced to individual fields without recording the city every tick.
+    if(!number)writeFileSync(join(out,'initial.json.gz'),gzipSync(JSON.stringify(state)));
+    const current={command,...checkpoint(String(number),state,command,s.game.paused)};
+    appendFileSync(file,JSON.stringify(current)+'\n');
+    if(expected){
+      const changed=firstChange(expected[number],current);
+      if(changed.length){
+        const diff={number,tick:current.tick,command,changed};
+        first??=diff;
+        const gameplay=changed.filter(k=>k!=='residency'&&k!=='view');
+        if(number===first.number||gameplay.length){
+          writeFileSync(join(out,'first-difference.json'),JSON.stringify({first,simulation:gameplay.length?diff:null},null,2)+'\n');
+          if(number)writeFileSync(join(out,'difference.json.gz'),gzipSync(JSON.stringify(state)));
+          console.log('Replay mismatch',JSON.stringify(diff));
+        }
+        assert.equal(gameplay.length,0,'first simulation mismatch at command '+number+': '+gameplay.join(', '));
+      }
+    }
+    number++;
+  };
+  return {
+    start(s){
+      assert(!active);
+      active=true;
+      note({op:'initial'},s);
+    },
+    async next(command,execute){
+      if(!active)return execute(command);
+      const input=JSON.parse(JSON.stringify(command));
+      // Require the independent driver to agree before sending the
+      // stored action. No unrequested command can come from the file.
+      if(expected){
+        const recorded=expected[number]?.command;
+        if(!isDeepStrictEqual(recorded,input)){
+          writeFileSync(join(out,'first-input-difference.json'),JSON.stringify({number,recorded,input},null,2)+'\n');
+          assert.deepEqual(input,recorded,'different pilot decision at command '+number);
+        }
+      }
+      const accepted=expected?expected[number].command:input;
+      const s=await execute(accepted);
+      note(accepted,s);
+      return s;
+    },
+    finish(){
+      active=false;
+      if(expected)assert.equal(number,expected.length,'missing recorded commands');
+      return {from,checkpoints:number,first};
+    }
+  };
+}

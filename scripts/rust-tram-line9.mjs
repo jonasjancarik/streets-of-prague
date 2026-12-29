@@ -247,7 +247,7 @@ export function railProfile(id,trace,pts){
   return {observe,stats};
 }
 
-export function dutySession({call,out,profile,first,stops,wetNight,early,miss,deskOnly=false,menuCheck=null,missing=null}){
+export function dutySession({call,out,profile,first,stops,wetNight,early,miss,deskOnly=false,menuCheck=null,missing=null,synchronized=false}){
   const readAuto=()=>{
     const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');
     return existsSync(file)?readFileSync(file):null;
@@ -359,7 +359,8 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
       const t=s.start_screen;
       if(t?.open&&t.phase==='choosing')throw Error('refused '+JSON.stringify(t.screen.card));
       return !t?.open&&!s.restoring&&s.ready&&!s.game?.paused&&s.ground_ready
-        &&s.graphics?.ready&&s.police.gpu_ready&&s.trams?.ready&&s.trams.render&&s.trams.runtime?.driving;
+        &&s.graphics?.ready&&s.police.gpu_ready&&s.trams?.ready&&s.trams.render&&s.trams.runtime?.driving
+        && (!synchronized||s.replay_startup?.ready);
     });
     const r=s.trams.runtime,trip=r.trip;
     assert.equal(trip.first,first);

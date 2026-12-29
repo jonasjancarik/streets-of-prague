@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {nativeTestArgs,auditRun,serviceState,firstChange,sync} from './rust-tram-run.mjs';
+
+const reply=(tick=0)=>({
+  random_streams:{session:{seed:11,state:11,draws:0}},
+  replay_checkpoint:{start_synchronized:true,session_draws:0,world_steps:tick,draw_order_sha256:'a'.repeat(64)},
+  game:{paused:false},progress:{clock:tick/60},taxi:{},motion:{poses:[]},
+  physics:{scene:{steps:tick},r2:{contacts:[],tram_readbacks:[]}},
+  traffic:{state:{},poses:[{x:2+tick}]},crowd:{state:{poses:[]}},
+  buses:{runtime:{}},trams:{runtime:{pictures:{published:1},trip:{served:1}}},
+  fire:{},police:{},streaming:{collision_ready:12,required_missing:0,failed:0,pending_jobs:0},
+  stop_waiting:{queues:[]}
+});
+
+test('parity fixes time and session identically and only removes output',()=>{
+  const flags=nativeTestArgs({city:true,parity:true});
+  const hidden=nativeTestArgs({headless:true,city:true,parity:true});
+  assert.deepEqual(hidden.filter(f=>f!=='--headless'),flags);
+  assert.equal(flags[flags.indexOf('--test-session-seed')+1],String(sync.seed));
+  assert.equal(flags[flags.indexOf('--test-initial-time-ms')+1],String(sync.startMs));
+  assert.equal(flags[flags.indexOf('--test-place-entropy')+1],String(sync.placeEntropy));
+  const service=nativeTestArgs({headless:true,city:true});
+  assert(service.includes('--headless')&&!service.includes('--test-render-hz'));
+  assert(service.includes('--test-step-budget-ms'));
+});
+
+test('input, physical steps and motion form part of every comparison',()=>{
+  const a=serviceState(reply());
+  assert.equal(a.tick,0);
+  assert.deepEqual(a.contacts,[]);
+  assert.deepEqual(a.rail,[]);
+  assert.equal(a.traffic[0].x,2);
+  assert.deepEqual(a.stops.queues,[]);
+  assert.deepEqual(a.crowd.poses,[]);
+  const ref={tick:0,groups:{motion:'abcd',view:'abc'}};
+  assert.deepEqual(firstChange(ref,{tick:1,groups:{motion:'abce',view:'abc'}}),['tick','motion']);
+  const bad=reply();
+  bad.random_streams.session.draws++;
+  assert.throws(()=>serviceState(bad),/session state diverges/);
+  const unready=reply();
+  unready.replay_checkpoint.start_synchronized=false;
+  assert.throws(()=>serviceState(unready),/publication gate/);
+});
+
+test('compare actual responses and refuse a different action before sending it',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'sop-tram-replay-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const from='1798537125189-32372';
+  const create=(name,baseline=from)=>{
+    const out=join(dir,name);
+    mkdirSync(out);
+    return auditRun({out,from:baseline,scenario:{direction:'out'}});
+  };
+  const action={op:'step',count:6,input:{throttle:1}};
+  for(const [name,source] of [[from,null],['copy',from]]){
+    const a=create(name,source);
+    a.start(reply());
+    await a.next(action,async c=>{assert.deepEqual(c,action);return reply(6);});
+    assert.equal(a.finish().checkpoints,2);
+  }
+  const input=create('different');
+  input.start(reply());
+  let sent=false;
+  await assert.rejects(input.next({...action,count:7},()=>{sent=true;}),/different pilot decision/);
+  assert.equal(sent,false);
+  const sim=create('motion');
+  sim.start(reply());
+  const result=reply(6);
+  result.traffic.poses[0].x+=.001;
+  await assert.rejects(sim.next(action,()=>result),/traffic/);
+  const evidence=JSON.parse(readFileSync(join(dir,'motion','first-difference.json')));
+  assert.equal(evidence.simulation.tick,6);
+  assert.deepEqual(evidence.simulation.changed,['traffic']);
+  assert.throws(()=>auditRun({out:dir,from:'../other'}));
+});
