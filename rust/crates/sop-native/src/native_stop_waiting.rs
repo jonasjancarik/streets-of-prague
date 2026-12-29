@@ -66,6 +66,26 @@ struct Stop {
     many: f64,
     open: bool,
 }
+impl Stop {
+    /// Printed signs list the whole day. Recruit only for lines with an
+    /// actual scheduled car, including a relief driven by the player.
+    fn tram_queue(&self, running: impl Fn(&str) -> bool) -> Self {
+        let mut stop = self.clone();
+        stop.refs.retain(|name| running(name));
+        stop.open = !stop.refs.is_empty();
+        stop
+    }
+
+    fn destination(&self, waiter: &Waiter) -> Option<&String> {
+        self.refs.get(waiter.reference?)
+    }
+}
+
+fn remap(reference: Option<usize>, old: &[String], new: &[String]) -> Option<usize> {
+    let line = old.get(reference?)?;
+    new.iter().position(|name| name == line)
+}
+
 pub(crate) struct TramSign {
     stop: Stop,
     track: [f64; 2],
@@ -87,7 +107,7 @@ struct Waiter {
     id: CityActorId,
     serial: u64,
     spot: usize,
-    reference: usize,
+    reference: Option<usize>,
     since: f64,
     patience: f64,
     on: Option<Vehicle>,
@@ -336,7 +356,7 @@ impl State {
         for w in &q.waiters {
             // Once the vehicle arrives only its assigned waiters approach.
             // New recruits behind them are waiting for the following service.
-            if w.on!=q.at || q.stop.refs.get(w.reference)!=Some(&t.service.line_for(v).reference) {continue;}
+            if w.on!=q.at || q.stop.destination(w)!=Some(&t.service.line_for(v).reference) {continue;}
             let Some(p)=crowd.waiting_person(w.id) else {continue;};
             let distance=|g:&sop_core::trams::Part|(g.x-p.point[0]).hypot(g.y-p.point[1]);
             if let Some((i,_))=gates.iter().enumerate()
@@ -659,7 +679,11 @@ impl State {
                 sg.placed = !missing;
             }
             if sg.placed {
-                let s = sg.stop.clone();
+                let s = sg.stop.tram_queue(|reference| {
+                    t.service.actors().iter().any(|v| {
+                        v.scheduled() && t.service.line_for(v).reference == reference
+                    })
+                });
                 self.admit_stop(s);
             }
         }
@@ -941,7 +965,7 @@ impl State {
                         id: p.id,
                         serial: self.serial,
                         spot: si,
-                        reference,
+                        reference: Some(reference),
                         since: self.clock,
                         patience: 180. + r() * 420.,
                         on: None,
@@ -1041,6 +1065,20 @@ impl State {
         for si in 0..self.stops.len() {
             let s = &self.stops[si];
             if let Some(q) = self.queues.iter_mut().find(|q| q.stop.key == s.key) {
+                if s.key.kind == Kind::Tram && q.stop.refs != s.refs {
+                    // A change of hour must never transfer someone to the
+                    // line which inherited their old slot. A withdrawn
+                    // rider goes back through the normal hold release.
+                    for w in &mut q.waiters {
+                        w.reference = remap(w.reference, &q.stop.refs, &s.refs);
+                        if w.reference.is_none() {
+                            w.on = None;
+                        }
+                    }
+                    q.stop.refs = s.refs.clone();
+                    q.want = 0;
+                    q.want_at = 0.;
+                }
                 q.stop.open = s.open;
                 q.seen = self.frame;
                 continue;
@@ -1147,7 +1185,7 @@ impl State {
                     }
                     q.leave_at = self.clock + 0.6;
                     for x in &mut q.waiters {
-                        if !a.reference.is_empty() && q.stop.refs.get(x.reference) == Some(&a.reference) {
+                        if !a.reference.is_empty() && q.stop.destination(x) == Some(&a.reference) {
                             x.on = Some(a.key);
                         }
                     }
@@ -1318,7 +1356,7 @@ impl State {
             if let Some(wi) = q
                 .waiters
                 .iter()
-                .position(|x| x.on.is_none() && (!q.stop.open || self.clock - x.since > x.patience))
+                .position(|x| x.on.is_none() && (x.reference.is_none() || !q.stop.open || self.clock - x.since > x.patience))
             {
                 let x = q.waiters.remove(wi);
                 q.spots[x.spot].taken = false;
@@ -1345,7 +1383,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let bytes=self._memory.as_ref().map_or(0,GraphMemory::bytes);
         #[cfg(not(target_arch="wasm32"))]let bytes=bytes+self.tram_memory.as_ref().map_or(0,GraphMemory::bytes);
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"stop_centre":self.discovery.centre,"stop_reach":self.discovery.reach,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs.get(w.reference).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","live_tram_sign_appearance","player_tram_journey"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"stop_centre":self.discovery.centre,"stop_reach":self.discovery.reach,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.destination(w).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","live_tram_sign_appearance","player_tram_journey"]})
     }
 }
 
@@ -1459,6 +1497,25 @@ mod tests{
             assert!(!exchange_busy(boarding, leaving, 25.001));
         }
         assert!(!exchange_busy(false, 0, 0.));
+    }
+
+    #[test]
+    fn repy_queue_keeps_the_day_and_night_lines_on_the_sign_but_recruits_for_live_cars() {
+        let sign = Stop {
+            key: Key { kind: Kind::Tram, id: 18432 },
+            point: [-11932.3,630.4], angle: 0., name: "Sídliště Řepy".into(), platform: Some("C".into()),
+            refs: vec!["9".into(),"99".into()], along: [-22.,3.], out: [0.4,2.6], both: false, many: 1., open: true,
+        };
+        let day = sign.tram_queue(|name| name == "9");
+        let night = sign.tram_queue(|name| name == "99");
+        assert_eq!(day.refs, ["9"]);
+        assert_eq!(night.refs, ["99"]);
+        assert!(day.open && night.open && !sign.tram_queue(|_| false).open);
+        assert_eq!(sign.refs, ["9","99"]);
+        assert_eq!(remap(Some(0), &day.refs, &night.refs), None);
+        assert_eq!(remap(Some(1), &sign.refs, &night.refs), Some(0));
+        assert_eq!(remap(Some(0), &night.refs, &sign.refs), Some(1));
+        assert_eq!(remap(None, &night.refs, &sign.refs), None);
     }
 
     #[test]

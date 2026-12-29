@@ -37,6 +37,11 @@ Each working has 38 calls. At Nákladové nádraží Žižkov serve **D then B**
 towards Spojovací, **A then C** towards Řepy. The two calls have distinct
 positions in the log even though their names match.
 
+Signs list all services throughout the day. People waiting for a tram
+choose among lines with a scheduled car in the current fleet. When a
+line stops running, its remaining queue disperses. Nobody inherits a
+different line because its position on the sign changed.
+
 On a menu working, [passenger destinations](../rust/crates/sop-native/src/native_tram_destinations.rs)
 are assigned when people enter the tram. The game favours short journeys
 but a passenger may ride to the terminus. These are simulated choices.
