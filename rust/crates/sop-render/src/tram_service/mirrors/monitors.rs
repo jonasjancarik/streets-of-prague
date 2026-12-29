@@ -287,6 +287,7 @@ impl Plan {
             Display::Desk(ch) => ch,
         };
         let mut mirror_aspect = 1.;
+        let mut near = 0.09;
         let (part, position, dir, fov) = match channel {
             // Lens numbering follows the two monitor banks. Three door-side
             // cameras follow their own articulated section around corners.
@@ -329,7 +330,8 @@ impl Plan {
             _ => {
                 let lens = self.lens(origin, i);
                 mirror_aspect = lens.span.x / lens.span.y;
-                (self.cab, lens.centre, lens.axis, 2. * lens.span.y.atan())
+                near = lens.near;
+                (self.cab, lens.viewpoint, lens.axis, 2. * lens.span.y.atan())
             }
         };
         let eye = part.transform_point3(position);
@@ -347,7 +349,7 @@ impl Plan {
             Display::Desk(_) => 0.224 / 0.167,
             _ => 0.228 / 0.16,
         };
-        let projection = DMat4::perspective_rh(fov, aspect, 0.09, 115.);
+        let projection = DMat4::perspective_rh(fov, aspect, near, 115.);
         let vp = projection * view;
         MirrorFrame {
             view_projection: vp.as_mat4().to_cols_array_2d(),
@@ -415,7 +417,12 @@ mod tests {
                     let origin = car.transform_point3(head).to_array();
                     let rear = plan.project(origin, side, None, [W, H]);
                     let eye = glam::Vec4::from_array(rear.eye).truncate().as_dvec3();
-                    assert!(eye.distance(world) < 0.00055);
+                    let axis = car.transform_vector3(plan.lens(origin, side).axis);
+                    let back = world - eye;
+                    assert!(back.dot(axis) > 0.5 && back.cross(axis).length() < 0.00055);
+                    let clip = glam::Mat4::from_cols_array_2d(&rear.relative).as_dmat4();
+                    let at = clip.project_point3(world - DVec3::from(origin));
+                    assert!(at.truncate().length() < 1e-5 && (0.0..1.0).contains(&at.z));
                     let view = glam::Mat4::from_cols_array_2d(&rear.view).as_dmat4();
                     let beam = car
                         .inverse()

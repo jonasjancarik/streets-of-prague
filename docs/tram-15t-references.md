@@ -393,8 +393,14 @@ and estimated physics are documented separately and are not operating instructio
   Its central ray follows the actual eye height and the two-axis trim.
   The [Kovoplast dimensions](#exterior-mirrors) determine the field of
   view. The inset and mounted view both sample a spherical reflection.
-  Each side uses one rear camera at the glass centre, so parallax for
-  objects very close to the glass remains an approximation.
+  For each side the [optical model](../rust/crates/sop-render/src/tram_service/mirrors/optics.rs)
+  fits a single virtual viewpoint behind the glass to the four corner
+  rays. At the default seated height with zero trim, the camera lies
+  about 0.57 m behind the left insert and 0.68 m behind the right
+  along the central ray. The near clip plane follows the closest rim.
+  These distances are calculated for the model. The real rays from
+  a convex surface do not all intersect at a point, so parallax for
+  objects close to the glass remains an approximation.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the passenger handset, white
   radio microphone, separate coiled leads and seven cab

@@ -9,7 +9,10 @@ const HALF: DVec2 = dvec2(glance::WIDTH * 0.5, glance::HEIGHT * 0.5);
 
 #[derive(Clone, Copy)]
 pub(super) struct Lens {
-    pub centre: DVec3,
+    /// Virtual viewpoint behind the insert, in cab space. The near
+    /// plane excludes geometry between this viewpoint and the glass.
+    pub viewpoint: DVec3,
+    pub near: f64,
     pub axis: DVec3,
     /// Eye relative to the centre, in the tangent frame of the glass.
     pub eye: DVec3,
@@ -18,13 +21,18 @@ pub(super) struct Lens {
     pub span: DVec2,
 }
 
-fn surface_ray(eye: DVec3, xy: DVec2) -> DVec3 {
+fn reflection(eye: DVec3, xy: DVec2) -> (DVec3, DVec3) {
     let z = (RADIUS * RADIUS - xy.length_squared()).sqrt();
     let radius = xy.extend(z);
     let point = radius - DVec3::Z * RADIUS;
     let normal = radius / RADIUS;
     let incident = (point - eye).normalize();
-    incident - 2. * incident.dot(normal) * normal
+    (point, incident - 2. * incident.dot(normal) * normal)
+}
+
+#[cfg(test)]
+fn surface_ray(eye: DVec3, xy: DVec2) -> DVec3 {
+    reflection(eye, xy).1
 }
 
 fn projected(ray: DVec3, forward: DVec3, vertical: DVec3) -> DVec2 {
@@ -45,21 +53,36 @@ impl Lens {
         if eye.z < 0.24 {
             eye = inverse * (crate::tram_service::cab::view::SEATED - centre);
         }
-        let axis = surface_ray(eye, DVec2::ZERO);
+        let axis = reflection(eye, DVec2::ZERO).1;
         let vertical = inverse * DVec3::Y;
         let mut span = DVec2::ZERO;
+        // A ray leaves its own point on the curved insert. For the one
+        // rear pass, fit a common virtual viewpoint behind the glass on
+        // the central ray. Minimise sum |(point + q*axis) × ray|² for the
+        // four corners, using the rays already needed for the frustum.
+        // This keeps the central ray exact at every distance and removes
+        // most of the near-platform parallax from a centre-only camera.
+        let (mut numerator, mut denominator) = (0., 0.);
+        let mut nearest = 0_f64;
         // The driver sees the rectangle obliquely. The extremal rays
         // for the two axes can be in different corners. Keep a small
         // guard around the rectangle for bilinear taps and refraction.
         for x in [-HALF.x, HALF.x] {
             for y in [-HALF.y, HALF.y] {
-                let ray = surface_ray(eye, dvec2(x, y));
+                let (point, ray) = reflection(eye, dvec2(x, y));
+                let tangent = axis.cross(ray);
+                numerator -= point.cross(ray).dot(tangent);
+                denominator += tangent.length_squared();
+                nearest = nearest.min(point.dot(axis));
                 span = span.max(projected(ray, axis, vertical).abs());
             }
         }
+        let q = numerator / denominator;
+        let axis = basis * axis;
         Self {
-            centre,
-            axis: basis * axis,
+            viewpoint: centre - q * axis,
+            near: (q + nearest - 0.004).max(0.09),
+            axis,
             eye,
             normal_y: normal.y,
             span: span * 1.03 + DVec2::splat(0.003),
@@ -103,6 +126,40 @@ mod tests {
                         }
                         assert!(project(dvec2(0., HALF.y)).y > 0.67);
                         assert!(project(dvec2(0., -HALF.y)).y < -0.67);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn platform_parallax_is_bounded_across_the_whole_adjustment_range() {
+        for side in 0..2 {
+            for x in [-0.192, 0., 0.192] {
+                for y in [-0.192, 0., 0.192] {
+                    for seat in [-0.04, 0., 0.04] {
+                        let lens = Lens::new(side, [x, y], SEATED + DVec3::Y * seat);
+                        let centre = mirror_plane(side, [x, y]).0;
+                        let q = centre.distance(lens.viewpoint);
+                        assert!((0.55..0.71).contains(&q));
+                        assert!((centre - lens.viewpoint - q * lens.axis).length() < 1e-10);
+                        let axis = surface_ray(lens.eye, DVec2::ZERO);
+                        let (mut total, mut original) = (0., 0.);
+                        for v in -12..=12 {
+                            for u in -8..=8 {
+                                let xy = HALF * dvec2(u as f64 / 8., v as f64 / 12.);
+                                let (p, r) = reflection(lens.eye, xy);
+                                // The distance from a point on the true ray to
+                                // the rendered ray is independent of depth.
+                                let rel = p + axis * q;
+                                assert!(rel.dot(axis) > lens.near);
+                                let error = rel.cross(r).length_squared();
+                                assert!(error < 0.05_f64.powi(2));
+                                total += error;
+                                original += p.cross(r).length_squared();
+                            }
+                        }
+                        assert!(total < original * 0.17_f64.powi(2));
                     }
                 }
             }
