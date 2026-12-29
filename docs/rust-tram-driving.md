@@ -562,6 +562,70 @@ starts in rain at 22:30. Weather may change during the run. At stops the
 driver checks the glass, wipers and timed heaters. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
 extra screenshots. Menu and handover pictures are recorded separately.
 
+### Running the same city without a window
+
+Use the native executable built from this worktree for both sides. The
+line 9 runner acquires [game-lock](../scripts/game-lock.mjs) before it
+starts the process. Do not wrap it in another lease.
+
+```sh
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --headless --again
+node scripts/rust-tram-duty.mjs BANK --line9=back EXE --graphics=high --headless
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --headless --wet-night
+```
+
+The optional `--prior=FOOT_SAVE` protects a copy of an existing autosave
+through every test. Use `--decisions` for traffic probes. A still or a desk
+inspection needs the windowed driver. The headless executable requires
+`--stream --mute --scripted --test-port PORT`, supplied by this runner.
+It retains a virtual viewport of the requested size for the camera, menu,
+pointer coordinates, demand calculations and quality settings. It creates
+no OS game window, swap chain or presentation thread. The wgpu adapter
+and the real city resources are still required. Uploads and completion
+callbacks participate in admitting the next physics step. The device
+submits outstanding writes without drawing a game frame.
+
+The driver sends normal menu and cab commands. It advances the game's
+fixed clock on demand, without waiting for wall time. The ordinary
+streaming, entity activation, physics, traffic, crowd, transit, passenger
+and service owners advance the same way as they do with a display.
+If a worker needs more time, the driver continues the outstanding step
+and counts only completed credits. It never writes a position, clears a
+queue or replaces an actor to get through a blockage.
+
+For an input comparison, run the following separately in order. Replace
+`RUN_ID` with the last directory name printed by the first command.
+
+```sh
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --record --miss
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --headless --replay=RUN_ID --miss
+```
+
+Both sides use the same initial time, starting-place draw, session seed,
+city, quality preset and native publication gate. After boarding, the driver saves
+the accepted actions and grouped state digests in `controls.jsonl`.
+It verifies the independent driver's next decision before sending
+the recorded action. Only input goes back to the game. Compare the
+physical ticks, random draw order, world steps, poses, controls,
+collisions, weather, passengers and duty at each logical request,
+including the initial state in `initial.json.gz`. Every accepted 1/60 s
+step has its own digest of the applied controls and random stream receipt.
+These samples include intermediate replies to a long request even when
+the other process split it differently. `first-difference.json` reports the first
+difference even in presentation or streaming metadata. A simulation
+difference stops replay. A disagreement over a command stops it before
+the command can be sent and leaves `first-input-difference.json`.
+Matching public snapshots cannot certify hidden solver or worker state.
+
+The `driving` section of `duty.json` reports fixed steps, simulated
+seconds, wall time and presented frames from boarding to relief. It
+includes driver decisions, IPC, observers and any streaming waits during
+the drive. Process startup through boarding is reported separately.
+Time in the diagnostic queue, inspecting the debrief and the walk after
+handover are excluded. Compare wall times over the same completed
+interval. The ratio of game seconds to elapsed seconds is a separate
+measure of how fast each configuration ran.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
