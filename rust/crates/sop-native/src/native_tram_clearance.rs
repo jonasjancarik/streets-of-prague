@@ -189,7 +189,7 @@ fn shared_lane(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
         let d = f64::from(n) * 0.5;
         let [x, y] = at(d);
         let [u, v] = lane.local(x, y);
-        if u.abs() > 0.55 || v.abs() > 1.8 {
+        if u.abs() > 0.55 || !lane.intersects_rail(x, y) {
             return false;
         }
         let [a, b] = at(d + 5.);
@@ -542,11 +542,11 @@ mod tests {
     #[test]
     fn only_a_shared_lane_in_the_same_direction_can_resume_the_road_route() {
         use sop_core::vehicle::{FourWheelClass, profile};
-        for (x, y, h, fx, fy, heading) in [
-            (-2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
-            (-2684.224, 2676.650, 0.85876, -2690.877, 2672.778, 0.80028_f64),
+        for (class, x, y, h, fx, fy, heading) in [
+            (FourWheelClass::Mini, -2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
+            (FourWheelClass::Smallvan, -2684.224, 2676.650, 0.85876, -2690.877, 2672.778, 0.80028_f64),
         ] {
-            let car = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(), x, y, h).unwrap();
+            let car = Car::from_profile(profile(class, None).unwrap(), x, y, h).unwrap();
             let lane = Corridor::new(&car);
             assert!(shared_lane(lane, |s| {
                 [fx + (s + 5.) * heading.cos(), fy + (s + 5.) * heading.sin()]
