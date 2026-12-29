@@ -124,7 +124,7 @@ mod tests {
   let index=std::sync::Arc::new(sop_world::MapIndex::decode(&std::fs::read(root.join("data/praha_now/index.json")).unwrap()).unwrap());
   let lines=sop_world::tram_service::PreparedService::prepare_all(index,&trams,&raw,&GraphBudget::new(Default::default()),&||false).unwrap();
   let refs:usize=lines.lines.iter().map(|l|l.reference.len()).sum();let mut name=0;let mut platform=0;
-  for l in &lines.lines{let reference=l.reference.len();c.standing(reference,3);for h in &l.halts{let n=h.name.len();let p=h.platform.as_ref().map_or(0,String::len);name=name.max(n);platform=platform.max(p);c.tram_halt(n,p,reference).unwrap();}}
+  for l in &lines.lines{let reference=l.reference.len();c.standing(reference,6);for h in &l.halts{let n=h.name.len();let p=h.platform.as_ref().map_or(0,String::len);name=name.max(n);platform=platform.max(p);c.tram_halt(n,p,reference).unwrap();}}
   assert_eq!(c.halts,2552);c.stop(name,platform,trams.lines().len(),refs).unwrap();c.spots(25.,2.2,false).unwrap();
   let fun=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_FUN_BANK").expect("actual funicular bank"));let bank=std::fs::read(fun).unwrap();assert_eq!(&bank[..8],b"SOPFUNI1");let n=u32::from_le_bytes(bank[8..12].try_into().unwrap())as usize;let m:sop_world::models::funicular::Metadata=serde_json::from_slice(&bank[12..12+n]).unwrap();assert_eq!(m.cars.len(),3);
   for l in &m.lines{for h in &l.stops{c.stop(h.name.len(),0,1,l.spec.name.len()).unwrap();}c.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);c.spots((l.spec.length-1.).max(0.),2.,true).unwrap();}

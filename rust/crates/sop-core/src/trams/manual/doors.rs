@@ -108,6 +108,22 @@ impl Duty {
         });
     }
 
+    /// A rider in the stop queue may reach a different entrance after the
+    /// initial release. Keep all other strokes, warnings and retries intact.
+    pub fn platform_requests(&mut self, mask: u8) {
+        if !self.demand || self.exchanged || self.warning > 0. || self.closing > 0. {
+            return;
+        }
+        let new = mask & ALL & !self.released;
+        self.released |= new;
+        for i in 0..6 {
+            if new & (1 << i) != 0 {
+                self.strokes[i] = TRAVEL;
+                self.quiet[i] = 0.;
+            }
+        }
+    }
+
     pub fn request_close(&mut self) {
         if self.warning == 0. {
             self.warning = WARNING;
@@ -215,6 +231,34 @@ impl Duty {
             }
         }
     }
+}
+
+#[test]
+fn platform_queue_requests_only_new_entrances_on_a_live_release() {
+    let mut run = Duty {
+        demand: true,
+        automatic: true,
+        released: 1,
+        ..Default::default()
+    };
+    run.begin_exchange();
+    run.advance_automatic(0.5, 0, 0);
+    run.platform_requests(0b1101_0001);
+    assert_eq!((run.released, run.open_mask()), (17, 17));
+    assert_eq!(run.quiet[0], 0.5);
+    for _ in 0..240 {
+        run.advance_automatic(1. / 60., 16, 0);
+    }
+    assert_eq!(run.caution, 1);
+    run.request_close();
+    run.platform_requests(2);
+    assert_eq!(run.open_mask(), 17);
+    run.finish_exchange();
+    run.demand = true;
+    run.released = 17;
+    run.begin_exchange();
+    run.platform_requests(32);
+    assert_eq!(run.open_mask(), 17);
 }
 
 #[test]

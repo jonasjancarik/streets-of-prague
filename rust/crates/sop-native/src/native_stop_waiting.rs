@@ -138,6 +138,9 @@ impl Standing {
         if self.kind != stop.key.kind {
             return false;
         }
+        if self.kind == Kind::Tram && self.station.is_some() {
+            return self.station == Some(stop.key);
+        }
         if self.kind == Kind::Funicular {
             return self.station == Some(stop.key)
                 && (self.point[0] - stop.point[0]).hypot(self.point[1] - stop.point[1])
@@ -175,7 +178,10 @@ struct Pending {
 }
 #[derive(Debug,PartialEq)]
 pub(crate) enum DoorAction<'a> { Closed, NoStop, Moving, Busy, Opened(&'a str) }
-pub(crate) enum TramEvent { Boarded(sop_core::trams::TramId), Hold(sop_core::trams::TramId) }
+pub(crate) enum TramEvent<'a> {
+    Board(sop_core::trams::TramId, &'a mut bool),
+    Hold(sop_core::trams::TramId),
+}
 pub struct State {
     epoch: u32,
     mine:Option<(CityActorId,bool)>,
@@ -299,7 +305,48 @@ impl State {
     }
     #[cfg(target_arch="wasm32")]
     pub(crate) fn observe_buses(&mut self,traffic:&NativeTraffic){self.bus_standing(traffic);}
-    pub(crate) fn waiting_for_tram(&self,id:sop_core::trams::TramId)->bool{self.queues.iter().any(|q|q.waiters.iter().any(|w|w.on==Some(Vehicle::Tram(id))))}
+    // On a manual working use the scheduled sign, including its letter.
+    // Neighbouring platforms may have the same name and a different queue.
+    #[cfg(not(target_arch="wasm32"))]
+    fn tram_sign(&self,t:&native_tram_service::State,v:&sop_core::trams::Actor)->Option<Key>{
+        let line=t.service.line_for(v);
+        let halt=line.halts.get(v.halt)?;
+        let p=line.at(halt.station);
+        self.stops.iter().filter(|s|s.key.kind==Kind::Tram && s.name==halt.name
+            && (halt.platform.is_none() || s.platform==halt.platform)
+            && (s.angle-p.angle).cos()>0. && s.refs.contains(&line.reference))
+            .filter_map(|s|{
+                let d=(s.point[0]-p.x).hypot(s.point[1]-p.y);
+                (d<18.).then_some((s.key,d))
+            }).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(key,_)|key)
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn tram_requests(&self,t:&native_tram_service::State,crowd:&NativeCrowd)->u8 {
+        let Some(id)=t.passengers.vehicle else {return 0;};
+        let Some(v)=t.service.actor(id) else {return 0;};
+        let Some(run)=v.manual.as_ref().and_then(|d|d.duty.as_ref()) else {
+            return u8::from(self.queues.iter().any(|q|q.waiters.iter().any(|w|w.on==Some(Vehicle::Tram(id)))));
+        };
+        let Some((gates,open))=t.passengers.platform(&t.service,v) else {return 0;};
+        let Some(key)=self.tram_sign(t,v) else {return 0;};
+        let Some(q)=self.queues.iter().find(|q|q.stop.key==key) else {return 0;};
+        let mut requests=0;
+        if q.at.is_some_and(|car|car!=Vehicle::Tram(id)) {return 0;}
+        for w in &q.waiters {
+            // Once the vehicle arrives only its assigned waiters approach.
+            // New recruits behind them are waiting for the following service.
+            if w.on!=q.at || q.stop.refs.get(w.reference)!=Some(&t.service.line_for(v).reference) {continue;}
+            let Some(p)=crowd.waiting_person(w.id) else {continue;};
+            let distance=|g:&sop_core::trams::Part|(g.x-p.point[0]).hypot(g.y-p.point[1]);
+            if let Some((i,_))=gates.iter().enumerate()
+                .filter(|(i,_)|open&(1<<i)!=0 || run.demand && run.warning==0. && run.released&(1<<i)==0)
+                .min_by(|(_,a),(_,b)|distance(a).total_cmp(&distance(b))) {
+                requests|=1<<i;
+            }
+        }
+        requests
+    }
     fn event(
         &mut self,
         action: &'static str,
@@ -483,7 +530,7 @@ impl State {
         }
         if let Some(t)=trams{
             let refs=t.service.lines().iter().map(|l|l.reference.len()).sum();let mut name=0;let mut platform=0;
-            for l in t.service.lines(){quote.standing(l.reference.len(),3);for h in &l.halts{name=name.max(h.name.len());platform=platform.max(h.platform.as_ref().map_or(0,String::len));quote.tram_halt(h.name.len(),h.platform.as_ref().map_or(0,String::len),l.reference.len())?;}}
+            for l in t.service.lines(){quote.standing(l.reference.len(),6);for h in &l.halts{name=name.max(h.name.len());platform=platform.max(h.platform.as_ref().map_or(0,String::len));quote.tram_halt(h.name.len(),h.platform.as_ref().map_or(0,String::len),l.reference.len())?;}}
             quote.stop(name,platform,t.service.lines().len(),refs)?;quote.spots(25.,2.2,false)?;
         }
         Ok(quote)
@@ -727,23 +774,34 @@ impl State {
                     continue;
                 }
                 let h = l.halts.get(v.halt);
+                let convert=|p:&sop_core::trams::Part|Door{
+                    point:[p.x,p.y],normal:[p.angle.sin(),-p.angle.cos()],
+                };
+                let (station,doors)=if v.on_duty() {
+                    let Some((gates,open))=t.passengers.platform(&t.service,v) else {continue;};
+                    if open==0 {continue;}
+                    let Some(key)=self.tram_sign(t,v) else {continue;};
+                    let mut doors=Vec::with_capacity(open.count_ones() as usize);
+                    for (i,p) in gates.iter().enumerate() {
+                        if open&(1<<i)!=0 {doors.push(convert(p));}
+                    }
+                    (Some(key),doors)
+                }else {
+                    (None,v.parts.iter().map(|p|Door{
+                        point:[p.x+p.angle.sin()*1.6,p.y-p.angle.cos()*1.6],
+                        normal:[p.angle.sin(),-p.angle.cos()],
+                    }).collect())
+                };
                 self.admit_standing(Standing {
                     off:v.manual.is_none(),key: Vehicle::Tram(v.id),
                     kind: Kind::Tram,
                     reference: l.reference.clone(),
                     end: v.manual.is_none()&&h.is_some_and(|h| h.to.is_some() || h.name == l.headsign(v.station)),
-                    doors: v
-                        .parts
-                        .iter()
-                        .map(|p| Door {
-                            point: [p.x + p.angle.sin() * 1.6, p.y - p.angle.cos() * 1.6],
-                            normal: [p.angle.sin(), -p.angle.cos()],
-                        })
-                        .collect(),
+                    doors,
                     point: [front.x, front.y],
                     angle: front.angle,
                     length: 24.,
-                    station: None,
+                    station,
                 });
             }
         }
@@ -941,7 +999,11 @@ impl State {
         self.standing(traffic,trams.as_deref(),funicular);
         self.update_prepared(dt,clock,world,graph,crowd,traffic,driven,&mut|x,y|Ok(field.at(x,y)?),wardrobe,protected,r,offscreen,ready,&mut|event|{
             match event{
-                TramEvent::Boarded(id)=>{if let Some(t)=trams.as_deref_mut()&&t.passengers.vehicle==Some(id){t.passengers.on+=1;}},
+                TramEvent::Board(id,permit)=>{
+                    if let Some(t)=trams.as_deref_mut() && t.passengers.vehicle==Some(id) {
+                        *permit=t.passengers.board_waiter(&mut t.service,id);
+                    }
+                },
                 TramEvent::Hold(id)=>{if let Some(v)=trams.as_deref_mut().and_then(|t|t.service.actor_mut(id)).filter(|v|v.manual.is_none()){v.dwell=v.dwell.max(2.);}},
             }
         })
@@ -1178,11 +1240,17 @@ impl State {
                         .unwrap();
                     let distance = (d.point[0] - p.point[0]).hypot(d.point[1] - p.point[1]);
                     if distance < 0.6 {
+                        // Reserve the place before retiring a real identity.
+                        // A second queue must not oversubscribe the last seat.
+                        if let Vehicle::Tram(id)=a.key {
+                            let mut permit=true;
+                            tram(TramEvent::Board(id,&mut permit));
+                            if !permit {wi+=1; continue;}
+                        }
                         let x = q.waiters.remove(wi);
                         q.spots[x.spot].taken = false;
                         ensure!(crowd.retire(x.id), "boarded real crowd identity");
                         self.boarded[a.kind.index()] += 1;
-                        if let Vehicle::Tram(id)=a.key{tram(TramEvent::Boarded(id));}
                         let event = Event {
                             sequence: self.sequence + 1,
                             action: "boarded",
@@ -1418,6 +1486,12 @@ mod tests{
         let row=|id,x| Standing{off:true,key:Vehicle::Tram(sop_core::trams::TramId(id)),
             kind:Kind::Tram,reference:String::new(),end:false,doors:vec![],point:[x,0.],
             angle:0.,length:24.,station:None};
+        // The duty vehicle at a shared sign must not collect the adjacent
+        // queue even when the geometric pickup windows overlap.
+        let mut manual=row(200,10.);
+        manual.station=Some(state.stops[1].key);
+        assert!(manual.by(&state.stops[1]));
+        assert!(!manual.by(&state.stops[0]));
         for id in 0..100 {state.admit_standing(row(id,0.));}
         assert_eq!(state.standing.len(),1);
         state.admit_standing(row(100,10.));

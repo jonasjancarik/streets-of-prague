@@ -79,6 +79,25 @@ fn thresholds(service: &Service, v: &sop_core::trams::Actor) -> [Part; 6] {
     })
 }
 
+/// Only pick up walk-ups from the platform apron. A radial search alone
+/// recruits walkers across both tracks, in traffic or behind the car.
+fn by_entrance(gates:&[Part;6], point:[f64;2], mask:u8)->bool {
+    gates.iter().enumerate().any(|(i,g)|{
+        if mask & (1<<i)==0 {return false;}
+        let (s,c)=g.angle.sin_cos();
+        let dx=point[0]-g.x;
+        let dy=point[1]-g.y;
+        let out=dx*s-dy*c;
+        (-0.48..=4.6).contains(&out) && (dx*c+dy*s).abs()<=5.
+    })
+}
+
+// Reservations are actual walkers already moving to an entrance. Do not
+// let an independent stop queue take the last place from under them.
+fn queue_space(load:sop_core::trams::t15::Load, approaching:usize, leaving:usize)->bool {
+    load.free()>0 && load.free()+leaving>approaching
+}
+
 fn occupied(doors: &[Part; 6], crowd: &NativeCrowd) -> u8 {
     let mut mask = 0;
     for (_, [x, y], _, _) in crowd.tram_candidates() {
@@ -203,6 +222,29 @@ impl Passengers {
         self.at = None;
         self.next = None;
     }
+    /// Held stop waiters are excluded by NativeCrowd::tram_candidates.
+    /// They share the six portals, load credit and counters with walk-ups.
+    pub(crate) fn platform(&self,service:&Service,v:&sop_core::trams::Actor)->Option<([Part;6],u8)> {
+        let d=v.manual.as_ref()?;
+        let run=d.duty.as_ref()?;
+        if self.vehicle!=Some(v.id) || !d.doors || run.exchanged || self.timer>=25.
+            || service.trip().is_some_and(|t|t.active_for(v.id) && t.last==v.halt)
+            || !queue_space(d.t15.as_ref()?.load,self.boarding.len(),self.leaving) {
+            return None;
+        }
+        Some((thresholds(service,v),run.open_mask()))
+    }
+    pub(crate) fn board_waiter(&mut self,service:&mut Service,id:TramId)->bool {
+        if self.vehicle!=Some(id) { return false; }
+        let Some(v)=service.actor_mut(id) else {return false;};
+        let Some(d)=v.manual.as_mut() else {return false;};
+        if let Some(c)=d.t15.as_mut()
+            && (!queue_space(c.load,self.boarding.len(),self.leaving) || !c.load.board()) {
+            return false;
+        }
+        self.on+=1;
+        true
+    }
     pub(crate) fn open_pending(&self)->bool{self.open_requested.is_some()}
     pub fn open(
         &mut self,
@@ -255,12 +297,16 @@ impl Passengers {
         self.pending = None;
         self.leaving=alighters(aboard,terminal,random());
         ensure!(self.leaving == 0 || crowd.reserve_tram_wave(self.leaving.min(WAVE)),"actual tram alighter wave capacity");
-        waiting_people(&mut self.boarding, mid, crowd.tram_candidates());
+        let gates=thresholds(service,v);
+        let run=v.manual.as_ref().and_then(|d|d.duty.as_ref());
+        let mask=run.filter(|r|!r.demand).map_or(63,|r|r.selected());
+        waiting_people(&mut self.boarding, mid, crowd.tram_candidates().filter(|(_,p,_,free)| {
+            *free && (run.is_none() || by_entrance(&gates,*p,mask))
+        }));
         let count = 1 + (random() * MAX_ON as f64).floor() as usize;
         // A booked alighter can free one space later during the stop.
         let places = load.map_or(MAX_ON, |l| l.free() + self.leaving);
         self.boarding.truncate(if terminal {0} else {count.min(places)});
-        let gates=thresholds(service,v);
         let d=service.actor_mut(id).unwrap().manual.as_mut().unwrap();
         d.doors=true;
         d.locked=true;
@@ -328,7 +374,7 @@ impl Passengers {
         dt: f64,
         wardrobe: Wardrobe,
         protected: usize,
-        waiting: bool,
+        queue_requests: u8,
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut(&sop_core::crowd::Person) -> bool,
     ) -> Result<bool> {
@@ -343,6 +389,7 @@ impl Passengers {
             && let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
                 d.locked = self.vehicle == Some(id);
                 if let Some(run) = &mut d.duty {
+                    if self.vehicle==Some(id) {run.platform_requests(queue_requests);}
                     if run.closing > 0. && self.step_dt.is_none() { run.advance_doors(dt, obstruction); }
                     d.locked |= run.closing > 0.;
                 }
@@ -372,7 +419,7 @@ impl Passengers {
         }
         ensure!(count>0 || self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.), "passenger without a released entrance");
         let portal=&portal[..count];
-        let mut reserved=0u8;
+        let mut reserved=queue_requests;
         if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
         else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
         if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
@@ -447,6 +494,14 @@ impl Passengers {
                 }
             }
             let best=gates[nearest];
+            // Even the far corner of the apron takes under four seconds
+            // to walk. Let a blocked walk-up rejoin the street rather than
+            // reserving an open pair from the far side of a fence.
+            if duty && self.timer>=8. && distance>1.5 {
+                crowd.tram_release(person)?;
+                self.boarding.remove(i);
+                continue;
+            }
             if self.timer<25. || distance<1.1 {reserved |= 1<<nearest;}
             if distance < 1.1 {
                 if load.as_ref().is_some_and(|l| l.free()==0) {
@@ -478,7 +533,7 @@ impl Passengers {
             // Finish this movement credit only once, after a possible
             // held alighter has been published to the crowd. Unused portals
             // remain closed when demand is active with no requests.
-            let done=self.leaving==0 && (self.boarding.is_empty() || self.timer>=25.);
+            let done=self.leaving==0 && ((self.boarding.is_empty() && queue_requests==0) || self.timer>=25.);
             if run.automatic && run.demand && run.warning==0. {
                 run.advance_automatic(dt,reserved,obstruction);
                 if run.open_mask()==0 && self.timer>=3. && done {
@@ -496,7 +551,7 @@ impl Passengers {
                     run.warning = 3.;
                 }
             }
-        } else if (self.leaving == 0 && self.boarding.is_empty() && !waiting && self.timer > 3.)
+        } else if (self.leaving == 0 && self.boarding.is_empty() && queue_requests==0 && self.timer > 3.)
             || self.timer > 25.
         {
             self.close(service, crowd)?;
@@ -515,6 +570,32 @@ impl Passengers {
 mod tests {
     use super::*;
     use sop_core::city_identity::CityIds;
+
+    #[test]
+    fn walk_up_stays_on_the_platform_side_of_a_released_entrance() {
+        for angle in [0_f64,1.3,3.8,5.7] {
+            let (s,c)=angle.sin_cos();
+            let gates=std::array::from_fn(|i|Part{x:i as f64*6.*c,y:i as f64*6.*s,angle});
+            let point=|along:f64,out:f64|[c*along+s*out,s*along-c*out];
+            assert!(by_entrance(&gates,point(12.,2.),4));
+            assert!(!by_entrance(&gates,point(12.,2.),1));
+            assert!(!by_entrance(&gates,point(13.,-2.),63));
+            assert!(!by_entrance(&gates,point(15.,10.),63));
+            assert!(!by_entrance(&gates,point(-12.,1.),63));
+        }
+    }
+
+    #[test]
+    fn platform_queue_and_approaching_walkers_share_the_last_seat() {
+        let mut load=sop_core::trams::t15::Load::default();
+        while load.free()>1 {assert!(load.board());}
+        assert!(!queue_space(load,1,0));
+        assert!(queue_space(load,1,1));
+        assert!(load.board());
+        assert!(!queue_space(load,0,1));
+        assert!(load.alight());
+        assert!(queue_space(load,0,0));
+    }
 
     #[test]
     fn line9_final_platform_alights_everyone_even_across_waves() {

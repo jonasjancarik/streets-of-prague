@@ -5682,8 +5682,8 @@ impl App {
                         self.statistics.did(crate::native_statistics::Event::Doors);
                     }
                 }
-                let protected=traffic.mounted_riders()+motion.mounted_riders();let waiting=trams.ride.vehicle.is_some_and(|id|self.stop_waiting.waiting_for_tram(id));
-                let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,waiting,&mut random,&mut|p|{
+                let protected=traffic.mounted_riders()+motion.mounted_riders();let requests=self.stop_waiting.tram_requests(trams,crowd);
+                let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,requests,&mut random,&mut|p|{
                     gpu.renderer.simple_people_ready()&&(self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)))
                 })?;
                 if !complete{
