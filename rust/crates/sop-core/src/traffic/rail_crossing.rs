@@ -1,8 +1,10 @@
-//! Short straight exit for a road user stranded across the tracks.
+//! Short exits for a road user stranded across the tracks.
 //! Geometry and driver intent only. Occupancy, authority to drive and
 //! the actual pedal and tyre response stay with the runtime.
 use super::MotionIntent;
 use crate::{driving::Car, play::Ground};
+
+pub mod reposition;
 
 const MAX_TRAVEL: f64 = 18.;
 pub const RAIL_MARGIN: f64 = 1.7;

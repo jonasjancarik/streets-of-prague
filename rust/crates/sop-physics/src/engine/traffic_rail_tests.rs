@@ -280,3 +280,103 @@ fn actual_garbage_queue_on_vodickova_leaves_the_running_line_clear() {
         }
     }
 }
+
+// Two seated drivers at the crossing after Hlušičkova. Use the actual
+// street and the bumper contact pose as the initial conditions. The
+// fixed sedan is a clearance constraint throughout, never moved by us.
+#[test]
+fn actual_hatch_can_back_away_and_clear_both_tracks_after_hlusickova() {
+    use sop_core::{
+        driving::Car,
+        traffic::{
+            MotionIntent,
+            rail_crossing::{Corridor, reposition::{Action, Reposition}},
+        },
+        vehicle::{FourWheelClass, profile},
+    };
+    let StreetDriver {
+        mut scene,
+        graph: _graph,
+        _roads,
+        mut traffic,
+        world,
+        actor,
+        input,
+    } = street_driver(TileId(25, 53), "10025607499>26005145>0", "hatch", 0.52);
+    let world = world.as_ref();
+    let hatch = Car::from_profile(
+        profile(FourWheelClass::Hatch, None).unwrap(),
+        -10883.584590378347,
+        378.930588901666,
+        1.7984985276125547,
+    )
+    .unwrap();
+    let sedan = Car::from_profile(
+        profile(FourWheelClass::Sedan, None).unwrap(),
+        -10881.638665649703,
+        382.85648528832803,
+        -2.5417506680749034,
+    )
+    .unwrap();
+    let tracks: [&[[f64; 2]]; 2] = [
+        &[[-10891.88, 376.8], [-10886.12, 375.82], [-10877.93, 375.34], [-10869.8, 375.96]],
+        &[[-10872.15, 378.95], [-10880.24, 378.62], [-10884.16, 378.87], [-10892.3, 380.22]],
+    ];
+    let clear = |lane: Corridor| lane.crossing(tracks).and_then(|l| l.paved_exit(world));
+    assert!(clear(Corridor::new(&hatch)).unwrap().car(0., &sedan));
+    assert!(clear(Corridor::backing(&hatch)).is_none());
+    let turn = Reposition::new(&hatch, &sedan).unwrap();
+    assert!(turn.paved(world));
+    assert!(!clear(turn.exit()).unwrap().car(0., &sedan));
+    traffic.vehicle_mut(actor).unwrap().car = hatch;
+    let mut through: Option<Corridor> = None;
+    let mut held = 0;
+    for frame in 0..1500 {
+        traffic.track_support(world).unwrap();
+        let c = &traffic.agents()[0].vehicle().car;
+        let brake = MotionIntent {
+            heading: c.h,
+            target: [c.x, c.y],
+            speed: 0.,
+            braking: true,
+        };
+        let request = if let Some(lane) = through {
+            let [u, _] = lane.local(c.x, c.y);
+            assert!(lane.paved(world, u));
+            assert!(!lane.car(u, &sedan));
+            if let Some(request) = lane.pedal(c.x, c.y, c.h) {
+                request
+            } else {
+                assert!(u >= lane.distance());
+                held += 1;
+                brake
+            }
+        } else {
+            match turn.action(c, &sedan).unwrap_or_else(|| {
+                panic!("reverse {frame}: ({:.3},{:.3}) h={:.4} v={:.3}", c.x,c.y,c.h,c.speed())
+            }) {
+                Action::Reverse(request) => request,
+                Action::Brake => brake,
+                Action::Forward => {
+                    let lane = clear(Corridor::new(c)).expect("paved forward exit");
+                    assert!(!lane.car(0., &sedan));
+                    eprintln!("Hlusickova reverse {frame} h={:.4}, forward {:.2} m", c.h, lane.distance());
+                    through = Some(lane);
+                    brake
+                }
+            }
+        };
+        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        drain(&mut scene);
+        let c = &traffic.agents()[0].vehicle().car;
+        assert_eq!(c.external_motion.unwrap().sequence, scene.steps());
+        assert_eq!(world.road_at(c.x,c.y), Some(true));
+        if held >= 120 {
+            assert!(c.speed() < 0.08 && c.y > 382.5);
+            assert!(Corridor::new(c).crossing(tracks).is_none());
+            eprintln!("Hlusickova clear {frame} at {:.3}, {:.3}", c.x, c.y);
+            return;
+        }
+    }
+    panic!("failed to leave the tram crossing");
+}
