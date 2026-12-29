@@ -101,6 +101,29 @@ fn waiting_keeps_sampled_controls_and_the_next_jump_separate() {
     assert!(!sample_controls(&mut live).jump && !frame.jump);
 }
 
+#[test]
+fn shared_clock_includes_the_same_partial_frame_without_consuming_it() {
+    let mut state = State::default();
+    assert!(state.time_status()["pending"].is_null());
+    state.completed_frames = 10;
+    state.completed_world_steps = 21;
+    state.completed_world_time = 0.35;
+    state.frame = Some(TransitFrame {
+        weather_dt: 0.025,
+        steps: sop_core::trams::WorldSteps::new(1. / 30., 1., false).unwrap(),
+        next: 1,
+        input: Controls::default(),
+    });
+    let clock = state.time_status();
+    assert_eq!(clock["world_steps"], 21);
+    assert_eq!(clock["real_frames"], 10);
+    assert_eq!(clock["world_time"], 0.35);
+    assert_eq!(clock["pending"]["weather_dt"], 0.025);
+    assert_eq!(clock["pending"]["completed"], 1);
+    assert_eq!(clock, state.status(None)["time"]);
+    assert_eq!(clock, state.time_status());
+}
+
 struct TransitFrame {
     weather_dt: f64,
     steps: sop_core::trams::WorldSteps,
@@ -646,10 +669,15 @@ impl State {
         }
         Some((&self.rows[..12],badges))
     }
-    pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+    /// Buses, ferries and funiculars report the same clock. Reading it
+    /// does not require serialising the tram fleet or the cab three times.
+    pub(super) fn time_status(&self) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))})
+    }
+    pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":self.time_status(),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
         status["runtime"] = self.owner.as_ref().map(|owner| {
             let mut runtime = owner.status();
             runtime["wait_scale"] = self.wait_scale.into();
