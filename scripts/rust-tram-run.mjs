@@ -34,6 +34,14 @@ export function serviceState(s) {
   assert.equal(record.session_draws,state.random.session.draws);
   assert.match(record.draw_order_sha256,/^[a-f0-9]{64}$/);
   const physics=s.physics;
+  // NativeTraffic::retired_mask is a HashSet. Its iteration order is
+  // private to each process. Keep every identity and generation. Never
+  // reorder the live drivers, contacts, passengers or any ordered list.
+  if(Array.isArray(state.trafficState.retired_source_ids)){
+    state.trafficState={...state.trafficState,
+      retired_source_ids:state.trafficState.retired_source_ids.toSorted(
+        (a,b)=>a.slot-b.slot||a.generation-b.generation)};
+  }
   return {
     ...state,
     tram:fleet,
@@ -75,16 +83,54 @@ export function firstChange(before,after){
   return result;
 }
 
-export function auditRun({out,from=null,scenario,witness=null}){
+// Bound the extra diagnostic memory even for a whole working. Avoid
+// writing an entire city to disk at every request. Capture the reference
+// at a failing checkpoint if it fits. The hash comparison always runs.
+export function observationCache(limit=80*1024*1024){
+  const rows=new Map();
+  let bytes=0,full=false;
+  return {
+    add(index,state){
+      if(full)return;
+      const blob=gzipSync(JSON.stringify(state),{level:1});
+      if(bytes+blob.length>limit){full=true;return;}
+      rows.set(index,blob);
+      bytes+=blob.length;
+    },
+    take(index){
+      const blob=rows.get(index);
+      rows.delete(index);
+      return blob;
+    }
+  };
+}
+
+export function comparison(display,hidden){
+  assert(!display.headless&&hidden.headless);
+  assert(display.frames>0&&hidden.frames===0);
+  assert.equal(display.completed,hidden.completed);
+  assert.equal(display.verification.completed,hidden.completed);
+  assert.equal(hidden.verification.completed,display.completed);
+  assert.equal(display.verification.checkpoints,hidden.verification.checkpoints);
+  assert(Math.abs(display.simulated_seconds-hidden.simulated_seconds)<.00001);
+  // Report both the raw elapsed times and a conservative ratio
+  // excluding the extra reference compression on the display run.
+  const baseline=display.driving_ms-display.verification.observation_cache_ms;
+  assert(baseline>0&&hidden.driving_ms>0);
+  return {display,hidden,raw_speedup:display.driving_ms/hidden.driving_ms,
+    speedup:baseline/hidden.driving_ms};
+}
+
+export function auditRun({out,from=null,scenario,witness=null,observations=null}){
   assert(witness===null||Number.isSafeInteger(witness)&&witness>=0,'invalid command number');
   if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
   const log='controls.jsonl';
   const file=join(out,log);
-  const manifest={version:3,sync,scenario};
+  const manifest={version:4,sync,scenario};
   const expected=from?readFileSync(join(out,'..',from,log),'utf8').trim().split('\n').map(s=>JSON.parse(s)):null;
   if(expected)assert.deepEqual(expected.shift(),manifest,'replay must use the recorded scenario');
   writeFileSync(file,JSON.stringify(manifest)+'\n',{flag:'wx'});
-  let active=false,number=0,first=null,completed=0;
+  let active=false,number=0,first=null,completed=0,cacheMs=0;
   // A logical step can be split by a CPU budget or real support holds.
   // Compare the actual controls and random stream after every accepted
   // fixed tick independently of where these receipts happened to split.
@@ -110,7 +156,13 @@ export function auditRun({out,from=null,scenario,witness=null}){
     }
     const current={command,samples,receipts,...checkpoint(String(number),state,command,s.game.paused)};
     appendFileSync(file,JSON.stringify(current)+'\n');
+    if(!expected&&observations){
+      const at=performance.now();
+      observations.add(number,state);
+      cacheMs+=performance.now()-at;
+    }
     if(expected){
+      const reference=observations?.take(number);
       const changed=firstChange(expected[number],current);
       if(changed.length){
         const diff={number,tick:current.tick,command,changed};
@@ -126,6 +178,7 @@ export function auditRun({out,from=null,scenario,witness=null}){
         if(number===first.number||gameplay.length){
           writeFileSync(join(out,'first-difference.json'),JSON.stringify({first,simulation:gameplay.length?diff:null},null,2)+'\n');
           if(number)writeFileSync(join(out,'difference.json.gz'),gzipSync(JSON.stringify(state)));
+          if(gameplay.length&&reference)writeFileSync(join(out,'reference.json.gz'),reference);
           console.log('Replay mismatch',JSON.stringify(diff));
         }
         assert.equal(gameplay.length,0,'first simulation mismatch at command '+number+': '+gameplay.join(', '));
@@ -173,7 +226,7 @@ export function auditRun({out,from=null,scenario,witness=null}){
     finish(){
       active=false;
       if(expected)assert.equal(number,expected.length,'missing recorded commands');
-      return {from,checkpoints:number,completed,first};
+      return {from,checkpoints:number,completed,first,observation_cache_ms:cacheMs};
     }
   };
 }

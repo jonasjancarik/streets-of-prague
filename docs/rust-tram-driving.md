@@ -598,7 +598,25 @@ If a worker needs more time, the driver continues the outstanding step
 and counts only completed credits. It never writes a position, clears a
 queue or replaces an actor to get through a blockage.
 
-For an input comparison, run the following separately in order. Replace
+For a paired comparison under a single `scripts/game-lock.mjs` lease, use
+
+```sh
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --compare --miss
+```
+
+This launches the displayed game first, then a fresh headless instance
+with its own profile. The driver keeps up to 80 MiB of compressed reference
+observations in memory. A simulation mismatch saves the divergent state
+and its reference if cached. State digests continue past the cache limit.
+Only the list of retired traffic source IDs is sorted for hashing. It
+represents a Rust `HashSet`. Vehicle order and contacts remain significant.
+For a match, `comparison.json` in the second directory includes both
+elapsed driving times, their raw ratio and a second ratio subtracting the
+cost of recording that reference cache. Queueing, startup and the walk
+after handover are outside both driving times.
+
+To run the same comparison with separate leases, run the following in
+order. Replace
 `RUN_ID` with the last directory name printed by the first command.
 
 ```sh

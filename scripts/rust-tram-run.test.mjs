@@ -4,7 +4,7 @@ import {mkdtempSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {nativeTestArgs,auditRun,serviceState,firstChange,sync} from './rust-tram-run.mjs';
+import {nativeTestArgs,auditRun,serviceState,firstChange,sync,comparison,observationCache} from './rust-tram-run.mjs';
 
 const reply=(tick=0)=>({
   random_streams:{session:{seed:11,state:11,draws:0}},
@@ -50,6 +50,36 @@ test('input, physical steps and motion form part of every comparison',()=>{
   const unready=reply();
   unready.replay_checkpoint.start_synchronized=false;
   assert.throws(()=>serviceState(unready),/publication gate/);
+});
+
+test('only unordered retirement identities compare independently of their enumeration',()=>{
+  const s=reply(),a={slot:33,generation:3},b={slot:14,generation:3};
+  s.traffic.state.retired_source_ids=[a,b];
+  s.traffic.state.profiles=[a,b];
+  const before=serviceState(s);
+  s.traffic.state.retired_source_ids=[b,a];
+  assert.deepEqual(serviceState(s),before);
+  s.traffic.state.retired_source_ids=[b,{...a,generation:4}];
+  assert.notDeepEqual(serviceState(s),before);
+  s.traffic.state.retired_source_ids=[b,a];
+  s.traffic.state.profiles=[b,a];
+  assert.notDeepEqual(serviceState(s),before);
+});
+
+test('paired evidence has a byte cap and separates reference capture time',()=>{
+  const small=observationCache(1);
+  small.add(0,reply());
+  assert.equal(small.take(0),undefined);
+  const cache=observationCache();
+  cache.add(0,reply());
+  assert.deepEqual(JSON.parse(gunzipSync(cache.take(0))),reply());
+  assert.equal(cache.take(0),undefined);
+  const a={frames:11,headless:false,simulated_seconds:1,completed:60,
+    verification:{completed:60,checkpoints:9,observation_cache_ms:10},driving_ms:110};
+  const b={...a,headless:true,frames:0,driving_ms:50};
+  assert.equal(comparison(a,b).speedup,2);
+  assert.throws(()=>comparison(a,{...b,completed:50}));
+  assert.throws(()=>comparison(a,{...b,frames:1}));
 });
 
 test('compare actual responses and refuse a different action before sending it',async t=>{

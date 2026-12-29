@@ -15,11 +15,11 @@ import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
-import {auditRun,nativeTestArgs,sync} from './rust-tram-run.mjs';
+import {auditRun,nativeTestArgs,sync,comparison,observationCache} from './rust-tram-run.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {observeTram,passenger} from './rust-tram-passenger-check.mjs';
 
-async function relief({call,step,shot,id,before}){
+async function relief({call,step,shot,id,before,out,stops,limits,track}){
  const key=key=>call({op:'tram',key});
  const prior=await shot('boarding','eye');
  const check=s=>{
@@ -162,7 +162,9 @@ if(graphics)assert(/^--graphics=(auto|medium|high|ultra)$/.test(graphics),'unsup
 const headless=process.argv.includes('--headless');
 const record=process.argv.includes('--record');
 const replay=process.argv.find(a=>a.startsWith('--replay='));
-const parity=!!(record||replay);
+const pair=process.argv.includes('--compare');
+if(pair)assert(!record&&!headless&&!replay,'--compare starts both processes itself');
+const parity=!!(record||replay||pair);
 const witness=process.argv.find(a=>a.startsWith('--witness='));
 if(witness)assert(parity&&/^--witness=\d{1,8}$/.test(witness),'--witness=NUMBER needs a record or replay');
 const observeOnly=headless||parity;
@@ -172,12 +174,29 @@ if(observeOnly){
  if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
  if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
 }
-const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
+// A paired benchmark holds one game-lock lease through two successive
+// native processes. No scene, state, profile, port or pilot is reused.
+const observations=pair?observationCache():null;
+let lease;
+try{
+  const first=await run(headless,replay?.slice(9));
+  if(pair){
+    const second=await run(true,basename(first.out));
+    const measured=comparison(first.driving,second.driving);
+    writeFileSync(join(second.out,'comparison.json'),JSON.stringify(measured,null,2)+'\n');
+    console.log('Matched driving interval',JSON.stringify(measured));
+  }
+}finally{
+  lease?.out();
+}
+
+async function run(headless,from){
 const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
@@ -227,14 +246,16 @@ if(card){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench',menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?(headless?'Headless ':'Native ')+'line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+if(!lease){
+  lease=await checkIn('bench',pair?'Compare native and headless line 9 to '+stops.at(-1)[1]:menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?(headless?'Headless ':'Native ')+'line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+  await lease.take();
+}
 let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
 let tailBytes=0;
 const stop=()=>child?.kill();
 try{
- await lease.take();
  const server=createServer();
  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
  const {port}=server.address();
@@ -285,7 +306,7 @@ try{
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
  connected=true;
- const audit=parity?auditRun({out,from:replay?.slice(9),witness:witness?Number(witness.slice(10)):null,scenario:{
+ const audit=parity?auditRun({out,from,observations,witness:witness?Number(witness.slice(10)):null,scenario:{
    bank:basename(resolve(bank)),direction,early,miss,again,wetNight,graphics,hd,
    prior:prior?createHash('sha256').update(readFileSync(dest)).digest('hex'):null,
    timetable:createHash('sha256').update(readFileSync(resolve(bank,'praha_now','lines.json'))).digest('hex'),
@@ -487,7 +508,7 @@ try{
      const sha256=createHash('sha256').update(buf).digest('hex');
      appendFileSync(join(out,'routes.jsonl'),buf+'\n');
      return {bytes:buf.length,sha256};
-   },allServices:true,manualDriving:true,relief,platform});
+   },allServices:true,manualDriving:true,relief:args=>relief({...args,out,stops,limits,track}),platform});
  }
  await call({op:'shutdown'});
  assert.equal(await done,0);
@@ -513,6 +534,7 @@ try{
  process.off('SIGINT',stop);
  stop();
  await done;
- lease.out();
  if(tail.length)writeFileSync(join(out,'run-tail.log'),Buffer.concat(tail));
+}
+return {out,driving:report?.driving};
 }
