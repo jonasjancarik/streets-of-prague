@@ -101,6 +101,7 @@ pub struct Obstruction {
 pub enum ObstructionKind {
     Car,
     Piece,
+    Tram,
     Other,
 }
 #[derive(Clone, Copy, Debug)]

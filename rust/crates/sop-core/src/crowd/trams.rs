@@ -2,7 +2,7 @@
 //! ordinary crossing check would then wait forever for the stopped tram to
 //! pass. Move off the line at walking pace, keeping the route and the signal.
 //! No changes to the tram's obstacle tests, collisions or departure rules.
-use super::{Error, Person, Queries};
+use super::{Error, ObstructionKind, Person, Queries};
 use crate::trams::{MAX_TRAMS, Part};
 
 #[derive(Clone, Copy, Default)]
@@ -186,7 +186,7 @@ impl Approaches {
         // if the opposing vehicle has since pulled away.
         let mut cross_nose = |dir: [f64; 2]| {
             let [dx, dy] = dir.map(|v| v * stride);
-            if clear_step(q, [x, y], [x + dx, y + dy], height) {
+            if step_blocker(q, [x, y], [x + dx, y + dy], height).is_none() {
                 *exit = dir.map(|v| (v * 127.).round() as i8);
                 Some([dx, dy])
             } else {
@@ -242,45 +242,73 @@ impl Approaches {
         }
         // Fan out slightly along the platform. Try the other shoulder of
         // the escape path if a fence, parked vehicle or adjacent tram blocks it.
+        let mut against_tram = false;
         for along in [spread * 0.68 - 0.34, 0., 0.9, -0.9] {
             let stride = travel / (1. + along * along).sqrt();
             let dx = (right[0] + fx * along) * stride;
             let dy = (right[1] + fy * along) * stride;
-            if clear_step(q, [x, y], [x + dx, y + dy], height) {
-                return Some([dx, dy]);
+            match step_blocker(q, [x, y], [x + dx, y + dy], height) {
+                None => return Some([dx, dy]),
+                Some(ObstructionKind::Tram) if along == 0. => against_tram = true,
+                _ => {}
             }
+        }
+        // Once two trams have passed nose to nose the other *flank* can
+        // close the entire gap. It has no forward probes here any more.
+        // Return across the stationary nose only from clear space in front
+        // of it, while we ourselves hold its 1 m probe. Check every stride.
+        if against_tram
+            && stopped
+            && ahead >= 0.95
+            && (ahead - 1.).hypot(distance) < 1.69
+            && dot(right, second) >= -0.5
+            && let Some(step) = cross_nose(right.map(|v| -v))
+        {
+            return Some(step);
         }
         Some([0.; 2])
     }
 }
-fn clear_step(q: &Queries<'_>, [x, y]: [f64; 2], [nx, ny]: [f64; 2], height: Option<f64>) -> bool {
+fn step_blocker(
+    q: &Queries<'_>,
+    [x, y]: [f64; 2],
+    [nx, ny]: [f64; 2],
+    height: Option<f64>,
+) -> Option<ObstructionKind> {
     if q.blocked(nx, ny, 0.) || !q.charge() {
-        return false;
+        return Some(ObstructionKind::Other);
     }
-    let mut free = true;
+    let mut blocked = None;
     if let Err(e) = q.env.obstacles(nx, ny, 3., &mut |o| {
-        if !q.charge()
-            || o.height
-                .zip(height)
-                .is_some_and(|(z, h)| (z - h).abs() > 3.)
+        if !q.charge() {
+            blocked = Some(ObstructionKind::Other);
+            return;
+        }
+        if o.height
+            .zip(height)
+            .is_some_and(|(z, h)| (z - h).abs() > 3.)
         {
             return;
         }
         let d = (o.x - nx).hypot(o.y - ny);
         if d < o.radius + 0.42 && d < (o.x - x).hypot(o.y - y) {
-            free = false;
+            // A wall, other traffic or an exhausted query budget takes
+            // precedence over the tram-only fallback.
+            if blocked.is_none() || o.kind != ObstructionKind::Tram {
+                blocked = Some(o.kind);
+            }
         }
     }) {
         q.fault.set(Some(e));
-        return false;
+        return Some(ObstructionKind::Other);
     }
-    free
+    blocked
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crowd::{Environment, Obstruction, ObstructionKind};
+    use crate::crowd::{Environment, Obstruction};
     #[derive(Default)]
     struct Street {
         wall: bool,
@@ -288,10 +316,31 @@ mod tests {
         curve: bool,
         crossing: bool,
         pinch: Option<f64>,
+        passing: Option<f64>,
     }
+    // Front sections of lines 6 and 9 at Václavské náměstí. Their noses
+    // are already 18 m apart and the axes are just under 3 m apart.
+    const CARS: [(f64, f64, f64); 2] = [
+        (-2834.795716, 2514.619943, 0.967408674),
+        (-2841.656675, 2509.915251, -2.174587422),
+    ];
     impl Environment for Street {
         fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
-            if let Some(speed) = self.pinch {
+            if let Some(speed) = self.passing {
+                for (x, y, angle) in CARS {
+                    visit(
+                        std::array::from_fn(|i| {
+                            let d = 6.1 + 3.5 * i as f64;
+                            Part {
+                                x: x + d * angle.cos(),
+                                y: y + d * angle.sin(),
+                                angle,
+                            }
+                        }),
+                        speed,
+                    );
+                }
+            } else if let Some(speed) = self.pinch {
                 // Opposing cars 357 and 394 west of Anděl. Positions
                 // reconstructed from the two lead sections and tangents.
                 for (x, y, angle) in [
@@ -375,6 +424,24 @@ mod tests {
             _: f64,
             visit: &mut dyn FnMut(Obstruction),
         ) -> Result<(), Error> {
+            if let Some(speed) = self.passing {
+                for (x, y, angle) in CARS {
+                    for section in [0., -10.45, -20.90] {
+                        for i in [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85] {
+                            let d = section + i;
+                            visit(Obstruction {
+                                x: x + d * angle.cos(),
+                                y: y + d * angle.sin(),
+                                vx: speed * angle.cos(),
+                                vy: speed * angle.sin(),
+                                height: None,
+                                radius: 1.25,
+                                kind: ObstructionKind::Tram,
+                            });
+                        }
+                    }
+                }
+            }
             if self.car {
                 visit(Obstruction {
                     x: 1.,
@@ -547,6 +614,55 @@ mod tests {
                 assert_eq!(dir, [0; 2]);
             }
             assert!((at[1] - 1362.86).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn walkers_clear_both_stopped_noses_after_the_front_sections_have_passed() {
+        for (i, (start, slot)) in [
+            ([-2832.041305, 2520.937196], 1205),
+            ([-2844.005380, 2503.987180], 1044),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (x, y, a) = CARS[i];
+            let projection = |[px, py]: [f64; 2]| {
+                (
+                    (px - x) * a.cos() + (py - y) * a.sin() - 5.1,
+                    (px - x) * a.sin() - (py - y) * a.cos(),
+                )
+            };
+            let (f, side) = projection(start);
+            assert!((f - 1.).hypot(side) < 1.70 && side < -1.3);
+            for (speed, wall) in [(0., false), (0.5, false), (0., true)] {
+                let street = Street {
+                    passing: Some(speed),
+                    wall,
+                    ..Street::default()
+                };
+                let q = Queries::new(&street, 100_000);
+                let rail = Approaches::new(&q).unwrap();
+                let mut at = start;
+                let mut dir = [0; 2];
+                for _ in 0..180 {
+                    let [dx, dy] = rail
+                        .displacement(&q, at, 0, None, slot, 1.3, 1. / 60., &mut dir)
+                        .unwrap();
+                    assert!(dx.hypot(dy) <= 1.89 / 60.);
+                    at[0] += dx;
+                    at[1] += dy;
+                    let (forward, lateral) = projection(at);
+                    assert!(forward >= 0.95, "walked through the front");
+                    if speed > 0. || wall {
+                        assert!(lateral < -1.2 && dir == [0; 2]);
+                    }
+                }
+                if speed == 0. && !wall {
+                    assert!(projection(at).1 > 1.90, "walker {slot} stuck at {at:?}");
+                    assert_eq!(dir, [0; 2]);
+                }
+            }
         }
     }
 

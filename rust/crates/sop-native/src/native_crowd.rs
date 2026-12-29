@@ -170,6 +170,7 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
                 kind: match circle.kind {
                     sop_core::traffic::ObstacleKind::Car => crowd::ObstructionKind::Car,
                     sop_core::traffic::ObstacleKind::Piece => crowd::ObstructionKind::Piece,
+                    sop_core::traffic::ObstacleKind::Tram => crowd::ObstructionKind::Tram,
                     _ => crowd::ObstructionKind::Other,
                 },
             });
