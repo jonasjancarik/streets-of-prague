@@ -171,8 +171,9 @@ impl App {
         let Some(gpu)=&mut self.gpu else{return;};
         let layout=if self.start.screen.graphics_pending(){
             let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
+            let departure=self.start.screen.departure();
             let rows=self.start.screen.portrait_rows(true);
-            gpu.renderer.start_hud(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height,cs)
+            gpu.renderer.start_hud_with_duty(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height,cs,departure)
         }else if self.graphics_settings.manual.shortcut.is_some()&&!self.pause_menu.is_open(){
             let done=self.graphics_settings.manual.progress().unwrap_or(0);
             let line=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {

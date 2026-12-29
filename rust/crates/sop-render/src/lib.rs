@@ -1174,10 +1174,14 @@ impl Renderer {
         hud.state.layout()
     }
     pub fn start_hud(&mut self,lines:&[String],width:u32,height:u32,cs:bool)->Option<HudLayout>{
+        self.start_hud_with_duty(lines,width,height,cs,None)
+    }
+    pub fn start_hud_with_duty(&mut self,lines:&[String],width:u32,height:u32,cs:bool,departure:Option<sop_core::trams::line9::Departure>)->Option<HudLayout>{
         if self.start_poster_status().is_none_or(|s|s.quads==0){
             return self.hud_with_layout(lines,width,height);
         }
         let hud=self.hud.as_mut()?;
+        hud.state.start_duty(departure);
         if hud.state.update_start(lines,width,height,cs,self.start_poster.as_ref()?.entrance()).ok()? {
             let vertices=hud.state.vertices();
             self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));

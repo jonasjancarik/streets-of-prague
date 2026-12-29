@@ -188,6 +188,13 @@ impl State {
             self.valid = false;
         }
     }
+    pub(crate) fn start_duty(&mut self, departure: Option<sop_core::trams::line9::Departure>) {
+        if self.start_duty != departure {
+            self.start_duty = departure;
+            self.valid = false;
+        }
+    }
+
     pub(crate) fn update_start(
         &mut self,
         lines: &[String],
@@ -236,6 +243,12 @@ impl State {
         if changed {
             if !matches!(self.board,Some(board::Board::Beta(_))) && let Some([_,_,right,bottom])=self.status.panel {
                 menu_cover(&mut self.vertices, width, height, right, bottom);
+            }
+            if let Some(board::Board::Start(menu))=self.board
+                && let Some(dep)=self.start_duty
+                && let Some(edge)=menu.timetable_edge()
+            {
+                poster_trip::paint(&mut self.vertices,(width,height),edge,dep,cs,self.entrance[2]);
             }
             self.status.vertices = self.vertices.len();
         }

@@ -160,6 +160,10 @@ impl Menu {
             button,
         })
     }
+    pub(super) fn timetable_edge(self) -> Option<f32> {
+        (self.roster && !self.portrait).then_some(self.x + 57. * self.unit)
+    }
+
     fn role(self, row: usize) -> usize {
         let shifted = if row >= self.choices.first + self.choices.rows {
             self.choices.rows
@@ -529,6 +533,26 @@ fn roster_does_not_displace_settings_or_the_last_choice_on_native_posters() {
                 };
                 assert_eq!(m.roster, roster);
                 assert_eq!(m.tram, !roster);
+                if roster {
+                    use sop_core::trams::line9::{Departure, Direction};
+                    let old = state.vertices().len();
+                    state.start_duty(Some(Departure {
+                        direction: Direction::ToSpojovaci,
+                        minute: 485,
+                    }));
+                    assert!(state.update_start(&rows, w, h, true, [1.; 3]).unwrap());
+                    let count = state.vertices().len();
+                    if m.portrait {
+                        assert_eq!(count, old);
+                    } else {
+                        assert!(count > old + 2_000);
+                    }
+                    assert_eq!(state.layout().unwrap().row_rect(6), layout.row_rect(6));
+                    assert!(!state.update_start(&rows, w, h, true, [1.; 3]).unwrap());
+                    state.start_duty(None);
+                    assert!(state.update_start(&rows, w, h, true, [1.; 3]).unwrap());
+                    assert_eq!(state.vertices().len(), old);
+                }
                 for i in 6..6 + roles.len() + extra {
                     let [l, t, r, b] = layout.row_rect(i).unwrap();
                     assert!(

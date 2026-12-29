@@ -11213,10 +11213,11 @@ impl App {
             let illustrated = !self.start.screen.picker_open() && (self.start.screen.phase()==sop_app::start::Phase::Choosing
                 || gpu.renderer.start_poster_status().is_some_and(|s|s.quads!=0));
             let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
+            let departure=self.start.screen.departure();
             let rows = if illustrated||self.start.screen.picker_open(){self.start.screen.portrait_rows(ready)}else{self.start.screen.rows(ready)};
             let rows=self.pad_hints.rows(rows,self.pad.using_pad(),first);
             pointer_layout=if illustrated {
-                gpu.renderer.start_hud(rows,gpu.config.width,gpu.config.height,cs)
+                gpu.renderer.start_hud_with_duty(rows,gpu.config.width,gpu.config.height,cs,departure)
             }else{
                 gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height)
             };

@@ -16,6 +16,13 @@ previous start card. In Czech the actions are **Řídit tramvaj**, **Převzít
 | To Spojovací | Sídliště Řepy C | Spojovací B | 0–37 | 55 min |
 | To Sídliště Řepy | Spojovací A | Sídliště Řepy L | 38–75 | 56 min |
 
+On wider posters the [duty slip](../rust/crates/sop-render/src/hud_poster_trip.rs)
+shows eleven calls, including both stops at Nákladové nádraží Žižkov.
+The numbers are their positions in the full 38-stop working. The times
+come from the same clock table as the in-cab APEX. Changing direction
+or departure refreshes the slip. On narrow screens the menu keeps the
+departure controls and omits the print.
+
 The departure choices are game start times. [The timing data](tram-15t-references.md#journey-times-on-the-service-terminal)
 supply the intervals. The [dispatcher](../rust/crates/sop-core/src/trams/line9.rs)
 checks the stop order, platform codes and service frequency, phases the

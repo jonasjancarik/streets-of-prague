@@ -25,6 +25,8 @@ mod district;
 mod start;
 #[path="hud_poster_menu.rs"]
 mod poster_menu;
+#[path="hud_poster_trip.rs"]
+mod poster_trip;
 #[path="hud_beta.rs"]
 mod beta;
 #[path="hud_feedback.rs"]
@@ -283,6 +285,7 @@ pub(crate) struct State {
     transit: bool,
     placement:Option<HudPlacement>,
     start:Option<bool>,
+    start_duty:Option<sop_core::trams::line9::Departure>,
     entrance:[f32;3],
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
@@ -311,6 +314,7 @@ impl State {
             transit: false,
             placement:None,
             start:None,
+            start_duty:None,
             entrance:[1.;3],
             status: HudStatus::default(),
             offer: None,
