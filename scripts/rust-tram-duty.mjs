@@ -354,8 +354,9 @@ try{
    };
    writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
  };
- const step=card?(input,count)=>{
-   const run=c=>runner.step(c.input,c.count,{onReply});
+ const step=card?(input,count,betweenStops=false)=>{
+   const run=c=>runner.step(c.input,c.count,{onReply,
+     briefTramDrive:betweenStops&&headless&&!parity&&!deskOnly});
    const controls={op:'step',input,count};
    return audit?audit.next(controls,run):run(controls);
  }:runner.step;

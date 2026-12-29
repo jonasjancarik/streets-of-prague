@@ -84,7 +84,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    return (due-s.progress.clock%86400+129600)%86400-43200;
  };
  assert(Number.isInteger(booked)&&booked>=0&&booked<1440,'line 9 running card at relief');
- const advance=async (input,count)=>{s=await step(input,count);observeIncident();};
+ const advance=async (input,count,betweenStops=false)=>{s=await step(input,count,betweenStops);observeIncident();};
  const capture=async (label,view='eye')=>{s=await shot(label,view);observeIncident();};
  const lens=async (label,yaw,pitch,magnification,settle=12)=>{
    const fov=s.camera.fov;
@@ -1149,7 +1149,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          grade,mass:load.mass_kg,limits,separate,road:Math.min(sight.limit,rail?.limit??Infinity),waiting,
          bookedIn:diagram?(60*diagram[i].minute-s.progress.clock%86400+129600)%86400-43200:null,
          wet:manual().t15.wet,ceiling:working?ema.ceiling:Infinity,emergency:sight.emergency||rail?.emergency});
-       await advance({throttle,handbrake},ticks);
+       await advance({throttle,handbrake},ticks,!!working);
      }
    }
    assert.equal(actor().speed,0);

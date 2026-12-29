@@ -456,6 +456,10 @@ pub enum Command {
         /// Opt-in positive parked-drive transport; simulation and controls are unchanged.
         #[serde(default)]
         brief_owned_drive: bool,
+        /// Optional transport for a line 9 driver between calls. No change
+        /// to the input, fixed-step cadence or simulation owners.
+        #[serde(default)]
+        brief_tram_drive: bool,
         /// Opt-in positive single-tick ordinary Foot correctness transport.
         #[serde(default)]
         brief_product_step: bool,

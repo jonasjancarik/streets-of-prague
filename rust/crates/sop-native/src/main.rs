@@ -139,6 +139,7 @@ mod native_uia;
 #[cfg(any(not(windows),test))]
 mod native_speech;
 mod native_scripted_wait;
+mod native_tram_drive_reply;
 mod native_scripted_batch;
 mod native_replay_pump;
 mod native_replay_motion;
@@ -12066,7 +12067,7 @@ impl App {
     }
     // The SAME producers feed full replies and the existing exact compact
     // validation. No event/tick/refresh can intervene between this and fallback.
-    fn append_command_validation(&self,value:&mut serde_json::Value){
+    fn append_command_validation(&self,value:&mut serde_json::Value,brief_tram:bool){
         value["trams"] = self.tram_status();
         if self.options.watch_transit {
             value["waiting_view"]=serde_json::json!({"origin":self.waiting_view.platform,"approaching":self.waiting_view.target,"missing":self.waiting_view.missing});
@@ -12078,7 +12079,9 @@ impl App {
         value["settings"] = self.settings_status();
         value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
         value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
-        value["crowd"] = self.crowd_status();
+        value["crowd"] = if brief_tram {
+            self.tram_drive_crowd()
+        } else { self.crowd_status() };
         value["cycles"] = self.cycle_status();
         value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();value["boat"]=self.boat_status();
         value["player_vehicle"] = self.player_vehicle_status();
@@ -12139,6 +12142,10 @@ impl App {
         let step_reply=matches!(&command,Command::Step{..});
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
+        let brief_tram=matches!(&command,Command::Step{brief_tram_drive:true,brief_owned_drive:false,
+            brief_product_step:false,product_foot_guard:None,..})
+            && self.options.headless && self.options.scripted && !self.options.test_replay_trace
+            && self.options.trams && self.options.rapier_r2 && self.streaming.is_some();
         let brief_product=matches!(&command,Command::Step{brief_product_step:true,count:Some(1),..})
             &&self.options.scripted&&self.options.mute&&self.options.rapier_r1&&self.options.rapier_r2&&self.streaming.is_some();
         if self.options.test_wallet_trace {
@@ -12159,7 +12166,17 @@ impl App {
         if value.get("drive_telemetry").is_some() { return value; }
         let outer_status_at=(step_reply&&value.get("batch").is_some_and(serde_json::Value::is_object)).then(Instant::now);
         if value.get("game").is_some() {
-            self.append_command_validation(&mut value);
+            let compact=brief_tram && native_tram_drive_reply::candidate(&value);
+            self.append_command_validation(&mut value,compact);
+            if compact {
+                if native_tram_drive_reply::clean(&value) {
+                    self.complete_tram_drive_reply(&mut value);
+                    native_scripted_wait::record_outer_status(&mut value,outer_status_at);
+                    return value;
+                }
+                // Restore the ordinary crowd projection for the full error report.
+                value["crowd"] = self.crowd_status();
+            }
             native_scripted_wait::record_outer_status(&mut value,outer_status_at);
             if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}
             // Same Status refresh(0) and validation producers above; only the
