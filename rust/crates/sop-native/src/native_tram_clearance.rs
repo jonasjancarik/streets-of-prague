@@ -174,6 +174,14 @@ impl Clearance {
 
 // A tram can hold back from a busy crossing with the obstruction on
 // the far side. Only respond to its actual path, not a parallel line.
+// When every checked exit is blocked, give the next stopped driver
+// a turn. At Národní divadlo the first car in the roster was itself
+// waiting for another seated driver. Never preempt a moving manoeuvre.
+fn clearance_order(count: usize, after: Option<usize>) -> impl Iterator<Item = usize> {
+    let first = after.map_or(0, |i| i + 1);
+    (first..count).chain(0..first)
+}
+
 const SIGHT: u32 = 30;
 fn on_path(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
     (1..=SIGHT * 2).any(|n| {
@@ -319,18 +327,26 @@ impl State {
         }
         let old = next.request.take();
         next.next_scan = step + 15;
-        for (i, candidate) in nearby.peers.iter().enumerate() {
-            let Some(row) = candidate else { continue };
+        let after = old.filter(|r| r.crossing.is_none()
+            && step.saturating_sub(r.since) >= TURN_DELAY + REACTION)
+            .and_then(|r| nearby.peers.iter().position(|row| {
+                row.as_ref().is_some_and(|p| p.vehicle.id() == r.driver)
+            }));
+        for i in clearance_order(nearby.peers.len(), after) {
+            let Some(row) = &nearby.peers[i] else { continue };
             let vehicle = row.vehicle;
             let id = vehicle.id();
-            if row.intent.is_some() || !eligible(vehicle) || old.is_some_and(|r| r.driver != id) {
+            let retained = old.filter(|r| r.driver == id);
+            if row.intent.is_some() || !eligible(vehicle)
+                || (after.is_none() && old.is_some() && retained.is_none())
+            {
                 continue;
             }
             let c = &vehicle.car;
             let Some(height) = vehicle.support.height else {
                 continue;
             };
-            let mut request = if let Some(r) = old {
+            let mut request = if let Some(r) = retained {
                 if c.speed() > 1.4 || c.w.abs() > 0.12 || step.saturating_sub(r.since) > 60 * 60 {
                     continue;
                 }
@@ -475,6 +491,14 @@ mod tests {
         network::DriveGraph,
         traffic::{SpawnKind, SpawnOutcome, SpawnSampler, Traffic},
     };
+
+    #[test]
+    fn stalled_drivers_get_a_turn_without_skipping_the_previous_candidate() {
+        assert!(clearance_order(0, None).next().is_none());
+        assert!(clearance_order(4, None).eq([0, 1, 2, 3]));
+        assert!(clearance_order(4, Some(1)).eq([2, 3, 0, 1]));
+        assert!(clearance_order(4, Some(3)).eq([0, 1, 2, 3]));
+    }
 
     #[test]
     fn sight_follows_the_bend_to_the_far_side_of_the_slanska_crossing() {
