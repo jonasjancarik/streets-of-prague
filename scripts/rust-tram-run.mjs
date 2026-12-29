@@ -121,12 +121,14 @@ export function comparison(display,hidden){
     speedup:baseline/hidden.driving_ms};
 }
 
+const stepGroups=['inputs_random','world','road','people','trams','parked'];
+
 export function auditRun({out,from=null,scenario,witness=null,observations=null}){
   assert(witness===null||Number.isSafeInteger(witness)&&witness>=0,'invalid command number');
   if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
   const log='controls.jsonl';
   const file=join(out,log);
-  const manifest={version:4,sync,scenario};
+  const manifest={version:5,sync,scenario};
   const expected=from?readFileSync(join(out,'..',from,log),'utf8').trim().split('\n').map(s=>JSON.parse(s)):null;
   if(expected)assert.deepEqual(expected.shift(),manifest,'replay must use the recorded scenario');
   writeFileSync(file,JSON.stringify(manifest)+'\n',{flag:'wx'});
@@ -170,8 +172,12 @@ export function auditRun({out,from=null,scenario,witness=null,observations=null}
           diff.receipts={before:expected[number]?.receipts,after:receipts};
         }
         if(changed.includes('samples')&&samples){
-          const offset=samples.findIndex((value,i)=>value!==expected[number]?.samples?.[i]);
-          if(offset>=0)diff.firstDifferentStep=completed+offset+1;
+          const prior=expected[number]?.samples;
+          const offset=samples.findIndex((value,i)=>!isDeepStrictEqual(value,prior?.[i]));
+          if(offset>=0){
+            diff.firstDifferentStep=completed+offset+1;
+            diff.stepGroups=stepGroups.filter((_,k)=>samples[offset][k]!==prior?.[offset]?.[k]);
+          }
         }
         first??=diff;
         const gameplay=changed.filter(k=>k!=='residency'&&k!=='view');
@@ -201,8 +207,12 @@ export function auditRun({out,from=null,scenario,witness=null,observations=null}
       receipts.push([batch.completed,batch.reason]);
       if(!batch.completed)return;
       assert.equal(batch.controls_draws_state?.length,batch.completed,'omitted control trace');
-      for(const row of batch.controls_draws_state){
-        samples.push(createHash('sha256').update(JSON.stringify(row)).digest('base64url'));
+      assert.equal(batch.motion_trace?.length,batch.completed,'omitted motion trace');
+      for(const [i,row] of batch.controls_draws_state.entries()){
+        const motion=batch.motion_trace[i];
+        assert(Array.isArray(motion) && motion.length===stepGroups.length-1 &&
+          motion.every(s=>typeof s==='string' && /^[a-f0-9]{16}$/.test(s)),'invalid motion trace');
+        samples.push([createHash('sha256').update(JSON.stringify(row)).digest('base64url'),...motion]);
       }
     },
     async next(command,execute){

@@ -631,7 +631,10 @@ node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --headless 
 ```
 
 Both sides use the same initial time, starting-place draw, session seed,
-city, quality preset and native publication gate. Both ask for at most
+city, quality preset and native publication gate. The gate includes
+acknowledgement of live bus destination image work, since a pending
+caption can postpone a bus constructor and its random draws.
+Both ask for at most
 12 steps per request so a 250 ms wall budget does not normally split
 their publications. Every actual split and reason is retained. The
 ordinary long tests use the game's full allowance of up to 120 ticks.
@@ -644,7 +647,14 @@ collisions, weather, passengers and duty at each logical request,
 including the initial state in `initial.json.gz`. A handful of compressed
 snapshots at increasing intervals support field comparisons without
 recording the city every tick. Every accepted 1/60 s
-step has its own digest of the applied controls and random stream receipt.
+step records the applied controls and random stream receipt, plus five
+[read-only motion samples](../rust/crates/sop-native/src/native_replay_motion.rs)
+for the world, road vehicles, pedestrians, trams and parking. Each
+sample hashes the actual post-refresh values before JSON conversion.
+The public group diff reports `firstDifferentStep` and `stepGroups`
+even for a movement that cancels out before the next checkpoint. Use
+a single build for both sides. The compact motion hashes are diagnostic
+and their format can change between Rust versions.
 These samples include intermediate replies to a long request even when
 the other process split it differently. `first-difference.json` reports the first
 difference even in presentation or streaming metadata. A simulation

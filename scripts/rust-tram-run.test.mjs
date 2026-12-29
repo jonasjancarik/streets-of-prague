@@ -94,7 +94,8 @@ test('compare actual responses and refuse a different action before sending it',
   const action={op:'step',count:6,input:{throttle:1}};
   const receipt=(...frames)=>({batch:{
     completed:frames.length,
-    controls_draws_state:frames.map(n=>[{throttle:1},n,n*123])
+    controls_draws_state:frames.map(n=>[{throttle:1},n,n*123]),
+    motion_trace:frames.map(()=>Array(5).fill('a'.repeat(16)))
   }});
   for(const [name,source] of [[from,null],['copy',from]]){
     const a=create(name,source);
@@ -137,6 +138,18 @@ test('compare actual responses and refuse a different action before sending it',
   }),/samples/);
   const wrong=JSON.parse(readFileSync(join(dir,'between','first-difference.json')));
   assert.equal(wrong.simulation.firstDifferentStep,3);
+  assert.deepEqual(wrong.simulation.stepGroups,['inputs_random']);
+  const transient=create('walker');
+  transient.start(reply());
+  await assert.rejects(transient.next(action,()=>{
+    const r=receipt(1,2,3,4,5,6);
+    r.batch.motion_trace[3][2]='f'.repeat(16);
+    transient.receipt(r);
+    return reply(6);
+  }),/samples/);
+  const walker=JSON.parse(readFileSync(join(dir,'walker','first-difference.json')));
+  assert.equal(walker.simulation.firstDifferentStep,4);
+  assert.deepEqual(walker.simulation.stepGroups,['people']);
   const evidence=JSON.parse(readFileSync(join(dir,'motion','first-difference.json')));
   assert.equal(evidence.simulation.tick,6);
   assert.deepEqual(evidence.simulation.changed,['traffic']);

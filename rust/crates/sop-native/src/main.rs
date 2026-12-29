@@ -141,6 +141,7 @@ mod native_speech;
 mod native_scripted_wait;
 mod native_scripted_batch;
 mod native_replay_pump;
+mod native_replay_motion;
 mod native_scripted_fault;
 mod native_scripted_foot_guard;
 mod native_scripted_foot_guard_main;
@@ -12487,6 +12488,8 @@ impl App {
                 let foot_start = (self.options.test_replay_trace && count == 1 && !self.game.driving
                     && self.game.walker.flight.is_none()).then_some([self.game.walker.x,self.game.walker.y]);
                 let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
+                let mut motion_trace = (trace.is_some() && self.options.test_startup_publications.is_some())
+                    .then(|| Vec::with_capacity(usize::from(count)));
                 let mut wallets = self.options.test_wallet_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
@@ -12536,6 +12539,9 @@ impl App {
                     if let Some(trace) = &mut trace {
                         trace.push((self.replay_controls.take(),self.random.draws(),self.random.state()));
                     }
+                    if let Some(rows) = &mut motion_trace {
+                        rows.push(self.replay_motion());
+                    }
                     if let Some(rows) = &mut wallets {
                         rows.push(self.wallet_sample(true));
                     }
@@ -12582,6 +12588,9 @@ impl App {
                 }
                 if let Some(trace) = trace {
                     result["batch"]["controls_draws_state"] = serde_json::json!(trace);
+                    if let Some(rows) = motion_trace {
+                        result["batch"]["motion_trace"] = serde_json::json!(rows);
+                    }
                     if completed == 1 && !self.game.driving && self.game.walker.flight.is_none()
                         && let Some(before) = foot_start && let Some(world) = &self.streaming
                     {
