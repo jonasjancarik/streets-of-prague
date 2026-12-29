@@ -241,15 +241,11 @@ impl Tours {
     pub fn owns_graph(&self, graph: &WalkGraph) -> bool {
         graph.owns_identity(&self.graph)
     }
-    fn group_of(&self, id: CityActorId, serial: u64) -> Option<usize> {
+    pub(super) fn group_of(&self, id: CityActorId, serial: u64) -> Option<usize> {
         self.groups.iter().position(|g| {
             g.guide == Actor { id, serial }
                 || g.members.iter().any(|m| m.actor == Actor { id, serial })
         })
-    }
-    pub(super) fn same_group(&self, a: CityActorId, sa: u64, b: CityActorId, sb: u64) -> bool {
-        self.group_of(a, sa)
-            .is_some_and(|g| self.group_of(b, sb) == Some(g))
     }
     pub(super) fn grouped(&self, id: CityActorId, serial: u64) -> bool {
         self.group_of(id, serial).is_some()
