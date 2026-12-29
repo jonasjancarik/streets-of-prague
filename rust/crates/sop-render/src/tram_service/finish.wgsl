@@ -7,11 +7,11 @@ fn cab_daylight(i:TramOutput,n:vec3f,tag:u32)->vec3f {
     let cosine=dot(light_dir,n);
     if light.radiance.y<.066 || cosine<.002 || light_dir.y<.001 {return vec3f(0.);}
     // The displays carry instrument data instead of a heading. Their flat
-    // normal fixes the same frame, including the 0.913 rad terminal facet.
+    // normal fixes the same frame, including the 1.030 rad terminal facet.
     var axis=i.forward.xy;
     if tag==1u || tag==2u {
         let q=normalize(n.xz);
-        axis=select(-q,-.61136*q+.79135*vec2f(-q.y,q.x),tag==2u);
+        axis=select(-q,-.514819*q+.857299*vec2f(-q.y,q.x),tag==2u);
     }
     let dir=vec3f(dot(light_dir.xz,axis),light_dir.y,dot(light_dir.xz,vec2f(-axis.y,axis.x)));
     let on_grip=(tag>=66u && tag<=68u)||tag==80u||tag==102u;
@@ -50,6 +50,44 @@ fn cab_daylight(i:TramOutput,n:vec3f,tag:u32)->vec3f {
     let outside=i.world+light_dir*(min(travel,2.4)+.24);
     let street=source_cloud(outside)*source_sun_visibility(outside,light_dir);
     return light.radiance.xyz*(opening*street*cosine);
+}
+
+// Close views of 9326 and U12 have an ivory insert with a metal rim,
+// a pinhole, eight pairs of perforations and a small recessed window.
+// All distances below are in millimetres on the stationary APEX sheet.
+fn cab_terminal_trim(base:vec3f,mm:vec2f,px:f32,room:vec3f,shine:f32)->vec3f {
+    let q=mm-vec2f(254.,112.);
+    if abs(q.x)>23. || abs(q.y)>68. { return base; }
+    let aa=clamp(.65*px,.32,3.8);
+    let metal=room*vec3f(.29,.335,.366);
+    let seal=room*vec3f(.009,.009,.012);
+    let eye=q+vec2f(0.,48.);
+    let r=length(eye);
+    if r<18. {
+        let hilite=smoothstep(.15,.83,abs(dot(eye,vec2f(.9,-.436)))/max(1.,r));
+        let rim=metal*(.33+1.6*hilite+.42*shine);
+        let bevel=1.-smoothstep(.68-aa,.68+aa,abs(r-12.));
+        let lens=room*vec3f(.95,.86,.695)*(.91-.019*eye.y);
+        let cap=mix(lens,mix(seal,rim,bevel),smoothstep(8.7-aa,8.7+aa,r));
+        return mix(cap,base,smoothstep(14.-aa,14.+aa,r));
+    }
+    if q.y>27. {
+        let slot=abs(q-vec2f(0.,48.))-vec2f(11.,6.);
+        let sdf=length(max(slot,vec2f(0.)))+min(max(slot.x,slot.y),0.)-3.1;
+        let tint=smoothstep(43.,49.,q.y);
+        let window=room*mix(vec3f(.27,.31,.52),vec3f(.76,.753,.677),tint)+metal*shine;
+        let cut=mix(window,seal,smoothstep(-3.9-aa,-3.9+aa,sdf));
+        let rim=mix(cut,metal*.72,smoothstep(-1.3-aa,-1.3+aa,sdf));
+        return mix(rim,base,smoothstep(-aa,aa,sdf));
+    }
+    let port=length(q+vec2f(0.,26.));
+    let a=abs(q);
+    let rays=vec2f(max(a.x,a.y),min(a.x,a.y));
+    let fold=select(rays,vec2f(rays.x+rays.y,rays.x-rays.y)*.707107,rays.y>.414214*rays.x);
+    let pair=length(vec2f(abs(fold.x-9.)-3.2,fold.y));
+    let bore=min(port-2.6,pair-2.04);
+    let rim=(1.-smoothstep(.2,1.56+aa,abs(bore-.58)))*clamp(.03+.046*fold.y,0.,.12);
+    return mix(seal*.34,base+metal*rim,smoothstep(-aa,aa,bore));
 }
 
 fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
@@ -123,6 +161,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             cab_inside(i.uv,vec2f(1023.,30.),vec2f(222.,31.)) ||
             cab_inside(i.uv,vec2f(1019.,301.),vec2f(216.,21.)) ||
             cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)) ||
+            cab_inside(i.uv,vec2f(1346.,153.),vec2f(86.,77.)) ||
             cab_inside(i.uv,vec2f(1364.,294.),vec2f(98.,24.)));
         let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
         // A 1 mm line is subpixel at the driving distance. Recover its
@@ -203,7 +242,16 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let halo=1.-smoothstep(.72,2.18,rim);
                 glow=vec3f(.192,.002,.006)*halo*lamp_power;
             }
-            return (surface+day*(spill+sky*soft)+glow)*seam*falloff*occlusion;
+            var plate=surface+day*(spill+sky*soft)+glow;
+            if i.uv.x>=1256. {
+                let mm=(i.uv-vec2f(1256.,0.))*vec2f(370./280.,260./320.);
+                let lcd=abs(mm-vec2f(145.,125.))-vec2f(85.5,66.5);
+                let shade=smoothstep(-.4,6.,max(lcd.x,lcd.y));
+                let stop=smoothstep(19.,34.,length(mm-vec2f(330.,133.)));
+                plate=cab_terminal_trim(plate,mm,footprint*1000.,room,pow(shiny,23.));
+                plate*=mix(.48,1.,shade)*mix(.38,1.,stop);
+            }
+            return plate*seam*falloff*occlusion;
         }
         let k=tag-100u;
         let pushed=key && slot==k+1u;
@@ -466,8 +514,20 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let blue=select(vec3f(.04,.053,.064),vec3f(.115,.143,.163),ledge);
         let strip=.021*max(n.y,0.)+.084*pow(shiny,19.)+.027*fresnel;
         let contact=1.-.73*smoothstep(.689,.918,p.x);
-        let pad=select(.68+.32*under,contact,ledge);
-        return room*pad*(blue*(.81+.16*under+.095*fleck+.079*grain)+sky*strip);
+        var pad=select(.68+.32*under,contact,ledge);
+        var bounce=vec3f(0.);
+        if ledge {
+            // The rounded foot and the curved overhang of the APEX end
+            // meet the grey shelf. Use its local frame on the shelf only.
+            let d=p.xz-vec2f(.5698,.7046);
+            let q=vec2f(dot(d,vec2f(.514819,.857299)),dot(d,vec2f(-.857299,.514819)));
+            let span=clamp(q.y,-.19,.12);
+            let foot=length(q-vec2f(.036,span))-.0315;
+            let wing=length((q-vec2f(.084,.159))*vec2f(.59,1.));
+            pad*=mix(.21,1.,smoothstep(-.003,.033,foot))*(.62+.38*smoothstep(.011,.118,wing));
+            bounce=vec3f(.041,.003,.001)*(1.-smoothstep(.0,.105,wing))*max(n.y,0.);
+        }
+        return room*pad*(blue*(.81+.16*under+.095*fleck+.079*grain)+sky*strip+bounce);
     }
     if tag==228u {
         // Moulded aisle arm. UVs follow the axis of the hinged pad.

@@ -5,6 +5,7 @@ use super::*;
 
 const COAMING: u32 = 229;
 const TRAY: u32 = 230;
+const TRAY_TOP: f32 = -0.455;
 
 impl Mesh<'_> {
     pub(super) fn scuttle(&mut self) {
@@ -69,6 +70,33 @@ impl Mesh<'_> {
                 12,
             );
         }
+    }
+
+    // The terminal sits on a rounded foot under the red return. Cut
+    // the inboard end at the same mitre as the door group and finish
+    // the lower edge just inside the horizontal top of the cabinet.
+    pub(super) fn terminal_foot(&mut self) {
+        let half = width(3) as f32 * 0.0005;
+        let mitre = (0.5 * self.rot.angle_between(plate(2).1)).tan();
+        let up = (self.rot * Vec3::Y).y;
+        let mut last: Option<[u16; 2]> = None;
+        let mut column = |x, z, normal| {
+            let at = vec3(x, 0., z);
+            let low = (TRAY_TOP - 0.002 - self.base.y - (self.rot * at).y) / up;
+            let [c, d] = [low, -0.125]
+                .map(|y| self.vertex(vec3(x, y, z), normal, DARK, VINYL, [0.; 2], [0.; 3]));
+            if let Some([a, b]) = last {
+                self.emit(&[a, c, d, d, b, a]);
+            }
+            last = Some([c, d]);
+        };
+        column(0.0045, -half - 0.0045 * mitre, -Vec3::X);
+        for j in 0..=8 {
+            let (s, c) = (j as f32 * FRAC_PI_2 / 4.).sin_cos();
+            let n = vec3(-c, 0., s);
+            column(0.036 + 0.0315 * n.x, half - 0.065 + 0.0315 * n.z, n);
+        }
+        column(0.0675, -half - 0.0675 * mitre, Vec3::X);
     }
 
     pub(super) fn rack_shell(&mut self) {
@@ -153,7 +181,7 @@ impl Mesh<'_> {
                 (-0.476, 0.009, 1., 0.1),
                 (-0.464, 0.007, 0.94, 0.33),
                 (-0.458, 0.002, 0.68, 0.77),
-                (-0.455, -0.009, 0.12, 1.),
+                (TRAY_TOP, -0.009, 0.12, 1.),
             ]
             .map(|(y, d, a, b)| {
                 let pos = vec3(p.x, y, p.z) + n * d;
@@ -212,6 +240,33 @@ impl Mesh<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rounded_terminal_foot_meets_the_shelf_inside_the_return() {
+        let mut out = vec![bytemuck::Zeroable::zeroed(); 64];
+        let mut indices = [0u16; 96];
+        let (base, rot) = plate(3);
+        let mut mesh = Mesh {
+            out: &mut out,
+            indices: &mut indices,
+            n: 0,
+            count: 0,
+            base,
+            rot,
+        };
+        mesh.terminal_foot();
+        assert!(mesh.count > 0);
+        let mut before = f32::NEG_INFINITY;
+        for pair in mesh.out[..mesh.n].chunks_exact(2) {
+            let at = Vec3::from(pair[0].position);
+            let stop = Vec3::from(pair[1].position);
+            assert!((at.y - TRAY_TOP + 0.002).abs() < 0.0001);
+            assert!(stop.y > TRAY_TOP + 0.03);
+            let local = rot.conjugate() * (at - base);
+            assert!(local.z < width(3) as f32 * 0.0005 - 0.032);
+            before = before.max(local.z);
+        }
+        assert!(before > 0.15);
+    }
     #[test]
     fn scuttle_clears_the_entire_desk_from_the_driver_and_inspection_views() {
         let mut vertices = vec![bytemuck::Zeroable::zeroed(); VERTICES];

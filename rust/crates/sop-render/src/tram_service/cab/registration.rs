@@ -17,6 +17,10 @@ impl Photo {
         let (side, x, y, _, _) = key.key();
         let (origin, q) = plate(side);
         let point = origin + q * local(side, x, y, key.depth());
+        self.point_error(point, [u, v])
+    }
+
+    fn point_error(&self, point: glam::Vec3, [u, v]: [i32; 2]) -> f64 {
         let delta = (point - CENTRE).as_dvec3() * 1000.;
         let [x, y, z] = (delta + glam::DVec3::from(self.translation)).to_array();
         let [(sy, cy), (sp, cp), (sr, cr)] = self.angles.map(f64::sin_cos);
@@ -30,6 +34,12 @@ impl Photo {
     }
 }
 
+const WIDE: Photo = Photo {
+    translation: [1275.09, -930.38, 102.55],
+    angles: [0.0852, 0.5081, 0.0457],
+    focal: 1385.23,
+};
+
 #[test]
 fn split_desk_tracks_both_service_car_photos() {
     use Button::*;
@@ -38,11 +48,7 @@ fn split_desk_tracks_both_service_car_photos() {
         angles: [0.0574, 0.5936, 0.0472],
         focal: 1476.53,
     };
-    let wide = Photo {
-        translation: [1275.09, -930.38, 102.55],
-        angles: [0.0852, 0.5081, 0.0457],
-        focal: 1385.23,
-    };
+    let wide = WIDE;
     // Two extreme switches are outside the nearer frame.
     let picks = [
         (Functions, Some([1068, 601]), [1047, 786]),
@@ -330,6 +336,60 @@ fn door_view_of_9326_projects_the_real_controls() {
     let rms = (sum / picks.len() as f64).sqrt();
     eprintln!("{} key centres on 9326, {rms:.2} px RMS", picks.len());
     assert!(rms < 11., "{rms:.2} px RMS");
+    check_apex(panel);
+}
+
+fn check_apex(mut panel: super::Panel) {
+    use Button::*;
+    // Real picture corners clockwise from the top left. U12 coordinates
+    // are at 1280 × 960, K at the native 1024 × 682. Read the actual quad.
+    let u12 = [[1074, 636], [1167, 687], [1133, 752], [1043, 699]];
+    let k = [[772., 241.], [822., 291.], [772., 356.], [728., 302.]];
+    let mut mesh = vec![bytemuck::Zeroable::zeroed(); super::VERTICES];
+    super::fill(&mut mesh);
+    let mut count = 0;
+    let (mut front, mut side) = (0., 0.);
+    for v in mesh[..super::UNIQUE].iter().filter(|v| v.glow == 2.) {
+        let i = match v.uv {
+            [0., 0.] => 0,
+            [1., 0.] => 1,
+            [1., 1.] => 2,
+            [0., 1.] => 3,
+            _ => panic!("APEX uv"),
+        };
+        let p = glam::Vec3::from(v.position);
+        let err = WIDE.point_error(p, u12[i].map(|n| (3 * n + 1) / 2)) / 1.5;
+        let q = panel.clip * p.as_dvec3().extend(1.);
+        let dx = (1. + q.x / q.w) * 512. - k[i][0];
+        let dy = (1. - q.y / q.w) * 341. - k[i][1];
+        front += err * err;
+        side += dx * dx + dy * dy;
+        count += 1;
+    }
+    assert_eq!(count, 4);
+    let (front, side) = ((front / 4.).sqrt(), (side / 4.).sqrt());
+    eprintln!("APEX corners U12 {front:.2} px, K {side:.2} px RMS");
+    assert!(front < 10. && side < 16.);
+    for key in [
+        ApexDispatch,
+        ApexMenu,
+        ApexAnnounce,
+        ApexStop,
+        ApexDestination,
+        ApexTraffic,
+        ApexVehicle,
+        ApexOperations,
+    ] {
+        panel.dispatch = matches!(key, ApexTraffic | ApexVehicle | ApexOperations);
+        let (facet, x, y, w, h) = key.key();
+        assert_eq!(facet, 3);
+        assert!(
+            2 * (x - 145).abs() + w <= 156 && 2 * (y - 125).abs() + h <= 118,
+            "outside glass: {key:?}"
+        );
+        let [x, y] = panel.centre(key).unwrap();
+        assert_eq!(panel.hit(x, y), Some(key));
+    }
 }
 
 #[test]

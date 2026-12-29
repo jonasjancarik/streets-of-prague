@@ -328,7 +328,8 @@ impl Mesh<'_> {
             // Seamed black bolster under the continuous top moulding.
             let rails = self.n;
             let begin = if side == -3 { 0.015 } else { 0. };
-            let end = if side == 3 { 0.015 } else { 0. };
+            // The APEX rail disappears inside the curved return.
+            let end = if side == 3 { 0.037 } else { 0. };
             self.tube(
                 vec3(-0.006, -0.146, -w * 0.5 + begin),
                 vec3(-0.006, -0.146, w * 0.5 - end),
@@ -347,7 +348,8 @@ impl Mesh<'_> {
                 }
                 let margin = match side {
                     0 => 0.008,
-                    -3 | 3 if d == side.signum() => 0.032,
+                    -3 if d == -1 => 0.032,
+                    3 if d == 1 => 0.037,
                     1 => 0.009,
                     -1 | 2 if d == 1 => 0.0105,
                     _ => 0.015,
@@ -358,9 +360,15 @@ impl Mesh<'_> {
                     1 => 0.136,
                     -1 => 0.128,
                     2 if d == -1 => 0.125,
+                    3 if d == 1 => 0.087,
+                    3 => 0.112,
                     _ => 0.108,
                 };
-                let bottom = if side == 0 { -0.066 } else { -0.112 };
+                let bottom = match side {
+                    0 => -0.066,
+                    3 => -0.115,
+                    _ => -0.112,
+                };
                 for y in [bottom, top] {
                     self.face(
                         vec3(-0.0012, y, z),
@@ -625,6 +633,10 @@ impl Mesh<'_> {
         // of the driver's knee space and follow the mitres on the rail.
         for side in -3i32..=3 {
             (self.base, self.rot) = plate(side);
+            if side == 3 {
+                self.terminal_foot();
+                continue;
+            }
             let start = self.n;
             self.extrusion(
                 vec3(0.036, -0.160, 0.),
@@ -979,7 +991,7 @@ impl Mesh<'_> {
             Vec3::Y * 0.284,
             BLACK,
             57,
-            [1293., 82., 160., 142.],
+            [1266., 82., 160., 142.],
         );
         for x in [18, 502] {
             for y in [22, 571] {
@@ -1052,12 +1064,12 @@ pub(super) fn fill(vertices: &mut [Vertex]) -> [(u32, u32); super::super::CAB_RA
     m.equipment();
     (m.base, m.rot) = plate(3);
     m.block(
-        local(3, 145, 124, 0.001),
-        vec3(0.005, 0.151, 0.205),
+        local(3, 145, 125, 0.001),
+        vec3(0.005, 0.133, 0.171),
         DARK,
         SEAL,
     );
-    m.face(local(3, 145, 124, 0.0045), 0.180, 0.132, BLACK, 2);
+    m.face(local(3, 145, 125, 0.0045), 0.156, 0.118, BLACK, 2);
     let traveller = m.count as u32;
     m.traveller();
     let pane = m.count as u32;

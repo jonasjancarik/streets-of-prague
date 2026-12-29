@@ -362,14 +362,13 @@ export async function paint({font,width,height,stops,density}){
   button('TurnLeft',204,197,23,34);button('TurnRight',232,197,23,34);
   label('SMĚROVKY',218,229,5.65);
 
-  plate(3,346);
-  box(145,124,212,159,7,key,'#777',1.1);
-  box(145,124,206,153,6,black,'#272727');
-  tactile(null,269,77);
-  for(let i=0;i<5;i++)for(let j=0;j<4;j++)box(264+j*3,98+i*3,1.15,1.15,.5,black);
-  box(266,141,20,14,2,key,'#888');box(266,141,14,9,1,ink);box(266,137,7,2,1,'#555');
-  label('NOUZOVÁ BRZDA',302,205,5.9,57);
-  button('Emergency',302,172,44);
+  plate(3,370);
+  // U12 and the right wing of 9326. The small round insert, perforations
+  // and lower window next to the glass are shaded in finish.wgsl.
+  box(145,125,179,141,7,key,'#777',1.1);
+  box(145,125,173,135,6,black,'#272727');
+  label('NOUZOVÁ BRZDA',329,164,5.9,57);
+  button('Emergency',329,131,44);
   buttons.Rescue=[-3,46,171,44,44];
   buttons.Bell=[6,0,0,31,31];
   buttons.Grip=[6,0,0,76,44];
@@ -388,7 +387,7 @@ export async function paint({font,width,height,stops,density}){
 
   // APEX. These texels sit under the opaque centre glass, separated
   // from its exposed frame by a gutter for filtered and mipmapped edges.
-  label('APEX',61,210,7.8,29,'#aaa',500);
+  label('APEX',73,203,7.8,29,'#aaa',500);
   g.setTransform(s,0,0,s,260*s,64*s);
   g.fillStyle='black';g.fillRect(0,0,256,192);
   const fields=['Příští zastávka','Cílová zastávka'];
@@ -411,13 +410,13 @@ export async function paint({font,width,height,stops,density}){
       path('M-4 -3H4M-4 0H4M-4 3H4',ink,1.2);
     }else symbol('speaker',0,0,.91);
     g.restore();
-    button(touch[k],Math.round(55+x*180/256),176,56,22);
+    button(touch[k],Math.round(67+x*156/256),171,49,21);
   }
-  button('ApexStop',115,71,120,23);
-  button('ApexDestination',115,96,120,23);
+  button('ApexStop',119,78,104,21);
+  button('ApexDestination',119,100,104,21);
   // Alternative targets on the same glass when the dispatch menu is open.
   ['ApexTraffic','ApexVehicle','ApexOperations'].forEach((name,j)=>
-    button(name,145,71+25*j,169,22));
+    button(name,145,78+22*j,146,20));
 
   // Equipment rack below the terminal. Use the unprinted upper-right
   // corner of the wiper panel and the hidden patch behind the APEX glass.
@@ -448,7 +447,9 @@ export async function paint({font,width,height,stops,density}){
     box(x,y,7.8,7.8,4,black,ink,.5);
     label([['A','≈','❄','≋'],['A','I','II','III'],['A','↑','↕','↓'],['','','→','↺']][j][k],x,y,6,6.6);
   }
-  g.setTransform(s,0,0,s,1293*s,82*s);
+  // A separate patch in the unprinted area behind and left of the LCD.
+  // Mask it from the surrounding graphite on the APEX sheet.
+  g.setTransform(s,0,0,s,1266*s,82*s);
   g.fillStyle='black';g.fillRect(0,0,160,142);
   function stack(x,y,legend,hotKey){
     box(x,y,24,33,5,'#767676',ink,.85);

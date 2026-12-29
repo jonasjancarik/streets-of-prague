@@ -185,6 +185,28 @@ camera to 33 control centres gave an RMS image error of about 6 px on
 the desk. That fit is specific to the desk. Use the other views to check
 the seat position and depth separately.
 
+### APEX and outboard return
+
+Compare the [whole cab, U12](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani12.jpg)
+with [car 9326 from the door](https://k-report.net/foto/i012703.jpg).
+At 1280 × 960 the glass corners in U12 are near (1074, 636), (1167, 687),
+(1133, 752) and (1043, 699), clockwise. The ivory insert, eight pairs of
+small holes and lower window run down the right of the screen. The
+emergency button overlaps the outer curve in perspective. In 9326 the
+lower opening looks different. The game uses U12 there. The foot of
+the terminal curves under the red housing and meets the cabinet top.
+
+The [PID equipment list, 16 March 2026](https://pid.cz/wp-content/uploads/system/sk_tram/ois/SK_tram_Seznam_certifikovanych_zarizeni_TRAM_2026-03-16.pdf)
+lists the Apex SBR03 for the 15T and a DT-09 on IBIS. See the
+[DPP operating display on p. 12](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=12)
+for field names and order. The 370 mm sheet, 1.030 rad fold, 156 × 118 mm
+glass and spacing of the fittings are estimates from the images.
+The [projection test](../rust/crates/sop-render/src/tram_service/cab/registration.rs)
+uses the four mesh corners in both views and tests the eight on-screen
+targets in their two menu states. The measured corner RMS is 8.38 px in
+U12 and 13.81 px in the 1024 × 682 door view. Lens distortion, perspective
+and the hand-picked locations limit precision.
+
 ### Lower panel, handset and shelf
 
 Use the lower right of [U7](https://www.usporne.info/wp-content/uploads/2021/12/tramvaj-skoda-15t-ovladani7.jpg)
