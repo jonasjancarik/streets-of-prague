@@ -207,7 +207,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let coat=(.003+.009*side)*(1.-.59*ink_lit)+.002*grain;
             // The broad wash from the upper glass falls across several
             // adjacent sheets. Keep it continuous over the panel joints.
-            let softbox=1.-smoothstep(.0,.43,abs(abs(p.z+.084*lateral)-.218));
+            let softbox=1.-smoothstep(.0,.394,abs(abs(p.z+.084*lateral)-.218));
             let sky_wash=(.008+.063*softbox)*(1.-smoothstep(.08,.72,film.y));
             let spill=sky*(coat+.017*side+.009*chamfer+window)+lip+
                 vec3f(.90,.92,1.)*sky_wash*(1.-.52*ink_lit)+
@@ -242,7 +242,17 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let halo=1.-smoothstep(.72,2.18,rim);
                 glow=vec3f(.192,.002,.006)*halo*lamp_power;
             }
-            var plate=surface+day*(spill+sky*soft)+glow;
+            // The side window reflects from the grey foil below ŘÍZENÍ
+       // differently than from bare graphite on the same panel. Keep
+       // the grey substrate and the white screen print separate even
+       // in the filtered texels inside small lettering (U5 and U9).
+       let wing=smoothstep(.204,.519,-p.z);
+       let grey=satin*(1.-ink_lit);
+       let foil_light=1.-grey*day*(.035+.276*wing);
+       // Ink in the R8 atlas tops out at 232/255. Recover the white
+       // end of its coverage ramp only on labels, never on a lit key.
+       let white=ink_lit*day*(.196+.108*(1.-ink_lit));
+       var plate=(surface+day*(spill+sky*soft))*foil_light+white*surround+glow;
             if i.uv.x>=1256. {
                 let mm=(i.uv-vec2f(1256.,0.))*vec2f(370./280.,260./320.);
                 let lcd=abs(mm-vec2f(145.,125.))-vec2f(85.5,66.5);
@@ -501,8 +511,11 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let weave=cos(2390.*(k.x+k.y))*cos(2390.*(k.x-k.y));
         let twill=weave*(1.-smoothstep(.00046,.00174,footprint));
         let lacquer=vec3f(.018,.016,.017)*(1.+grain*.052+.4*twill);
-        let glint=.036*pow(shiny,72.)+.156*stripe+.055*skyline+.022*fresnel;
-        return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.164*twill);
+        // The bar sits under the projecting ledge. Most of the window
+        // misses the clear coat. The narrow light across it breaks at
+        // the yarns on a closer glance down at the door controls.
+        let glint=.021*pow(shiny,72.)+.036*stripe+.016*skyline+.014*fresnel;
+        return lacquer*room+glint*(sky*day+warm*.39*cabin)*(1.+.47*twill);
     }
     if tag==229u || tag==230u {
         // Rolled dashboard return, continuous up to the rubber glass seal.
@@ -961,7 +974,21 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         return i.c*room*.48+vec3f(.013)*max(n.y,0.)*day;
     }
     let vinyl=tag==7u||tag==5u;
-    let polished=tag==6u||tag==79u;
+    if tag==6u {
+        // Rolled red lacquer. A skylight reflected in the clear coat
+        // does not get multiplied by a second dose of direct sun.
+        // Keep a thin highlight along the curved shoulder and a dark
+        // return under the lip, as seen from behind the seat in U7.
+        let up=reflection.y;
+        let window=smoothstep(.07,.53,up)*(1.-smoothstep(.58,.93,up));
+        let strip=1.-smoothstep(.011,.058,abs(up-.36));
+        let clear=.008+.018*window+.082*strip+.105*fresnel;
+        let curve=.45+.55*smoothstep(-.76,.39,n.y);
+        let pigment=i.c*vec3f(.614,.55,.72)*curve*(1.+grain*.045);
+        let glint=pow(shiny,82.);
+        return pigment*room+(sky*day+warm*cabin)*clear+direct*.213*glint;
+    }
+    let polished=tag==79u;
     let rough=select(select(.2,.31,vinyl),.12,polished);
     let strength=select(select(.045,.047,vinyl),.181,polished);
     let spec=pow(shiny,1./(rough*rough));
@@ -971,10 +998,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
     let line=1.-smoothstep(.019,.063,abs(reflection.y-.36));
     let clearcoat=select(0.,.019*smoothstep(.02,.84,reflection.y)+.016*pow(shiny,7.)+.087*line,polished);
     let bump=select(grain*rough*.54,.047*grain+.077*nick,vinyl);
-    // The thin rolled edge reflects skylight. The downward-facing
-    // return remains in the shadow of that roll.
-    let curve=select(1.,.51+.49*smoothstep(-.76,.39,n.y),tag==6u);
-    let base=select(i.c,i.c*vec3f(.695,.55,.72)*curve,polished);
+    let base=select(i.c,i.c*vec3f(.695,.55,.72),polished);
     let surface=base*(1.+bump)+sky*clearcoat*day;
     return (surface*room+sky*gloss*day+warm*gloss*cabin+
         direct*gloss*select(.26,.91,polished))*ao;
