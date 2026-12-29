@@ -165,7 +165,7 @@ fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
 
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
-    postovka(true, Some(950.0));
+    postovka(true, Some(950.13));
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
         if stop_start == Some(frame - 180) {
             assert!(prior.speed() < 0.1);
             let (x, y, h, tolerance) = if queue {
-                (-8268.1505, 949.2286, -0.91374, 1.5)
+                (-8268.1505, 949.2286, -0.91374, 0.5)
             } else {
                 (-8268.708, 947.173, -1.222, 3.)
             };
@@ -284,7 +284,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
             );
             assert!(d < tolerance);
             if queue {
-                assert!((prior.h - h).abs() < 0.4);
+                assert!((prior.h - h).abs() < 0.12);
             }
         }
         // In the other order the car is in view well before the
@@ -299,7 +299,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
                 prior.y < at && yield_start.is_none_or(|start| frame < start + 90)
             }
         });
-        if restart && queue && !waiting && prior.y < 958. {
+        if restart && queue && !waiting && prior.y < 953.4 {
             // Recreate the observed approach heading through steering
             // and braking. Do not write a position to the physical bus.
             let mut request = traffic.bus_agent(bus).unwrap().motion_intent();
