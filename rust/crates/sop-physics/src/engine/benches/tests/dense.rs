@@ -114,8 +114,10 @@ fn t15_standing_and_rigid_rows_share_paid_slots() {
     };
     assert_eq!(
         NATIVE_R2_PROP_CAPACITY,
-        BASE_PROP_CAPACITY + wire_poles::CAPACITY + lamp_posts::CAPACITY + sign_posts::CAPACITY
+        BASE_PROP_CAPACITY + wire_poles::CAPACITY + lamp_posts::CAPACITY + sign_posts::NATIVE_SLOTS
     );
+    assert_eq!(NATIVE_R2_PROP_CAPACITY, 160);
+    assert_eq!(sign_posts::CAPACITY, 128);
     assert!(
         matches!(
             Scene::new(2, index.clone(), assets.clone(), limits),

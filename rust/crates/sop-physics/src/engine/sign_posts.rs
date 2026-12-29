@@ -13,7 +13,11 @@ pub struct LiveSource<'a> {
 use std::{mem::size_of, sync::Weak};
 /// (detached, actual rigid delta, sleeping).
 pub type PostState = (bool, [[f32; 4]; 4], bool);
-pub const CAPACITY: usize = 64;
+/// The native arena prepays this many slots as part of its 160 shared props.
+/// Keep a wider identity bank for detached signs along long city runs. Each
+/// extra post still needs a free slot in that exact same physical arena.
+pub const NATIVE_SLOTS: usize = 64;
+pub const CAPACITY: usize = 2 * NATIVE_SLOTS;
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {

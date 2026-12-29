@@ -64,11 +64,10 @@ pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
 /// Same finite Native page-owner ceiling; item room does not grant shape bytes.
 pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
-/// Original bin/board/bench bank and the three already admitted32-post families.
-/// Cache49 can lend spare aggregate slots to the wider street furniture
-/// catalogue. Bins and boards retain their existing shared bank.
+/// Keep the 160-slot physical arena. As for furniture, the sign roster may
+/// borrow a free aggregate slot without reserving any new rigid bodies.
 pub const BASE_PROP_CAPACITY:usize=32;
-pub const NATIVE_R2_PROP_CAPACITY:usize=BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+sign_posts::CAPACITY;
+pub const NATIVE_R2_PROP_CAPACITY:usize=BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+sign_posts::NATIVE_SLOTS;
 /// A finite host memory contract, independent of solver/actor/source rules.
 /// Scene::new always selects Shared; only an explicitly funded host opts in.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]

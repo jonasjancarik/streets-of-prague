@@ -69,6 +69,17 @@ export function selfTest(){
       contacts.boards.capacity=64;
       contacts.boards.same_prop_pool=160;
       assert.equal(sceneBudget(contacts),192*M);checkLocalR2({physics:contacts});
+      const signs=structuredClone(contacts);
+      signs.boards.active=[];signs.benches.active=[];
+      signs.traffic_sign_posts={active:Array(128).fill({}),same_prop_pool:128};
+      checkLocalR2({physics:signs});
+      for(const mutate of [s=>delete s.traffic_sign_posts.same_prop_pool,
+        s=>s.traffic_sign_posts.same_prop_pool=64,
+        s=>{s.traffic_sign_posts.active.push({});s.poses.pop()},
+        s=>{s.benches.active.push({});s.scene.props++}]){
+        const bad=structuredClone(signs);mutate(bad);
+        assert.throws(()=>checkLocalR2({physics:bad}));
+      }
       const dense=structuredClone(contacts),more=602453728-192*M;
       dense.supplementary_shape_credit_bytes=more;
       dense.reservation_bytes+=more;dense.shape_reservation_limit_bytes+=more;
