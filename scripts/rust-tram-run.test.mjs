@@ -56,11 +56,26 @@ test('compare actual responses and refuse a different action before sending it',
     return auditRun({out,from:baseline,scenario:{direction:'out'}});
   };
   const action={op:'step',count:6,input:{throttle:1}};
+  const receipt=(...frames)=>({batch:{
+    completed:frames.length,
+    controls_draws_state:frames.map(n=>[{throttle:1},n,n*123])
+  }});
   for(const [name,source] of [[from,null],['copy',from]]){
     const a=create(name,source);
     a.start(reply());
-    await a.next(action,async c=>{assert.deepEqual(c,action);return reply(6);});
-    assert.equal(a.finish().checkpoints,2);
+    await a.next(action,async c=>{
+      assert.deepEqual(c,action);
+      if(!source)a.receipt(receipt(1,2,3,4,5,6));
+      else {
+        a.receipt(receipt(1,2));
+        a.receipt(receipt());
+        a.receipt(receipt(3,4,5,6));
+      }
+      return reply(6);
+    });
+    const check=a.finish();
+    assert.equal(check.checkpoints,2);
+    assert.equal(check.completed,6);
   }
   const input=create('different');
   input.start(reply());
@@ -71,7 +86,18 @@ test('compare actual responses and refuse a different action before sending it',
   sim.start(reply());
   const result=reply(6);
   result.traffic.poses[0].x+=.001;
-  await assert.rejects(sim.next(action,()=>result),/traffic/);
+  await assert.rejects(sim.next(action,()=>{
+    sim.receipt(receipt(1,2,3,4,5,6));
+    return result;
+  }),/traffic/);
+  const mid=create('between');
+  mid.start(reply());
+  await assert.rejects(mid.next(action,()=>{
+    mid.receipt(receipt(1,2,30,4,5,6));
+    return reply(6);
+  }),/samples/);
+  const wrong=JSON.parse(readFileSync(join(dir,'between','first-difference.json')));
+  assert.equal(wrong.simulation.firstDifferentStep,3);
   const evidence=JSON.parse(readFileSync(join(dir,'motion','first-difference.json')));
   assert.equal(evidence.simulation.tick,6);
   assert.deepEqual(evidence.simulation.changed,['traffic']);

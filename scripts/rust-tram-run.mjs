@@ -2,6 +2,7 @@
 // snapshots back to the program. Only controller actions are replayed.
 import assert from 'node:assert/strict';
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
@@ -57,7 +58,7 @@ export function serviceState(s) {
 export function firstChange(before,after){
   if(!before)return ['extra command'];
   const result=[];
-  for(const key of ['command','name','tick','inputs','effective']){
+  for(const key of ['command','name','tick','inputs','effective','samples']){
     if(!isDeepStrictEqual(before[key],after[key]))result.push(key);
   }
   for(const key of new Set([...Object.keys(before.groups),...Object.keys(after.groups)])){
@@ -70,22 +71,33 @@ export function auditRun({out,from=null,scenario}){
   if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
   const log='controls.jsonl';
   const file=join(out,log);
-  const manifest={version:1,sync,scenario};
+  const manifest={version:2,sync,scenario};
   const expected=from?readFileSync(join(out,'..',from,log),'utf8').trim().split('\n').map(s=>JSON.parse(s)):null;
   if(expected)assert.deepEqual(expected.shift(),manifest,'replay must use the recorded scenario');
   writeFileSync(file,JSON.stringify(manifest)+'\n',{flag:'wx'});
-  let active=false,number=0,first=null;
+  let active=false,number=0,first=null,completed=0;
+  // A logical step can be split by a CPU budget or real support holds.
+  // Compare the actual controls and random stream after every accepted
+  // fixed tick independently of where these receipts happened to split.
+  let samples=null;
   const note=(command,s)=>{
     const state=serviceState(s);
     // Preserve one starting witness so different initial conditions can
     // be traced to individual fields without recording the city every tick.
     if(!number)writeFileSync(join(out,'initial.json.gz'),gzipSync(JSON.stringify(state)));
-    const current={command,...checkpoint(String(number),state,command,s.game.paused)};
+    if(command.op==='step'){
+      assert.equal(samples.length,command.count,'incomplete control trace');
+    }
+    const current={command,samples,...checkpoint(String(number),state,command,s.game.paused)};
     appendFileSync(file,JSON.stringify(current)+'\n');
     if(expected){
       const changed=firstChange(expected[number],current);
       if(changed.length){
         const diff={number,tick:current.tick,command,changed};
+        if(changed.includes('samples')&&samples){
+          const offset=samples.findIndex((value,i)=>value!==expected[number]?.samples?.[i]);
+          if(offset>=0)diff.firstDifferentStep=completed+offset+1;
+        }
         first??=diff;
         const gameplay=changed.filter(k=>k!=='residency'&&k!=='view');
         if(number===first.number||gameplay.length){
@@ -97,12 +109,23 @@ export function auditRun({out,from=null,scenario}){
       }
     }
     number++;
+    completed+=samples?.length??0;
+    samples=null;
   };
   return {
     start(s){
       assert(!active);
       active=true;
       note({op:'initial'},s);
+    },
+    receipt({batch}){
+      if(!active)return;
+      assert(samples,'unexpected fixed-step receipt');
+      if(!batch.completed)return;
+      assert.equal(batch.controls_draws_state?.length,batch.completed,'omitted control trace');
+      for(const row of batch.controls_draws_state){
+        samples.push(createHash('sha256').update(JSON.stringify(row)).digest('base64url'));
+      }
     },
     async next(command,execute){
       if(!active)return execute(command);
@@ -117,6 +140,7 @@ export function auditRun({out,from=null,scenario}){
         }
       }
       const accepted=expected?expected[number].command:input;
+      if(input.op==='step')samples=[];
       const s=await execute(accepted);
       note(accepted,s);
       return s;
@@ -124,7 +148,7 @@ export function auditRun({out,from=null,scenario}){
     finish(){
       active=false;
       if(expected)assert.equal(number,expected.length,'missing recorded commands');
-      return {from,checkpoints:number,first};
+      return {from,checkpoints:number,completed,first};
     }
   };
 }

@@ -311,6 +311,7 @@ try{
  // deferred. Neither retry a game command nor extend the idle timeout.
  let stalledAt=0,lastWrite=0;
  const onReply=s=>{
+  audit?.receipt(s);
    if(s.batch?.completed || !['ground','preparing'].includes(s.batch?.reason)){stalledAt=0;return;}
    const now=Date.now();
    if(!stalledAt)stalledAt=now;
