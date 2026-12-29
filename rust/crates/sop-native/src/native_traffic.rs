@@ -2710,14 +2710,16 @@ pub(crate) fn birth_allowed(world:&impl Ground, [x,y]:[f64;2])->Option<bool>{
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])
 }
+pub(crate) const TRAFFIC_SUPPORT_HALF: f64 = 8.;
 pub(crate) fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
     let [x, y] = p;
-    if world.ready_region([[x - 8., y - 8.], [x + 8., y + 8.]]) { return true; }
+    let h = TRAFFIC_SUPPORT_HALF;
+    if world.ready_region([[x - h, y - h], [x + h, y + h]]) { return true; }
     if !world.ready(x, y) {
         return false;
     }
-    for dx in [-8., 0., 8.] {
-        for dy in [-8., 0., 8.] {
+    for dx in [-h, 0., h] {
+        for dy in [-h, 0., h] {
             if (dx != 0. || dy != 0.) && !world.ready(x + dx, y + dy) {
                 return false;
             }

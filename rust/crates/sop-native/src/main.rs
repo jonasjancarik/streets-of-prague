@@ -14725,6 +14725,7 @@ impl App {
                             overhead_load,
                             precipitation_origin,
                             photo_target,
+                            waiting_patrol:self.city_traffic.as_ref().and_then(|t|t.waiting_patrol()),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self

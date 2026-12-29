@@ -96,7 +96,7 @@ pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
 // During arrival, origin support and a new 16-world destination query
 // can coexist until the population transaction publishes.
 // These are metadata slots only. Payloads still need full Cache byte credit.
-const CITY_SUPPORT_HALF: f64 = 8.;
+const CITY_SUPPORT_HALF: f64 = crate::native_traffic::TRAFFIC_SUPPORT_HALF;
 pub(crate) const CPU_WORLDS:usize=sop_world::streaming::NATIVE_CPU_WORLDS;
 const _: () = assert!(CPU_WORLDS == crate::native_physics_main::SOURCE_CHUNKS + 2 * 16);
 const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<Option<Ticket>>() + std::mem::size_of::<[Option<Ticket>;49]>();
@@ -128,6 +128,9 @@ pub struct StreamView {
     pub activity_target: Option<[f64; 2]>,
     /// Exact missing Source sight tile, required without a new physics capture.
     pub support_target: Option<[f64;2]>,
+    /// A sealed patrol needs the entire traffic ground query even when
+    /// optional actor interest is not retaining neighbouring tiles.
+    pub waiting_patrol: Option<[f64; 2]>,
 }
 #[derive(Clone,Copy,PartialEq)]
 enum SupportRegion { Boat([[f64;2];2]), Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsumer([[f64;2];2]) }
@@ -1712,6 +1715,7 @@ impl Streaming {
             load_target,
             activity_target,
             support_target,
+            waiting_patrol,
         } = view;
         let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
@@ -1800,6 +1804,7 @@ impl Streaming {
                     load_target,
                     activity_target,
                     support_target,
+                    waiting_patrol,
                 },
                 city,
                 options,
@@ -3095,6 +3100,7 @@ fn actor_demands_with_current_support(
         load_target,
         activity_target,
         support_target,
+        waiting_patrol,
     } = view;
     let (p, v) = if let Some((_,s))=options.player_air{(s.point,s.velocity)}else if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
@@ -3150,6 +3156,18 @@ fn actor_demands_with_current_support(
                 priority: PHOTO_TARGET_PRIORITY,
                 required: false,
             });
+        }
+    }
+    if let Some([x, y]) = waiting_patrol {
+        // Match traffic_footprint_ready_at even at a four-tile corner.
+        // Keep the existing sight demand. The other tiles need ground
+        // payloads, not extra GPU pages or an invented patrol position.
+        for dx in [-CITY_SUPPORT_HALF, 0., CITY_SUPPORT_HALF] {
+            for dy in [-CITY_SUPPORT_HALF, 0., CITY_SUPPORT_HALF] {
+                let tile = coverage.at([x + dx, y + dy])
+                    .context("police patrol support outside map")?;
+                ground_interest(&mut demand, tile, 0, true);
+            }
         }
     }
     if let Some(target)=support_target {
@@ -3843,6 +3861,7 @@ mod tests {
             load_target: None,
             activity_target: None,
             support_target: None,
+            waiting_patrol: None,
         }
     }
 
@@ -3944,6 +3963,27 @@ mod tests {
         );
     }
     #[test]
+    fn held_patrol_needs_every_ground_tile_across_the_corner() {
+        let coverage = test_coverage(16, 16, 250.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        let centre = [1998., 2004.];
+        let query = |pending| actor_demands_with_current_support(
+            &coverage, &game,
+            StreamView { support_target: Some(centre), waiting_patrol: pending, ..view() },
+            [(centre, centre)], local(), true, |_| false,
+        ).unwrap();
+        let held = query(Some(centre));
+        let released = query(None);
+        for tile in [TileId(7, 7), TileId(8, 7), TileId(7, 8), TileId(8, 8)] {
+            assert!(held.iter().any(|d| d.tile == tile && d.cpu_required && d.priority == 0));
+            assert!(!released.iter().any(|d| d.tile == tile && d.cpu_required));
+        }
+        assert!(held.iter().any(|d| d.tile == TileId(7, 8) && d.required));
+        assert!(!held.iter().any(|d| d.tile == TileId(8, 8) && d.gpu_requested));
+    }
+    #[test]
     fn photo_eye_and_target_have_distinct_actual_coverage_and_current_scene_ownership() {
         let coverage=test_coverage(16,16,250.);
         let mut game=Game::default();game.walker.x=50.;game.walker.y=50.;game.car.x=50.;game.car.y=50.;
@@ -3957,9 +3997,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:None,load_target:None,activity_target:None,support_target:None,waiting_patrol:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,waiting_patrol:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");
