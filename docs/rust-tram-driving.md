@@ -799,6 +799,40 @@ spans averaged 0.86 and 1.03 ms. Parking selection (0.26 ms) sits inside
 R2 preparation. Adding nested spans double counts work. Even the tick
 alone exceeds the 1.667 ms budget for 10× at 60 Hz.
 
+### Line 9 road checks after the collision response change
+
+The `c54c677cb` executable (SHA-256 prefix `DD0326815864`) used High
+and the ordinary city roster. Both failed attempts kept their
+`incomplete.json`, `pilot.jsonl` and game log. Neither reached handover.
+
+| Start | Run | Served | Last served | Steps | Simulated s | Wall s | Simulated / wall |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Řepy C | `1798557075732-16500` | 15/38 | Anděl A | 99,031 | 1,650.517 | 532.834 | 3.098 |
+| Spojovací A | `1798557078660-24484` | 10/38 | Olšanská A | 55,234 | 920.567 | 337.804 | 2.725 |
+
+The first run carried 21 people after Anděl (28 on, 7 off).
+Stops showed up to 1,200 active people, 38 active road agents, 4,689
+parked vehicles and 321 trams. Two seated drivers cleared the rails
+before Slánská. A slow turn across the track at Poštovka still caused
+a long wait. Before Arbesovo náměstí the standing-tree preflight refused
+a 7.863 m sweep for a stationary detached prop. The global primary
+speed was 182.71 m/s. The last logged tram speed was 7.83 m/s.
+The refusal identifies neither the fast vehicle nor its cause.
+
+The return run passed Biskupcova and served consecutive calls 45 and
+46 at Nákladové nádraží Žižkov (A and C). It stopped 123.99 m short
+of Olšanské náměstí. The bus across the rails and an MPV initially
+yielded to walkers at the split crossing, then to each other.
+Both runs recorded zero overspeed and no incident notice up to the
+failure. Neither had a missing required tile at a served stop.
+
+On the same executable, the paired Slánská drill in
+`1798558239369-27688` and `1798559763351-27688` again matched all 603
+simulation checkpoints and 9,664 per-step samples. Residency differed
+at all checkpoints and view at two. Displayed time was 93.233 s
+(974 frames) and replay 92.177 s (0 frames). Their raw ratio was 1.011,
+or 0.975 after removing the reference observation cost.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
