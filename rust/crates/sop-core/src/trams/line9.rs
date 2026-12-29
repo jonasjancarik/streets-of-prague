@@ -187,6 +187,29 @@ impl Phase {
     }
 }
 
+/// Sampled on simulation steps, then frozen before the AI recovers the car.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Meters {
+    pub elapsed_s: f64,
+    pub distance_m: f64,
+    pub drawn_kwh: f64,
+    pub returned_kwh: f64,
+    pub boarded: u16,
+    pub peak: u8,
+    pub aboard: u8,
+}
+
+impl Meters {
+    pub(super) fn step(&mut self, car: &t15::Controller, dt: f64, speed: f64) {
+        self.elapsed_s += dt;
+        // The dashboard trip counter can be reset from the desk.
+        self.distance_m += speed * dt;
+        self.drawn_kwh = car.panel.electrical.drawn_kwh;
+        self.returned_kwh = car.panel.electrical.returned_kwh;
+        (self.boarded, self.peak, self.aboard) = car.load.totals();
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Trip {
     pub tram: TramId,
@@ -200,6 +223,7 @@ pub struct Trip {
     pub missed: u32,
     pub overspeed_s: f64,
     pub incidents: u32,
+    pub meters: Meters,
     pub last_delta_s: Option<i32>,
     #[serde(serialize_with = "serialize_calls")]
     pub calls: [Call; COUNT],
@@ -233,6 +257,7 @@ impl Trip {
             missed: 0,
             overspeed_s: 0.,
             incidents: 0,
+            meters: Meters::default(),
             last_delta_s: None,
             calls,
         }
@@ -457,6 +482,9 @@ impl Service {
             && t.active_for(id)
             && t.halt == v.halt
         {
+            if let Some(car) = &d.t15 {
+                t.meters.step(car, 0., 0.);
+            }
             t.observe(
                 run,
                 self.schedule.clock_t,

@@ -737,6 +737,9 @@ impl Service {
             },
         )?;
         if let Some(c) = &mut drive.t15 {
+            if let Some(t) = &mut trip {
+                t.meters.step(c, dt, v.speed);
+            }
             c.panel.trip_m += v.speed * dt;
             c.panel.mileage_m += v.speed * dt;
             c.panel.alarm.tick(self.schedule.clock_t, dt);

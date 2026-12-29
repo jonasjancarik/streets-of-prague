@@ -9,45 +9,64 @@ const PERSON_KG: u16 = (FULL_KG - EMPTY_KG) / PLACES as u16;
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(into = "Reading")]
-pub struct Load(u8);
+pub struct Load {
+    aboard: u8,
+    peak: u8,
+    // At most 38 inventories of 200 on a working. Count successful
+    // transfers here, including when a new rider replaces an alighter
+    // in the same tick and the total load does not change.
+    boarded: u16,
+}
 
 impl Default for Load {
     fn default() -> Self {
         // AI services do not carry a manifest. Preserve the familiar
         // 48 t estimate once at relief, then count actual transfers.
-        Self(56)
+        Self::initial(56)
     }
 }
 
 impl Load {
     /// A newly rostered tram starts at its first boarding platform.
     pub(in crate::trams) fn empty() -> Self {
-        Self(0)
+        Self::initial(0)
+    }
+    fn initial(aboard: u8) -> Self {
+        Self {
+            aboard,
+            peak: aboard,
+            boarded: 0,
+        }
+    }
+    pub(in crate::trams) fn totals(self) -> (u16, u8, u8) {
+        (self.boarded, self.peak, self.aboard)
     }
     pub fn aboard(self) -> usize {
-        usize::from(self.0)
+        usize::from(self.aboard)
     }
     pub fn free(self) -> usize {
-        usize::from(PLACES - self.0)
+        usize::from(PLACES - self.aboard)
     }
     #[must_use]
     pub fn board(&mut self) -> bool {
-        if self.0 == PLACES {
+        if self.aboard == PLACES {
             return false;
         }
-        self.0 += 1;
+        self.aboard += 1;
+        self.peak = self.peak.max(self.aboard);
+        self.boarded = self.boarded.saturating_add(1);
         true
     }
     #[must_use]
     pub fn alight(&mut self) -> bool {
-        if self.0 == 0 {
+        if self.aboard == 0 {
             return false;
         }
-        self.0 -= 1;
+        self.aboard -= 1;
         true
     }
     fn kg(self) -> u16 {
-        EMPTY_KG + u16::from(self.0) * PERSON_KG
+        EMPTY_KG + u16::from(self.aboard) * PERSON_KG
     }
 }
 
@@ -60,7 +79,7 @@ struct Reading {
 impl From<Load> for Reading {
     fn from(load: Load) -> Self {
         Self {
-            aboard: load.0,
+            aboard: load.aboard,
             mass_kg: load.kg(),
         }
     }
@@ -93,6 +112,10 @@ mod tests {
             assert_eq!(c.mass(), 43_800. + (n + 1) as f64 * 75.);
         }
         assert!(!c.load.board());
+        assert_eq!(c.load.totals(), (200, 200, 200));
+        assert!(c.load.alight());
+        assert!(c.load.board());
+        assert_eq!(c.load.totals(), (201, 200, 200));
         assert_eq!(c.mass(), 58_800.);
     }
 
@@ -120,8 +143,8 @@ mod tests {
             assert_eq!(braking, 0.);
             (v, distance)
         };
-        let empty = run(Load(0));
-        let full = run(Load(PLACES));
+        let empty = run(Load::empty());
+        let full = run(Load::initial(PLACES));
         assert!(empty.0 > full.0 * 1.3);
         assert!(empty.1 * 1.25 < full.1);
     }

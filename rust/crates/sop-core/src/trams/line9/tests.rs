@@ -268,6 +268,38 @@ fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
 }
 
 #[test]
+fn working_meters_survive_a_desk_reset_and_freeze_at_handover() {
+    let (mut service, mut ride, net) = roster(Direction::ToSpojovaci);
+    let id = ride.vehicle.unwrap();
+    let v = service.actor_mut(id).unwrap();
+    let car = v.manual.as_mut().unwrap().t15.as_mut().unwrap();
+    assert!(car.load.board() && car.load.board());
+    v.speed = 2.;
+    service
+        .drive_steps(0.1, Some(id), Default::default(), &net)
+        .unwrap();
+    let v = service.actor_mut(id).unwrap();
+    let car = v.manual.as_mut().unwrap().t15.as_mut().unwrap();
+    let distance = car.panel.trip_m;
+    assert!(distance > 0.);
+    v.speed = 0.;
+    car.panel.trip_m = 0.;
+    assert!(car.load.alight() && car.load.board() && car.load.alight());
+    car.panel.electrical.drawn_kwh = 3.62;
+    car.panel.electrical.returned_kwh = 0.9;
+    ride.leave(&mut service).unwrap();
+    let meters = service.trip().unwrap().meters;
+    assert_eq!(meters.distance_m, distance);
+    assert_eq!(meters.elapsed_s, 0.1);
+    assert_eq!((meters.drawn_kwh, meters.returned_kwh), (3.62, 0.9));
+    assert_eq!((meters.boarded, meters.peak, meters.aboard), (3, 2, 1));
+    service
+        .drive_steps(0.2, None, Default::default(), &net)
+        .unwrap();
+    assert_eq!(service.trip().unwrap().meters, meters);
+}
+
+#[test]
 fn missed_stop_incident_and_late_arrival_are_retained_before_release() {
     let (mut s, mut ride, _) = roster(Direction::ToSpojovaci);
     let id = ride.vehicle.unwrap();
