@@ -447,8 +447,13 @@ impl Hatch {
                     1.
                 }
         };
-        self.pedal +=
-            (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * dt).exp());
+        if controls.is_none() {
+            // Residual engine force would override the parking brake in Rapier.
+            self.pedal = 0.;
+        } else {
+            self.pedal +=
+                (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * dt).exp());
+        }
         let reverse = self.gear < 0.;
         let max = if reverse {
             (spec.vmax * spec.reverse).min(10.)
@@ -464,7 +469,12 @@ impl Hatch {
         let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
         self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
         let braking = self.mass * (brake * spec.brake * 0.62).max((over * 2.).min(3.));
-        let engine = (1. - self.pedal.abs()) * spec.drag * 0.65 * self.mass;
+        // Match the unattended 5 m/s² stop in car.ts through the tyre contacts.
+        let engine = self.mass * if controls.is_none() {
+            5.
+        } else {
+            (1. - self.pedal.abs()) * spec.drag * 0.65
+        };
         let front = match spec.drive {
             Drive::Fwd => 1.,
             Drive::Rwd => 0.,
@@ -736,6 +746,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn parked_car_slides_then_stops_after_a_bumper_hit() {
+        let (mut b, mut h, mut car) = fixture();
+        for _ in 0..120 {
+            step(&mut b, &mut h, &mut car, None);
+        }
+        let start = car.x;
+        let body = &mut b.world.bodies[h.body()];
+        body.apply_impulse(Vector::X * (body.mass() * 3.), true);
+        for _ in 0..120 {
+            step(&mut b, &mut h, &mut car, None);
+        }
+        let distance = car.x - start;
+        assert!((0.4..1.5).contains(&distance), "travelled {distance} m");
+        assert!(car.speed() < 0.05, "still moving at {} m/s", car.speed());
+    }
     #[test]
     fn gravity_landing_uses_raw_damage_but_a_single_scaled_blow_for_dents_and_feedback() {
         use sop_core::driving::motion::{Impact, ImpactKind};

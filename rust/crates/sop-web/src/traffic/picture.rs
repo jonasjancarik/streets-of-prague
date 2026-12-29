@@ -288,6 +288,7 @@ impl City {
                     appearance: p.appearance,
                     rider_seed: p.rider_seed,
                     animation: p.animation,
+                    texting: p.texting,
                     transform: p.transform,
                     held: p.held,
                 }),

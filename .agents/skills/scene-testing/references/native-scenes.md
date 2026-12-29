@@ -33,7 +33,10 @@ Check the paths printed by the verifier. `traffic` loads `cars.glb` from
 `ujezd`, `bridge` and `survey` read `SOP_TEST_UJEZD_DATA`, `SOP_SOURCE_DATA`
 and `SOP_SURVEY_DATA` respectively. `tram` checks the hardcoded checkout
 Prague index. A record checks selected inputs and sample tiles. Inspect
-the actual loader for failures beyond those inputs.
+the actual loader for failures beyond those inputs. For example, the
+police restore test in `streaming::worker_pool` reads `SOP_SURVEY_DATA` from
+the directory containing `index.json` and `street-furniture.json`. Check
+fixture paths if an ignored data test fails with a missing file.
 
 - The first build still compiles the harness. Reuse the same target directory
   within the worktree. Sharing it across worktrees can link stale project code.
@@ -44,6 +47,59 @@ the actual loader for failures beyond those inputs.
   screenshots and performance measurements.
 - Reproduce a failure on the baseline with the same data before changing
   assertions. Record any fixture differences from live play.
+
+## Live native reproductions
+
+- Use the machine-wide queue in [scripts/game-lock.mjs](../../../../scripts/game-lock.mjs).
+  `rust-bench.mjs`, `rust-compare.mjs` and `rust-look.mjs` already check in.
+  Wrapping one of them in another lease can deadlock. The Cargo build queue
+  in `rust-worktree.mjs` is separate. For a custom runner, use `bench` for
+  exclusive timing and `game` for ordinary scenes. Check paths before joining,
+  wait your turn and keep the lease until the child exits, including on errors.
+  A runner in the checkout root can use this pattern.
+
+```js
+import { checkIn } from './scripts/game-lock.mjs';
+
+const slot = await checkIn('bench', 'native tram wait and release');
+try {
+  await slot.take();
+  await runAndReapGame(); // Your runner owns cleanup and awaits process exit.
+} finally {
+  slot.out();
+}
+```
+
+- Preserve the original log and save before relaunch. Copy the relevant slot
+  into a separate `--save-dir` per trial. Use `--resume auto` for an autosave.
+  Reproduce the launcher's map, banks, gameplay flags and memory caps. Verify
+  the actual stop, platform, ETA, camera and pursuit state after loading.
+  A save cannot recreate the previous cache or every actor. For a first
+  approach hitch, include the lead-in and record where the route actually began.
+- For timing, use the live loop with `--test-port` and `--metrics-out`.
+  [rust-control.mjs](../../../../scripts/rust-control.mjs) can query `{"op":"status"}`.
+  For a keyboard bug send both edges to the test game's own window, verify
+  the owning PID and log send times, focus and in-game receipt. Keep captures
+  and frequent status calls outside the timed interval. Repeat without polling
+  through release when measuring input latency.
+
+### Interrupted tram waits
+
+1. On foot at a stop with time to spare, hold Space and verify
+   `trams.runtime.wait_scale > 1`. Release before the tram slows the clock
+   automatically. Test a release near arrival separately. Press W immediately
+   in one trial and after the return to 1× in another. Check actual walker
+   displacement, `physics.scene.steps` and `trams.time.world_steps`. Looking
+   around can still work during a stopped simulation.
+2. Try Escape at release, resume and walk. Verify normal menu quit by process
+   exit. When a partial step is involved, capture `trams.time.pending` and
+   `trams.hold`. Test recovery and quitting separately. For
+   `ConfirmQuitUnsaved`, confirm again on the test profile and compare saved
+   bytes with the pre-test copy. A shutdown command is cleanup only.
+3. Observe through the reported failure window. Separate loading, pause,
+   arrest or transfer from normal play and recheck movement after control
+   returns. A timeout during a transfer leaves that check inconclusive.
+   For timings see [native stalls](../../performance/references/native-performance.md#measure-a-live-stall).
 
 ## Batch native screenshots
 

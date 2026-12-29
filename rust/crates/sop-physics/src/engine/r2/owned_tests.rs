@@ -942,7 +942,9 @@ fn sedan_intrinsic_on_actual_world(drop:bool){
     let mut support=Support::default();let sx=if drop{x-6.}else{x-3.1};support.track(&*tile.world,sx,y);
     let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Avanta|1.9 D")).unwrap(),sx,y,0.).unwrap();
     let mut sedan=CityVehicle::from_restored_four_wheel(&budget,&ids,car,support,"#12AbEF").unwrap();let id=sedan.id();
-    if !drop{sedan.car.vx=4.8;}
+    // The unattended sedan brakes on approach. Keep the impact above the
+    // 4 m/s wall damage threshold so this still exercises the damage notice.
+    if !drop{sedan.car.vx=6.;}
     let input=Inputs::default();let mut observed=false;
     for _ in 0..120{
         let hm=pose(&hatch,&hs,&tile.world);let mut sm=pose(&sedan.car,&sedan.support,&tile.world);

@@ -68,7 +68,7 @@ node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough --hou
 
 ## Is the simulation advancing?
 
-Select the interactive scene epoch and driving window from the actual route
+Select the scene epoch and gameplay window from the actual route or input
 markers. Exclude menus, warmup and intentional pauses. Keep consecutive frame
 numbers. A repeated physics step can be normal when rendering faster than the
 fixed simulation rate.
@@ -88,6 +88,59 @@ fixed simulation rate.
   missions, imminent contacts, ground support and scene/device validity.
   Distance alone cannot establish that a collision tile is safe to skip.
   Check total waits after a change, since work can move to another consumer.
+
+## Measure a live stall
+
+For the shared queue, isolated saves and key release trials, see
+[live native reproductions](../../scene-testing/references/native-scenes.md#live-native-reproductions).
+Match the actual client size, focus, launcher overrides and diagnostic level.
+Keep the executable hash with each run. Verify the final launcher and the
+clean release separately when the diagnostic build has extra instrumentation.
+
+- Align video or wall-clock events with a shared marker such as a key press
+  or menu transition. Use the trace's own time origin. A coarse log can show
+  unchanged `simulation_s` at 60 FPS without identifying the triggering key.
+  Preserve timestamps on the original samples before calculating durations.
+- For an R2 `--metrics-out` JSON trace, select an uninterrupted range from
+  recorded events. A pause can still be labelled `interactive`. Split at
+  pause, load, transfer, missing frames and scene changes. Use the frame
+  before the first event as the anchor and the last included frame as the end.
+
+```sh
+node .agents/skills/performance/scripts/native-window.mjs trace.json FIRST LAST [INPUT_SEQUENCE]
+```
+
+The [window analyser](../scripts/native-window.mjs) compares consecutive
+`at_ms` timestamps and tracks unchanged physics and completed world counters
+independently. A long submission gap with many steps points to catch-up work.
+Regular submissions with a flat counter point to a blocked update. Physics
+can finish before a world step commits. Inspect the reported frame ranges
+against wait labels and actual motion. The 100 ms count is a diagnostic aid.
+For example, one live trace had a maximum gap of 22 ms while both counters
+stayed unchanged for 751 ms.
+
+For a key release, identify its `inputs[].sequence` from the matching event
+log. The generic `keyboard` source alone gives neither key nor edge. The optional
+delays start at game receipt and end at the first submission with a higher
+counter. Null means no advance was seen in the window. Measure OS send delay,
+first movement and return to 1× separately. During a speed-up compare simulated
+time per wall second too. Catch-up ticks can multiply accelerated world steps
+before another input is read. Preserve already admitted partial steps.
+
+## Investigate collision waits
+
+- For `r1_source_or_bin`, follow the missing tile and ticket generation from
+  demand through preparation, replacement, retention and use. Zero pending
+  jobs can mean a request was lost. Check whether a refresh dropped a still
+  required source or a drawable page lacks collision data.
+- Vary one factor at a time. `SOP_CITY_CPU_MIB` is a ceiling. Record actual
+  city usage, available physical RAM and Windows commit headroom alongside
+  worker reserves, evictions and rebuilds. A higher ceiling alone cannot
+  establish why a stall disappeared. Preserve required support and keep
+  optional prefetch within the available budget.
+- With variable traffic, verify that the same collision data was requested
+  and ready when needed. A quiet run where the request never occurred tests
+  general play only. Separate the transfer fade from later stalls on foot.
 
 ## What repeats on ordinary frames?
 
