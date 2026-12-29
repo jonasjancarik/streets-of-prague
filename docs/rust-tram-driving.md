@@ -442,6 +442,13 @@ for the latter in the bank and falls back to `public/data/praha_now`.
 It uses stop sign artwork when the bank includes `stop-bank-v2`.
 Pass `--city` to a short pilot to use the same options.
 
+For visual checks append `--hd --graphics=high`. The first switch sets
+a 1920 × 1200 window. The second uses the game's own launch override
+for this session. With no override, Auto may lower the internal image
+size and the number of detailed people at the scripted 5 Hz cadence.
+Each exchange in `pilot.jsonl` records the view, street population,
+resident physics tiles and standing-tree query cost for comparison.
+
 The early check exercises pause, handover at the first platform and
 another launch. The separate `--miss` drill reopens the doors at the
 first stop, passes the second without serving it and hands over at the

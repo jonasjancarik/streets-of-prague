@@ -148,9 +148,11 @@ assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
 assert(!card||!deskOnly&&!clean&&!process.argv.includes('--pilot'),'line 9 runs from the menu with its HUD visible');
 assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
 const city=!!card||process.argv.includes('--city');
-const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const graphics=process.argv.find(a=>a.startsWith('--graphics='));
+if(graphics)assert(/^--graphics=(auto|medium|high|ultra)$/.test(graphics),'unsupported duty graphics preset');
+const argsOnly=process.argv.slice(2).filter(a=>a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -215,6 +217,9 @@ try{
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
  const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,...(card?['--start-screen','on']:['--resume',slot]),'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
+ // The scripted 5 Hz observer can lead Auto to reduce detail. For a cab
+ // comparison use the same session-only preset switch as the native game.
+ if(graphics)args.push(graphics);
  // Match the native street-life preset in rust-scene, including actual
  // platform queues. Take timetable shards from this edition when present.
  if(city){
@@ -349,7 +354,7 @@ try{
    report=await session.results(id,again);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
    report.steps={completed,simulated_seconds,step_wall_ms,wait_reasons};
-   report.city={buses:args.includes('--buses'),queues:args.includes('--stop-waiting'),signs:args.includes('--stop-bank-cache')};
+   report.city={graphics:graphics?.slice('--graphics='.length)??'default',buses:args.includes('--buses'),queues:args.includes('--stop-waiting'),signs:args.includes('--stop-bank-cache')};
    if(survey){
      report.track=survey.track;
      const m=report.meters,p=survey.platforms;

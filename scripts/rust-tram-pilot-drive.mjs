@@ -1149,7 +1149,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      platforms.push({gap:gap(station),aboard,on,off,rain:s.progress.weather.conditions.rain,
        stop_s:s.trams.runtime.passengers.timer,queued_on,queues:q.queues.length,network_tram_boardings:q.boarded[1]});
    }
-   trace('service',{name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
+   // Keep the accepted rendering tier, actual traffic and physics load
+   // at each exchange even when the multi-megabyte capture is discarded.
+   const scene=s.physics?.scene, view=s.settings?.graphics?.view;
+   const street={choice:view?.choice,tier:view?.auto_tier,render:view?.render_size,
+     detailed:s.cycles?.view?.detailed_people,crowd:s.cycles?.view?.extra_people,
+     active:s.traffic?.state?.active,chunks:scene?.chunks,detached:scene?.detached,sleeping:scene?.sleeping,
+     tree_search:s.physics?.trunks?.selection_required_new_bodies_work_peak};
+   trace('service',{street,name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;
