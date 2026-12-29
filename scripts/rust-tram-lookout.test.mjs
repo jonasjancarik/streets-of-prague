@@ -118,6 +118,23 @@ test('Biskupcova permits a crawl only past a braked compact car on a straight wi
   assert.equal(pass({},0,first.cars,bend).limit,0);
 });
 
+test('before Kněžská luka a crossing bus needs room beyond its parked nose',()=>{
+  const scan=lookout([[2407.41,3569.79],[2350.26,3580.67],[2338.77,3582.4],
+    [2331.63,3583.21],[2025.42,3610.21]]);
+  const bus={...car,id:{slot:3,generation:1},class:'bus',x:2321.181304,y:3588.487541,
+    h:-.907699,vx:0,vy:0,braking:true};
+  const here=(front,obstacle)=>scan(front-17513.22363,0,[{...bus,...obstacle}],0,0,48000,[],true,null,{clock:10});
+  // At this position there used to be over seven metres of
+  // apparent free travel left, yet the rear would still hit the cab.
+  const hold=17586;
+  assert.equal(here(hold,{}).limit,0);
+  assert.equal(here(hold,{x:2324.43,y:3584.48,h:-.87,vx:1.82,vy:-2.1}).limit,0);
+  assert.equal(here(hold,{x:2327.26,y:3580.25,h:-1.084}).limit,0);
+  assert(here(hold,{x:2328.9,y:3574.4,h:-1.16}).limit>0);
+  assert(here(17562,{}).limit>0);
+  assert(here(hold,{class:'hatch'}).limit>0);
+});
+
 test('a hatchback pushed off the traffic list is still in the way on Spálená',()=>{
   const mini={id:{slot:37,generation:34},class:'mini',x:3.4,y:.85,h:0,vx:0,vy:0,loose:true};
   const retired={...mini,loose:false,x:18}, earlier={...mini,id:{slot:37,generation:30},x:50};

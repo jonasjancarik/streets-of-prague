@@ -309,7 +309,14 @@ export function lookout(pts,clearance=null){
         // we should still be close enough to be in the driver's view.
         const headOn=junction && !rider && parallel<-.92 &&
           Math.abs(left)<1.9 && forward<.3;
-        const buffer=headOn?11:2.7;
+        // A long vehicle can be stationary in the near lane, then cross
+      // diagonally towards the cab. Reserve the distance it will close
+      // before its tail clears our side. Otherwise it can swing into a
+      // tram that has been at rest for several seconds.
+      const diagonal=junction && heavy && parallel<-.22 && parallel>-.92;
+      const through=diagonal ? Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy) : 0;
+      const advance=diagonal ? -parallel*Math.max(0,radius+.12-through*left)/sin : 0;
+      const buffer=headOn?11:2.7+Math.min(10.2,advance);
         const remaining=Math.max(0,gap-buffer-.5*speed+extra);
         // An oncoming driver turning broadside gradually ceases to
         // close head-on. A binary heading threshold pumps the brake.
