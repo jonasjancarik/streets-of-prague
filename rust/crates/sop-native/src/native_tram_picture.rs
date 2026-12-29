@@ -335,7 +335,7 @@ impl Pictures {
                 (row.opening + if doors { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
             };
             row.detailed = detailed;
-            let destination = usize::from(!v.scheduled()||line.headsign(service.front(v)) == line.to);
+            let destination = usize::from(service.headsign(v) == line.to);
             let instruments=desk_readings(v,line,service.front(v),clock);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
@@ -451,8 +451,7 @@ impl Pictures {
                                 blade[6]=(((e.collector*511.).round() as u32)
                                     | (((e.mist*255.).round() as u32)<<9)
                                     | (u32::from(c.panel.chair.setting())<<17)) as f32;
-                                let to=timing.map_or(destination,|t|usize::from(t.outbound()));
-                                blade[7]=equipment_word(&c.panel,instruments[7] as u32,to);
+                                blade[7]=equipment_word(&c.panel,instruments[7] as u32,destination);
                             }
                             blade
                         }else if draw==sop_render::tram_service::cab::LEVER {

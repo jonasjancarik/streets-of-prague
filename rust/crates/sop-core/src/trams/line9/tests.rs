@@ -179,8 +179,13 @@ fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
             let stop = service.line.halts[h].station;
             let v = service.actor_mut(id).unwrap();
             assert_eq!(v.halt, h);
-            v.station = stop - HALF;
+            // The very end of the nose often crosses the platform mark.
+            v.station = stop - HALF + 0.4;
             v.speed = 0.;
+            assert_eq!(
+                service.headsign(service.actor(id).unwrap()),
+                direction.destination()
+            );
             for _ in 0..2 {
                 let v = service.actor_mut(id).unwrap();
                 v.manual
@@ -222,6 +227,10 @@ fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
         assert_eq!(service.actor(id).unwrap().halt, direction.last());
         assert_eq!(service.actor(id).unwrap().dwell, 3.);
         assert!(!service.actor(id).unwrap().on_duty());
+        assert_eq!(
+            service.headsign(service.actor(id).unwrap()),
+            direction.origin()
+        );
     }
 }
 

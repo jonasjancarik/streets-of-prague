@@ -418,7 +418,7 @@ impl State {
                     }
                     let gap = line.stop_gap(v);
                     let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
-                        line.headsign(o.service.front(v)), line.consist_limit(o.service.front(v))*3.6);
+                        o.service.headsign(v), line.consist_limit(o.service.front(v))*3.6);
                     if let Some(t)=run.timing {
                         let m=t.departure_minute;
                         let _=write!(self.rows[2],"{:02}:{:02}   ",m/60,m%60);
@@ -531,7 +531,7 @@ impl State {
                 destination:o.ride.destination.and_then(|i|line.halts.get(i)).map(|s|s.name.as_str()),
             }.draw(&mut self.rows,cs,hud.touch);
             self.rows[11].push_str(if cs{"SMĚR "}else{"TO "});
-            self.rows[11].extend(line.headsign(o.service.front(v)).chars().take(56));
+            self.rows[11].extend(o.service.headsign(v).chars().take(56));
             for (i, h) in next[..n].iter().enumerate() {
                 self.rows[3 + i].push_str(if o.ride.destination == Some(*h) {
                     badges.select(3+i);
@@ -549,7 +549,7 @@ impl State {
                 row.clear();
                 row.push_str(if hud.touch { "" } else if hud.pad { "DPAD> " } else { "J " });
                 row.push_str(hud.text("START DUTY  /  9  ", "NASTOUPIT DO SLUŽBY  /  9  "));
-                row.extend(line.headsign(o.service.front(v)).chars().take(30));
+                row.extend(o.service.headsign(v).chars().take(30));
             }
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {

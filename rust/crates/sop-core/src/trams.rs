@@ -502,6 +502,19 @@ impl Service {
             self.line_for(v).wrap(v.station + HALF)
         }
     }
+    /// A working owns its destination through the final exchange. The nose
+    /// can pass the marker before the doors open. Only a cyclic car should
+    /// then advertise the return leg.
+    pub fn headsign(&self, v: &Actor) -> &str {
+        let line = self.line_for(v);
+        if let Some(t) = v.manual.as_ref().and_then(|d| d.duty.as_ref()).and_then(|r| r.timing) {
+            if t.outbound() { &line.to } else { &line.from }
+        } else if v.scheduled() {
+            line.headsign(self.front(v))
+        } else {
+            &line.to
+        }
+    }
     pub fn path_at(&self, v: &Actor, s: f64) -> Part {
         v.manual
             .as_ref()
