@@ -160,11 +160,12 @@ export async function paint({font,width,height,stops,density}){
   }
   function capsule(x,y,w=26,h=56){
     socket(x,y,w,h,Math.min(w,h)*.42);
-    box(x,y,w,h,Math.min(w,h)*.42,foil,'#dddddd',1.15);
+    box(x,y,w,h,Math.min(w,h)*.42,foil,ink,1.23);
   }
   function tactile(id,x,y,mark='',d=19){
     socket(x,y,d+.6,d+.6,d/2+.3);
-    box(x,y,d+1.95,d+1.95,d/2+.97,'#cbcbcb');
+    // Narrow white printed keyline outside the raised black cap.
+    box(x,y,d+2.42,d+2.42,d/2+1.21,ink);
     box(x,y,d,d,d/2,key);
     if(mark)symbol(mark,x,y,d/22);
     button(id,x,y,d,d);
@@ -193,7 +194,7 @@ export async function paint({font,width,height,stops,density}){
       g.quadraticCurveTo(...left(inner,inside),...left(inner+fillet,inside));
       g.lineTo(...left(outer-fillet,outside));
       g.quadraticCurveTo(...left(outer,outside),...left(outer,outside-fillet/outer));
-      g.closePath();g.fillStyle=key;g.fill();g.strokeStyle=ink;g.lineWidth=1.27;g.stroke();
+      g.closePath();g.fillStyle=key;g.fill();g.strokeStyle=ink;g.lineWidth=1.42;g.stroke();
       const r=(outer+inner)*.5;
       if(mark.length<3)symbol(mark,0,-r,count===5 ? .53 : .63);
       else label(mark,0,-r,5.2,da*r*.76);

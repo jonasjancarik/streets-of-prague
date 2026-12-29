@@ -125,12 +125,15 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             cab_inside(i.uv,vec2f(1396.,26.),vec2f(134.,26.5)) ||
             cab_inside(i.uv,vec2f(1364.,294.),vec2f(98.,24.)));
         let mask=select(cab_tex(i.uv,lod),57./255.,hidden);
-        let paper=vec3f(.006,.007,.010)+vec3f(.753,.766,.772)*pow(mask,2.44);
+        // A 1 mm line is subpixel at the driving distance. Recover its
+        // coverage against the darker laminate without whitening bare paint.
+        let print=pow(mask,2.35)+.103*smoothstep(.35,.68,mask)*(1.-smoothstep(.69,.94,mask));
+        let paper=vec3f(.006,.007,.010)+vec3f(.888,.883,.864)*print;
         // The small laminated surrounds have a warm grey substrate and
         // narrow screened keylines. Bare graphite under the wing takes
         // cooler light from the windows. The ink is a single R8 channel.
-        let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.365,.705,mask));
-        let vinyl=vec3f(.293,.273,.215)*satin;
+        let satin=smoothstep(.232,.309,mask)*(1.-smoothstep(.342,.591,mask));
+        let vinyl=vec3f(.218,.206,.167)*satin;
         let tint=smoothstep(.19,.62,mask);
         let text=warm*tint*.081*lamp_power*(1.-day)*select(0.,1.,(i.settings.w&3u)>1u);
         let ink_lit=smoothstep(.35,.91,mask);
@@ -182,7 +185,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
                 let b=(i.uv-vec2f(688.,49.23))/vec2f(20.57,14.77);
                 let rim=length(vec2f(max(0.,abs(b.x)-3.),b.y));
                 let halo=1.-smoothstep(.72,2.18,rim);
-                glow=vec3f(.118,.002,.003)*halo*lamp_power;
+                glow=vec3f(.192,.002,.006)*halo*lamp_power;
             }
             return (surface+day*(spill+sky*soft)+glow)*seam*falloff*occlusion;
         }
@@ -223,12 +226,15 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             let edge_light=sky*(band+.002+grain*.003+cover)*(.16+.84*day);
             if !on {return shell+edge_light;}
             if row {
-                let core=1.-smoothstep(.014,.284+pixel*.27,r);
-                let ring=1.-smoothstep(.701,.966,r);
-                let fresnel_ring=1.-smoothstep(.012,.091+pixel*.4,abs(r-.71));
-                let bulb=vec3f(1.05,.001,.019)*(.193+.624*ring+.197*(1.-min(r,1.))+.18*fresnel_ring);
-                let light=bulb*face+vec3f(1.11,.364,.194)*core;
-                return shell*.45+light*lamp_power+edge_light;
+                // Four round emitters behind one red filter. Sunlight on
+                // the clear face still picks out the screen-printed brakes.
+                let core=1.-smoothstep(.019,.267+pixel*.25,r);
+                let ring=1.-smoothstep(.728,.947,r);
+                let fresnel_ring=1.-smoothstep(.007,.082+pixel*.37,abs(r-.716));
+                let bulb=vec3f(1.55,.004,.046)*(.109+.776*ring+.162*(1.-min(r,1.))+.163*fresnel_ring);
+                let centre=mix(vec3f(1.38,.092,.057),vec3f(1.52,.451,.19),smoothstep(1.12,1.55,lamp_power));
+                let light=bulb*(.33+.67*face)+centre*core;
+                return shell*.21+light*lamp_power+edge_light*.84;
             }
             // Narrow white emitter visible through the translucent
             // lens. Inactive inserts keep the colour of the plastic.
@@ -370,7 +376,7 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let pane=smoothstep(-.05,.17,height)*(1.-smoothstep(.58,.88,height));
         let bar=1.-smoothstep(.019,.136,abs(height-.39));
         let flash=1.-smoothstep(.047,.239,abs(theta-.62+.21*reflection.y));
-        let band=.23+.56*pane+.28*flash+.19*circle.x-.21*bar;
+        let band=.53+.42*pane+.31*flash+.14*circle.x-.19*bar;
         let metal=vec3f(.925,.919,.903)*clamp(band+grain*.052,.064,1.05);
         let dash=vec3f(.12,.018,.009)*(1.-smoothstep(.03,.20,abs(height+.39)));
         return (metal+dash+sky*(.18*fresnel+.55*pow(shiny,49.)))*room;

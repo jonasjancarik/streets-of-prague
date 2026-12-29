@@ -485,9 +485,11 @@ impl Mesh<'_> {
                         p,
                         Vec3::X,
                         &[
-                            (-0.0105, 0.0126, STEEL, FLANGE),
-                            (-0.011, 0.01435, DARK, COLLAR),
-                            (-0.009, 0.0168, STEEL, FLANGE),
+                            // U5: black gasket tight against the plunger,
+                            // broad nickel annulus, then the dark outer seal.
+                            (-0.0105, 0.0126, DARK, COLLAR),
+                            (-0.011, 0.01395, STEEL, FLANGE),
+                            (-0.0102, 0.01635, DARK, COLLAR),
                             (-0.008, 0.0178, BLACK, SEAL),
                             (0., 0.0178, DARK, 0),
                         ],
