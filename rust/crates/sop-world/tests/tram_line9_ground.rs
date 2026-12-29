@@ -233,6 +233,13 @@ fn passage(
                 let h = mesh_height(tile_at(p), p, z, level);
                 assert!(h.is_finite(), "missing contact face at {s}");
                 error = error.max((z - h).abs());
+                if (ends[0] - 10..=ends[1] + 10).contains(&s) {
+                    for eye in [1.88, 2.26] {
+                        assert!(w.sees_tram_portal([x, z + eye, -y]), "blocked view at {s}");
+                    }
+                    assert!(!w.sees_tram_portal([x, z + 6., -y]));
+                    assert!(!w.sees_tram_portal([x, z + 140., -y]));
+                }
                 if (ends[0] + 4..=ends[1] - 4).contains(&s) {
                     assert_eq!(level, -1, "lost tunnel at {s}");
                     let mut cold = sop_core::support::Support::default();

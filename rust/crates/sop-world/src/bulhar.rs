@@ -214,6 +214,17 @@ pub(crate) fn floor(x: f64, y: f64) -> Option<f64> {
     profile(x, y).map(|p| p.0)
 }
 
+impl crate::bounded::World {
+    /// A seated driver sees into the passage before the leading bogie reaches
+    /// level -1. Keep the existing bore open through both portals, including
+    /// the trailing mirror view, only while the eye follows the rail grade.
+    pub fn sees_tram_portal(&self, [x, h, z]: [f64; 3]) -> bool {
+        self.tiles[0].metadata.bulhar
+            && profile(x, -z)
+                .is_some_and(|(floor, d)| d < 4.5 && (0.25..=4.5).contains(&(h - floor)))
+    }
+}
+
 /// Both approach surfaces meet the bore on the exposed portions of the
 /// rails. The upper road, the bridges and the ground beyond the track
 /// shoulders retain their independent surveyed elevations.

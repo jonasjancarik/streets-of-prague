@@ -3323,6 +3323,9 @@ impl<'a> GroundView<'a> {
     pub(super) fn needs_tunnel_cut(&self,x:f64,y:f64,level:i32)->bool {
         level<0 && self.boat_world(x,y).is_none_or(|w|w.needs_tunnel_cut(x,y,level))
     }
+    pub(super) fn sees_tram_portal(&self, eye: [f64; 3]) -> bool {
+        self.boat_world(eye[0], -eye[2]).is_some_and(|w| w.sees_tram_portal(eye))
+    }
     pub(super) fn sight_trunk(&self,x:f64,y:f64)->bool{
         let Some(world)=self.boat_world(x,y)else{return true};
         world.standing_error.is_some()||world.standing.as_ref().is_some_and(|p|p.occupancy.blocked(x,y))

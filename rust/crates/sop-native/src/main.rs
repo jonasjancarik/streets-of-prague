@@ -10950,12 +10950,17 @@ impl App {
             g.walker_support.level
         };
         let (x,y)=if g.driving {(g.car.x,g.car.y)}else{(g.walker.x,g.walker.y)};
-        let cut_earth=!self.metro_walk.below()&&level.is_some_and(|l|world.needs_tunnel_cut(x,y,l));
+        // The cab and its mirrors see into the tram underpass from either
+        // ramp while the passenger's support may still be on the street.
+        let rail_portal = at_desk && inside_view
+            && self.camera.is_some_and(|cam| world.sees_tram_portal(cam.eye));
+        let cut_earth = !self.metro_walk.below()
+            && (rail_portal || level.is_some_and(|l| world.needs_tunnel_cut(x, y, l)));
         gpu.renderer.world_view_with_ground_picture(render_detail,cut_earth,inside_view||through_deck);
         gpu.renderer.from_stairs(inside_view&&self.metro_walk.below());
         gpu.renderer.ground_depth_view(street_lens||through_deck);
         if render_life_size && !self.options.no_street_culling && !self.metro_trip.active()
-            && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
+            && !rail_portal && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
             let _phase=native_cpu_phase("street_visibility");
             gpu.renderer.prepare_street_visibility(camera,&stream.cache,self.game.paused);
         }
