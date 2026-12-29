@@ -328,9 +328,11 @@ export async function paint({font,width,height,stops,density}){
   label('HLÁŠENÍ|ZASTÁVEK',40,244,5.4,38);
   // The text sits on the foil, below the raised rim even from the
   // oblique driving position. U5 also puts DVEŘE just above centre.
-  socket(129,168,108,122,7);
-  box(129,168,108,122,7,foil,ink);
-  for(const [name,x,y,t] of [['Open',98,129,'OTEVÍRÁNÍ'],['Close',160,129,'ZAVÍRÁNÍ'],['First',98,193,'PRVNÍ'],['Release',160,193,'UVOLNĚNÍ']]){
+  // U5, adjacent controls on the same foil register the four centres.
+  // Leave the upper-left LEDs off the plunger and on their fixed bezel.
+  socket(128,172,102,130,7);
+  box(128,172,102,130,7,foil,ink);
+  for(const [name,x,y,t] of [['Open',99,132,'OTVÍRÁNÍ'],['Close',157,132,'ZAVÍRÁNÍ'],['First',99,204,'PRVNÍ'],['Release',157,204,'UVOLNĚNÍ']]){
     socket(x,y,36,36,18);
     box(x,y,35,35,18,black,'#888',.76);
     box(x,y,27,27,13.5,'#eeeeee');
@@ -344,11 +346,11 @@ export async function paint({font,width,height,stops,density}){
       else path('M-1 -10L-10 0L-1 10Z',black,1.3,fill);
     }
     g.restore();
-    if(name!=='First')lamp('',x-11,y-11,({Open:22,Close:23,Release:24})[name],5);
+    if(name!=='First')lamp('',x-11,y-11,({Open:22,Close:23,Release:24})[name],6);
     button(name,x,y,29);
-    label(t,x,y+(y===129?27.5:28.5),5.65,53);
+    label(t,x,y+26,5.65,51);
   }
-  label('DVEŘE',129,165,7.5);
+  label('DVEŘE',128,168,7.5);
   capsule(218,130);lamp('doorA',218,118,21);tactile('Automatic',218,142);label('DVEŘE|AUTOMAT',218,166.4,5.5);
   label('VYPNUTÍ|REKUPERACE',277,86,5.6);
   for(const [x,j] of [[277,0],[304,1]]){

@@ -218,15 +218,15 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             var occlusion=1.;
             if i.uv.y>320. && i.uv.x<440. {
                 let mm=(i.uv-vec2f(0.,320.))*vec2f(352./440.,260./320.);
-                let centres=abs(mm-vec2f(122.7,163.6))-vec2f(31.,32.);
+                let centres=abs(mm-vec2f(121.7,170.6))-vec2f(29.,36.);
                 let button=smoothstep(16.6,22.7,length(centres));
                 let gaiter=smoothstep(16.8,25.9,length(mm-vec2f(212.,201.)));
                 occlusion=.37+.63*min(button,gaiter);
                 // Pilot lights at the top left of Open, Close and Release.
                 // The fourth key (First) has no pilot. The raised nickel
                 // collars mask the small pool of light on the laminate.
-                let dial=mm-vec2f(111.,150.);
-                let distance=length(abs(dial)-vec2f(31.,32.));
+                let dial=mm-vec2f(110.,157.);
+                let distance=length(abs(dial)-vec2f(29.,36.));
                 if distance<10. && (dial.x>0. || dial.y<0.) {
                     let light_id=select(select(22u,23u,dial.x>0.),24u,dial.y>0.);
                     if cab_lamp(light_id,i) {
@@ -324,7 +324,10 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
             // Narrow white emitter visible through the translucent
             // lens. Inactive inserts keep the colour of the plastic.
             let hotspot=1.-smoothstep(.054,.779,r);
-            let scatter=select(.126,.56,miniature||amber);
+            // The three bezel indicators in U5 keep their colour even
+            // in the luminous centre. The EMA telltales have clear tips.
+            let bezel=id>=22u && id<=24u;
+            let scatter=select(select(.126,.56,miniature||amber),.12,bezel);
             let source=mix(colour,vec3f(1.),scatter*hotspot);
             let strength=select(1.51,2.62,miniature);
             let halo=.33+.52*hotspot+.22*(1.-smoothstep(.69,.94,r));

@@ -9,8 +9,10 @@ impl Mesh<'_> {
         debug_assert_eq!(w, h);
         let tag = button as u32 + KEY;
         let door = w > 22;
-        let diameter = if door { 27. } else { w as f32 };
-        let count = if door { 28u16 } else { 18 };
+        // The coloured button in U5 spans about 63 of the bezel's 93
+        // pixels. Its full press must clear the 24.8 mm inner bore.
+        let diameter = if door { 24.2 } else { w as f32 };
+        let count = if door { 24u16 } else { 18 };
         let centre = local(side, x, y, button.depth());
         let (u, v, tw, th) = TILES[(side + 3) as usize];
         let scale = vec2(tw as f32 / width(side) as f32, th as f32 / 260.);

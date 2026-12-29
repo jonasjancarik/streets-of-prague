@@ -4,6 +4,33 @@
 //! geometry and picking planes are the same ones the player actually uses.
 use super::{Button, CENTRE, local, plate};
 
+// U5, the right fascia crop (600,287) with size 1257×948 in the
+// 1920×1440 file, inspected at 933 px wide. Register the foil against
+// 18 other marks, leaving all four door buttons out of the fit.
+#[test]
+fn door_centres_against_the_surrounding_controls() {
+    use Button::*;
+    let mut sum = 0.;
+    for (key, u, v) in [
+        (Open, 242., 334.),
+        (Close, 396., 330.),
+        (First, 246., 523.),
+        (Release, 398., 519.),
+    ] {
+        let (side, x, y, ..) = key.key();
+        assert_eq!(side, 2);
+        let (x, y) = (f64::from(x), f64::from(y));
+        let z = 1. - 0.00011672727 * x + 0.00024808858 * y;
+        let dx = (2.6724236 * x + 0.09801582 * y - 12.19985) / z - u;
+        let dy = (0.02029623 * x + 2.8170597 * y - 38.17158) / z - v;
+        assert!(dx.hypot(dy) < 7., "{key:?} at {dx}, {dy}");
+        sum += dx * dx + dy * dy;
+    }
+    let rms = (0.25 * sum).sqrt();
+    eprintln!("U5 door centres {rms:.2} px RMS");
+    assert!(rms < 5.);
+}
+
 struct Photo {
     // Translation from camera to centre of dashboard in mm.
     translation: [f64; 3],

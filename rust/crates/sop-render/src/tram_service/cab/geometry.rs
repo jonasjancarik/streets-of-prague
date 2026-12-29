@@ -493,15 +493,17 @@ impl Mesh<'_> {
                         p,
                         Vec3::X,
                         &[
-                            // U5: black gasket tight against the plunger,
-                            // broad nickel annulus, then the dark outer seal.
-                            (-0.0105, 0.0126, DARK, COLLAR),
-                            (-0.011, 0.01395, STEEL, FLANGE),
-                            (-0.0102, 0.01635, DARK, COLLAR),
-                            (-0.008, 0.0178, BLACK, SEAL),
+                            // U5 shows two narrow bright rings separated by
+                            // the black annulus. Line the bore down past full
+                            // travel so the pressed plunger still has a socket.
+                            (-0.0058, 0.0124, BLACK, SEAL),
+                            (-0.0105, 0.0124, STEEL, FLANGE),
+                            (-0.0107, 0.01356, DARK, COLLAR),
+                            (-0.0103, 0.01652, STEEL, FLANGE),
+                            (-0.0099, 0.0178, BLACK, SEAL),
                             (0., 0.0178, DARK, 0),
                         ],
-                        28,
+                        24,
                     );
                     self.cap(button);
                 }

@@ -114,6 +114,26 @@ grey foil. The first-door key has no corner pilot. Compare
 `--desk` test the three `wiper-mode-1` through `wiper-mode-3` views
 show the selected point after the test has expired.
 
+#### Four door buttons
+
+The [detail test](../rust/crates/sop-render/src/tram_service/cab/registration.rs)
+uses the U5 rectangle at (600, 287) with size 1257 × 948, inspected at
+933 px wide. The four measured centres in that crop were (242, 334),
+(396, 330), (246, 523) and (398, 519), starting at OTVÍRÁNÍ and reading
+across the two rows. A planar fit against 18 other marks on the same
+wing leaves these four out. It uses both marks in each of the three upper
+pairs, both pairs to the left, three pairs to the right, the turn signal
+stalk and the washer key. With that projection held fixed, the four-centre
+RMS error falls from 23.1 to 4.6 px. The working centre pitch is 58 mm
+across and 72 mm down. Both dimensions are estimates.
+
+The coloured plunger spans about 63 of the bezel's 93 px across in U5.
+It travels in a dark bore. Two narrow metal rings frame a black annulus
+carrying the fixed indicators. The label, pressing axis, contact shadow,
+pilot and pointer target use the same positions. Check the neighbouring
+controls as well as the four circles in `door-switches` after rebuilding
+the [mask and key layout](../assets/tram-15t/paint.mjs).
+
 ### Checking label contrast in daylight
 
 The [finish shader](../rust/crates/sop-render/src/tram_service/finish.wgsl)
