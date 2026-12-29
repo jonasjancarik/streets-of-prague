@@ -789,9 +789,9 @@ fell to 0.301 and 0.380 ms/step respectively. The game tick alone took
 3.146 and 3.904 ms/step. The two `incomplete.json` files are in
 `1798555692640-20272` and `1798555695914-25224`.
 
-For a closer look at reply cost, two High builds ran the same
+For a closer look at reply cost, three High builds ran the same
 `--line9=out --headless --miss` drill with `SOP_NATIVE_CPU_SPANS=1`.
-Both reopened at Řepy, deliberately passed Blatiny, served Slánská
+All reopened at Řepy, deliberately passed Blatiny, served Slánská
 and handed vehicle 81 back to the AI. These use live driver decisions
 and a fresh city on each run. They cover comparable track and work,
 with slightly different numbers of ticks. Use the paired run above
@@ -801,6 +801,7 @@ for equal inputs.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Full | `1798552619842-44256` | 9,946 | 165.767 | 80.344 | 2.063 | 19.684 | 4.110 | 1.084 |
 | Reduced between stops | `1798557027132-19692` | 10,060 | 167.667 | 64.710 | 2.591 | 5.547 | 4.112 | 1.120 |
+| Reduced with local tram poses | `1798562057768-11420` | 13,618 | 226.967 | 79.066 | 2.871 | 4.136 | 3.899 | 1.004 |
 
 On the second run, 0.382 ms per step went to those replies and another
 0.697 ms per step remained outside the named timings. The bounded log
@@ -809,6 +810,13 @@ tail covers just 51 ticks around handover. There the world step averaged
 spans averaged 0.86 and 1.03 ms. Parking selection (0.26 ms) sits inside
 R2 preparation. Adding nested spans double counts work. Even the tick
 alone exceeds the 1.667 ms budget for 10× at 60 Hz.
+
+The third trial used c2755c80c. It spent about 58 simulated seconds
+waiting for a car before Slánská. The longer wait affects the overall
+rate, so compare the 4.136 ms per reply directly. Outer status took
+0.273 ms per step. Over the final 52 ticks the game world took 3.83 ms,
+including 1.78 ms for city traffic. R2 preparation and solving accounted
+for 0.85 and 1.05 ms, with 0.25 ms of parking selection within preparation.
 
 ### Line 9 road checks after the collision response change
 
@@ -924,6 +932,22 @@ net of observation-cache time 1.016. Both used full responses. The traffic and
 installed tile states here already differed from c54c677cb at index 31.
 The first differing driver command between builds was at index 202.
 Rendering parity was measured within each build.
+
+Two fresh day runs on this executable with the bridge approach fix
+(b073902c4) ended at separate road blockages. Both had zero skipped
+calls, incidents, overspeed and rendered frames.
+
+| Start | Local incomplete run | Served | Next stop | Steps | Simulated s | Wall s | Rate |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Řepy C | `1798562861293-26996` | 2/38 | Slánská | 16,696 | 278.267 | 89.273 | 3.117× |
+| Spojovací A | `1798562888062-39816` | 3/38 | Strážní | 22,441 | 374.017 | 121.032 | 3.090× |
+
+West of Slánská a seated driver stopped on the far side of the crossing
+about 21 m from the tram nose. The previous 17 m search ended short of
+the car. At Strážní the van turning right behind a stationary sedan
+repeatedly lost sight of the obstruction. The slow-driver record shows
+the van advancing from (1230.02, 3652.96) to (1226.23, 3644.40) in
+156 s, still requesting 1.79 m/s in the last sample.
 
 ### Checking a standing-tree contact refusal
 
