@@ -508,6 +508,19 @@ impl Scene {
             collider: h.collider(),
         })
     }
+    /// Between driving decisions only the actual tram bodies and their
+    /// authoritative R2 transforms are consumed. Keep all sections in
+    /// the same order as the complete snapshot.
+    pub fn r2_tram_drive_status(&self) -> serde_json::Value {
+        self.r2.as_ref().map_or(serde_json::Value::Null, |r| serde_json::json!({
+            "active": true,
+            "proxies": r.proxies.snapshots()
+                .filter(|row| matches!(row.key, actors::Key::Tram(_))).collect::<Vec<_>>(),
+            "tram_readbacks": r.proxies.tram_readbacks(&self.backend)
+                .map(|(key,matrix)| serde_json::json!({"key":key,"matrix":matrix}))
+                .collect::<Vec<_>>(),
+        }))
+    }
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"sparse_contact_admission":r.contact_budget.counts(),"local_envelope":({let mut envelope=actors::contact_capacity::status();envelope["footprint_inputs"]=self.pins.body_capacity().into();envelope}),"pending_contacts":r.pending,"readback":r.last,
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"body_handle":v.hatch.body().into_raw_parts(),"body":v.hatch.observation(&self.backend,self.epoch),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":PRIMITIVE_SHAPES,"fence_shape_history_bytes":super::fences::HISTORY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",

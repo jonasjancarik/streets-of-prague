@@ -12085,7 +12085,7 @@ impl App {
         value["cycles"] = self.cycle_status();
         value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();value["boat"]=self.boat_status();
         value["player_vehicle"] = self.player_vehicle_status();
-        value["physics"] = self.physics_status();
+        value["physics"] = if brief_tram { self.tram_drive_physics() } else { self.physics_status() };
         value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
         "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
         "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
@@ -12174,7 +12174,8 @@ impl App {
                     native_scripted_wait::record_outer_status(&mut value,outer_status_at);
                     return value;
                 }
-                // Restore the ordinary crowd projection for the full error report.
+                // Restore both ordinary projections for the full error report.
+                value["physics"] = self.physics_status();
                 value["crowd"] = self.crowd_status();
             }
             native_scripted_wait::record_outer_status(&mut value,outer_status_at);

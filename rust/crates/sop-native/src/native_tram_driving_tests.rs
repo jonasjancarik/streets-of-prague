@@ -185,6 +185,13 @@ fn actual_driver(){
     let mut riders=Vec::new();scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();
     assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
     let actual=scene.r2_status();
+    let drive = scene.r2_tram_drive_status();
+    assert_eq!(drive["active"], actual["active"]);
+    assert_eq!(drive["tram_readbacks"], actual["tram_readbacks"]);
+    let trams: Vec<_> = actual["proxies"].as_array().unwrap().iter()
+        .filter(|row| row["key"]["Tram"].is_object()).cloned().collect();
+    assert!(trams.len() >= 3);
+    assert_eq!(drive["proxies"], serde_json::Value::Array(trams));
     for row in input.iter(){
         let crate::native_physics::actors::Key::Tram(key)=row.key else{continue};
         let body=actual["tram_readbacks"].as_array().unwrap().iter().find(|b|b["key"]["id"]==key.id().0&&b["key"]["part"]==key.part()).unwrap();

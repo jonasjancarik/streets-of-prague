@@ -82,6 +82,18 @@ pub(super) fn clean(s: &Value) -> bool {
 }
 
 impl App {
+    pub(super) fn tram_drive_physics(&self) -> Value {
+        #[cfg(not(feature = "rapier-physics"))]
+        { self.physics_status() }
+        #[cfg(feature = "rapier-physics")]
+        {
+            let mut s = self.physics.tram_drive_status();
+            s["held_source_prefix"] = self.r2_prefix.is_some_and(|p| p.epoch == self.scene_epoch).into();
+            s["io"] = self.streaming.as_ref().map(|s| s.physics_io_status()).into();
+            s
+        }
+    }
+
     pub(super) fn tram_drive_crowd(&self) -> Value {
         let Some(c) = self.city_crowd.as_ref() else {
             return Value::Null;
@@ -106,6 +118,17 @@ impl App {
         s["signal_heads"] = self.signal_heads_status();
         s["stop_waiting"] = self.stop_waiting.status();
         s["stop_waiting"]["requested"] = self.options.stop_waiting.into();
+        // The lookout visits every actor, but only the occupied prefix
+        // of each 64-slot contact array. Never truncate the backing actor.
+        if let Some(actors) = s["trams"]["runtime"]["actors"].as_array_mut() {
+            for actor in actors {
+                if let Some(n) = actor["shove_count"].as_u64()
+                    && let Some(entries) = actor["shove"].as_array_mut()
+                {
+                    entries.truncate(n as usize);
+                }
+            }
+        }
         s["brief_tram_drive"] = true.into();
     }
 }
