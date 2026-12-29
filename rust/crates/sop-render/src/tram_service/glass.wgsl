@@ -22,26 +22,35 @@ fn cab_wipe(p:vec2f, state:vec4u)->vec3f {
     return vec3f(clear,lip,track);
 }
 
-// Each cell carries a stationary, slowly swelling bead. An occasional run
-// slides down the pane. Luminance changes across the meniscus with skylight.
+// A drop sits on the pane until its weight overcomes surface tension.
+// The short run and its thinning tail stay within this droplet's cell.
+// Periods divide the day, so the water stays continuous at midnight.
 fn cab_beads(p:vec2f, time:f32, water:f32, pixel:f32)->vec2f {
-    let col=floor(p.x);
-    let slip=tram_hash(vec2f(col,13.3));
-    let fall=smoothstep(.87,.99,slip)*time*.56;
-    let q=p+vec2f(0.,fall);
-    let tile=floor(q);
+    let tile=floor(p);
     let seed=tram_hash(tile);
     let drift=tram_hash(tile+3.1);
-    let centre=vec2f(.23+.54*drift,.22+.56*tram_hash(tile-8.5));
-    let offset=(fract(q)-centre)*vec2f(1.,.84-.35*smoothstep(.87,.99,slip));
-    let growth=.8+.2*sin(time*(.5+drift)+32.*seed);
-    let density=smoothstep(seed,seed+.19,water);
-    let radius=(.041+.099*drift)*growth;
-    let edge=length(offset)-radius;
-    let blur=clamp(pixel,.014,.15);
-    let ball=(1.-smoothstep(-blur,blur,edge))*density;
-    let ray=dot(offset,vec2f(-.37,-.92))/radius;
-    return vec2f(ball,ball*(.19+.78*smoothstep(-.2,.95,ray)));
+    let slot=tram_hash(tile-8.5);
+    let life=fract(slot+time*((1.+floor(3.*seed))/12.));
+    let wet=smoothstep(seed,seed+.16,water);
+    let travel=.27*smoothstep(.71,.95,life)*smoothstep(.42,.91,drift);
+    let centre=vec2f(.19+.62*drift,.51+.27*slot-travel);
+    let offset=fract(p)-centre;
+    let size=(.036+.091*drift)*(.57+.43*smoothstep(0.,.75,life));
+    let q=offset*vec2f(1.,.92-.55*travel)/size;
+    let d=length(q);
+    let a=clamp(pixel*.57/size,.12,.87);
+    let ball=(1.-smoothstep(1.-a,1.+a,d))*smoothstep(0.,.1,life)
+        *(1.-smoothstep(.89,1.,life));
+    // The thin lens transmits the road through its centre. It has a
+    // dark upper rim, a sky line below and a small specular point.
+    let rim=1.-smoothstep(.09,.28+.44*a,abs(d-.8));
+    let arc=smoothstep(.12,.87,-q.y-.23*q.x);
+    let spot=1.-smoothstep(.06,.38+.39*a,length(q-vec2f(-.26,.41)));
+    let tail=smoothstep(.05,.21,travel)*(1.-smoothstep(.87,1.,life))
+        *(1.-smoothstep(.011,.026+.31*pixel,abs(offset.x)))
+        *smoothstep(.10,.18,offset.y)*(1.-smoothstep(travel-.06,travel,offset.y));
+    return wet*vec2f(ball*(.35+.59*rim)+.13*tail,
+        ball*(.044+.76*arc*rim+.92*spot)+.05*tail);
 }
 
 // Project the view ray reflected by the actual curved windscreen back

@@ -106,23 +106,25 @@ fn monitor(s:Screen)->vec3f{
 // Six bits of water, one side bit and nine bits of 32 Hz phase. Each
 // droplet's lifetime divides the 16 s cycle. A new reflection does not
 // reset the water pattern when switching between a mirror and its inset.
-fn mirror_drop(p:vec2f,water:f32,phase:f32)->vec4f {
+fn mirror_drop(p:vec2f,water:f32,phase:f32,pixel:f32)->vec4f {
     var seed=fract(floor(p).xyx*vec3f(.1031,.1030,.0973));
     seed+=dot(seed,seed.yzx+33.33);
     let dice=fract((seed.xxy+seed.yzz)*seed.zyx);
-    let base=vec2f(.21+.58*dice.x,.17+.5*dice.y);
     let life=fract(dice.z+phase*(2.+floor(3.*dice.y)));
     let run=smoothstep(.35,1.,life)*(.06+.31*dice.x);
-    let offset=fract(p)-base-vec2f(.018*run,run);
-    let q=offset*vec2f(1.,1.-.41*run);
-    let radius=(.089+.127*dice.z)*(.61+.39*water);
+    let radius=(.078+.111*dice.z)*(.61+.39*water);
+    // Keep the entire stretched meniscus in its 10 mm cell, including
+    // the end of the run. Old rows could cut it off on a straight line.
+    let base=vec2f(.25+.49*dice.x,.24+.11*dice.y);
+    let q=(fract(p)-base-vec2f(.018*run,run))*vec2f(1.,1.-.41*run);
     let d=length(q)/radius;
+    let a=clamp(.055*pixel/radius,.18,.84);
     let beading=smoothstep(0.,.26,life)*(1.-smoothstep(.76,1.,life))
         *smoothstep(dice.x-.12,dice.x+.03,water);
-    let wet=(1.-smoothstep(.76,1.21,d))*beading;
-    let lip=(1.-smoothstep(.05,.4,abs(d-.8)))*beading;
-    let glare=(1.-smoothstep(.03,.52,length(q/radius-vec2f(-.21,-.5))))*beading;
-    return vec4f(q*wet,.28*lip,.31*glare+.081*lip);
+    let wet=(1.-smoothstep(1.-a,1.+a,d))*beading;
+    let lip=(1.-smoothstep(.07,.31+.4*a,abs(d-.78)))*wet;
+    let glare=(1.-smoothstep(.03,.41+.3*a,length(q/radius-vec2f(-.21,-.5))))*wet;
+    return vec4f(q*wet,.36*lip,.42*glare+(.10+.068*q.y/radius)*lip);
 }
 
 // Kovoplast 2318, 1.9 m spherical radius. The tangent frame follows each
@@ -167,7 +169,7 @@ fn silver_ray(s:Screen,xy:vec2f)->vec2f {
     if water>0. {
         let phase=f32(s.settings>>23u)/512.;
         let shift=f32((s.settings>>22u)&1u)*52.;
-        drop=mirror_drop(s.uv*vec2f(18.,36.)+shift,water,phase);
+        drop=mirror_drop(s.uv*vec2f(18.,36.)+shift,water,phase,pixel);
     }
     let warped=uv+drop.xy*vec2f(-.078,.044);
     let rgb=sample_picture(warped,1.,0u);

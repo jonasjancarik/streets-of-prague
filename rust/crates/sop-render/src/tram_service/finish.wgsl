@@ -749,18 +749,23 @@ fn cab_finish(i:TramOutput,v:vec3f)->vec3f{
         let across=fract(pitch)-.5;
         let rib=length(vec2f(along*3.48,across*2.99));
         let high=(1.-smoothstep(.59,.99,rib))*(1.-smoothstep(.223,.26,abs(d.y)));
-        let glint=high*(.057-.058*along-.214*across);
-        let tread=mix(glint,.006,smoothstep(.0012,.006,footprint));
+        // The lit side of a rolled rib changes as the eye moves over
+        // the shelf. Keep the opposite edge in relief in low sun.
+        let side=select(1.,-1.,fract((cell.x+cell.y)*.5)>.1);
+        let glint=high*(.062-.063*along-(.221+.149*side*reflection.z)*across);
+        let tread=mix(glint,.007,smoothstep(.0014,.006,footprint));
         let pedal=length(vec2f(p.x-.759,abs(p.z)-.174));
         let ao=(.24+.76*smoothstep(.021,.069,pedal))*(1.-smoothstep(.242,.36,abs(p.z))*.77)
               *(1.-smoothstep(.731,.921,p.x)*.69);
         let wear=1.-smoothstep(.025,.205,pedal);
         let polish=.55+.65*wear+grain*.061;
-        let iron=vec3f(.115,.111,.103)*(1.+grain*.24);
-        let band=.059*exp(-abs(p.z+.127-.089*p.x)*9.);
+        let patina=tram_noise(p.xz*vec2f(13.,23.));
+        let iron=vec3f(.043,.042,.039)*(.74+grain*.32+patina*.47);
+        let band=.047*exp(-abs(p.z+.127-.089*p.x+.13*reflection.z)*9.);
         let edge=1.-smoothstep(.001,.006,abs(p.x-.352));
-        let scuff=.039*wear+.086*edge+.013*tram_noise(p.xz*vec2f(51.,231.));
-        return (iron+sky*(band+scuff)+vec3f(max(-.013,tread)*polish*1.93))*room*ao;
+        let scuff=.031*wear+.069*edge+.016*tram_noise(p.xz*vec2f(51.,231.));
+        let shade=.64+.36*smoothstep(-.19,.25,p.z);
+        return (iron+sky*(band+scuff)*shade+vec3f(max(-.013,tread)*polish*2.07))*room*ao;
     }
     if tag==81u {
         // Toe board, folded edge just above the guides and screw line.
