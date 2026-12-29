@@ -288,6 +288,20 @@ export function lookout(pts,clearance=null){
   };
 }
 
+// A decision isn't a second. Near Motol a van moving at 0.3 m/s
+// needed several observations per second. Measure forward progress on
+// the game's monotonic clock, including held inputs, never wall time.
+export function legWatch(start,station){
+ let at=start,mark=station;
+ return (clock,front)=>{
+   if(!Number.isFinite(front)||!Number.isFinite(clock)||clock<at)throw Error('invalid leg clock or station');
+   if(front-mark>=1){mark=front;at=clock;}
+   if(clock-at>=150)return 'less than one metre of progress in 150 s';
+   if(clock-start>=900)return 'leg exceeded 15 simulated minutes';
+   return null;
+ };
+}
+
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
 export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity,bookedIn=null,wet=0,separate=false}){

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
 test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
   const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
@@ -63,6 +63,18 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
     assert.equal(straight(0,8,[{...rider,h:0,vy:0,y:2.25}]).limit,Infinity);
   }
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
+});
+
+test('a Motol queue can make progress for more than 1100 short control decisions',()=>{
+  const moving=legWatch(116200,3968);
+  for(let n=0;n<=1300;n++)assert.equal(moving(116200+.2*n,3968+.06*n),null);
+  const stopped=legWatch(116200,3968);
+  assert.equal(stopped(116349,3968.99),null);
+  assert.match(stopped(116350,3968.99),/metre/);
+  const crawling=legWatch(86400,0);
+  for(let n=1;n<9;n++)assert.equal(crawling(86400+100*n,n),null);
+  assert.match(crawling(87300,9),/15 simulated/);
+  assert.throws(()=>crawling(86400,0),/clock/);
 });
 
 test('Spálená allows the released SUV but stops for the same car after it rolls back',()=>{

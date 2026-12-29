@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {railProfile} from './rust-tram-line9.mjs';
-import {lookout,driverStep,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -1098,7 +1098,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    if(i>0){
      let waiting=null,still=0,bridge=false,previous=[];
-     for(let k=0;k<1100;k++){
+     const checkProgress=legWatch(s.progress.clock,nose());
+     for(let k=0;;k++){
        const a=actor(),distance=gap(station);
        if(distance<=8&&a.speed===0)break;
        assert(distance>=-9,'missed '+name);
@@ -1136,7 +1137,12 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(working&&(still===25||still===150))
          trace('queue',{time:s.progress.clock,front,name,probes:stationaryProbes(s,working.network,a.parts[1],id)});
        if(still===25)await capture('waiting-'+i);
-       if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
+       const stalled=checkProgress(s.progress.clock,front);
+       if(stalled){
+         trace('blocked',{...sample,reason:stalled});
+         await capture('blocked-'+i);
+         throw Error(stalled+' before '+name+' '+JSON.stringify(sample));
+       }
        const {throttle,ticks,handbrake=false}=driverStep({front,distance,speed:a.speed,handle,
          grade,mass:load.mass_kg,limits,separate,road:Math.min(sight.limit,rail?.limit??Infinity),waiting,
          bookedIn:diagram?(60*diagram[i].minute-s.progress.clock%86400+129600)%86400-43200:null,
