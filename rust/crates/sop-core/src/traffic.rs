@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{borrow::Cow, sync::Arc};
 mod controller;
+pub mod rail_crossing;
 mod bus;
 pub mod taxi;
 mod lorry;

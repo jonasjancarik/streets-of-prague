@@ -36,6 +36,18 @@ in the solve. The hold ends on takeover or driver departure. It is
 disabled on a burnt car. [The slope tests](../rust/crates/sop-physics/src/engine/parking_brake.rs)
 compare the two brakes and check that the same chassis can drive away.
 
+The [rail crossing geometry](../rust/crates/sop-core/src/traffic/rail_crossing.rs)
+projects each rail segment onto the width of the vehicle and adds space
+for the rear and a 1.7 m rail envelope. The far track of a double crossing
+can set the exit. A long parallel overlap offers no safe short exit.
+The 18 t refuse truck regression uses the heading-relative grade of −3.8%
+and cross slope of −1.6% observed near Národní třída. The truck takes
+normal steering and pedal inputs until its rear clears two rails, then
+the same driver holds the service brake again. On the inclined test
+plane the centre advanced 15.003 m for a 15 m request, with 8 mm lateral
+drift. This test isolates tyres and controls. A city intersection also
+depends on live traffic, road coverage and physical obstacles.
+
 The [Slánská regression](../rust/crates/sop-physics/src/engine/parking_brake.rs)
 uses a 7% hill in both directions with 1.3% crossfall. With only engine drag
 the test hatchback rolls about 14.8 m in ten seconds. With the brake applied

@@ -205,3 +205,57 @@ fn contact_does_not_brake_a_car_still_in_an_impact_or_burnt() {
         assert!(!c.braking && c.speed() > speed * 0.8);
     }
 }
+
+#[test]
+fn narodni_driver_clears_two_tracks_via_real_pedals_and_brakes_again() {
+    use super::super::super::{driver::Intent, ridden::controls};
+    use sop_core::traffic::rail_crossing::{CRAWL, Corridor};
+    let spec = sop_core::vehicle::profile(FourWheelClass::Garbage, None).unwrap();
+    let truck = Car::from_profile(spec, 0., 0., 0.).unwrap();
+    // In the vehicle's longitudinal and lateral coordinates at Národní.
+    let (mut b, mut h, mut c) = inclining_road(truck, -0.038, -0.016);
+    let id = h.body();
+    let brake = |b: &mut Backend, h: &mut Hatch, c: &mut Car| {
+        let tires = h.source_tire_targets(c, Default::default(), false).unwrap();
+        h.update_after_contact(b, tires, c, &[]).unwrap();
+        b.step();
+        h.publish(b, 7, c).unwrap();
+    };
+    for _ in 0..240 {
+        brake(&mut b, &mut h, &mut c);
+    }
+    let start = Corridor::new(&c);
+    let rails = [
+        [c.x + 4., c.y - 4.],
+        [c.x + 4., c.y + 5.],
+        [c.x + 8.5, c.y + 5.],
+        [c.x + 8.5, c.y - 4.],
+    ];
+    let path = start.crossing([rails.as_slice()]).unwrap();
+    let mut peak = 0_f64;
+    let mut n = 0;
+    for _ in 0..60 * 32 {
+        let Some(pedal) = path.pedal(c.x, c.y, c.h) else {
+            break;
+        };
+        let ctl = controls(&c, Some(Intent::Traffic(pedal))).unwrap();
+        step(&mut b, &mut h, &mut c, ctl);
+        peak = peak.max(c.speed());
+        n += 1;
+    }
+    for _ in 0..180 {
+        brake(&mut b, &mut h, &mut c);
+    }
+    let [run, side] = path.local(c.x, c.y);
+    let end = path.distance();
+    eprintln!(
+        "Narodni rear exit {end:.3} m after {n} steps, actual {run:.3} m, drift {side:.3} m, peak {peak:.3} m/s, residual {:.4} m/s",
+        c.speed()
+    );
+    assert_eq!(h.body(), id);
+    assert!((14.9..15.1).contains(&end));
+    assert!(run >= end && run < end + 0.35);
+    assert!(peak < CRAWL + 0.2 && side.abs() < 0.2);
+    assert!(c.braking && c.speed() < 0.04);
+    assert!(c.external_motion.unwrap().wheel_contact.iter().all(|v| *v));
+}
