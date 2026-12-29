@@ -160,12 +160,7 @@ impl Debrief {
                 seconds / 60 % 60,
                 seconds % 60
             );
-            let _ = write!(
-                rows[4],
-                "{:<21} {:.2} km",
-                t("Distance", "Ujeto"),
-                m.distance_m / 1000.
-            );
+            distance_row(&mut rows[4], t("Distance", "Ujeto"), m.distance_m);
             let _ = write!(rows[5], "{:<21} {}", t("Boardings", "Nástupy"), m.boarded);
             let _ = write!(
                 rows[6],
@@ -266,6 +261,15 @@ impl Debrief {
     }
 }
 
+fn distance_row(row: &mut String, label: &str, metres: f64) {
+    // At an early relief even a real low-speed alignment used to read 0.00 km.
+    if metres < 1000. {
+        let _ = write!(row, "{label:<21} {metres:.1} m");
+    } else {
+        let _ = write!(row, "{label:<21} {:.2} km", metres / 1000.);
+    }
+}
+
 fn energy_bars(drawn: f64, returned: f64) -> [u8; 2] {
     let high = drawn.max(returned);
     if high > 0. {
@@ -286,6 +290,12 @@ fn operating_totals_are_one_page_left_of_summary_and_compare_both_energy_flows()
         report.turn(false);
     }
     assert_eq!(report.page, TOTALS);
+    let mut row = String::new();
+    for (m, text) in [(1.4206, "1.4 m"), (1000., "1.00 km"), (17234., "17.23 km")] {
+        row.clear();
+        distance_row(&mut row, "Distance", m);
+        assert_eq!(&row[22..], text);
+    }
     assert_eq!(energy_bars(0., 0.), [0; 2]);
     assert_eq!(energy_bars(80., 16.), [255, 51]);
     assert_eq!(energy_bars(0.25, 0.5), [128, 255]);
