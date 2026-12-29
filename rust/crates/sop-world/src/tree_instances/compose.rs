@@ -160,7 +160,7 @@ pub(super) fn compose(
         }
     }
     let mut output = Instances {
-        perennials,
+        perennials: super::Perennials::new(perennials),
         matrices: budget.vector(n)?,
         colours: budget.vector(n)?,
         yearly: budget.vector(n)?,

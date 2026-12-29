@@ -64,7 +64,7 @@ impl Renderer {
         &self,
         day: f64,
         eye: [f64; 3],
-        plants: impl Fn() -> I,
+        plants: impl Fn(f64) -> I,
     ) -> Result<()> {
         let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.festive.as_ref()) else {
             return Ok(());
@@ -73,10 +73,11 @@ impl Renderer {
         let b = &mut upload.beds;
         b.next.clear();
         b.staged.clear();
+        const REACH: f64 = 64.;
         let mut ends = [0; 4];
         for (i, show) in beds(day).into_iter().enumerate() {
             if show {
-                for p in plants() {
+                for p in plants(REACH) {
                     let [x, y, north, turn, scale, kind, east, slope] = p.pose;
                     if kind as usize != i / 2 {
                         continue;
@@ -84,7 +85,7 @@ impl Renderer {
                     let id = p.origin.map(f32::to_bits);
                     let d = glam::DVec3::from_array(eye)
                         .distance(glam::Vec3::from_array(p.origin).as_dvec3());
-                    if d >= 64.
+                    if d >= REACH
                         || (d >= 57.6
                             && !b.active.is_empty()
                             && b.active.binary_search(&id).is_err())
