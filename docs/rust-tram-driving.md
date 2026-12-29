@@ -408,7 +408,13 @@ driver reads the same limits, tram sections and road actors on every
 approach. It uses normal drive inputs and pointer actions. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. On a completed test, `duty.json` contains the platform
-log, the hash of the line bank and the save comparison. The night check
+log, the hash of the line bank and the save comparison. The full run
+also records actual stop offsets, passenger counts, weather, elapsed
+steps, streaming waits and a track survey. The survey checks the bogie
+pairs against the line polyline just before and after the service update.
+It counts nearby road and pedestrian heads separately. These heads do
+not represent a tram signal. A persistent wait leaves a small
+`readiness.json` with the last outstanding query. The night check
 starts in rain at 22:30. Weather may change during the run. At stops the
 driver checks the glass, wipers and timed heaters. Use `--stills=cab,stop-14,bridge,stop-37,finished` to limit
 extra screenshots. Menu and handover pictures are recorded separately.
