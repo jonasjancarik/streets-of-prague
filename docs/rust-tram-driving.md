@@ -626,7 +626,10 @@ the other process split it differently. `first-difference.json` reports the firs
 difference even in presentation or streaming metadata. A simulation
 difference stops replay. A disagreement over a command stops it before
 the command can be sent and leaves `first-input-difference.json`.
-Matching public snapshots cannot certify hidden solver or worker state.
+Use `--witness=NUMBER` with either run to save compressed public observations
+before and after a particular command. Use the zero-based command number
+from the report. Matching public snapshots cannot certify hidden solver
+or worker state.
 
 The `driving` section of `duty.json` reports fixed steps, simulated
 seconds, wall time and presented frames from boarding to relief. It

@@ -75,7 +75,8 @@ export function firstChange(before,after){
   return result;
 }
 
-export function auditRun({out,from=null,scenario}){
+export function auditRun({out,from=null,scenario,witness=null}){
+  assert(witness===null||Number.isSafeInteger(witness)&&witness>=0,'invalid command number');
   if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
   const log='controls.jsonl';
   const file=join(out,log);
@@ -98,6 +99,11 @@ export function auditRun({out,from=null,scenario}){
     if(state.tick>=witnessAt){
       writeFileSync(join(out,`step-${state.tick}.json.gz`),gzipSync(JSON.stringify(state)));
       while(witnessAt<=state.tick)witnessAt*=2;
+    }
+    // Optional before and after pair for an observed divergent command.
+    // Witnesses are write-only. They never influence inputs or state.
+    if(witness!==null&&(number===witness||number===witness-1)){
+      writeFileSync(join(out,`command-${number}.json.gz`),gzipSync(JSON.stringify(state)));
     }
     if(command.op==='step'){
       assert.equal(samples.length,command.count,'incomplete control trace');

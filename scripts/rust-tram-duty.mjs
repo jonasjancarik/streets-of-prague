@@ -163,6 +163,8 @@ const headless=process.argv.includes('--headless');
 const record=process.argv.includes('--record');
 const replay=process.argv.find(a=>a.startsWith('--replay='));
 const parity=!!(record||replay);
+const witness=process.argv.find(a=>a.startsWith('--witness='));
+if(witness)assert(parity&&/^--witness=\d{1,8}$/.test(witness),'--witness=NUMBER needs a record or replay');
 const observeOnly=headless||parity;
 if(observeOnly){
  assert(card&&!menuCheck&&!deskOnly&&!stills&&!clean,'use a line 9 working without stills, menu checks or desk inspection');
@@ -170,9 +172,9 @@ if(observeOnly){
  if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
  if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
 }
-const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--record|--replay=RUN_ID] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -283,7 +285,7 @@ try{
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
  connected=true;
- const audit=parity?auditRun({out,from:replay?.slice(9),scenario:{
+ const audit=parity?auditRun({out,from:replay?.slice(9),witness:witness?Number(witness.slice(10)):null,scenario:{
    bank:basename(resolve(bank)),direction,early,miss,again,wetNight,graphics,hd,
    prior:prior?createHash('sha256').update(readFileSync(dest)).digest('hex'):null,
    timetable:createHash('sha256').update(readFileSync(resolve(bank,'praha_now','lines.json'))).digest('hex'),

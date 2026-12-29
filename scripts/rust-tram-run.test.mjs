@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {nativeTestArgs,auditRun,serviceState,firstChange,sync} from './rust-tram-run.mjs';
@@ -58,7 +59,7 @@ test('compare actual responses and refuse a different action before sending it',
   const create=(name,baseline=from)=>{
     const out=join(dir,name);
     mkdirSync(out);
-    return auditRun({out,from:baseline,scenario:{direction:'out'}});
+    return auditRun({out,from:baseline,scenario:{direction:'out'},witness:1});
   };
   const action={op:'step',count:6,input:{throttle:1}};
   const receipt=(...frames)=>({batch:{
@@ -81,6 +82,9 @@ test('compare actual responses and refuse a different action before sending it',
     const check=a.finish();
     assert.equal(check.checkpoints,2);
     assert.equal(check.completed,6);
+    const observe=n=>JSON.parse(gunzipSync(readFileSync(join(dir,name,`command-${n}.json.gz`))));
+    assert.equal(observe(0).tick,0);
+    assert.deepEqual(observe(1).traffic,[{x:8}]);
   }
   const input=create('different');
   input.start(reply());
