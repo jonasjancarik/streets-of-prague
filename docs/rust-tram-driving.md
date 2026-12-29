@@ -744,6 +744,17 @@ allows. They pace a slower leader instead of cutting through the
 oncoming stream. The [crossing test](../rust/crates/sop-core/tests/crowd.rs)
 uses both arrival orders, three starting lane patterns and 20 walkers.
 The signal, single-file and moving tram checks still apply.
+
+The [person contact](../rust/crates/sop-core/src/trams/person.rs) keeps
+a continuous side at the two joints. On the outside ends it uses a 1.60 m
+flat with 0.45 m corners inside the 2.50 m envelope. In the 15T bank the
+widest section between 0.30 and 2.10 m above rail, 4.88 m forward of the
+leading physics origin, has a half-width of about 1.12 m on the body and 1.19 m on the compact model. A full semicircle
+left only 0.70 m there. The Slánská regression places a fleeing walker at
+the observed shoulder and checks the first outward push. These are game
+collision dimensions shared by all three-part trams. The diagnostic waist
+sample against a rectangular physics box can also flag free space outside
+the rounded skin. It is separate from the game's incident counter.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

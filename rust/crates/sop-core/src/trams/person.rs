@@ -4,6 +4,10 @@ use crate::person_contact::Hit;
 
 const RADIUS: f64 = 1.25;
 const CAP: f64 = SECTION / 2. - RADIUS;
+// The exposed front is broad, with a much smaller radius at either cheek.
+// At 4.8 m from the leading R2 origin, the 15T body is still 2.37 m wide.
+// A semicircle of radius 1.25 left a pedestrian inside the corner at Slánská.
+const END_FLAT: f64 = RADIUS - 0.45;
 const JOINT: f64 = STEP / 2.;
 
 struct Axis {
@@ -31,14 +35,33 @@ impl Axis {
         let [x, y] = self.origin;
         let dx = point[0] - x;
         let dy = point[1] - y;
-        let along = (dx * c + dy * s).clamp(self.lo, self.hi);
-        let center = [x + c * along, y + s * along];
+        let along = dx * c + dy * s;
+        let mut axis = along.clamp(self.lo, self.hi);
+        let mut lateral = 0.;
+        let mut reach = min;
+        if axis.abs() == CAP {
+            // Closest point on the small rectangle inside the rounded end.
+            // Inside that rectangle use the nearer face. This preserves a
+            // perpendicular escape and avoids a leap alongside a flat side.
+            let over = along - axis;
+            let side = -dx * s + dy * c;
+            if over.abs() > END_FLAT && side.abs() > END_FLAT {
+                axis += END_FLAT.copysign(over);
+                lateral = END_FLAT.copysign(side);
+                reach -= END_FLAT;
+            } else if over.abs() > side.abs() {
+                lateral = side;
+            } else {
+                axis = along;
+            }
+        }
+        let center = [x + c * axis - s * lateral, y + s * axis + c * lateral];
         let nx = point[0] - center[0];
         let ny = point[1] - center[1];
         let d = nx.hypot(ny);
         // A target rounded to street coordinates should not cause the
         // same contact to be published again on the next stationary tick.
-        if d >= min - 1e-10 {
+        if d >= reach - 1e-10 {
             return None;
         }
         let normal = if d < 1e-6 {
@@ -51,7 +74,7 @@ impl Axis {
             distance: d,
             normal,
             center,
-            target: [center[0] + normal[0] * min, center[1] + normal[1] * min],
+            target: [center[0] + normal[0] * reach, center[1] + normal[1] * reach],
         })
     }
 }
@@ -201,13 +224,55 @@ mod tests {
     }
 
     #[test]
+    fn slanska_walker_clears_the_full_corner_in_one_push() {
+        for angle in [0., -0.0332, 1.311, -2.451, std::f64::consts::PI] {
+            let cars = straight(angle);
+            for (i, end) in [(0, -1.), (2, 1.)] {
+                for side in [-1., 1.] {
+                    // Local coordinates at the same tick as the box test.
+                    for (along, across) in [
+                        (4.883093558, 1.224912913),
+                        (4.46, 1.24),
+                        (4.65, 0.8),
+                        (4.650000001, 0.800000001),
+                        (5.1, 1.25),
+                    ] {
+                        let p = cars[i];
+                        let a = point(p, end * along, side * across);
+                        let hit = person_hit(&cars, &[None; 3], a, None, 0.3)
+                            .unwrap()
+                            .unwrap();
+                        let [x, y] = [hit.target[0] - p.x, hit.target[1] - p.y];
+                        let (s, c) = p.angle.sin_cos();
+                        assert!(
+                            end * (x * c + y * s) > SECTION / 2.
+                                || side * (-x * s + y * c) > RADIUS
+                        );
+                        if along < 4.65 {
+                            assert!((hit.normal[0] * c + hit.normal[1] * s).abs() < 1e-9);
+                        }
+                        assert!(
+                            person_hit(&cars, &[None; 3], hit.target, None, 0.3)
+                                .unwrap()
+                                .is_none()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn doors_different_decks_and_the_two_round_outer_corners_stay_clear() {
         let parts = straight(0.35);
         let hit = |i: usize, d, z, h| {
             person_hit(&parts, &[Some(8.); 3], point(parts[i], d, z), Some(h), 0.3).unwrap()
         };
         for (i, sign) in [(0, -1.), (2, 1.)] {
-            assert!(hit(i, sign * 5., 1.22, 8.).is_none());
+            // The broad face reaches a person centred 1.22 m from the
+            // track. At 1.50 m the rounded corner already clears them.
+            assert!(hit(i, sign * 5., 1.22, 8.).is_some());
+            assert!(hit(i, sign * 5., 1.50, 8.).is_none());
             assert!(hit(i, sign * 5.36, 0., 8.).is_some());
             assert!(hit(i, sign * 5.42, 0., 8.).is_none());
             assert!(hit(i, -sign * 5., 1.22, 8.).is_some());
