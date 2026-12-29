@@ -76,6 +76,91 @@ fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriv
     }
 }
 
+// On the western approach the Source path follower still owns the
+// sedan. Use the actual upstream tile and keep the three opposing
+// sections at the observed Senovážné stop beyond the next seam.
+#[test]
+fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let StreetDriver { graph, _roads, mut traffic, world, actor, .. } =
+        street_driver(TileId(59, 63), "25655163>25655180>0", "sedan", 0.26);
+    let world = world.as_ref();
+    let tram = [
+        (-2280.51002, 2942.73679, -2.80568542_f64),
+        (-2290.37599, 2939.29220, -2.80568542),
+        (-2300.24195, 2935.84761, -2.80568542),
+    ];
+    let mut random = || 0.26;
+    let mut previous = None::<f64>;
+    for _ in 0..780 {
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            for (x, y, h) in tram {
+                let (s, f) = h.sin_cos();
+                for i in -3..=3 {
+                    let u = i as f64 * (5.1 - 1.25) / 3.;
+                    buffer.push_rail(
+                        Obstacle {
+                            x: x + f * u,
+                            y: y + s * u,
+                            z: None,
+                            r: 1.25,
+                            vx: 0.,
+                            vy: 0.,
+                            kind: ObstacleKind::Tram,
+                            car_key: None,
+                            piece_key: None,
+                        },
+                        [f, s],
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        let mut source = ControllerInputs {
+            near: &mut near,
+            parked_cars: None,
+            external_cars: &[],
+            emergencies: &[],
+            signals: SignalProvider::Street {
+                lights: None,
+                rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic
+            .update_guarded_with_external(
+                &graph,
+                DT,
+                &mut source,
+                &mut random,
+                &mut |_| true,
+                &mut |_| false,
+            )
+            .unwrap();
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        assert_eq!(a.vehicle().id(), actor);
+        assert!(c.external_motion.is_none());
+        let p = a.route().lookahead(0.).p;
+        let side = (c.x - p.x) * p.ang.sin() - (c.y - p.y) * p.ang.cos();
+        if let Some(old) = previous {
+            assert!((side - old).abs() <= 1.61 * DT);
+        }
+        previous = Some(side);
+        if c.x > -2318. {
+            let (x, y, h) = tram[2];
+            let across = ((c.y - y) * h.cos() - (c.x - x) * h.sin()).abs();
+            assert!(side > 0.8 && side < 1.35 && across > 2.85,
+                "approach {} {} side {side} track {across}", c.x, c.y);
+            return;
+        }
+    }
+    let c = &traffic.vehicle_mut(actor).unwrap().car;
+    panic!("approach held {} {} {previous:?}", c.x, c.y);
+}
+
 // The stopped 15T at Senovážné náměstí. Follow its actual three
 // section axes and present the same seven circles per section to the driver.
 #[test]

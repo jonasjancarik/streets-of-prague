@@ -883,16 +883,31 @@ fn step(
     // tram forces a stop. The usual obstacle and kerb limits still win.
     let carry = edge.is_none() && a.off > 0.2
         && a.route.legs()[0].turn().is_some_and(|turn| turn < 0.35);
-    if migrated && a.kerb.is_none() && (edge.is_some() || carry)
+    if a.kerb.is_none() && (edge.is_some() || carry)
         && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
         && {
             let raw = a.route.head().raw();
-            (!carry && raw.hw == "busway")
-                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some())
+            (migrated && !carry && raw.hw == "busway")
+                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some()
+                    && (migrated || a.speed >= 1. || a.off > 0.2))
         }
-        && let Some(offset) = rail_aim(a,[here.x,here.y],[hx,hy],if carry{a.off}else{right})
     {
-        meeting = offset;
+        // On a surveyed pair of tracks the path follower reaches
+        // the tram's braking envelope before the R2 handoff. Take
+        // a running line on the right track while still moving.
+        // Leave the remaining shoulder for the tyre controller.
+        let room = if carry {
+            a.off
+        } else if migrated {
+            right
+        } else if a.speed >= 1. {
+            right.min(1.25)
+        } else {
+            right.min(a.off)
+        };
+        if let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], room) {
+            meeting = offset;
+        }
     }
     let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
