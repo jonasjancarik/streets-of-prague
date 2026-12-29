@@ -2,6 +2,24 @@
 
 ## Line 9 · Škoda 15T duty
 
+### Interactive worktree launch
+
+With a release build and the prepared native city already on disk, run
+`node scripts/rust-tram-play.mjs` from the worktree root. The [launcher](../scripts/rust-tram-play.mjs)
+finds a single `.codex-attachments/native-beta-<hash>` bank and prefers
+the local `.night/sop-native` executable, then `rust/target/release/sop-native`
+(with `.exe` on Windows). Use `node scripts/rust-tram-play.mjs BANK EXE`
+to select a matching pair explicitly. Append `--dry-run` to check paths
+without opening a window. The city requires the prepared bus, traffic
+and tram model banks, the streamed Prague map and timetable shards.
+The small Újezd download alone does not include them.
+
+This starts the ordinary main menu with sound and a persistent profile
+in `.night/tram-profile`. Keep that directory when clearing build files.
+The launcher joins [game-lock](../scripts/game-lock.mjs) as a game until
+the window closes. The [automated route test](#full-working-test) uses
+the same city settings with a separate throwaway profile and controls.
+
 ### From the main menu
 
 In the streamed native city with trams enabled, choose **Drive a tram – Line 9**.

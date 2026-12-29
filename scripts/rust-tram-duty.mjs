@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync,existsSync} from 'node:fs';
+import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
 import {schedule,dutySession} from './rust-tram-line9.mjs';
 import {lineClearance} from './rust-tram-clearance.mjs';
+import {tramCityArgs} from './rust-tram-play.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
@@ -218,21 +219,13 @@ try{
  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
- const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,...(card?['--start-screen','on']:['--resume',slot]),'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
+ const args=tramCityArgs({bank,profile,city,slot:card?null:slot});
+ args.push('--scripted','--mute','--test-render-hz','5','--diagnostics','basic',
+   '--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800');
+ if(city)args.push('--test-step-budget-ms','250');
  // The scripted 5 Hz observer can lead Auto to reduce detail. For a cab
  // comparison use the same session-only preset switch as the native game.
  if(graphics)args.push(graphics);
- // Match the native street-life preset in rust-scene, including actual
- // platform queues. Take timetable shards from this edition when present.
- if(city){
-   const local=resolve(bank,'praha_now');
-   const departures=existsSync(join(local,'bus-timetable-0.json'))?local:join(root,'public/data/praha_now');
-   const signs=resolve(bank,'stop-bank-v2');
-   assert(existsSync(join(departures,'bus-timetable-0.json')),'missing bus timetable');
-   args.push('--buses','--bus-model-cache',resolve(bank,'bus-service-v1.bin'),
-     '--departures',departures,'--refuse','--ambulances','--fire-brigade','--stop-waiting','--test-step-budget-ms','250');
-   if(existsSync(signs))args.push('--stop-bank-cache',signs);
- }
  child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,sop_physics=warn,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
  done=new Promise(ok=>child.once('close',(code,signal)=>{
    if(!child.killed && (signal||code!==0)){

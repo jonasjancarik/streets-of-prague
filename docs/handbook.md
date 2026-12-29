@@ -2982,7 +2982,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   not the screen's, and turning blades leave two faint copies trailing behind them, so
   they read as spinning from above at any frame rate, footage included.
 - **Driving line 9** in the native build is covered in the
-  [tram driving guide](rust-tram-driving.md). In the streamed city with trams
+  [tram driving guide](rust-tram-driving.md). A worktree with a prepared
+  native city bank can open the interactive menu with
+  `node scripts/rust-tram-play.mjs`. In the streamed city with trams
   and crowds, choose **Drive a tram** from the main menu to start a 15T
   at either end of line 9. The 38-stop duty keeps the normal autosave
   intact. The [15T reference index](tram-15t-references.md)

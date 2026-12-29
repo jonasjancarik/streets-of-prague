@@ -4,6 +4,8 @@
 
 Stav ve worktree `codex/tram-15t` k 29. 12. 2026. Zaškrtnuté body v oddílu P0 označují hotové části implementace. Úplné herní zkoušky mají samostatný seznam podmínek převzetí. [Návod](rust-tram-driving.md) uvádí ovládání a příkazy k ověření.
 
+V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru s místní mapou, běžným provozem a zvukem. Vyber **Řídit tramvaj → Převzít řízení**. Při úklidu ponech profil `.night/tram-profile`. [Volba dat a spustitelného souboru](rust-tram-driving.md#interactive-worktree-launch) je popsaná v návodu.
+
 ## Co už lze použít
 
 - [x] **Nástup do služby z nástupiště.** Hráč nastoupí jako cestující a u stojící 15T na devítce převezme řízení klávesou J nebo přes kartu. Zůstává stejné vozidlo, poloha a zpoždění. Předání klávesou E kontroluje stání, dveře a vzdálenost do 9 m od označníku. Viz [offers_duty, start_duty a leave_manual](../rust/crates/sop-core/src/trams.rs) a [nativní obsluha](../rust/crates/sop-native/src/native_tram_main.rs).
