@@ -352,8 +352,14 @@ export function lookout(pts,clearance=null){
       // before its tail clears our side. Otherwise it can swing into a
       // tram that has been at rest for several seconds.
       const diagonal=junction && heavy && parallel<-.22 && parallel>-.92;
-      const through=diagonal ? Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy) : 0;
-      const advance=diagonal ? -parallel*Math.max(0,radius+.12-through*left)/sin : 0;
+      const through=Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy);
+      // A yielding car on the near side can restart in a much
+      // tighter turn than its approach suggests. Keep one nose
+      // length in reserve while it is braking across our path.
+      const turnRoom=junction && !heavy && !rider && !c.loose && c.braking &&
+        parallel<-.06 && parallel>-.5 && through*left<0 && Math.abs(left)<radius+.12;
+      const advance=diagonal || turnRoom ?
+        -parallel*Math.max(0,radius+.12-through*left)/sin+(turnRoom?nose:0) : 0;
       const buffer=headOn||facingCab?11:2.7+Math.min(10.2,advance);
         const remaining=Math.max(0,gap-buffer-.5*speed+extra);
         // An oncoming driver turning broadside gradually ceases to

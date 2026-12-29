@@ -133,6 +133,16 @@ test('keep braking as a bus swings back across the line before Krematorium Motol
   assert.equal(read(18,9,Math.PI,-3,0,.03).limit,8);
 });
 
+test('before Újezd a yielding sedan can turn back towards a stationary cab',()=>{
+  const sedan={...car,class:'sedan',y:-3.1,h:Math.acos(-.15),vx:0,braking:true};
+  const read=(x,changes)=>straight(0,0,[{...sedan,x,...changes}],0,0,48000,[],true,null,{clock:10});
+  assert.equal(read(7.2).limit,0);
+  assert(read(10).limit>0);
+  assert.equal(read(5.1,{y:.12,h:Math.acos(-.55),vx:-.88,vy:1.46,braking:false}).limit,0);
+  assert(read(7.2,{y:3.1}).limit>0);
+  assert(read(7.2,{y:-4.6}).limit>0);
+});
+
 test('before Kněžská luka a crossing bus needs room beyond its parked nose',()=>{
   const scan=lookout([[2407.41,3569.79],[2350.26,3580.67],[2338.77,3582.4],
     [2331.63,3583.21],[2025.42,3610.21]]);
