@@ -750,6 +750,34 @@ walking and police routing. This fails the comparison even though the
 simulated poses still match. The clock used for OS memory samples is
 wall time. A concurrent build can affect the two runs differently.
 
+The repeat on `4f08e7731` ran after compilation, with no build in this
+worktree during either drive. Both sides used the same executable,
+High, seed, clock, protected save, inputs and street simulation. The
+deliberate missed-stop drill ends early at Slánská. It does not satisfy
+the 38-stop acceptance test.
+
+| Matched drive | Run under `docs/evidence/tram-duty` | Frames | 60 Hz steps | Wall seconds | Simulated / wall |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rendered | `1798555699204-27100` | 974 | 9,664 | 94.058 | 1.712 |
+| Headless replay | `1798556997478-27100` | 0 | 9,664 | 93.396 | 1.725 |
+
+All 603 control and state checkpoints and 9,664 individual step samples
+matched on the simulation fields. Cache accounting differed at 603
+checkpoints and view state at two. Neither run altered the saved game.
+The raw time ratio was 1.007. Subtracting the 3.551 s spent retaining
+reference observations gives 0.969. Full replay therefore showed no
+reliable speedup from dropping the window alone. The headless run still
+executes both fixed steps and picture preparation used for readiness.
+
+With ordinary reduced replies on that build, the trial from Řepy to a
+blocked crossing before Krematorium Motol reached 4 stops. It took
+139.305 wall seconds for 27,826 steps (3.329×). From Spojovací the trial
+reached 10 stops including both calls at Nákladové nádraží Žižkov. It
+took 337.525 seconds for 54,229 steps (2.678×). The outer status cost
+fell to 0.301 and 0.380 ms/step respectively. The game tick alone took
+3.146 and 3.904 ms/step. The two `incomplete.json` files are in
+`1798555692640-20272` and `1798555695914-25224`.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
