@@ -132,6 +132,7 @@ pub(super) struct Vertex {
     settings: u32,
     eye: [f32; 4],
     span: [f32; 2],
+    aperture: [f32; 3],
 }
 pub(crate) const SCREEN_BYTES: u64 = (size_of::<Vertex>() * 8) as u64;
 impl Views {
@@ -160,6 +161,7 @@ impl Views {
         });
         // The large and inset views must sample the very same rays.
         let mut glass = [Vertex::default(); 2];
+        let mut openings = [[DVec3::ZERO; 2]; 2];
         if matches!(self.display, Display::Wing(_) | Display::Mirrors) {
             for (index, v) in glass.iter_mut().enumerate().take(self.count()) {
                 let mount = if let Display::Wing(side) = self.display {
@@ -168,6 +170,7 @@ impl Views {
                     index
                 };
                 let lens = plan.lens(origin, mount);
+                openings[index] = lens.aperture;
                 v.settings = plan.mirror_glass(mount);
                 v.eye = lens.eye.extend(lens.normal_y).as_vec4().to_array();
                 v.span = lens.span.as_vec2().to_array();
@@ -177,17 +180,19 @@ impl Views {
             let side = idx / 4;
             let x = (idx % 2) as f64;
             let y = ((idx / 2) % 2) as f64;
-            if let Display::Wing(mount) = self.display {
-                let face = wing(mount, x, y);
-                return Vertex {
-                    position: (clip * plan.cab * face.extend(1.)).as_vec4().to_array(),
-                    ..glass[0]
+            if matches!(self.display, Display::Wing(_) | Display::Mirrors) {
+                let (index, position) = if let Display::Wing(mount) = self.display {
+                    let face = wing(mount, x, y);
+                    (0, (clip * plan.cab * face.extend(1.)).as_vec4().to_array())
+                } else {
+                    (side, [(x * 2. - 1.) as f32, (1. - y * 2.) as f32, 0., 1.])
                 };
-            }
-            if self.display == Display::Mirrors {
+                let [across, up] = openings[index];
+                let aperture = across * (2. * x - 1.) + up * (1. - 2. * y);
                 return Vertex {
-                    position: [(x * 2. - 1.) as f32, (1. - y * 2.) as f32, 0., 1.],
-                    ..glass[side]
+                    position,
+                    aperture: aperture.as_vec3().to_array(),
+                    ..glass[index]
                 };
             }
             let slot = if matches!(self.display, Display::Desk(_)) {

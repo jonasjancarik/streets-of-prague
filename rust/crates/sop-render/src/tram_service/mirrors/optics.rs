@@ -17,6 +17,8 @@ pub(super) struct Lens {
     /// Eye relative to the centre, in the tangent frame of the glass.
     pub eye: DVec3,
     pub normal_y: f64,
+    /// Half axes of the stationary surround, in the moving glass frame.
+    pub aperture: [DVec3; 2],
     /// Horizontal and vertical tangents of the enclosing half angles.
     pub span: DVec2,
 }
@@ -47,6 +49,15 @@ impl Lens {
         let right = DVec3::Y.cross(normal).normalize();
         let basis = DMat3::from_cols(right, normal.cross(right), normal);
         let inverse = basis.transpose();
+        let aperture = if trim == [0.; 2] {
+            [DVec3::X * HALF.x, DVec3::Y * HALF.y]
+        } else {
+            // The adjustment motor turns the insert about its centre.
+            // Neither the gasket nor the ABS head moves with it.
+            let fixed = mirror_plane(side, [0.; 2]).1;
+            let x = DVec3::Y.cross(fixed).normalize();
+            [inverse * x * HALF.x, inverse * fixed.cross(x) * HALF.y]
+        };
         let mut eye = inverse * (observer - centre);
         // An inspection camera can pass through the vehicle. Only a
         // seated eye in front of this face is a valid optical observer.
@@ -85,6 +96,7 @@ impl Lens {
             axis,
             eye,
             normal_y: normal.y,
+            aperture,
             span: span * 1.03 + DVec2::splat(0.003),
         }
     }
@@ -95,6 +107,72 @@ mod tests {
     use super::*;
     use crate::tram_service::cab::view::SEATED;
     use glam::dvec3;
+
+    #[test]
+    fn sight_through_the_fixed_lip_hits_the_tilted_sphere_before_reflection() {
+        use crate::tram_service::cab::wing;
+        use glam::Vec3;
+        let inset = |xy: DVec2| {
+            let q = xy.abs() - HALF + DVec2::splat(0.019);
+            0.019 - q.max(DVec2::ZERO).length() - q.max_element().min(0.)
+        };
+        for side in 0..2 {
+            let mount = wing(side, 0.5, 0.5);
+            for pan in [-0.096, 0., 0.096] {
+                for tilt in [-0.096, 0., 0.096] {
+                    let n = mirror_plane(side, [pan, tilt]).1;
+                    let right = DVec3::Y.cross(n).normalize();
+                    let basis = DMat3::from_cols(right, n.cross(right), n);
+                    for lift in [-0.04, 0., 0.04] {
+                        let observer = SEATED + DVec3::Y * lift;
+                        let lens = Lens::new(side, [pan, tilt], observer);
+                        let [across, up] = lens.aperture;
+                        let eye = lens.eye.as_vec3();
+                        let radius = RADIUS as f32;
+                        let relative = eye + Vec3::Z * radius;
+                        let (mut visible, mut samples) = (0, 0);
+                        for row in -12..=12 {
+                            for col in -8..=8 {
+                                let (u, v) = (col as f64 / 8.5, row as f64 / 12.5);
+                                let opening = across * u + up * v;
+                                let fixed = wing(side, 0.5 + u * 0.5, 0.5 - v * 0.5);
+                                assert!((mount + basis * opening - fixed).length() < 1e-10);
+                                // The shader interpolates the opening, then solves
+                                // the near root in f32. Check its incident line
+                                // and surface point independently in cab space.
+                                let dir = (opening.as_vec3() - eye).normalize();
+                                let closest = -relative.dot(dir);
+                                let h2 =
+                                    radius * radius - relative.length_squared() + closest * closest;
+                                assert!(h2 > 0.);
+                                let hit = (eye + dir * (closest - h2.sqrt())).as_dvec3();
+                                let (point, ray) = reflection(lens.eye, hit.truncate());
+                                assert!((point - hit).length() < 0.00001);
+                                let sight = (fixed - observer).normalize();
+                                let toward = (mount + basis * point - observer).normalize();
+                                assert!(sight.distance(toward) < 0.00001);
+                                // The six millimetre seal covers the outer border.
+                                if inset(HALF * dvec2(u, v)) <= 0.006 {
+                                    continue;
+                                }
+                                samples += 1;
+                                if inset(hit.truncate()) > 0. {
+                                    visible += 1;
+                                    let uv = projected(basis * ray, lens.axis, DVec3::Y);
+                                    assert!(uv.abs().cmplt(lens.span).all());
+                                }
+                            }
+                        }
+                        // Keep at least 97% of the opening even at either motor stop.
+                        assert!(
+                            samples > 350 && 100 * visible >= 97 * samples,
+                            "{side} {pan} {tilt} {lift}: {visible}/{samples}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn spherical_glass_bounds_every_ray_and_reverses_the_horizontal_axis_once() {

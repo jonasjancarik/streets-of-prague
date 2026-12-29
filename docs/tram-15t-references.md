@@ -392,7 +392,15 @@ and estimated physics are documented separately and are not operating instructio
   reflection at the glass of the [modelled housing](../rust/crates/sop-render/src/tram_service/cab/geometry/wings.rs).
   Its central ray follows the actual eye height and the two-axis trim.
   The [Kovoplast dimensions](#exterior-mirrors) determine the field of
-  view. The inset and mounted view both sample a spherical reflection.
+  view. In both the inset and the mounted view a ray from the eye
+  passes through the fixed surround and hits the near side of the
+  1.9 m sphere. The [glass shader](../rust/crates/sop-render/src/tram_service/mirrors.wgsl)
+  computes this intersection after applying the motor position. The
+  water follows the insert. At the end of the travel the housing can
+  obscure part of the glass, especially on the far side. The assumed
+  6 mm seal and 19 mm corner radius are modelling estimates.
+  The two quads carry the opening in glass coordinates (96 additional
+  bytes in the screen buffer), using the existing pair of rear views.
   For each side the [optical model](../rust/crates/sop-render/src/tram_service/mirrors/optics.rs)
   fits a single virtual viewpoint behind the glass to the four corner
   rays. At the default seated height with zero trim, the camera lies

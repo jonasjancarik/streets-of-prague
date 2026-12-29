@@ -5,11 +5,13 @@ struct Screen {
     @location(1) @interpolate(flat) settings:u32,
     @location(2) @interpolate(flat) eye:vec4f,
     @location(3) @interpolate(flat) span:vec2f,
+    @location(4) aperture:vec3f,
 };
 @vertex fn vertex(@builtin(vertex_index) n:u32, @location(0) pos:vec4f, @location(1) flags:u32,
-                  @location(2) eye:vec4f, @location(3) span:vec2f) -> Screen {
+                  @location(2) eye:vec4f, @location(3) span:vec2f,
+                  @location(4) aperture:vec3f) -> Screen {
     let v=vec2f(f32(n&1u),f32((n>>1u)&1u));
-    return Screen(pos,v,flags,eye,span);
+    return Screen(pos,v,flags,eye,span,aperture);
 }
 
 // Four rows on the render target become four quadrants on the LCD. Clamp
@@ -120,22 +122,29 @@ fn mirror_drop(p:vec2f,water:f32,phase:f32,pixel:f32)->vec4f {
     let d=length(q)/radius;
     let a=clamp(.055*pixel/radius,.18,.84);
     let beading=smoothstep(0.,.26,life)*(1.-smoothstep(.76,1.,life))
-        *smoothstep(dice.x-.12,dice.x+.03,water);
+        *smoothstep(dice.x-.12,dice.x+.03,water)*smoothstep(0.,.16,water);
     let wet=(1.-smoothstep(1.-a,1.+a,d))*beading;
     let lip=(1.-smoothstep(.07,.31+.4*a,abs(d-.78)))*wet;
     let glare=(1.-smoothstep(.03,.41+.3*a,length(q/radius-vec2f(-.21,-.5))))*wet;
     return vec4f(q*wet,.36*lip,.42*glare+(.10+.068*q.y/radius)*lip);
 }
 
-// Kovoplast 2318, 1.9 m spherical radius. The tangent frame follows each
-// motor pair. 'eye' is the real eye relative to this piece of glass. The
-// resulting ray already reverses left and right in rear-camera coordinates.
-fn silver_ray(s:Screen,xy:vec2f)->vec2f {
-    let radius=1.9;
+// Kovoplast 2318. Trace from the current eye through the stationary
+// surround to the near intersection with the motorised 1.9 m sphere.
+// The sphere centre is behind the tangent origin in the glass frame.
+fn silver_point(s:Screen)->vec3f {
+    let dz=vec3f(0.,0.,1.9);
+    let rel=s.eye.xyz+dz;
+    let dir=normalize(s.aperture-s.eye.xyz);
+    let closest=-dot(rel,dir);
+    let h2=1.9*1.9-dot(rel,rel)+closest*closest;
+    if h2<=0. {return vec3f(1.);}
+    return s.eye.xyz+dir*(closest-sqrt(h2));
+}
+fn silver_ray(s:Screen,point:vec3f)->vec2f {
     let eye=s.eye.xyz;
-    let r=vec3f(xy,sqrt(radius*radius-dot(xy,xy)));
-    let point=r-vec3f(0.,0.,radius);
-    let ray=reflect(point-eye,r/radius);
+    let normal=(point+vec3f(0.,0.,1.9))/1.9;
+    let ray=reflect(point-eye,normal);
     let axis=normalize(vec3f(-eye.xy,eye.z));
     let up=vec3f(0.,sqrt(1.-s.eye.w*s.eye.w),s.eye.w);
     let right=normalize(cross(axis,up));
@@ -163,13 +172,20 @@ fn silver_ray(s:Screen,xy:vec2f)->vec2f {
         +vec3f(.14,.155,.17)*(crown*arc+.41*thread)
         -vec3f(.043)*smoothstep(3.,4.7,inward);
     if inward < 6.-pixel { return vec4f(seal,1.); }
-    let uv=silver_ray(s,t*size*vec2f(.001,-.001));
+    // The projected edge of the glass can recede behind the lip at
+    // extreme trim. Darken the reveal, never stretch the last texel.
+    let point=silver_point(s);
+    let edge=abs(point.xy)*1000.-size*.5+19.;
+    let margin=19.-length(max(edge,vec2f(0.)))-min(max(edge.x,edge.y),0.);
+    if margin < -pixel {return vec4f(seal*.58,1.);}
+    let uv=silver_ray(s,point);
     let water=f32((s.settings>>16u)&63u)/63.;
     var drop=vec4f(0.);
     if water>0. {
         let phase=f32(s.settings>>23u)/512.;
         let shift=f32((s.settings>>22u)&1u)*52.;
-        drop=mirror_drop(s.uv*vec2f(18.,36.)+shift,water,phase,pixel);
+        let glass_uv=.5+point.xy*vec2f(1000.,-1000.)/size;
+        drop=mirror_drop(glass_uv*vec2f(18.,36.)+shift,water,phase,pixel);
     }
     let warped=uv+drop.xy*vec2f(-.078,.044);
     let rgb=sample_picture(warped,1.,0u);
@@ -180,5 +196,6 @@ fn silver_ray(s:Screen,xy:vec2f)->vec2f {
     let reflected=mix(silver,vec3f(.19,.235,.252)+.66*sheen,film);
     let lip=1.-smoothstep(.08,.38+pixel*.4,abs(inward-6.64));
     let image=reflected*(1.-drop.z)+sheen*(drop.w+.44*arc*lip);
-    return vec4f(mix(seal,image,smoothstep(6.-.6*pixel,6.+.6*pixel,inward)),1.);
+    let insert=mix(seal*.58,image,smoothstep(-.6*pixel,.6*pixel,margin));
+    return vec4f(mix(seal,insert,smoothstep(6.-.6*pixel,6.+.6*pixel,inward)),1.);
 }
