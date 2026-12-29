@@ -10975,7 +10975,11 @@ impl App {
             if let Some(frame)=&mut live {frame.stars=stars;}
             feedback.blink_dim=self.game_hud.wanted(stars,seen,self.launched.elapsed());
             // index.html hides #tally on the street and on all touch layouts.
-            if !street_foot && !self.street_touch.enabled() {
+            // A city-wide traffic tally includes crashes far from the
+            // driver's tram. Only the duty ledger scores this working.
+            let duty=self.tram_service.owner.as_ref().is_some_and(|o|
+                o.ride.vehicle.and_then(|id|o.service.actor(id)).is_some_and(|v|v.on_duty()));
+            if !street_foot && !self.street_touch.enabled() && !duty {
                 feedback.tally=[self.wrecked,self.police.arrest.as_ref().map_or(0,|a|a.busted),self.recovery.wasted];
             }
             self.live_status.gauges(if self.start.screen.is_open() { Default::default() } else { feedback });

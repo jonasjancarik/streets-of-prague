@@ -458,6 +458,7 @@ impl State {
                     } else if run.obstructed != 0 {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
                     } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
+                        else if v.speed == 0. && gap.abs() <= 9. && run.exchanged {hud.text("W DEPART   X REOPEN   E HAND OVER","W ODJET   X OTEVŘÍT   E PŘEDAT")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
                         else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
                     if let Some(c)=d.t15 && c.panel.drives.hp_enabled(){
@@ -484,8 +485,12 @@ impl State {
                             let ahead=t.delta(clock);
                             if t.halt==t.last && let Some(delta)=t.calls[t.position()-1].arrival_s {
                                 let _=write!(self.rows[4],"{} {delta:+} s",hud.text("ARRIVAL","PŘÍJEZD"));
-                            }else if v.speed==0. && gap.abs()<=9. && ahead<0 {
-                                let _=write!(self.rows[4],"{} {} s",hud.text("DEPART IN","ODJEZD ZA"),-ahead);
+                            }else if v.speed==0. && gap.abs()<=9. {
+                                if ahead<0 {
+                                    let _=write!(self.rows[4],"{} {} s",hud.text("DEPART IN","ODJEZD ZA"),-ahead);
+                                }else{
+                                    let _=write!(self.rows[4],"{} {ahead:+} s",hud.text("DEPARTURE","ODJEZD"));
+                                }
                             }else if let Some(dt)=t.last_delta_s {
                                 let _=write!(self.rows[4],"{} {dt:+} s",hud.text("LAST DEP.","POSL. ODJ."));
                             }else{
@@ -494,11 +499,15 @@ impl State {
                             let _=write!(self.rows[4],"   {} {}    {} {}",hud.text("SERVED","ODBAVENO"),t.served,hud.text("MISSED","VYNECHÁNO"),t.missed);
                         }
                     }
+                    // Leaving the pointer on a switch must not hide the
+                    // booked departure or the outcome of the last stop.
                     if let Some(key)=hover {
-                        self.rows[4].clear();
-                        self.rows[4].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6,d.t15.as_ref().map(|c|&c.panel)));
+                        self.rows[5].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6,d.t15.as_ref().map(|c|&c.panel)));
+                    }else if d.doors && let Some(c)=d.t15.as_ref() {
+                        let _=write!(self.rows[5],"{} {}   +{} / -{}",hud.text("ABOARD","VE VOZE"),c.load.aboard(),o.passengers.on,o.passengers.off);
                     }
-                    return Some((&self.rows[..5],badges));
+                    let n=if self.rows[5].is_empty(){5}else{6};
+                    return Some((&self.rows[..n],badges));
                 }
                 if let Some(mission) = mission {
                     // This is the actual mission runtime's card, including its

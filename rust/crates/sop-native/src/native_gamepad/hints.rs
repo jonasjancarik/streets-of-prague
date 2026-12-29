@@ -51,6 +51,8 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
     let text=match (tram,driving,riding,i,s) {
         (true,true,_,3,"X OPEN DOORS   E HAND OVER")=>"R3 OPEN DOORS   X HAND OVER",
         (true,true,_,3,"X OTEVŘÍT DVEŘE   E PŘEDAT")=>"R3 OTEVŘÍT DVEŘE   X PŘEDAT",
+        (true,true,_,3,"W DEPART   X REOPEN   E HAND OVER")=>"RT DEPART   R3 REOPEN   X HAND OVER",
+        (true,true,_,3,"W ODJET   X OTEVŘÍT   E PŘEDAT")=>"RT ODJET   R3 OTEVŘÍT   X PŘEDAT",
         (true,true,_,3,"X CLOSE DOORS")=>"R3 CLOSE DOORS",
         (true,true,_,3,"X ZAVŘÍT DVEŘE")=>"R3 ZAVŘÍT DVEŘE",
         (true,true,_,3,"W POWER   S BRAKE   Q BELL")=>"RT POWER   LT BRAKE   Y BELL",
@@ -384,6 +386,8 @@ mod tests {
             ("X OPEN DOORS   E HAND OVER","R3 OPEN DOORS   X HAND OVER"),
             ("W TAH   S BRZDA   Q ZVONEK","RT TAH   LT BRZDA   Y ZVONEK"),
             ("X ZAVŘÍT DVEŘE","R3 ZAVŘÍT DVEŘE"),
+            ("W DEPART   X REOPEN   E HAND OVER","RT DEPART   R3 REOPEN   X HAND OVER"),
+            ("W ODJET   X OTEVŘÍT   E PŘEDAT","RT ODJET   R3 OTEVŘÍT   X PŘEDAT"),
             ("TERMINUS    E HAND OVER","TERMINUS    X HAND OVER"),
             ("KONEČNÁ    E PŘEDAT VŮZ","KONEČNÁ    X PŘEDAT VŮZ"),
         ]{
