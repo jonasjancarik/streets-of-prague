@@ -604,6 +604,14 @@ If a worker needs more time, the driver continues the outstanding step
 and counts only completed credits. It never writes a position, clears a
 queue or replaces an actor to get through a blockage.
 
+On ordinary headless journeys the pilot can request `brief_tram_drive`
+with a Step between stops. Status still refreshes the world. The reply
+omits scenery inspection and avatar drawing data. It retains all crowd
+positions and identities, the full tram, traffic and motion observations,
+the sealed rigid bodies and the driver's probes. Stops, menu interactions,
+failures, ground waits, recording and replay use full observations.
+An older server can always send a full reply.
+
 For a paired comparison under a single `scripts/game-lock.mjs` lease, use
 
 ```sh
@@ -674,11 +682,35 @@ handover are excluded. Compare wall times over the same completed
 interval. The ratio of game seconds to elapsed seconds is a separate
 measure of how fast each configuration ran.
 The `phases` subsection sums available native per-batch timings and
-counts readiness waits. Some timings overlap. Use `driving_ms` for
-elapsed time. A run interrupted after boarding writes `incomplete.json`
+counts readiness waits. Tick, refresh and audio are separate intervals
+inside `work_wall_ms`. The inner Status call follows the batch. Its
+refresh and projection are included in `status_wall_ms`. Validation and
+reply enrichment then run under the outer timer. The last
+`outer_status_wall_ms` replaces its intermediate sample. Socket I/O,
+JSON encoding and decoding, pilot work and other gaps still count toward
+`driving_ms`. A run interrupted after boarding writes `incomplete.json`
 with the failure and the accepted step count at the interruption.
 This trace can explain a blockage but cannot count as a completed trip
 or a successful replay.
+
+### Headless timing reference
+
+Before compact replies, the 08:05 day service from Řepy ran 108,049
+consecutive 60 Hz steps in 898.197 s with zero presented frames.
+The 1,800.817 s interval includes a blocked approach to Lazarská after
+20 stops. It is an interrupted run. Local evidence is
+`tram-duty/1798548598741-25060/incomplete.json` under `docs/evidence`.
+The reverse service reached 14 stops in 93,637 steps before a queue at
+Senovážné náměstí (`1798548904591-30820`). Both used High and ordinary
+traffic on a Core Ultra 5 225F, GeForce RTX 5060 Ti 16 GB and 32 GB RAM.
+
+| Direction | Real time multiple | ms/step | Tick | Refresh | Audio | Status | Outer | Wait | Remainder |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| To Spojovací | 2.005 | 8.313 | 4.006 | 1.133 | 0.003 | 0.080 | 1.499 | 0.087 | 1.505 |
+| To Řepy | 1.999 | 8.336 | 4.352 | 1.199 | 0.003 | 0.070 | 1.289 | 0.067 | 1.357 |
+
+All component costs are wall milliseconds per completed step, including
+the cost of retries. The 10× target allows 1.667 ms for the entire step.
 
 ### Checking a standing-tree contact refusal
 
