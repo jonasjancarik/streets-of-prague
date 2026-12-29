@@ -366,6 +366,23 @@ impl Actor {
     pub fn scheduled(&self) -> bool {
         self.manual.is_none() || self.on_duty()
     }
+
+    /// A duty keeps dwell set inside the platform zone until the first
+    /// movement. A driver blocking that very movement can already react
+    /// once the last passenger has cleared the doors.
+    pub fn waiting_for_road(&self) -> bool {
+        if self.speed > 0.1 || self.ghost > 0. {
+            return false;
+        }
+        let Some(drive) = self.manual.as_ref() else {
+            return self.dwell <= 0.;
+        };
+        !drive.locked
+            && !drive.doors
+            && drive.duty.as_ref().is_none_or(|run| {
+                !run.terminus_hold && (self.dwell <= 0. || run.exchanged)
+            })
+    }
 }
 fn serialize_shove<S: serde::Serializer>(
     values: &[Option<CarKey>; MAX_SHOVE],

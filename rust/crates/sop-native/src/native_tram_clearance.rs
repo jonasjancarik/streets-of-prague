@@ -244,7 +244,7 @@ impl State {
             return Ok(());
         };
         let front = self.service.front(tram);
-        if tram.speed > 0.1 || tram.dwell > 0. || tram.ghost > 0.
+        if !tram.waiting_for_road()
             || !shared_lane(Corridor::new(c), |s| {
                 let p = self.service.path_at(tram, front + s);
                 [p.x, p.y]
@@ -265,9 +265,7 @@ impl State {
             .find(|tram| {
                 let p = tram.parts[2];
                 let reach = f64::from(SIGHT) + 5.1 + lane.reach() + 4.;
-                if tram.speed > 0.1
-                    || tram.dwell > 0.
-                    || tram.ghost > 0.
+                if !tram.waiting_for_road()
                     || (p.x - lane.origin()[0]).abs() > reach
                     || (p.y - lane.origin()[1]).abs() > reach
                     || self

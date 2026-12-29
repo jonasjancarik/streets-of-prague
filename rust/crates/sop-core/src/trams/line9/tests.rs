@@ -201,6 +201,37 @@ fn a_rejected_handover_keeps_the_driver_and_the_working_live() {
 }
 
 #[test]
+fn a_blocked_departure_can_ask_for_clearance_without_moving_first() {
+    let (mut service, ride, net) = roster(Direction::ToSpojovaci);
+    let id = ride.vehicle.unwrap();
+    service
+        .drive_steps(1. / 60., Some(id), Default::default(), &net)
+        .unwrap();
+    let v = service.actor_mut(id).unwrap();
+    assert_eq!((v.speed, v.dwell), (0., 1.));
+    assert!(!v.waiting_for_road());
+    let drive = v.manual.as_mut().unwrap();
+    drive.duty.as_mut().unwrap().finish_exchange();
+    drive.doors = true;
+    assert!(!v.waiting_for_road());
+    let drive = v.manual.as_mut().unwrap();
+    drive.doors = false;
+    drive.locked = true;
+    assert!(!v.waiting_for_road());
+    v.manual.as_mut().unwrap().locked = false;
+    assert!(v.waiting_for_road());
+    assert_eq!((v.speed, v.dwell), (0., 1.));
+    v.manual.as_mut().unwrap().duty.as_mut().unwrap().terminus_hold = true;
+    assert!(!v.waiting_for_road());
+    v.manual = None;
+    assert!(!v.waiting_for_road());
+    v.dwell = 0.;
+    assert!(v.waiting_for_road());
+    v.speed = 0.5;
+    assert!(!v.waiting_for_road());
+}
+
+#[test]
 fn passing_a_terminal_never_scores_the_return_platform_as_a_replacement() {
     for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
         let (mut service, mut ride, net) = roster(direction);
