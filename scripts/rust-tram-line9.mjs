@@ -16,7 +16,7 @@ export function schedule(line,direction) {
   assert.deepEqual([...stops[0].slice(1),...stops.at(-1).slice(1)],sides);
   const repeated=stops.filter(([,name])=>name==='Nákladové nádraží Žižkov');
   assert.equal(repeated.length,2);
-  assert.notEqual(repeated[0][2],repeated[1][2]);
+  assert.deepEqual(repeated.map(stop=>[stops.indexOf(stop),stop[2]]),first?[[7,'A'],[8,'C']]:[[29,'D'],[30,'B']]);
   let length=0;
   for(let i=1;i<line.pts.length;i++){
     const [x,y]=line.pts[i],[a,b]=line.pts[i-1];

@@ -307,7 +307,10 @@ test('dispatch sheets start and finish on different platforms and keep both Å½iÅ
     assert.equal(sheet.length,14);
     assert.deepEqual(sheet.stops,line.stops.slice(first,first+38));
   }
+  line.stops[45][2]='C';
   line.stops[46][2]='A';
+  assert.throws(()=>schedule(line,'back'));
+  line.stops[45][2]='A';
   assert.throws(()=>schedule(line,'back'));
   assert.doesNotThrow(()=>schedule(line,'out'));
 });

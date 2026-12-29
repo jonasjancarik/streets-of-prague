@@ -16,8 +16,9 @@ fn fixture(budget: &GraphBudget) -> Arc<Line> {
                 Some(
                     match i {
                         0 => "C",
-                        37 => "B",
-                        38 => "A",
+                        30 | 37 => "B",
+                        38 | 45 => "A",
+                        46 => "C",
                         75 => "L",
                         _ => "D",
                     }
@@ -123,6 +124,29 @@ fn unavailable_departure_and_wrong_platform_do_not_book_a_car() {
     line.halts[37].platform = Some("B".into());
     line.halts[30].name = "Wrong".into();
     assert_eq!(d.origin(&lines, &clock), Err(Unavailable::Diagram));
+}
+
+#[test]
+fn same_name_platforms_in_the_wrong_order_refuse_only_the_affected_working() {
+    let budget = GraphBudget::new(Default::default());
+    for (direction, index) in [(Direction::ToSpojovaci, 29), (Direction::ToRepy, 45)] {
+        let mut lines = [fixture(&budget)];
+        let halts = &mut Arc::get_mut(&mut lines[0]).unwrap().halts;
+        let (l, r) = halts.split_at_mut(index + 1);
+        assert_eq!(l[index].name, r[0].name);
+        std::mem::swap(&mut l[index].platform, &mut r[0].platform);
+        let mut d = Departure {
+            direction,
+            minute: 485,
+        };
+        let clock = Clock {
+            t: d.clock_start(),
+            linked_time: false,
+        };
+        assert_eq!(d.origin(&lines, &clock), Err(Unavailable::Diagram));
+        d.direction = direction.reverse();
+        assert!(d.origin(&lines, &clock).is_ok());
+    }
 }
 
 #[test]

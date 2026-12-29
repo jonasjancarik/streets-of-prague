@@ -52,6 +52,24 @@ impl Direction {
             Self::ToRepy => ("A", "L"),
         }
     }
+    // Timing checks the ordered names. Nákladové nádraží Žižkov has
+    // two consecutive calls with the same name on each working.
+    fn platforms_match(self, line: &Line) -> bool {
+        let (start, end) = self.platforms();
+        let (index, a, b) = match self {
+            Self::ToSpojovaci => (29, "D", "B"),
+            Self::ToRepy => (7, "A", "C"),
+        };
+        let pair = self.first() + index;
+        [
+            (self.first(), start),
+            (pair, a),
+            (pair + 1, b),
+            (self.last(), end),
+        ]
+        .into_iter()
+        .all(|(i, label)| line.halts.get(i).and_then(|h| h.platform.as_deref()) == Some(label))
+    }
     pub fn minutes(self) -> u16 {
         Timing::duration(self.first())
     }
@@ -80,8 +98,7 @@ impl Departure {
         let mut matches = lines.iter().enumerate().filter(|(_, l)| {
             l.reference == "9"
                 && Timing::for_relief(&l.halts, dir.first(), clock.t, PREPARATION, 0.).is_some()
-                && l.halts[dir.first()].platform.as_deref() == Some(dir.platforms().0)
-                && l.halts[dir.last()].platform.as_deref() == Some(dir.platforms().1)
+                && dir.platforms_match(l)
         });
         let (i, line) = matches.next().ok_or(Unavailable::Diagram)?;
         if matches.next().is_some() {
