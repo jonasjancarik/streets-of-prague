@@ -670,6 +670,10 @@ captures and `--clean` to omit the HUD from the PNGs only.
 To compare the seat, shade and desk in morning light, `--desk --summer-light`
 sets the isolated profile to 07:00 on day 172 with clear skies.
 Use `--stills=cab,over-seat,beside-seat` to retain selected frame names.
+On the Anděl walk, add `relief-wait` to this list to keep one frame if
+a train stops outside a scheduled dwell for at least 45 seconds near the
+platform. The live approach log also records which tram or vehicle it is
+waiting for. Capturing that frame adds no input steps or camera move.
 All other shots still go through the renderer and reuse a single
 `checkpoint.png` and its JSON in the new run directory. Below 3 GiB
 free, the runner automatically limits stored frames to a short list

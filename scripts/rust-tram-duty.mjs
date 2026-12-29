@@ -365,7 +365,7 @@ try{
  }else{
    // Record the actual platform offers while waiting for relief. These
    // explain missed connections without changing the timetable or the car.
-   let next=0,previous;
+   let next=0,previous,standing,recorded=false;
    const approach=async(input,count)=>{
      const s=await step(input,count);
      const r=s.trams.runtime;
@@ -374,8 +374,24 @@ try{
        const here=rows.filter(q=>q.here).map(q=>q.tram).join();
        if(s.progress.clock>=next || here!==previous){
          const close=r.actors.filter(a=>r.lines[a.line].ref==='9'&&Math.abs(a.station+15.55-platform.station)<500);
-         const line9=close.map(({id,kind,station,dwell,speed,pictured,wait_for})=>({
-           id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,wait_for}));
+         const line9=close.map(({id,kind,station,dwell,speed,pictured,wait_for,blocker,held,for_player,stuck})=>({
+           id,kind,metres:Math.round(platform.station-station-15.55),dwell,speed,pictured,
+           wait_for,blocker,held,for_player,stuck}));
+         // A scheduled 15T may be several vehicles behind the obstruction.
+         // Keep a single witness under the current lease, without adding
+         // a step or changing the camera/timetable to see the head of the queue.
+         if(!recorded&&retain?.has('relief-wait')){
+           const lead=line9.filter(t=>t.pictured&&t.dwell<=0&&t.speed<0.1&&Math.abs(t.metres)<175)
+             .sort((a,b)=>a.metres-b.metres)[0];
+           if(!lead)standing=undefined;
+           else if(standing?.id!==lead.id||Math.abs(standing.metres-lead.metres)>1)
+             standing={id:lead.id,metres:lead.metres,since:s.progress.clock};
+           else if(s.progress.clock-standing.since>=45){
+             recorded=true;
+             console.log('relief-wait',lead.id,lead.metres);
+             validateReadinessFaults(await call({op:'capture',path:join(out,'relief-wait.png'),hide_hud:clean}));
+           }
+         }
          const nearby=rows.filter(q=>q.here).map(q=>[q.tram,r.lines[q.route]?.ref,q.mine]);
          const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
            railSteps:s.crowd?.state?.walking?.rail_clearance_steps,
