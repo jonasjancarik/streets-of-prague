@@ -145,18 +145,8 @@ fn spojovaci_fresh_pair_stays_clear_of_both_tram_tracks() -> Result<()> {
     }
     assert!(street.crossing_rail(x, y, 0, [0., 1.]));
     assert!(search.alternative(&street, &first, &p, false)?.is_none());
-    let Some((bay, parked)) = search.alternative(&street, &first, &p, true)? else {
-        for station in [45., 42., 39., 36., 33., 30., 27., 24.] {
-            let point = first.edge.path().at(station);
-            let alt = Selection::along(&first.edge, 1, station, point, 0., 0)?;
-            let q = resolve_fresh_foot(&alt, &street)?;
-            let [x, y] = alt.foot_target;
-            eprintln!("Kerb {station}: pavement {:?}, bay {}, foot {}, car {:?}, bike {:?}, rail {}",
-                street.road_at(x, y), street.starter_bay_clear(x, y), q.foot == Some(alt.foot_target),
-                q.omitted, q.bike_omitted, alt.on_tracks(&q, &street));
-        }
-        anyhow::bail!("missing kerb clear of the tracks");
-    };
+    let (bay, parked) = search.alternative(&street, &first, &p, true)?
+        .context("missing kerb clear of the tracks")?;
     assert!(parked.ready && parked.omitted.is_none() && parked.bike_omitted.is_none());
     assert!(!bay.on_tracks(&parked, &street));
     assert!(search.alternative(&street, &bay, &parked, true)?.is_none());
