@@ -228,6 +228,21 @@ impl Passengers {
         self.at = None;
         self.next = None;
     }
+    /// Keep using the actual six thresholds for the warning and beam.
+    /// No driver command or door state is changed by a walker stepping back.
+    pub(crate) fn door_warning(&self, service: &Service) -> Option<([Part; 6], u8)> {
+        let v = service.actor(self.vehicle?)?;
+        let run = v.manual.as_ref()?.duty.as_ref()?;
+        if v.speed != 0. {
+            return None;
+        }
+        let mask = if run.warning > 0. || run.closing > 0. {
+            run.open_mask()
+        } else {
+            run.caution | run.obstructed
+        };
+        (mask != 0).then(|| (thresholds(service, v), mask))
+    }
     /// Held stop waiters are excluded by NativeCrowd::tram_candidates.
     /// They share the six portals, load credit and counters with walk-ups.
     pub(crate) fn platform(&self,service:&Service,v:&sop_core::trams::Actor)->Option<([Part;6],u8)> {

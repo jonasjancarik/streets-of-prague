@@ -70,12 +70,66 @@ impl Approach {
 pub(super) struct Approaches {
     rows: [Approach; MAX_TRAMS],
     count: usize,
+    doors: Option<ClosingDoors>,
+}
+
+struct ClosingDoors {
+    gates: [Part; 6],
+    mask: u8,
+    level: i32,
+}
+impl ClosingDoors {
+    // An independent walker waiting at a red crossing can otherwise
+    // stand in a light curtain forever. Step out on the platform normal,
+    // a little beyond the beam, and stay clear until this stroke finishes.
+    fn step(
+        &self,
+        q: &Queries<'_>,
+        [x, y]: [f64; 2],
+        level: i32,
+        height: Option<f64>,
+        stride: f64,
+    ) -> Option<[f64; 2]> {
+        if level != self.level || (x - self.gates[2].x).abs() > 19.
+            || (y - self.gates[2].y).abs() > 19. || !q.charge_many(6)
+        {
+            return None;
+        }
+        for (i, p) in self.gates.iter().enumerate() {
+            if self.mask & (1 << i) == 0 {
+                continue;
+            }
+            let (dx, dy) = (x - p.x, y - p.y);
+            if dx.abs() > 1.3 || dy.abs() > 1.3 {
+                continue;
+            }
+            let (s, c) = p.angle.sin_cos();
+            let out = dx * s - dy * c;
+            if (dx * c + dy * s).abs() >= 0.94 || !(-0.49..=0.76).contains(&out) {
+                continue;
+            }
+            let d = (0.66 - out).clamp(0., stride);
+            let step = [d * s, -d * c];
+            if d == 0. || step_blocker(q, [x, y], [x + step[0], y + step[1]], height).is_none() {
+                return Some(step);
+            }
+            // Normal walking, walls, other traffic and the original
+            // door interlock remain authoritative if there is no space.
+            return None;
+        }
+        None
+    }
 }
 impl Approaches {
     pub(super) fn new(q: &Queries<'_>) -> Result<Self, Error> {
         let mut out = Self {
             rows: [Approach::default(); MAX_TRAMS],
             count: 0,
+            doors: q.env.rail_doors().map(|(gates, mask)| ClosingDoors {
+                level: q.get(None, || Ok(q.env.rail_level(gates[2].x, gates[2].y))).unwrap_or(0),
+                gates,
+                mask,
+            }),
         };
         let mut overflow = false;
         q.env.rail_paths(&mut |path: [Part; 4], speed| {
@@ -100,20 +154,24 @@ impl Approaches {
         Ok(out)
     }
     pub(super) fn make_way(&self, q: &Queries<'_>, p: &mut Person, dt: f64) -> bool {
-        if self.count == 0 || !q.charge_many(self.count) {
-            p.journey.rail_exit = [0; 2];
-            return false;
-        }
-        let step = self.displacement(
-            q,
-            [p.x, p.y],
-            p.support.level.unwrap_or(0),
-            p.support.height,
-            p.serial,
-            p.speed,
-            dt,
-            &mut p.journey.rail_exit,
-        );
+        let step = self.doors.as_ref().and_then(|doors| {
+            doors.step(q, [p.x, p.y], p.support.level.unwrap_or(0), p.support.height, p.speed * dt)
+        }).or_else(|| {
+            if self.count == 0 || !q.charge_many(self.count) {
+                p.journey.rail_exit = [0; 2];
+                return None;
+            }
+            self.displacement(
+                q,
+                [p.x, p.y],
+                p.support.level.unwrap_or(0),
+                p.support.height,
+                p.serial,
+                p.speed,
+                dt,
+                &mut p.journey.rail_exit,
+            )
+        });
         let Some([dx, dy]) = step else {
             return false;
         };
@@ -540,6 +598,42 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn vaclavske_walker_leaves_the_first_beam_during_the_closing_warning() {
+        // First right-hand threshold and a walker waiting by the crossing.
+        let angle = -2.1745874224302386_f64;
+        let (s, c) = angle.sin_cos();
+        let gate = Part {
+            x: -2869.567974 + (13.175 - 10.45) * c + 1.6 * s,
+            y: 2469.447484 + (13.175 - 10.45) * s - 1.6 * c,
+            angle,
+        };
+        let mut doors = ClosingDoors { gates: [gate; 6], mask: 1, level: 0 };
+        let mut at = [-2872.472877, 2468.383496];
+        let lateral = |[x, y]: [f64; 2]| (x - gate.x) * s - (y - gate.y) * c;
+        assert!(lateral(at).abs() < 0.48);
+        let street = Street::default();
+        let q = Queries::new(&street, 10000);
+        let wall = Street { wall: true, ..Default::default() };
+        let blocked = Queries::new(&wall, 10000);
+        let stride = 1.2 / 60.;
+        assert_eq!(doors.step(&blocked, at, 0, None, stride), None);
+        assert_eq!(doors.step(&q, at, 1, None, stride), None);
+        doors.mask = 0;
+        assert_eq!(doors.step(&q, at, 0, None, stride), None);
+        doors.mask = 1;
+        for _ in 0..90 {
+            let [dx, dy] = doors.step(&q, at, 0, None, stride).unwrap();
+            assert!(dx.hypot(dy) <= stride + 1e-10);
+            assert!((dx * c + dy * s).abs() < 1e-10);
+            at[0] += dx;
+            at[1] += dy;
+        }
+        assert!((lateral(at) - 0.66).abs() < 1e-9);
+        let outside = [gate.x + 0.9 * s, gate.y - 0.9 * c];
+        assert_eq!(doors.step(&q, outside, 0, None, stride), None);
+    }
+
     #[test]
     fn stopped_nose_clears_a_blocked_crossing_at_walking_speed() {
         let street = Street::default();

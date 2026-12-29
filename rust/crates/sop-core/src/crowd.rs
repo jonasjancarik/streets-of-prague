@@ -73,6 +73,8 @@ pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
 pub trait Environment {
     /// Points on the actual rail path at 1, 4.5, 8 and 11.5 m from the nose.
     fn rail_paths(&self, _visit:&mut dyn FnMut([crate::trams::Part;4],f64)) {}
+    /// The stationary driver's active close warning and open strokes.
+    fn rail_doors(&self) -> Option<([crate::trams::Part; 6], u8)> { None }
     fn rail_level(&self, _x:f64, _y:f64) -> Option<i32> { None }
     fn signals(&self) -> Option<(&crate::signals::Catalogue, f64)> { None }
     fn cell(&self, x: f64, y: f64) -> Result<u8, Error>;
