@@ -84,11 +84,10 @@ impl Scene {
             let b = &world.bodies[prop.body.body];
             let bounds = sweep(b, &world.colliders[prop.body.collider])?;
             footprints[i] = bounds;
-            if !prop.detached_post()
-                || !b.is_dynamic()
-                || prop.pending_fixing.is_some()
-                || prop.pending_fixing_by.is_some()
-            {
+            // The fixing receipt is consumed when damage is charged.
+            // Its city actor ID remains as attribution after NPC impacts.
+            // That ID alone carries no outstanding solver work.
+            if !prop.detached_post() || !b.is_dynamic() || prop.pending_fixing.is_some() {
                 continue;
             }
             // Rapier may clear the sleep flag when a disabled body's old
@@ -285,6 +284,37 @@ mod tests {
         assert_eq!(s.props[0].body.collider, first.collider);
         assert_eq!(s.backend.pose(first), pose);
         assert_eq!(s.props.len(), 62);
+    }
+
+    #[test]
+    fn paid_npc_impacts_release_their_floor_but_unpaid_fixings_stay_live() {
+        let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut s = city(NATIVE_R2_SOURCE_CHUNKS);
+        for i in 0..62 {
+            let x = 125. + 250. * f64::from(i);
+            fallen(&mut s, x);
+            // sign_posts::contact consumes pending_fixing without erasing
+            // the identity of the vehicle that originally knocked it down.
+            s.props[i as usize].pending_fixing_by = Some(lease.id());
+        }
+        let witness = super::super::backend::Contact {
+            point: [125., 0., -125.],
+            normal: [1., 0., 0.],
+        };
+        s.props[0].pending_fixing = Some((14., witness));
+        let current = 125. + 250. * 61.;
+        assert!(matches!(request(&mut s, current), Err(Error::Support(_))));
+        assert!(!s.post_suspended(&s.props[0]));
+        assert!(s.pins.requires(TileId(0, 0)));
+        assert_eq!(s.status().suspended_posts, 58);
+        s.props[0].pending_fixing = None;
+        assert!(matches!(request(&mut s, current), Err(Error::Support(_))));
+        assert!(s.post_suspended(&s.props[0]));
+        assert_eq!(s.props[0].pending_fixing_by, Some(lease.id()));
+        assert!(!s.pins.requires(TileId(0, 0)));
+        assert_eq!(s.status().suspended_posts, 59);
     }
 
     #[test]
