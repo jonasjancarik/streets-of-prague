@@ -166,6 +166,10 @@ fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
     postovka(true, Some(950.2));
+}
+
+#[test]
+fn actual_253_approach_to_the_queue_on_plzenska() {
     postovka(false, Some(954.));
 }
 
@@ -289,7 +293,15 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
                 prior.y < at
             }
         });
-        step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
+        if restart && queue && !stop && stop_start.is_none() && prior.y < 958. {
+            // The queue was approached further out on the two-way road.
+            // Recreate that line with steering, only before the brake.
+            let mut input_steer = traffic.bus_agent(bus).unwrap().motion_intent();
+            input_steer.target[0] += 1.15;
+            step_driver(&mut scene, &mut traffic, bus, world, &input, input_steer);
+        } else {
+            step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
+        }
         let mut near = |_, _, buffer: &mut ObstacleBuffer| {
             if waiting {
                 for offset in car.collision_offsets() {
