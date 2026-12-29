@@ -1,4 +1,4 @@
-//! One actual route176/Švandovo source lifecycle through the existing Scene.
+//! Finite city bus services on their captured roads through the existing Scene.
 use super::*;
 use sop_core::{
     buses::{Ride, Starts},
@@ -62,51 +62,17 @@ fn drain(scene: &mut Scene) {
     scene.acknowledge_r2(1).unwrap();
 }
 
-#[test]
-fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
-    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let id = TileId(51, 60);
-    let raw: serde_json::Value =
-        serde_json::from_slice(&ready(files.read("tiles/51_60.json")).unwrap()).unwrap();
-    let mut graph = DriveGraph::default();
-    let _roads = graph
-        .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
-        .unwrap();
-    let service = sop_world::bus_service::Prepared::prepare(
-        index.clone(),
-        &graph,
-        &ready(files.read("buses.json")).unwrap(),
-        &|| false,
+fn bus_files() -> Files {
+    Files(
+        std::env::var_os("SOP_PRAGUE_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")
+            }),
     )
-    .unwrap();
-    let line = service.lines[152].clone();
-    assert_eq!(line.reference, "176");
-    assert_eq!(line.stops[3].name, "Švandovo divadlo");
-    let starts = Starts::prepare(&graph, std::slice::from_ref(&line), graph.edges()).unwrap();
-    let start = starts
-        .at(
-            &graph,
-            line.clone(),
-            line.stops[3].along - 35.,
-            line.stops[3].along - 20.,
-            &mut |_, _| true,
-        )
-        .unwrap()
-        .unwrap();
-    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
-    let tile = ready(TileBytes::fetch(&files, &index, id))
-        .unwrap()
-        .build_r1(index.clone(), Some(context), None, || false)
-        .unwrap();
-    let world = tile.world.as_ref();
-    let cooked = Cooked::prepare(
-        tile.physics.as_ref().unwrap().as_ref().unwrap(),
-        CookLimits::default(),
-        || false,
-    )
-    .unwrap();
+}
+
+fn bus_scene(index: Arc<MapIndex>, id: TileId, cooked: Cooked) -> Box<Scene> {
     let assets = Arc::new(
         bins::Assets::prepare(Arc::new(
             sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
@@ -132,6 +98,250 @@ fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
     };
     scene.expect(1, ticket).unwrap();
     scene.install(1, ticket, cooked).unwrap();
+    scene
+}
+
+fn step_bus(
+    scene: &mut Scene,
+    traffic: &mut Traffic,
+    bus: sop_core::city_identity::CityActorId,
+    world: &impl Ground,
+    input: &actors::Inputs,
+    stop: bool,
+) {
+    let mut request = traffic.bus_agent(bus).unwrap().motion_intent();
+    if stop {
+        request.speed = 0.;
+        request.braking = true;
+    }
+    let intent = driver::Intent::Traffic(request);
+    {
+        let v = traffic.vehicle_mut(bus).unwrap();
+        let m = matrix(v, world);
+        let prepared = vec![Some(ridden::Prepared {
+            vehicle: v,
+            matrix: m,
+            intent: Some(intent),
+        })];
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2_original(1, None, input).unwrap();
+        scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+    }
+    let before = scene.steps();
+    {
+        let v = traffic.vehicle_mut(bus).unwrap();
+        let m = matrix(v, world);
+        let mut borrowed = vec![Some(ridden::Input {
+            vehicle: v,
+            matrix: m,
+            intent: Some(intent),
+        })];
+        scene
+            .run_r2_without_original(1, None, input, Default::default(), &mut borrowed)
+            .unwrap();
+    }
+    assert_eq!(scene.steps(), before + 1);
+}
+
+#[test]
+fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
+    postovka(false);
+    postovka(true);
+}
+
+fn postovka(restart: bool) {
+    // The single vehicle isolates tyre and road contact from cars that
+    // occasionally nudged the stranded bus during the full line 9 drive.
+    let files = bus_files();
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let id = TileId(36, 56);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&ready(files.read("tiles/36_56.json")).unwrap()).unwrap();
+    let mut graph = DriveGraph::default();
+    let _roads = graph
+        .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
+        .unwrap();
+    let service = sop_world::bus_service::Prepared::prepare(
+        index.clone(),
+        &graph,
+        &ready(files.read("buses.json")).unwrap(),
+        &|| false,
+    )
+    .unwrap();
+    let line = service
+        .lines
+        .iter()
+        .find(|line| {
+            line.reference == "253" && line.stops.first().is_some_and(|s| s.name == "Kavalírka")
+        })
+        .expect("253 towards Šmukýřka")
+        .clone();
+    let starts = Starts::prepare(&graph, std::slice::from_ref(&line), graph.edges()).unwrap();
+    let start = starts
+        .at(&graph, line, 396., 410., &mut |_, _| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(start.edge.raw().id, "67408945>8003089661>0");
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let world = tile.world.as_ref();
+    let cooked = Cooked::prepare(
+        tile.physics.as_ref().unwrap().as_ref().unwrap(),
+        CookLimits::default(),
+        || false,
+    )
+    .unwrap();
+    let mut scene = bus_scene(index, id, cooked);
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    traffic
+        .prepare_controller(&graph, ControllerLimits::default())
+        .unwrap();
+    traffic.prepare_buses(&graph).unwrap();
+    let mut random = || 0.5;
+    let bus = traffic.add_bus(&graph, start, &mut random).unwrap();
+    traffic.track_support(world).unwrap();
+    assert!(ridden::admitted(&traffic.vehicle_mut(bus).unwrap().car));
+    let input = actors::Inputs::default();
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut crossed = false;
+    let mut stop_start = None;
+    for frame in 0_i32..2700 {
+        // Brake on approach to the observed standstill, then let the
+        // normal route controller pull away. The real bus, steering,
+        // suspension, support and gear stay active during the stop.
+        let prior = &traffic.bus_agent(bus).unwrap().vehicle().car;
+        if restart && prior.y < 949. {
+            stop_start.get_or_insert(frame);
+        }
+        let stop = stop_start.is_some_and(|at| frame < at + 180);
+        if stop_start == Some(frame - 180) {
+            assert!(prior.speed() < 0.1);
+            let d = (prior.x + 8268.708).hypot(prior.y - 947.173);
+            eprintln!(
+                "Postovka restart: offset={d:.3} m h={:.3} v={:.3}",
+                prior.h,
+                prior.speed()
+            );
+            assert!(d < 3.);
+        }
+        step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
+        let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
+        let mut source = ControllerInputs {
+            near: &mut near,
+            parked_cars: None,
+            external_cars: &[],
+            emergencies: &[],
+            signals: SignalProvider::Absent,
+        };
+        traffic
+            .update_guarded_with_external(
+                &graph,
+                DT,
+                &mut source,
+                &mut random,
+                &mut |_| true,
+                &mut |a| a.vehicle().id() == bus,
+            )
+            .unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        let edge = a.route().legs()[0].edge().map(|e| e.raw().id.as_str());
+        assert_eq!(c.external_motion.unwrap().sequence, scene.steps());
+        let clear = c.x > -8244. && c.h.cos() > 0.9;
+        crossed |= edge == Some("8001215645>67409028>0");
+        drain(&mut scene);
+        if clear {
+            assert!(crossed);
+            assert_eq!(restart, stop_start.is_some());
+            assert_eq!(edge, Some("67409028>12042378657>0"));
+            eprintln!(
+                "Postovka restart={restart} cleared after {} steps",
+                frame + 1
+            );
+            return;
+        }
+        traffic.track_support(world).unwrap();
+    }
+    let a = traffic.bus_agent(bus).unwrap();
+    let c = &a.vehicle().car;
+    panic!(
+        "Postovka restart={restart}: bus at ({}, {}), h {}, v {}, intent {}",
+        c.x,
+        c.y,
+        c.h,
+        c.speed(),
+        a.motion_intent().speed
+    );
+}
+
+#[test]
+fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
+    let files = bus_files();
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let id = TileId(51, 60);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&ready(files.read("tiles/51_60.json")).unwrap()).unwrap();
+    let mut graph = DriveGraph::default();
+    let _roads = graph
+        .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
+        .unwrap();
+    // The route picker also needs the continuation beyond the western
+    // tile seam. Without it, it flags the bus as lost before its first
+    // step and disables stop control at Švandovo divadlo.
+    let _ahead = ["tiles/50_60.json", "tiles/50_59.json"].map(|path| {
+        let raw: serde_json::Value =
+            serde_json::from_slice(&ready(files.read(path)).unwrap()).unwrap();
+        graph.add_batch(serde_json::from_value(raw["drive"].clone()).unwrap()).unwrap()
+    });
+    let service = sop_world::bus_service::Prepared::prepare(
+        index.clone(),
+        &graph,
+        &ready(files.read("buses.json")).unwrap(),
+        &|| false,
+    )
+    .unwrap();
+    let line = service
+        .lines
+        .iter()
+        .find(|line| {
+            line.reference == "176"
+                && line
+                    .stops
+                    .get(3)
+                    .is_some_and(|s| s.name == "Švandovo divadlo")
+        })
+        .expect("176 via Švandovo divadlo in SOP_PRAGUE_DATA")
+        .clone();
+    assert_eq!(line.reference, "176");
+    assert_eq!(line.stops[3].name, "Švandovo divadlo");
+    let starts = Starts::prepare(&graph, std::slice::from_ref(&line), graph.edges()).unwrap();
+    let start = starts
+        .at(
+            &graph,
+            line.clone(),
+            line.stops[3].along - 35.,
+            line.stops[3].along - 20.,
+            &mut |_, _| true,
+        )
+        .unwrap()
+        .unwrap();
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let world = tile.world.as_ref();
+    let cooked = Cooked::prepare(
+        tile.physics.as_ref().unwrap().as_ref().unwrap(),
+        CookLimits::default(),
+        || false,
+    )
+    .unwrap();
+    let mut scene = bus_scene(index, id, cooked);
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
     let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
     traffic
@@ -151,33 +361,7 @@ fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
     let mut handle = None;
     let mut arrival = None;
     for frame in 0..2400 {
-        let intent = driver::Intent::Traffic(traffic.bus_agent(bus).unwrap().motion_intent());
-        {
-            let v = traffic.vehicle_mut(bus).unwrap();
-            let m = matrix(v, world);
-            let prepared = vec![Some(ridden::Prepared {
-                vehicle: v,
-                matrix: m,
-                intent: Some(intent),
-            })];
-            scene.set_r2_ridden_footprints(&prepared).unwrap();
-            scene.prepare_r2_original(1, None, &input).unwrap();
-            scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
-        }
-        let before = scene.steps();
-        {
-            let v = traffic.vehicle_mut(bus).unwrap();
-            let m = matrix(v, world);
-            let mut borrowed = vec![Some(ridden::Input {
-                vehicle: v,
-                matrix: m,
-                intent: Some(intent),
-            })];
-            scene
-                .run_r2_without_original(1, None, &input, Default::default(), &mut borrowed)
-                .unwrap();
-        }
-        assert_eq!(scene.steps(), before + 1);
+        step_bus(&mut scene, &mut traffic, bus, world, &input, false);
         let state = scene.r2_status();
         let row = &state["nearby_four_wheel"][0];
         assert_eq!(row["id"], serde_json::to_value(bus).unwrap());
@@ -209,7 +393,8 @@ fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
         let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
         let mut source = ControllerInputs {
             near: &mut near,
-            parked_cars:None, external_cars: &[],
+            parked_cars: None,
+            external_cars: &[],
             emergencies: &[],
             signals: SignalProvider::Absent,
         };

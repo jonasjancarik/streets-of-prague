@@ -1632,6 +1632,21 @@ fn step(
         } else {
             2. + a.speed * 0.4
         } + heavy_reference.map_or(0., |r| r.centre_offset);
+        // A 12 m bus can reach a bend with its front axle already past
+        // the short stop-and-go preview. Steer into the connector before
+        // the outside front corner reaches the opposite kerb. Keep the
+        // rear route reference, stop line and signed speed request intact.
+        let preview = if migrated && retreat == 0. && a.bus.is_some() && a.kerb.is_none()
+            && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
+        {
+            // Look ahead by at most the nose overhang. A full axle
+            // offset here would cut across the lane on a tight bend.
+            let overhang = (length * 0.5 - bus.axles.front).max(0.);
+            let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
+            preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
+        } else {
+            preview
+        };
         let ahead = a.route.lookahead(preview).p;
         // Oncoming coaches can close the gap before the lateral slew
         // reaches even half the required clearance. Aim at the bounded
