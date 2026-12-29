@@ -442,7 +442,10 @@ controller's load and the saloon count. Logs retain up to 4 MiB at the
 start (8 MiB with `--decisions`) plus the last 1 MiB in `run-tail.log`
 if the opening file fills. The survey checks the bogie
 pairs against the line polyline just before and after the service update.
-It counts nearby road and pedestrian heads separately. These heads do
+It compares each body with the parked rental bikes at the same elevation.
+Possible geometric overlaps appear as `check-bike` samples and are
+separate from incidents reported by the game. It counts nearby road
+and pedestrian heads separately. These heads do
 not represent a tram signal. A persistent wait leaves a small
 `readiness.json` with the last outstanding query. The night check
 starts in rain at 22:30. Weather may change during the run. At stops the

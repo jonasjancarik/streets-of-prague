@@ -333,6 +333,24 @@ test('track report uses each sealed section and flags a jump independently of th
   assert.throws(()=>profile.observe(frame(NaN),142),/elevation/);
 });
 
+test('station clearance uses the actual pose and elevation of each parked bike',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[6,16.45,26.9].map(x=>({matrix:[[],[],[],[x,6,0]]}));
+  const tram={wait_for:null,halt:2,speed:0,parts:parts.map(p=>({x:p.matrix[3][0],y:0,angle:0}))};
+  const bike=(generation,h,height=6)=>({id:{slot:30,generation},x:16.45,y:2,h,height,station_id:'test'});
+  const across=bike(1,Math.PI/2);
+  const bikes=[across,bike(2,0),bike(3,Math.PI/2,-1),{...bike(4,Math.PI/2),rented:true}];
+  const state={shared_bikes:{runtime:{bikes}}};
+  for(let i=0;i<2;i++)path.observe(state,32,tram,{parts});
+  assert.equal(path.stats.parkedBikesNear,2);
+  assert.equal(path.stats.parkedBikesInside,1);
+  assert.equal(flags.length,1);
+  assert.equal(flags[0][0],'check-bike');
+  assert.equal(flags[0][1].bike,across);
+  assert(Math.abs(flags[0][1].gap+.4)<.001);
+});
+
 test('measure all six bogies through the loop origin and count roadside heads once',()=>{
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));

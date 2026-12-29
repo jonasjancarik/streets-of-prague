@@ -26,6 +26,39 @@ export function schedule(line,direction) {
 }
 
 
+// A parked bike may be metres away from its rental station.
+// Inspect actual parked poses against all four separating axes of each
+// 15T section (10.2 x 2.5 m) and the 2.3 x 0.8 m bicycle profile. This
+// reports possible obstructions separately from real physics contacts.
+function parkedBikeSurvey(trace,stats) {
+  const close=new Set(),inside=new Set();
+  return (bikes,p,z,front,halt)=>{
+    const c=Math.cos(p.angle),s=Math.sin(p.angle);
+    for(const bike of bikes){
+      if(bike.held||bike.rented||Math.abs(bike.height-z)>2)continue;
+      const dx=bike.x-p.x,dy=bike.y-p.y;
+      if(dx*dx+dy*dy>64)continue;
+      const u=Math.cos(bike.h),v=Math.sin(bike.h);
+      const dot=Math.abs(c*u+s*v),cross=Math.abs(c*v-s*u);
+      const gap=Math.max(
+        Math.abs(dx*c+dy*s)-5.1-1.15*dot-.4*cross,
+        Math.abs(dx*s-dy*c)-1.25-1.15*cross-.4*dot,
+        Math.abs(dx*u+dy*v)-1.15-5.1*dot-1.25*cross,
+        Math.abs(dx*v-dy*u)-.4-5.1*cross-1.25*dot
+      );
+      if(!(gap<.5))continue;
+      const key=bike.id.slot+':'+bike.id.generation;
+      close.add(key);
+      stats.parkedBikesNear=close.size;
+      if(gap<0&&!inside.has(key)){
+        inside.add(key);
+        stats.parkedBikesInside=inside.size;
+        if(inside.size<=24)trace('check-bike',{front,halt,gap,part:p,station:bike.station_id,bike});
+      }
+    }
+  };
+}
+
 // Re-sample the published polyline at the six bogies independently of
 // the game's track graph. Check the three section centres in the sealed
 // physics snapshot. This also covers the rear on the other side of point
@@ -50,7 +83,8 @@ export function routeSurvey(pts,trace) {
     return pts[lo].map((x,i)=>x+u*(pts[hi][i]-x));
   }
   const road=new Set(),walk=new Set(),yielded=new Set();
-  const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0};
+  const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0};
+  const parked=parkedBikeSurvey(trace,stats);
   const observe=(s,front,vehicle,frame)=>{
     for(let i=0;i<3;i++){
       const centre=front-15.55+(i-1)*10.45;
@@ -62,7 +96,9 @@ export function routeSurvey(pts,trace) {
       const [u0,v0]=point(centre-3.5),[u1,v1]=point(centre+3.5);
       const p=vehicle.parts[i];
       const actor=Math.hypot(p.x-(u0+u1)/2,p.y-(v0+v1)/2);
-      const [x,,z]=frame.parts[i].matrix[3];
+      const [x,height,z]=frame.parts[i].matrix[3];
+      const bikes=s.shared_bikes?.runtime?.bikes;
+      if(bikes?.length)parked(bikes,p,height,front,vehicle.halt);
       const offset=Math.hypot(x-(x0+x1)/2,z+(y0+y1)/2);
       assert(Number.isFinite(offset)&&Number.isFinite(actor),'invalid rail position');
       stats.maxActorOffset=Math.max(stats.maxActorOffset,actor);
