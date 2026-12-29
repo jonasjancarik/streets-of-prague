@@ -90,6 +90,34 @@ test('Spálená allows the released SUV but stops for the same car after it roll
   assert.equal(blocking.limit,0);
 });
 
+test('Biskupcova permits a crawl only past a braked compact car on a straight with clearance',()=>{
+  const path=[[173.82,3383.27],[195.53,3318.31],[209.55,3278.05],[288.92,3038.11]];
+  const front=Math.hypot(21.71,64.96)+6.437;
+  const tram={primitive:{Box:{half:[5.1,1.57,1.25]}}};
+  const hatch={...car,id:{slot:33,generation:10},loose:true,braking:true,
+    x:196.310072,y:3306.610757,h:-.79276294,vx:-.002925,vy:.001663,angular_velocity:.000002,
+    transform:{axes:[null,null,[-.021772,.011012,.999702]]}};
+  const scan=lookout(path);
+  const first=scan(front,0,[hatch],0,0,48000,[],true,tram);
+  assert.equal(first.limit,0);
+  const pass=(change={},speed=0,previous=first.cars,route=scan,lead=tram)=>
+    route(front,speed,[{...hatch,...change}],0,0,48000,previous,true,lead);
+  assert.equal(pass().limit,.75);
+  assert.equal(pass({},.7).limit,.75);
+  assert.equal(pass({},1.3).limit,0);
+  assert.equal(pass({x:hatch.x+.09}).limit,0);
+  assert.equal(pass({class:'estate'}).limit,0);
+  assert.equal(pass({loose:false}).limit,0);
+  assert.equal(pass({braking:false}).limit,0);
+  assert.equal(pass({vx:.04}).limit,0);
+  assert.equal(pass({angular_velocity:.004}).limit,0);
+  assert.equal(pass({transform:null}).limit,0);
+  assert.equal(pass({id:{slot:33,generation:11}}).limit,0);
+  assert.equal(pass({},0,first.cars,scan,null).limit,0);
+  const bend=lookout([path[0],path[1],[200.5,3304.04],[215,3294]]);
+  assert.equal(pass({},0,first.cars,bend).limit,0);
+});
+
 test('a hatchback pushed off the traffic list is still in the way on Spálená',()=>{
   const mini={id:{slot:37,generation:34},class:'mini',x:3.4,y:.85,h:0,vx:0,vy:0,loose:true};
   const retired={...mini,loose:false,x:18}, earlier={...mini,id:{slot:37,generation:30},x:50};

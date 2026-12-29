@@ -141,6 +141,24 @@ function keepClear(front,clock,crossing,last){
   return clock-hold.seen<1.6 ? hold : null;
 }
 
+// Maximum length and width over the compact bodies in vehicle_profiles.rs.
+// Keep the usual estimate at speed. At a standstill the 4.7 m proxy can
+// extend across the track even when the real car has stopped clear.
+const compact=new Map([['hatch',[3.90,1.75]],['mini',[3.60,1.65]],['classic',[4.10,1.60]]]);
+function roomBesideCar(c,lead,p,along,parallel,sin,nearest,previous){
+  const body=compact.get(c.class),tram=lead?.primitive?.Box?.half;
+  if(!body || !tram || !c.loose || !c.braking || !(c.transform?.axes?.[2]?.[2]>.9995) ||
+    !(Math.hypot(c.vx,c.vy)<.01 && Math.abs(c.angular_velocity)<.002))return false;
+  // Both bogies must stay on the same straight whenever the bodies
+  // can overlap. Use the actual section and car diagonals, not the
+  // distance to the cab. The section bogies are 1.6 m in from its ends.
+  const span=Math.hypot(tram[0],tram[2])+tram[0]-1.6+Math.hypot(...body)/2+.2;
+  if(!(Math.min(along,p.d-along)>span))return false;
+  const edge=tram[2]+(body[1]*Math.abs(parallel)+body[0]*sin)/2;
+  return nearest>=edge+.20 && previous.some(a=>a.id===c.id.slot && a.gen===c.id.generation &&
+    a.braking && Math.hypot(a.forward,a.across)<.01 && Math.abs(a.yaw)<.002);
+}
+
 export function lookout(pts,clearance=null){
   const segments=centreline(pts);
   return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null,junction=null)=>{
@@ -218,7 +236,11 @@ export function lookout(pts,clearance=null){
       const predicted=left+horizon*(across+.5*forward*yaw*horizon);
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
-      const conflicting=sweep || (nearest<radius+.12 && (enters||Math.abs(left)<radius+3));
+      const close=nearest<radius+.12 && (enters||Math.abs(left)<radius+3);
+      const walking=close && !sweep && lineDuty && speed<1.1 &&
+        roomBesideCar(c,lead,p,front+ahead-p.start,parallel,sin,nearest,previous);
+      if(walking)limit=Math.min(limit,.75);
+      const conflicting=sweep || (close && !walking);
       // A queue high above the cab cannot trap us at the advance
       // reservation line. Keep each vehicle in all braking and speed
       // checks until clearDeck proves clearance at its actual distance.
@@ -273,7 +295,7 @@ export function lookout(pts,clearance=null){
           limit=Math.min(limit,Math.sqrt(2*Math.min(.78,brake)*room));
         }
       }
-      const caution=slowing||merging||curling||starting;
+      const caution=slowing||merging||curling||starting||walking;
       let brakeNow=false;
       if(conflicting){
         // A turning vehicle can stop broadside with its rear still on the
