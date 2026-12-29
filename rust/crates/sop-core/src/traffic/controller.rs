@@ -896,11 +896,21 @@ fn step(
     (inputs.near)([c.x, c.y], reach + 8., &mut work.obstacles)?;
     if let Some(rails) = &work.obstacles.rails {
         crossing_brake=rails.yield_to_tram();
-        if migrated && edge.is_some() {
-            // Physical steering stays bounded by parking and kerbs.
+        if migrated && (edge.is_some() || straight > 0.) {
+            // Keep the pass through a straight connector. Do not lose the
+            // lateral request just because the next lane has a new origin.
             meeting = meeting.max(rails.offset());
         }
     }
+    let right=if meeting>0. {
+        if let Some(e)=edge {
+            tram_meeting::pass_room(e.raw(),e.lane_offset(),width,right)
+        }else{
+            // A connector cannot authorize extra space. The already
+            // occupied offset may be held until the next edge is known.
+            right.max(a.off)
+        }
+    }else{right};
     for oi in 0..work.obstacles.values.len() {
         let o = work.obstacles.values[oi];
         let c = &a.vehicle.car;

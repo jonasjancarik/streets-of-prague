@@ -4,6 +4,34 @@
 //! velocity, the order of spatial cells or a different articulation.
 use super::{Obstacle, Point};
 
+/// On a one-lane one-way street the mapped width can describe only
+/// the marked lane, even though a surveyed kerb is farther to the right.
+/// Use up to one extra tyre track, only while passing an oncoming tram.
+/// Never borrow a parking strip, a second lane or unsurveyed ground.
+pub(super) fn pass_room(
+    edge: &crate::network::RawStreetEdge,
+    offset: f64,
+    width: f64,
+    right: f64,
+) -> f64 {
+    use crate::network::ParkingOrientation;
+    if edge.source_lane.is_some()
+        || !edge.oneway
+        || edge.lanes != Some(1.)
+        || edge
+            .park
+            .and_then(|k| k[0])
+            .is_some_and(|p| p != ParkingOrientation::No)
+    {
+        return right;
+    }
+    let Some(kerb) = edge.kerb.and_then(|k| k[0]) else {
+        return right;
+    };
+    let available = kerb - offset - width * 0.5 - 0.4;
+    right.max(available.min(right + 0.8).min(3.2))
+}
+
 #[derive(Debug)]
 pub(super) struct Approach {
     origin: Point,
@@ -294,6 +322,49 @@ mod tests {
         }
         assert!((1.09..1.11).contains(&p.offset()), "{}", p.offset());
         // Parking and available width clamp this request in controller::step.
+    }
+
+    #[test]
+    fn ujezd_southbound_suv_can_clear_the_front_of_the_standing_15t() {
+        // Recorded centreline and front section at Újezd B. The following
+        // surveyed leg is offset 1 m right of the end of this marked lane.
+        let mut road: crate::network::RawStreetEdge = serde_json::from_value(serde_json::json!({
+            "id":"1550175803>172515>0","u":"1550175803","v":"172515",
+            "pts":[[-4367.94,2343.45],[-4365.92,2324.17]],
+            "hw":"tertiary","width":3.75,"lanes":1,"oneway":true,"kerb":[8.78,9.51]
+        }))
+        .unwrap();
+        let width = 1.88;
+        let old = (road.width - width) * 0.5;
+        let h = (-19.28_f64).atan2(2.02);
+        let lane = [h.cos(), h.sin()];
+        let rail = 1.6852689240973186_f64;
+        let tangent = [rail.cos(), rail.sin()];
+        for metres in [1., 5., 12., 18.72] {
+            let origin = [
+                road.pts[0][0] + metres * lane[0],
+                road.pts[0][1] + metres * lane[1],
+            ];
+            let mut suv = Approach::new(origin, lane, 4.65, width, 35.);
+            for d in [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85] {
+                suv.observe(
+                    circle(-4363.6038 + d * tangent[0], 2316.2007 + d * tangent[1]),
+                    tangent,
+                );
+            }
+            assert!(suv.offset() > old);
+            assert!(pass_room(&road, 0., width, old) >= suv.offset());
+        }
+        road.kerb = Some([Some(2.3), None]);
+        assert!((pass_room(&road, 0., width, old) - 0.96).abs() < 1e-8);
+        road.kerb = None;
+        assert_eq!(pass_room(&road, 0., width, old), old);
+        road.kerb = Some([Some(8.78), None]);
+        road.park = Some([Some(crate::network::ParkingOrientation::Parallel), None]);
+        assert_eq!(pass_room(&road, 0., width, old), old);
+        road.park = None;
+        road.oneway = false;
+        assert_eq!(pass_room(&road, 0., width, old), old);
     }
 
     #[test]
