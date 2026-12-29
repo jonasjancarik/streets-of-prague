@@ -13,7 +13,8 @@ const reply=(tick=0)=>({
   traffic:{state:{},poses:[{x:2+tick}]},crowd:{state:{poses:[]}},
   buses:{runtime:{}},trams:{runtime:{pictures:{published:1},trip:{served:1}}},
   fire:{},police:{},streaming:{collision_ready:12,required_missing:0,failed:0,pending_jobs:0},
-  stop_waiting:{queues:[]}
+  stop_waiting:{queues:[]}, parking:{live:{pool_active:21}},
+  medical:{runtime:{calls:2}},refuse:{runtime:{vehicles:3}},vehicle_damage:{impacts:0}
 });
 
 test('parity fixes time and session identically and only removes output',()=>{
@@ -35,6 +36,10 @@ test('input, physical steps and motion form part of every comparison',()=>{
   assert.deepEqual(a.rail,[]);
   assert.equal(a.traffic[0].x,2);
   assert.deepEqual(a.stops.queues,[]);
+  assert.equal(a.parking.pool_active,21);
+  assert.equal(a.ambulance.calls,2);
+  assert.equal(a.refuse.vehicles,3);
+  assert.equal(a.damage.impacts,0);
   assert.deepEqual(a.crowd.poses,[]);
   const ref={tick:0,groups:{motion:'abcd',view:'abc'}};
   assert.deepEqual(firstChange(ref,{tick:1,groups:{motion:'abce',view:'abc'}}),['tick','motion']);

@@ -9,7 +9,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {checkpoint,replayState} from './rust-replay-checkpoint.mjs';
 
 export const sync = {
-  seed:11, placeEntropy:17, startMs:Date.parse('2026-12-29T07:04:30Z'), publications:96
+  seed:11, placeEntropy:17, batch:12, startMs:Date.parse('2026-12-29T07:04:30Z'), publications:96
 };
 
 export function nativeTestArgs({headless=false,parity=false,city=false}){
@@ -39,6 +39,14 @@ export function serviceState(s) {
     tram:fleet,
     stops:s.stop_waiting,
     cycles:s.traffic.cycle_poses,
+    bikeContacts:s.cycles?.contacts,
+    bikeStands:s.shared_bikes?.runtime,
+    parking:s.parking?.live,
+    streetSignals:s.traffic_signals,
+    drivers:s.pickup_traffic,
+    damage:s.vehicle_damage,
+    ambulance:s.medical?.runtime,
+    refuse:s.refuse?.runtime,
     collisions:s.tram_detachments,
     rail:physics.r2?.tram_readbacks,
     impacts:physics.r2?.prop_impacts,
@@ -71,7 +79,7 @@ export function auditRun({out,from=null,scenario}){
   if(from)assert.match(from,/^\d{13}-\d+$/,'expected an existing local run id');
   const log='controls.jsonl';
   const file=join(out,log);
-  const manifest={version:2,sync,scenario};
+  const manifest={version:3,sync,scenario};
   const expected=from?readFileSync(join(out,'..',from,log),'utf8').trim().split('\n').map(s=>JSON.parse(s)):null;
   if(expected)assert.deepEqual(expected.shift(),manifest,'replay must use the recorded scenario');
   writeFileSync(file,JSON.stringify(manifest)+'\n',{flag:'wx'});
@@ -79,21 +87,30 @@ export function auditRun({out,from=null,scenario}){
   // A logical step can be split by a CPU budget or real support holds.
   // Compare the actual controls and random stream after every accepted
   // fixed tick independently of where these receipts happened to split.
-  let samples=null;
+  let samples=null,receipts=[],witnessAt=300;
   const note=(command,s)=>{
     const state=serviceState(s);
     // Preserve one starting witness so different initial conditions can
     // be traced to individual fields without recording the city every tick.
     if(!number)writeFileSync(join(out,'initial.json.gz'),gzipSync(JSON.stringify(state)));
+    // A small logarithmic series allows a field-level comparison during
+    // motion without writing full native replies at every observation.
+    if(state.tick>=witnessAt){
+      writeFileSync(join(out,`step-${state.tick}.json.gz`),gzipSync(JSON.stringify(state)));
+      while(witnessAt<=state.tick)witnessAt*=2;
+    }
     if(command.op==='step'){
       assert.equal(samples.length,command.count,'incomplete control trace');
     }
-    const current={command,samples,...checkpoint(String(number),state,command,s.game.paused)};
+    const current={command,samples,receipts,...checkpoint(String(number),state,command,s.game.paused)};
     appendFileSync(file,JSON.stringify(current)+'\n');
     if(expected){
       const changed=firstChange(expected[number],current);
       if(changed.length){
         const diff={number,tick:current.tick,command,changed};
+        if(samples&&!isDeepStrictEqual(receipts,expected[number]?.receipts)){
+          diff.receipts={before:expected[number]?.receipts,after:receipts};
+        }
         if(changed.includes('samples')&&samples){
           const offset=samples.findIndex((value,i)=>value!==expected[number]?.samples?.[i]);
           if(offset>=0)diff.firstDifferentStep=completed+offset+1;
@@ -111,6 +128,7 @@ export function auditRun({out,from=null,scenario}){
     number++;
     completed+=samples?.length??0;
     samples=null;
+    receipts=[];
   };
   return {
     start(s){
@@ -121,6 +139,7 @@ export function auditRun({out,from=null,scenario}){
     receipt({batch}){
       if(!active)return;
       assert(samples,'unexpected fixed-step receipt');
+      receipts.push([batch.completed,batch.reason]);
       if(!batch.completed)return;
       assert.equal(batch.controls_draws_state?.length,batch.completed,'omitted control trace');
       for(const row of batch.controls_draws_state){

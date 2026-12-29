@@ -1273,8 +1273,17 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    const scene=s.physics?.scene, view=s.settings?.graphics?.view;
    const street={choice:view?.choice,tier:view?.auto_tier,render:view?.render_size,
      detailed:s.cycles?.view?.detailed_people,crowd:s.cycles?.view?.extra_people,
-     active:s.traffic?.state?.active,chunks:scene?.chunks,detached:scene?.detached,sleeping:scene?.sleeping,
+     // Counts from simulation owners, distinct from the LOD counts above.
+     active:s.traffic?.state?.active,people:s.crowd?.state?.active,
+     road:s.traffic?.poses?.length,cycles:s.traffic?.cycle_poses?.length,
+     parked:s.parking?.live?.pool_active,buses:s.buses?.runtime?.actors?.length,
+     fleet:s.trams?.runtime?.actors?.length,ambulances:s.medical?.runtime?.rigs?.length,
+     refuse:s.refuse?.runtime?.rounds?.length,signals:s.traffic_signals?.ready,
+     headless:s.headless===true,frames:s.frames,tick:scene?.steps,
+     chunks:scene?.chunks,detached:scene?.detached,sleeping:scene?.sleeping,
+     suspended_posts:scene?.suspended_posts,required_missing:s.streaming?.required_missing,
      tree_search:s.physics?.trunks?.selection_required_new_bodies_work_peak};
+   if(working)platforms[i].street=street;
    trace('service',{street,name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){

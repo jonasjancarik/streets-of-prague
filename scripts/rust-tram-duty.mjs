@@ -15,7 +15,7 @@ import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
-import {auditRun,nativeTestArgs} from './rust-tram-run.mjs';
+import {auditRun,nativeTestArgs,sync} from './rust-tram-run.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {observeTram,passenger} from './rust-tram-passenger-check.mjs';
 
@@ -306,7 +306,10 @@ try{
    const action=observeOnly&&cmd.op==='capture'?{op:'status'}:cmd;
    return audit?audit.next(action,native):native(action);
  };
- const runner=fixedStepper({call:native,validate:validateReadinessFaults,fast:true});
+ // Match publication cadence on the two replay runs. Long batches can
+ // otherwise yield at different wall-time budgets on the two devices.
+ const runner=fixedStepper({call:native,validate:validateReadinessFaults,fast:true,
+   maxBatch:parity?sync.batch:120});
  // Preserve one small readiness witness if a world query is repeatedly
  // deferred. Neither retry a game command nor extend the idle timeout.
  let stalledAt=0,lastWrite=0;

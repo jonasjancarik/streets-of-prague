@@ -494,8 +494,13 @@ For visual checks append `--hd --graphics=high`. The first switch sets
 a 1920 × 1200 window. The second uses the game's own launch override
 for this session. With no override, Auto may lower the internal image
 size and the number of detailed people at the scripted 5 Hz cadence.
-Each exchange in `pilot.jsonl` records the view, street population,
-resident physics tiles and standing-tree query cost for comparison.
+Each exchange in `pilot.jsonl` and the final `duty.json` includes the
+street snapshot. Compare the active crowd and traffic, road and cycle
+poses, parking registry, bus and tram rosters, ambulance rigs and
+refuse rounds separately from the detailed figures drawn near the
+camera. The rosters include vehicles outside the camera. The snapshot
+also records actual frame and step counts, resident physics tiles,
+suspended posts and standing-tree query cost.
 
 The early check exercises pause, handover at the first platform and
 another launch. Every fresh working checks for empty service counters
@@ -602,13 +607,19 @@ node scripts/rust-tram-duty.mjs BANK --line9=out EXE --graphics=high --headless 
 ```
 
 Both sides use the same initial time, starting-place draw, session seed,
-city, quality preset and native publication gate. After boarding, the driver saves
+city, quality preset and native publication gate. Both ask for at most
+12 steps per request so a 250 ms wall budget does not normally split
+their publications. Every actual split and reason is retained. The
+ordinary long tests use the game's full allowance of up to 120 ticks.
+After boarding, the driver saves
 the accepted actions and grouped state digests in `controls.jsonl`.
 It verifies the independent driver's next decision before sending
 the recorded action. Only input goes back to the game. Compare the
 physical ticks, random draw order, world steps, poses, controls,
 collisions, weather, passengers and duty at each logical request,
-including the initial state in `initial.json.gz`. Every accepted 1/60 s
+including the initial state in `initial.json.gz`. A handful of compressed
+snapshots at increasing intervals support field comparisons without
+recording the city every tick. Every accepted 1/60 s
 step has its own digest of the applied controls and random stream receipt.
 These samples include intermediate replies to a long request even when
 the other process split it differently. `first-difference.json` reports the first
