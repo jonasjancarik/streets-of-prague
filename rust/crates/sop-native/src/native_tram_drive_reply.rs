@@ -1,6 +1,7 @@
 //! Wire projection for an ordinary line 9 drive. The simulation has already
 //! run and Status has refreshed before this code is entered. The pilot still
-//! observes every vehicle, all pedestrian probes and the sealed rail bodies.
+//! observes all road vehicles, pedestrian probes, sealed rail bodies and
+//! every tram within its longest lookout distance.
 use crate::App;
 use serde_json::{Value, json};
 
@@ -118,7 +119,7 @@ impl App {
         s["signal_heads"] = self.signal_heads_status();
         s["stop_waiting"] = self.stop_waiting.status();
         s["stop_waiting"]["requested"] = self.options.stop_waiting.into();
-        // The lookout visits every actor, but only the occupied prefix
+        // The lookout visits only the occupied prefix
         // of each 64-slot contact array. Never truncate the backing actor.
         if let Some(actors) = s["trams"]["runtime"]["actors"].as_array_mut() {
             for actor in actors {

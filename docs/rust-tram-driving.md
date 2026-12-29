@@ -607,7 +607,7 @@ queue or replaces an actor to get through a blockage.
 On ordinary headless journeys the pilot can request `brief_tram_drive`
 with a Step between stops. Status still refreshes the world. The reply
 omits scenery inspection and avatar drawing data. It retains all crowd
-positions and identities, the full tram, traffic and motion observations,
+positions and identities, road traffic, loose vehicles, nearby trams,
 the sealed rigid bodies and the driver's probes. Stops, menu interactions,
 failures, ground waits, recording and replay use full observations.
 An older server can always send a full reply.
@@ -717,9 +717,14 @@ the cost of retries. The 10× target allows 1.667 ms for the entire step.
 A driving command still completes the normal 60 Hz callbacks. Only a
 successful between-stop reply in an ordinary headless run may use the
 smaller projection. The driver receives the active road traffic,
-positions and levels of the crowd, every tram and the sealed transforms
-of its sections. The unused tail of each tram's contact array is omitted.
-A failed validation restores the full crowd and physics reports. Recording,
+positions and levels of the crowd and sealed tram transforms. The native
+reply retains the ridden vehicle and every tram within 200 m on both axes
+from the driven middle section, in fleet order. The three lookout queries
+use radii of 181, 110 and 85 m from this same point. Only occupied slots
+in the contact arrays are sent. `actors_total` counts the complete fleet.
+This filter runs after the simulation. The two departure tests compare
+each retained row against the full service and check all other fields.
+A failed validation restores full tram, crowd and physics reports. Recording,
 paired checks, departure controls and exchanges use the regular responses.
 The transit clock is read directly from the tram owner even during a
 partial frame. Asking for the bus, ferry and funicular times no longer

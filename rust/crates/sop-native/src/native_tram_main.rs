@@ -677,9 +677,12 @@ impl State {
         serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))})
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+        self.command_status(renderer, false)
+    }
+    fn command_status(&self, renderer: Option<&sop_render::Renderer>, brief: bool) -> serde_json::Value {
         let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":self.time_status(),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
         status["runtime"] = self.owner.as_ref().map(|owner| {
-            let mut runtime = owner.status();
+            let mut runtime = if brief { owner.command_status(true) } else { owner.status() };
             runtime["wait_scale"] = self.wait_scale.into();
             runtime["result_page"] = self.debrief.page().into();
             runtime
@@ -1439,9 +1442,15 @@ impl App {
             || self.tram_service.owner.as_ref().is_some_and(|o|o.service.trip().is_some())
     }
     pub(super) fn tram_status(&self) -> serde_json::Value {
-        let mut status = self
-            .tram_service
-            .status(self.gpu.as_ref().map(|g| &g.renderer));
+        self.tram_command_status(false)
+    }
+    pub(super) fn tram_command_status(&self, brief: bool) -> serde_json::Value {
+        let renderer = self.gpu.as_ref().map(|g| &g.renderer);
+        let mut status = if brief {
+            self.tram_service.command_status(renderer, true)
+        } else {
+            self.tram_service.status(renderer)
+        };
         status["requested"] = self.options.trams.into();
         let q=self.graphics_settings.inputs().street;
         status["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":57.*q.few_reach,"keep_m":68.*q.few_reach});

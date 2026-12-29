@@ -704,6 +704,9 @@ impl State {
         Ok(&self.audio_rows)
     }
     pub fn status(&self) -> serde_json::Value {
+        self.command_status(false)
+    }
+    pub fn command_status(&self, brief: bool) -> serde_json::Value {
         #[cfg(not(feature="rapier-physics"))]
         let physics=serde_json::Value::Null;
         #[cfg(feature="rapier-physics")]
@@ -712,6 +715,24 @@ impl State {
         let clearance=self.clearance.status();
         #[cfg(not(feature="rapier-physics"))]
         let clearance=serde_json::Value::Null;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"rail_clearance":clearance,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"last_driver":self.last_driver,"driving":self.driving(),"trip":self.service.trip(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"duty":d.duty,"t15":d.t15,"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
+        let mut reply = serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"rail_clearance":clearance,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":null,"last_driver":self.last_driver,"driving":self.driving(),"trip":self.service.trip(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"duty":d.duty,"t15":d.t15,"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        let actors = self.service.actors();
+        if brief && self.driving() && let Ok(car) = self.ride.actual(&self.service) {
+            // The longest test driver query (railLookout) tests the centre
+            // of section 1 against the driven section 1 at <= 181 metres.
+            // Preserve fleet order and extra space at the boundary. All
+            // actual vehicles still participate in the completed tick.
+            let origin = car.parts[1];
+            let local = actors.iter().filter(|v| {
+                let p = v.parts[1];
+                v.id == car.id || v.rider
+                    || !((p.x - origin.x).abs() > 200. || (p.y - origin.y).abs() > 200.)
+            }).collect::<Vec<_>>();
+            reply["actors"] = serde_json::json!(local);
+            reply["actors_total"] = actors.len().into();
+        } else {
+            reply["actors"] = serde_json::json!(actors);
+        }
+        reply
     }
 }

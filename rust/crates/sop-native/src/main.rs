@@ -12068,7 +12068,7 @@ impl App {
     // The SAME producers feed full replies and the existing exact compact
     // validation. No event/tick/refresh can intervene between this and fallback.
     fn append_command_validation(&self,value:&mut serde_json::Value,brief_tram:bool){
-        value["trams"] = self.tram_status();
+        value["trams"] = self.tram_command_status(brief_tram);
         if self.options.watch_transit {
             value["waiting_view"]=serde_json::json!({"origin":self.waiting_view.platform,"approaching":self.waiting_view.target,"missing":self.waiting_view.missing});
         }
@@ -12174,7 +12174,8 @@ impl App {
                     native_scripted_wait::record_outer_status(&mut value,outer_status_at);
                     return value;
                 }
-                // Restore both ordinary projections for the full error report.
+                // Restore all ordinary projections for the full error report.
+                value["trams"] = self.tram_status();
                 value["physics"] = self.physics_status();
                 value["crowd"] = self.crowd_status();
             }

@@ -37,6 +37,19 @@ fn actual_driver(){
         let v=fleet.ride.actual(&fleet.service).unwrap();
         assert_eq!(v.halt,direction.first());
         assert_eq!(fleet.service.actors().len(),fleet.constructor_population);
+        let full = fleet.status();
+        let mut local = fleet.command_status(true);
+        assert_eq!(local["actors_total"], fleet.constructor_population);
+        let expected = full["actors"].as_array().unwrap().iter().filter(|a| {
+            let centre = &a["parts"][1];
+            a["rider"] == true || ((centre["x"].as_f64().unwrap() - v.parts[1].x).abs() <= 200.
+                && (centre["y"].as_f64().unwrap() - v.parts[1].y).abs() <= 200.)
+        }).cloned().collect::<Vec<_>>();
+        assert!(!expected.is_empty() && expected.len() < fleet.constructor_population);
+        assert_eq!(local["actors"], serde_json::json!(expected));
+        local.as_object_mut().unwrap().remove("actors_total");
+        local["actors"] = full["actors"].clone();
+        assert_eq!(local, full);
         assert!(fleet.driver_frame(&Flat).unwrap().is_some());
         assert!(!fleet.driver_mission_card(),"first frame before the mission producer runs");
         assert!(fleet.mission(7).unwrap().is_none(),"a duty must not be a five-stop free-driving mission");
