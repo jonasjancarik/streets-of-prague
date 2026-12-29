@@ -21,6 +21,12 @@ pub struct Line9Sheet {
     pub served: u64,
     pub late: u64,
     pub missed: u64,
+    pub energy_bars: [u8; 2],
+}
+
+impl Line9Sheet {
+    pub const PER_PAGE: usize = 10;
+    pub const TOTALS: usize = 1 + sop_core::trams::line9::COUNT.div_ceil(Self::PER_PAGE);
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -187,6 +193,46 @@ pub(super) fn paint(
                 1.,
             );
         }
+    } else if usize::from(sheet.page) == Line9Sheet::TOTALS {
+        // Operating totals. The bars share one scale even on a downhill
+        // trip where the car feeds more energy back than it draws.
+        p.text(text(2), Font::display(31.), [28., 160., 572.], INK, 0.);
+        for (i, row) in (3..=7).enumerate() {
+            let (x, y, width) = if i < 2 {
+                (28. + i as f32 * 296., 180., 276.)
+            } else {
+                (28. + (i - 2) as f32 * 196., 255., 180.)
+            };
+            let (key, value) = split(text(row), 22);
+            p.fill([x, y, width, 1.], RULE, 1.);
+            p.text(
+                key.trim(),
+                Font::body(16., false),
+                [x, y + 21., width],
+                SUB,
+                0.,
+            );
+            p.text(value.trim(), Font::mono(23.), [x, y + 52., width], INK, 0.);
+        }
+        p.text(text(8), Font::chip(16.), [28., 346., 572.], SUB, 0.);
+        for (i, row) in (9..=11).enumerate() {
+            let (key, value) = split(text(row), 22);
+            let y = 376. + 42. * i as f32;
+            p.text(key.trim(), Font::body(18., i == 2), [28., y, 375.], INK, 0.);
+            let accent = if i == 1 { GOOD } else { INK };
+            p.text(value.trim(), Font::mono(19.), [398., y, 202.], accent, 1.);
+            if i < 2 {
+                let fraction = f32::from(sheet.energy_bars[i]) / 255.;
+                p.fill([28., y + 9., 572., 3.], RULE, 1.);
+                if fraction > 0. {
+                    p.fill(
+                        [28., y + 9., 572. * fraction, 3.],
+                        if i == 0 { LATE } else { GOOD },
+                        1.,
+                    );
+                }
+            }
+        }
     } else {
         let chip = Font::chip(15.);
         for (s, x, w) in [
@@ -214,7 +260,7 @@ pub(super) fn paint(
             if s.is_empty() {
                 continue;
             }
-            let i = (usize::from(sheet.page) - 1) * 10 + row - 3;
+            let i = (usize::from(sheet.page) - 1) * Line9Sheet::PER_PAGE + row - 3;
             let known = (sheet.served | sheet.missed) & (1u64 << i) != 0;
             let y = 153. + (row - 3) as f32 * 32.;
             let (n, s) = split(s, 3);
@@ -294,12 +340,12 @@ mod tests {
         rows[3] = "PŘEDČASNÉ PŘEDÁNÍ".into();
         rows[4] = "Předání  Sídliště Řepy C".into();
         rows[6] = "Odbaveno               1 / 38".into();
-        rows[13] = "VLEVO  ZPĚT    1 / 5   VPRAVO  ZÁZNAM".into();
+        rows[13] = "VLEVO  ZPĚT    1 / 6   VPRAVO  ZÁZNAM".into();
         rows[15] = "ENTER   Pokračovat pěšky".into();
         rows[16] = "M       Vybrat další službu".into();
         let before = state.retained_bytes();
         for (w, h) in [(1280, 800), (400, 640), (720, 384), (1920, 1080)] {
-            for page in [0, 1, 4] {
+            for page in [0, 1, 4, Line9Sheet::TOTALS as u8] {
                 let sheet = Line9Sheet {
                     page,
                     cs: page != 1,
@@ -307,6 +353,7 @@ mod tests {
                     served: 9,
                     missed: 4,
                     late: 8,
+                    energy_bars: [255, 118],
                 };
                 assert!(state.update_line9(&rows, w, h, sheet).unwrap());
                 assert!(!state.update_line9(&rows, w, h, sheet).unwrap());

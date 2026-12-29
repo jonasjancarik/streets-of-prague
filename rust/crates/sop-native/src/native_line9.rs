@@ -8,8 +8,8 @@ use sop_core::trams::{
 };
 use std::fmt::Write;
 
-const PER_PAGE: usize = 10;
-const PAGES: usize = COUNT.div_ceil(PER_PAGE);
+const PER_PAGE: usize = sop_render::Line9Sheet::PER_PAGE;
+const TOTALS: usize = sop_render::Line9Sheet::TOTALS;
 const NAV: usize = 13;
 const WALK: usize = 15;
 const NEXT: usize = 16;
@@ -42,13 +42,14 @@ impl Debrief {
         }
     }
     fn turn(&mut self, back: bool) {
-        self.page = (self.page + if back { PAGES } else { 1 }) % (PAGES + 1);
+        self.page = (self.page + if back { TOTALS } else { 1 }) % (TOTALS + 1);
     }
     pub fn sheet(&self, trip: &Trip, lang: Lang) -> sop_render::Line9Sheet {
         let mut sheet = sop_render::Line9Sheet {
             page: self.page as u8,
             cs: lang == Lang::Cs,
             complete: trip.phase == Phase::Complete,
+            energy_bars: energy_bars(trip.meters.drawn_kwh, trip.meters.returned_kwh),
             ..Default::default()
         };
         for (i, c) in trip.calls.iter().enumerate() {
@@ -147,6 +148,56 @@ impl Debrief {
                 t("Incidents", "Incidenty"),
                 trip.incidents
             );
+        } else if self.page == TOTALS {
+            let m = trip.meters;
+            let seconds = m.elapsed_s.round() as u64;
+            rows[2].push_str(t("OPERATING TOTALS", "PROVOZNÍ ÚDAJE"));
+            let _ = write!(
+                rows[3],
+                "{:<21} {:02}:{:02}:{:02}",
+                t("Duty time", "Délka služby"),
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            );
+            let _ = write!(
+                rows[4],
+                "{:<21} {:.2} km",
+                t("Distance", "Ujeto"),
+                m.distance_m / 1000.
+            );
+            let _ = write!(rows[5], "{:<21} {}", t("Boardings", "Nástupy"), m.boarded);
+            let _ = write!(
+                rows[6],
+                "{:<21} {} / 200",
+                t("Peak load", "Nejvíc ve voze"),
+                m.peak
+            );
+            let _ = write!(
+                rows[7],
+                "{:<21} {}",
+                t("At handover", "Při předání"),
+                m.aboard
+            );
+            rows[8].push_str(t("LINE ENERGY", "ENERGIE V TROLEJI"));
+            for (row, key, kwh) in [
+                (9, t("Drawn from line", "Odběr ze sítě"), m.drawn_kwh),
+                (10, t("Fed back", "Rekuperace"), m.returned_kwh),
+                (
+                    11,
+                    t("Net draw", "Čistý odběr"),
+                    m.drawn_kwh - m.returned_kwh,
+                ),
+            ] {
+                let _ = write!(rows[row], "{key:<21} {kwh:.2} kWh");
+            }
+            if cs {
+                for row in [4, 9, 10, 11] {
+                    if let Some(i) = rows[row].find('.') {
+                        rows[row].replace_range(i..i + 1, ",");
+                    }
+                }
+            }
         } else {
             rows[2].push_str(t(
                 "   PLAN   STOP                         DELTA",
@@ -184,11 +235,17 @@ impl Debrief {
         let _ = write!(
             rows[NAV],
             "{:<14} {} / {}   {}",
-            t("LEFT  BACK", "VLEVO  ZPĚT"),
+            if self.page == 0 {
+                t("LEFT  TOTALS", "VLEVO  PROVOZ")
+            } else {
+                t("LEFT  BACK", "VLEVO  ZPĚT")
+            },
             self.page + 1,
-            PAGES + 1,
-            if self.page == PAGES {
+            TOTALS + 1,
+            if self.page == TOTALS {
                 t("RIGHT  SUMMARY", "VPRAVO  SOUHRN")
+            } else if self.page + 1 == TOTALS {
+                t("RIGHT  TOTALS", "VPRAVO  PROVOZ")
             } else {
                 t("RIGHT  LOG", "VPRAVO  ZÁZNAM")
             }
@@ -207,6 +264,31 @@ impl Debrief {
         );
         rows
     }
+}
+
+fn energy_bars(drawn: f64, returned: f64) -> [u8; 2] {
+    let high = drawn.max(returned);
+    if high > 0. {
+        [drawn, returned].map(|v| (v / high * 255.).round() as u8)
+    } else {
+        [0; 2]
+    }
+}
+
+#[test]
+fn operating_totals_are_one_page_left_of_summary_and_compare_both_energy_flows() {
+    let mut report = Debrief::default();
+    report.turn(true);
+    assert_eq!(report.page, TOTALS);
+    report.turn(false);
+    assert_eq!(report.page, 0);
+    for _ in 0..TOTALS {
+        report.turn(false);
+    }
+    assert_eq!(report.page, TOTALS);
+    assert_eq!(energy_bars(0., 0.), [0; 2]);
+    assert_eq!(energy_bars(80., 16.), [255, 51]);
+    assert_eq!(energy_bars(0.25, 0.5), [128, 255]);
 }
 
 impl App {

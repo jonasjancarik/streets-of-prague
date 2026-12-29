@@ -1265,6 +1265,10 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    const {drawn_kwh,returned_kwh}=checkPower();
    assert(drawn_kwh>0 && returned_kwh>0,'complete drive must include regeneration');
    trace('energy',{drawn_kwh,returned_kwh});
+   if(working){
+     const m=s.trams.runtime.trip.meters;
+     assert(Math.abs(m.drawn_kwh-drawn_kwh)<.001 && Math.abs(m.returned_kwh-returned_kwh)<.001);
+   }
  }
  if(working){
    trace('track',profile.stats);

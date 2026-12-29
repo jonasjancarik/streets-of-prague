@@ -514,7 +514,7 @@ impl State {
         self.dock=plan.dock;
         self.board=None;
         self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+6000<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
-        if let Some(sheet)=sheet.filter(|s|s.page<=4&&lines.len()==17&&plan.vertices+3000<=MAX_VERTICES) {
+        if let Some(sheet)=sheet.filter(|s|usize::from(s.page)<=Line9Sheet::TOTALS&&lines.len()==17&&plan.vertices+3000<=MAX_VERTICES) {
             let panel=line9::Panel::fit(sheet,(width,height));
             self.pause=None;
             self.advances.fill([0;MAX_COLUMNS]);

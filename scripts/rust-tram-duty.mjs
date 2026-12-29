@@ -350,6 +350,12 @@ try{
    report.city={buses:args.includes('--buses'),queues:args.includes('--stop-waiting'),signs:args.includes('--stop-bank-cache')};
    if(survey){
      report.track=survey.track;
+     const m=report.meters,p=survey.platforms;
+     assert.equal(m.boarded,p.reduce((sum,c)=>sum+(c.on??0),0),'boardings frozen at relief');
+     assert.equal(m.aboard,p.at(-1).aboard);
+     assert(m.peak>=Math.max(...p.map(c=>c.aboard??0)) && m.peak<=200);
+     assert(Math.abs(m.distance_m-survey.track.metres)<.10,'meter distance against measured chainage');
+     assert(m.drawn_kwh>0 && m.returned_kwh>0,'final energy from 15T meter');
      report.calls.forEach((c,i)=>Object.assign(c,survey.platforms[i]));
    }
    session.unchanged();

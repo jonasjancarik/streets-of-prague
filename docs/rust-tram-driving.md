@@ -51,7 +51,15 @@ departures at the first 37 calls and arrival at the last. The simulation
 counts a call as on time from 30 seconds early through 60 seconds late.
 Misses, incidents and time above the limit are separate. A handover at
 an earlier platform closes the run early. Use the left and right arrows
-to read the four pages of calls. Choose **Enter** to walk away or **M**
+to read the four pages of calls. From the summary, **Left** goes directly
+to the operating totals. Distance and time cover the full period at
+the controls, including standstill. The desk trip reset has no effect
+on this record. The car counts actual boarding events, peak load and
+passengers remaining at relief. The two energy bars compare imported
+and returned kWh at the line on the same scale. Net draw is their
+difference. These readings come from the simulated electrical model.
+
+Choose **Enter** to walk away or **M**
 to select another duty.
 
 On a gamepad, RT and LT control power and braking. A applies emergency

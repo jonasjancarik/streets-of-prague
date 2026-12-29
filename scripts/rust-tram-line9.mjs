@@ -326,6 +326,11 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss}){
       }
       assert.equal(t.last_delta_s,t.calls.at(-1).arrival_s);
     }
+    assert(Number.isFinite(t.meters.elapsed_s) && t.meters.elapsed_s>0);
+    if(early){
+      assert.equal(t.meters.boarded,0);
+      assert.equal(t.meters.distance_m,0);
+    }
     await shot('summary');
     const row=(n,part=.22)=>p=>{
       const rect=p.rows.find(v=>v.row===n)?.rect;
@@ -342,8 +347,14 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss}){
       await waitFor('log',s=>s.trams.runtime.result_page===page,15000);
       if(!early && !miss && ((!first&&[3,4].includes(page)) || page===4))await shot('log-'+page);
     }
-    await ui.click('line9',row(13,.13));
-    await waitFor('log',s=>s.trams.runtime.result_page===3,15000);
+    await ui.click('line9',row(13,.83));
+    const totals=await waitFor('totals',s=>s.trams.runtime.result_page===5,15000);
+    assert.deepEqual(totals.trams.runtime.trip.meters,t.meters);
+    await shot('totals');
+    for(const page of [4,3]){
+      await ui.click('line9',row(13,.13));
+      await waitFor('log',s=>s.trams.runtime.result_page===page,15000);
+    }
     unchanged();
     if(early && first){
       const pad=async buttons=>validateReadinessFaults(await call({op:'pad_step',connected:true,focused:true,buttons,count:1}));
