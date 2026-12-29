@@ -409,6 +409,8 @@ test('pedestrian observation uses the moving section in 3D and counts each lifet
   assert.equal(flags[0][0],'check-walker');
   assert.equal(flags[0][1].key,'30:1');
   assert.equal(flags[0][1].part,1);
+  assert.equal(flags[0][1].along,0);
+  assert.equal(flags[0][1].right,-.7);
   poses[0].id.generation=6;
   observe();
   assert.equal(path.stats.walkersInside,2);

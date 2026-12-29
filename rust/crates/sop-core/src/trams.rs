@@ -7,6 +7,8 @@ use crate::{
 };
 pub mod board;
 mod crossing;
+mod person;
+pub use person::person_hit;
 pub mod line9;
 pub mod manual;
 pub mod t15;
@@ -1703,61 +1705,4 @@ impl WorldSteps {
             scale,
         })
     }
-}
-/// Source trams.ts pushOutOfTram, factored as a pure first-section probe. The
-/// existing person owner applies `target` only after its actual free-grid check.
-pub fn person_hit(
-    parts: &[Part; 3],
-    heights: &[Option<f64>; 3],
-    point: Point,
-    height: Option<f64>,
-    radius: f64,
-) -> Result<Option<crate::person_contact::Hit>, NetworkError> {
-    if !point
-        .into_iter()
-        .chain(height)
-        .chain([radius])
-        .all(f64::is_finite)
-        || radius < 0.
-        || parts
-            .iter()
-            .any(|p| ![p.x, p.y, p.angle].into_iter().all(f64::is_finite))
-        || heights.iter().flatten().any(|h| !h.is_finite())
-    {
-        return Err(NetworkError::Invalid("tram actual person probe"));
-    }
-    let end = SECTION / 2. - 1.25;
-    let min = 1.25 + radius;
-    for (i, p) in parts.iter().enumerate() {
-        if height
-            .zip(heights[i])
-            .is_some_and(|(a, b)| (a - b).abs() > 3.)
-        {
-            continue;
-        }
-        let (c, s) = (p.angle.cos(), p.angle.sin());
-        let dx = point[0] - p.x;
-        let dy = point[1] - p.y;
-        let along = (dx * c + dy * s).clamp(-end, end);
-        let center = [p.x + c * along, p.y + s * along];
-        let nx = point[0] - center[0];
-        let ny = point[1] - center[1];
-        let d = nx.hypot(ny);
-        if d >= min {
-            continue;
-        }
-        let normal = if d < 1e-6 {
-            let side = if -dx * s + dy * c < 0. { -1. } else { 1. };
-            [-s * side, c * side]
-        } else {
-            [nx / d, ny / d]
-        };
-        return Ok(Some(crate::person_contact::Hit {
-            distance: d,
-            normal,
-            center,
-            target: [center[0] + normal[0] * min, center[1] + normal[1] * min],
-        }));
-    }
-    Ok(None)
 }

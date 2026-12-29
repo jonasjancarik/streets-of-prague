@@ -39,7 +39,8 @@ function peopleSurvey(trace,stats){
       const dx=p.x-x,dz=-p.y-z;
       if(dx*dx+dz*dz>49)continue;
       const dy=p.height+1-h;
-      const gap=i=>Math.abs(dx*m[i][0]+dy*m[i][1]+dz*m[i][2]-offset[i])-half[i];
+      const local=i=>dx*m[i][0]+dy*m[i][1]+dz*m[i][2]-offset[i];
+      const gap=i=>Math.abs(local(i))-half[i];
       if(gap(1)>0)continue;
       const margin=Math.max(gap(0),gap(2));
       if(!(margin<.5))continue;
@@ -51,7 +52,9 @@ function peopleSurvey(trace,stats){
         stats.walkersInside=inside.size;
         if(inside.size<=24){
           const {x,y,height,level,state,held}=p;
-          trace('check-walker',{front,halt,part,margin,key,x,y,height,level,state,held});
+          // A later drive sample can be metres away on a curve. Save the
+          // signed offsets now to distinguish a bellows from the nose.
+          trace('check-walker',{front,halt,part,margin,along:local(0),right:local(2),key,x,y,height,level,state,held});
         }
       }
     }
