@@ -338,10 +338,67 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
         bottom.abs_diff(z).min(GRID_ROWS as u64 - 1) as usize + 1)
 }
 
-// A coarse, closed cover of all swept bodies for certified standing
-// instances. Wrap aliases add candidates only. One extra metre beyond
-// the certified radius covers arithmetic padding at map coordinates.
+// The wrapping masks are a conservative broad phase within a Source. Combining
+// the whole route into one mask aliases e.g. a parked object 8 km back into the
+// city centre. Scope the cover to the actual pivots (which can spill outside
+// the authoring tile). Uncertified rows still bypass the mask in sop-world.
+const CONTACT_WORDS: usize = GRID_ROWS * CONTACT_RADII.len();
+struct ContactCover {
+    columns: ContactWindows,
+    dirty: [u64; CONTACT_WORDS.div_ceil(64)],
+}
 
+impl ContactCover {
+    fn new(work: &mut usize) -> Result<Self, Error> {
+        *work += CONTACT_WORDS + CONTACT_WORDS.div_ceil(64);
+        if *work > 65536 { return Err(Error::Limit); }
+        Ok(Self { columns: [0; CONTACT_WORDS], dirty: [0; CONTACT_WORDS.div_ceil(64)] })
+    }
+
+    fn for_region(
+        &mut self,
+        query: &BodyQuery<'_>,
+        region: Option<[[f64; 2]; 2]>,
+        work: &mut usize,
+    ) -> Result<&ContactWindows, Error> {
+        // Only reset rows touched for the previous Source, including wrapped rows.
+        *work += 2 * self.dirty.len() + 1;
+        if *work > 65536 { return Err(Error::Limit); }
+        for (i, bits) in self.dirty.iter_mut().enumerate() {
+            while *bits != 0 {
+                *work += 2;
+                if *work > 65536 { return Err(Error::Limit); }
+                self.columns[i * 64 + bits.trailing_zeros() as usize] = 0;
+                *bits &= *bits - 1;
+            }
+        }
+        let Some([[left, bottom], [right, top]]) = region else { return Ok(&self.columns); };
+        // Map (x, y) corresponds to physics (x, -z). Include the full largest
+        // certified band before testing the swept bounds, with closed endpoints.
+        let reach = CONTACT_RADII[CONTACT_RADII.len() - 1];
+        let mut bodies = query.candidates(
+            [left - reach, -top - reach, right + reach, -bottom + reach], work,
+        )?;
+        while let Some(b) = bodies.next(work)? {
+            for (band, r) in CONTACT_RADII.into_iter().enumerate() {
+                let (columns, first, count) = grid_range([
+                    b.min.x - r, b.min.z - r, b.max.x + r, b.max.z + r,
+                ], work);
+                *work += 2 * count;
+                if *work > 65536 { return Err(Error::Limit); }
+                for offset in 0..count {
+                    let i = band * GRID_ROWS + (first + offset) % GRID_ROWS;
+                    self.columns[i] |= columns;
+                    self.dirty[i / 64] |= 1_u64 << (i % 64);
+                }
+            }
+        }
+        Ok(&self.columns)
+    }
+}
+
+// Unscoped reference used by the original recorded-query tests.
+#[cfg(test)]
 fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<ContactWindows, Error> {
     let mut cover = [0; GRID_ROWS * CONTACT_RADII.len()];
     *work += cover.len();
@@ -1389,7 +1446,7 @@ impl Trunks {
         }))
     }
     pub(super) fn scratch_bytes()->usize {
-        std::mem::size_of::<Option<ContactWindows>>()
+        std::mem::size_of::<Option<ContactCover>>()
         +std::mem::size_of::<ContactMask>() + 64 // word iterator and current bit
         +std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
@@ -1818,11 +1875,16 @@ impl Scene {
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
-        let body_index_work=work;
-        let cover = if bank.templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.))
+        let refused_query = QueryRefusal {
+            bodies: body_query.bodies, chunks: &self.chunks, index_work: work,
+            prefix_work: body_index_prefix, sort_work: body_query.sort_work,
+            rank_work: body_query.rank_work, grid_work: body_query.grid_work,
+            epoch: self.epoch, step: self.steps,
+        };
+        let mut cover = if bank.templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.))
             && body_query.bodies.iter().all(|b| b.min.abs().max(b.max.abs()).max_element() < 1e7)
         {
-            Some(contact_windows(body_query.bodies, &mut work)?)
+            Some(ContactCover::new(&mut work)?)
         } else { None };
         for s in bank.slots.iter().flatten().filter(|s|s.fall.active()) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
@@ -1844,10 +1906,16 @@ impl Scene {
             let trees = &standing.instances;
             refusal.tile=Some(chunk.ticket.tile);
             refusal.ordinal=None;
-            let candidates = standing.contact_candidates(cover.as_ref(), &mut mask, &mut work, 65536)
+            let region = cover.as_mut()
+                .map(|cover| cover.for_region(&body_query, standing.post_bounds.region(), &mut work))
+                .transpose().inspect_err(|error| {
+                    tracing::error!(target:"sop_physics::standing", ?error, work, tile=?chunk.ticket.tile,
+                        query=?refused_query, "standing contact region refused");
+                })?;
+            let candidates = standing.contact_candidates(region, &mut mask, &mut work, 65536)
                 .ok_or_else(|| {
                     tracing::error!(target:"sop_physics::standing",work,tile=?chunk.ticket.tile,
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+                        query=?refused_query,
                         "standing contact index refused");
                     Error::Limit
                 })?;
@@ -1858,7 +1926,7 @@ impl Scene {
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+                        query=?refused_query,
                         "standing Source query refused");
                 })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
@@ -1947,7 +2015,7 @@ impl Scene {
             .ok_or(Error::Limit)?;
         let report_large=needed>CAPACITY&&!bank.large_query_reported;
         if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
-            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+            query=?refused_query,
             "standing complete Native selection exceeds historical16; exact body witness");}
         let new_count=selected.iter().flatten().filter(|c|!bank.slots.iter().flatten().any(|s|s.matches(c,&self.chunks))).count();
         if self.trunks.is_none(){self.trunks=cold.take();}
