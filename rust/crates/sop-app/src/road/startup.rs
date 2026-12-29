@@ -82,7 +82,7 @@ impl Selection {
         // rail envelope as road traffic, on the actual walking deck. Two
         // perpendicular probes cover every track direction, including a
         // parallel rail through the kerb on the outside of a bend.
-        let on_rail = |[x, y]| {
+        let on_rail = |[x, y]: [f64; 2]| {
             let level = sop_core::support::Support::default().track(world, x, y);
             world.crossing_rail(x, y, level, [1., 0.])
                 || world.crossing_rail(x, y, level, [0., 1.])
@@ -197,7 +197,7 @@ impl StreetSearch {
             return Ok(None);
         }
         let missing = placement.omitted.is_some() || placement.bike_omitted.is_some();
-        if !missing && !(fresh && original.on_tracks(placement, world)) {
+        if !(missing || fresh && original.on_tracks(placement, world)) {
             return Ok(None);
         }
         if let Some(pair) = self.nearby_parking(world, fresh)? {
