@@ -356,6 +356,25 @@ test('track report uses each sealed section and flags a jump independently of th
   assert.throws(()=>profile.observe(frame(NaN),142),/elevation/);
 });
 
+test('bogie readings retain grade sign, section and independent calls with the same name',()=>{
+  const report=railProfile(9,()=>{});
+  function at(halt,front,grades){
+    const parts=grades.map(g=>({matrix:[[1,Math.sin(Math.atan(g))],[],[],[0,18]]}));
+    report.observe({trams:{runtime:{actors:[{id:9,speed:5,halt}],physics:{frozen:[{id:9,parts}]}}}},front);
+  }
+  at(29,100,[-.072,.048,0]);
+  at(29,102,[0,.02,.026]);
+  at(30,104,[.01,0,.056]);
+  const {sections,maxSectionGrade}=report.stats;
+  assert.equal(sections[29].samples,2);
+  assert.equal(sections[29].front,100);
+  assert.equal(sections[29].part,0);
+  assert(Math.abs(sections[29].grade+.072)<1e-8);
+  assert.equal(sections[30].part,2);
+  assert(Math.abs(sections[30].grade-.056)<1e-8);
+  assert.equal(maxSectionGrade,-sections[29].grade);
+});
+
 test('station clearance uses the actual pose and elevation of each parked bike',()=>{
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));

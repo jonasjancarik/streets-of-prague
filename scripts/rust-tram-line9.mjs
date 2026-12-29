@@ -147,7 +147,7 @@ export function routeSurvey(pts,trace) {
 export function railProfile(id,trace,pts){
   const survey=pts&&routeSurvey(pts,trace);
   let last;
-  const stats={samples:0,metres:0,maxSpeed:0,climb:0,descent:0,maxGrade:0,maxSectionGrade:0,worstStep:0,review:0};
+  const stats={samples:0,metres:0,maxSpeed:0,climb:0,descent:0,maxGrade:0,maxSectionGrade:0,worstStep:0,review:0,sections:{}};
   const observe=(s,front)=>{
     const r=s.trams.runtime,vehicle=r.actors.find(a=>a.id===id);
     const frame=r.physics.frozen.find(v=>v.id===id);
@@ -160,7 +160,17 @@ export function railProfile(id,trace,pts){
     stats.samples++;
     stats.maxSpeed=Math.max(stats.maxSpeed,vehicle.speed);
     stats.maxGrade=Math.max(stats.maxGrade,Math.abs((y[2]-y[0])/20.9));
-    stats.maxSectionGrade=Math.max(stats.maxSectionGrade,...pitch.map(Math.abs));
+    // Keep the worst actual bogie pair per approach, keyed by the line
+    // index so consecutive names never overwrite one another. The front
+    // can be more than 25 m beyond a lip still under the rear section.
+    const {halt}=vehicle;
+    assert(Number.isSafeInteger(halt)&&halt>=0&&halt<76,'unknown line 9 call');
+    const peak=stats.sections[halt]??={samples:0,front,part:0,grade:0};
+    peak.samples++;
+    for(const [part,grade] of pitch.entries()){
+      if(Math.abs(grade)>Math.abs(peak.grade))Object.assign(peak,{front,part,grade});
+    }
+    stats.maxSectionGrade=Math.max(stats.maxSectionGrade,Math.abs(peak.grade));
     if(last){
       const run=front-last.front;
       assert(run>=-.001 && run<24,'unexpected rail position change '+run+' m');
