@@ -28,6 +28,27 @@ pub struct Rail {
     pub kind: String,
     pub pts: Vec<[f64; 2]>,
 }
+impl Rail {
+    /// Keep a road junction clear of queues. Cars following a shared
+    /// tram lane are ordinary longitudinal traffic, including on bends.
+    pub fn crosses_lane(&self, x:f64, y:f64, along:[f64;2]) -> bool {
+        if self.kind != "tram" { return false; }
+        const R: f64 = 1.65;
+        self.pts.windows(2).any(|p|{
+            let ([a,b],[u,v])=(p[0],p[1]);
+            if x<a.min(u)-R || x>a.max(u)+R || y<b.min(v)-R || y>b.max(v)+R {
+                return false;
+            }
+            let (dx,dy)=(u-a,v-b);
+            let d2=dx*dx+dy*dy;
+            let cross=along[0]*dy-along[1]*dx;
+            if d2<1e-8 || cross*cross<0.25*d2 { return false; }
+            let t=(((x-a)*dx+(y-b)*dy)/d2).clamp(0.,1.);
+            let (ex,ey)=(x-a-dx*t,y-b-dy*t);
+            ex*ex+ey*ey<=R*R
+        })
+    }
+}
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct DeckRail {
     pub level: i32,

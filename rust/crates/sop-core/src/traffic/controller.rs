@@ -132,10 +132,13 @@ pub struct SignalAhead {
 }
 type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
 type DriverSignalFn<'a> = dyn FnMut(&Route, f64, f64, bool) -> Result<SignalAhead, NetworkError> + 'a;
+type RailQueueFn<'a> = dyn FnMut(&Agent, Option<SignalAhead>) -> Result<Option<f64>, NetworkError> + 'a;
 pub enum SignalProvider<'a> {
     Absent,
     Query(&'a mut SignalFn<'a>),
     Driver(&'a mut DriverSignalFn<'a>),
+    /// A physical crossing can be blocked even with no traffic lights.
+    Street { lights: Option<&'a mut DriverSignalFn<'a>>, rail_queue: &'a mut RailQueueFn<'a> },
 }
 type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
 pub struct ControllerInputs<'a> {
@@ -813,6 +816,7 @@ pub struct SpeedDecision {
     pub before_physical: f64,
     pub target: f64,
     pub crossing_brake: bool,
+    pub rail_queue: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1365,11 +1369,22 @@ fn step(
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
     let after_passing = target;
+    let mut rail_queue=None;
     let light = match &mut inputs.signals {
         SignalProvider::Absent => None,
         SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
         SignalProvider::Query(query) => Some(query(&a.route, length / 2., a.speed)?),
         SignalProvider::Driver(query) => Some(query(&a.route, length / 2., a.speed, app)?),
+        SignalProvider::Street{lights,rail_queue:check}=>{
+            let light=match lights {
+                Some(query)=>Some(query(&a.route,length/2.,a.speed,app)?),
+                None=>None,
+            };
+            if a.kerb.is_none() {
+                rail_queue=check(a,light)?;
+            }
+            light
+        }
     };
     let mut held = match light {
         None => false,
@@ -1385,6 +1400,16 @@ fn step(
     };
     a.controller.turns.signal=held;
     let after_signal = target;
+    if let Some(line)=rail_queue {
+        if !line.is_finite() || line<0. {
+            return Err(NetworkError::Invalid("traffic rail queue distance"));
+        }
+        // Approach the edge under service braking. Preserve the real
+        // signal above and keep the normal obstacle and contact decisions.
+        let room=(line-0.8).max(0.);
+        target=target.min((5.*room).sqrt()).min(room*1.1);
+        held=true;
+    }
     let narrow_limit=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?;
     if let Some(max)=narrow_limit {
         held=true;target=target.min(max);
@@ -1527,7 +1552,7 @@ fn step(
         observe(a, SpeedDecision {
             blocker, still, gap, still_gap, room, before_obstacle, after_obstacle,
             after_passing, signal_distance: light.map(|l| l.distance), after_signal,
-            narrow_limit, before_physical, target, crossing_brake,
+            narrow_limit, before_physical, target, crossing_brake, rail_queue,
         });
     }
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };

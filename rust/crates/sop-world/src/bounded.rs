@@ -2613,6 +2613,18 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
+    fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
+        let Some(tile)=self.tiles.iter().find(|t|{
+            let [a,b,c,d]=t.metadata.r#box;
+            x>=a && x<c && y>=b && y<d
+        }) else {return false};
+        let m=&tile.metadata;
+        if !m.rails.as_ref().is_some_and(|rails|rails.iter().any(|r|r.crosses_lane(x,y,along))){
+            return false;
+        }
+        // Only elevated/underground rails need a separate deck record.
+        self.tram_level(x,y).unwrap_or(0)==level
+    }
     fn tram_level(&self,x:f64,y:f64)->Option<i32> {
         let tile = self.tiles.iter().find(|t| {
             let [a,b,c,d]=t.metadata.r#box;

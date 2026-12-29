@@ -48,6 +48,8 @@ use sop_core::{
     vehicle::FourWheelClass,
 };
 use std::{cell::RefCell, sync::Arc};
+#[path = "native_traffic_rail_queue.rs"]
+mod rail_queue;
 #[path = "native_traffic_population.rs"]
 mod population;
 #[path="native_traffic_bus.rs"]
@@ -2155,13 +2157,22 @@ impl NativeTraffic {
             signal_queries.add(result);
             Ok(result)
         };
+        let mut rail_queue=|driver:&traffic::Agent, light|{
+            rail_queue::wait_at(driver,light,world,snapshot,parked)
+        };
+        let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {
             near: &mut near,
             parked_cars:Some(&parked_car), external_cars: &self.external,
             emergencies: &self.emergencies,
-            signals: if self.signals.source.is_some() {
+            signals: if self.tram_memory.is_some() {
+                SignalProvider::Street{
+                    lights:if lights{Some(&mut signal_query)}else{None},
+                    rail_queue:&mut rail_queue,
+                }
+            }else if lights{
                 SignalProvider::Driver(&mut signal_query)
-            } else {
+            }else{
                 SignalProvider::Absent
             },
         };

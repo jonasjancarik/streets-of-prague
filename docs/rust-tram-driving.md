@@ -835,11 +835,28 @@ outside the rail envelope compares the time needed to cross with the
 arrival and clearance of each moving tram section. The ordinary obstacle
 checks still apply to stopped vehicles.
 
+Before entering a transverse tram crossing, the
+[road driver](../rust/crates/sop-native/src/native_traffic_rail_queue.rs)
+also checks for room to leave it. The check follows the planned lane
+and its junction connectors to the far track and reserves the length of
+that vehicle plus 1.5 m. It looks for a stop line or a slow body on
+that lane at the same height. A van can need to wait where a hatchback
+fits. A car already across the first rail still uses the normal collision
+checks. There is no new stop request partway across. The regression uses
+the two rails and the queue on Olšanská in tile `67_62`. The lane angle,
+waiting distances and braking curve are estimates for the game.
+
+The test driver also leaves turning room on a tight bend when a car is
+entering the tracks. This came from a left turn at Ohrada, where the car
+was yielding to the tram and the tram had stopped inside its turning
+path. This rule only adjusts the driver's requested brake.
+
 Add `--decisions` to include slow or stopping road users within 30 m
 in `run.log`. Filter the JSON lines on `target == "sop_native::tram_lookout"`
 and compare the simulation clock and vehicle ID with `pilot.jsonl`. Once
 per 60 controller updates this reports the chosen blocker, speed request
-before and after the traffic signal, and any crossing brake. This is a
+before and after the traffic signal, the remaining distance to a queue
+stop on the approach to a track (`rail_queue`) and any crossing brake. This is a
 sample of the live solve and cannot steer or move a car.
 
 At rail crossings, nearby automated trams look for the path of a

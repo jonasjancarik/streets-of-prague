@@ -1,0 +1,294 @@
+//! Do not join the back of a queue across a double tram track.
+//! Read the current route, frozen road bodies and actual signal result.
+//! A hold affects only the existing driver's target speed, before the
+//! regular physical approach law and tyre solve.
+use super::{Snapshot, parked_queries};
+use sop_core::{
+    network::NetworkError,
+    play::Ground,
+    routing::Route,
+    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead},
+};
+
+#[derive(Clone, Copy)]
+struct Lane {
+    at: [f64; 2],
+    tangent: [f64; 2],
+}
+
+// Sample the driver's own planned junction connector as well as both
+// road legs. Never grow the route or draw a choice for the driver.
+fn sample(route: &Route, mut d: f64) -> Option<Lane> {
+    for (i, leg) in route.legs().iter().enumerate() {
+        let base = if i == 0 { route.station() } else { leg.start() };
+        let left = (leg.end() - base).max(0.);
+        if d <= left {
+            let p = leg.path().at(base + d);
+            let (s, c) = p.ang.sin_cos();
+            return Some(Lane {
+                at: [p.x, p.y],
+                tangent: [c, s],
+            });
+        }
+        d -= left;
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Crossing {
+    // All distances along the lane from the current route cursor.
+    first: f64,
+    exit: f64,
+    nose: f64,
+    width: f64,
+}
+
+impl Crossing {
+    fn locate(
+        at: &impl Fn(f64) -> Option<Lane>,
+        world: &impl Ground,
+        level: i32,
+        nose: f64,
+        speed: f64,
+        length: f64,
+        width: f64,
+    ) -> Option<Self> {
+        // Braking distance at 2.5 m/s² plus reaction and steering room.
+        let look = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
+        let mut first = None;
+        let mut last = 0.;
+        let mut d = 0.;
+        while d <= look + 22. {
+            if first.is_none() && d > look || first.is_some() && d > last + 4. {
+                break;
+            }
+            let Some(p) = at(d) else { break };
+            if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
+                // Already committed? Do not stop a driver on the first
+                // track just because there is a second one ahead.
+                if d < nose - 0.35 {
+                    return None;
+                }
+                first.get_or_insert(d);
+                last = d;
+            }
+            d += 1.;
+        }
+        let start = first?;
+        if last - start > 17. {
+            return None;
+        }
+        Some(Self {
+            first: start - 0.5,
+            exit: last + 0.5 + length + 1.5,
+            nose,
+            width,
+        })
+    }
+
+    fn line(self) -> f64 {
+        (self.first - self.nose).max(0.)
+    }
+
+    fn red_within(self, light: Option<SignalAhead>) -> bool {
+        light.is_some_and(|s| s.distance >= self.line() && s.distance + self.nose < self.exit)
+    }
+
+    fn contains(
+        self,
+        at: &impl Fn(f64) -> Option<Lane>,
+        own: CarKey,
+        world: &impl Ground,
+        level: i32,
+        o: Obstacle,
+    ) -> bool {
+        if !matches!(o.kind, ObstacleKind::Car | ObstacleKind::Player)
+            || o.car_key == Some(own)
+            || o.vx * o.vx + o.vy * o.vy > 3. * 3.
+        {
+            return false;
+        }
+        // The snapshot already contains the full sequence of bumper
+        // circles. A truck can block the lane even with its cab clear.
+        let r = o.r + self.width * 0.5;
+        let mut d = self.first.max(0.);
+        loop {
+            let Some(p) = at(d) else { return false };
+            let dx = o.x - p.at[0];
+            let dy = o.y - p.at[1];
+            if dx * dx + dy * dy <= r * r {
+                // Compare against the lane there, not the height of the
+                // driver's front axle some tens of metres up a slope.
+                let Some(z) = o.z else { return true };
+                let deck = world.level_height(p.at[0], p.at[1], level);
+                return !deck.is_finite() || (z - deck).abs() <= 1.7;
+            }
+            if d >= self.exit {
+                return false;
+            }
+            d = (d + 0.75).min(self.exit);
+        }
+    }
+}
+
+pub(super) fn wait_at(
+    agent: &Agent,
+    light: Option<SignalAhead>,
+    world: &impl Ground,
+    snapshot: &Snapshot,
+    parked: &[parked_queries::Frame],
+) -> Result<Option<f64>, NetworkError> {
+    let v = agent.vehicle();
+    let c = &v.car;
+    let shape = c.dimensions();
+    let level = v.support.level.or(v.support.road_level).unwrap_or(0);
+    let at = |d| sample(agent.route(), d);
+    let Some(here) = at(0.) else { return Ok(None) };
+    let along = (c.x - here.at[0]) * here.tangent[0] + (c.y - here.at[1]) * here.tangent[1];
+    let nose = (shape.length * 0.5 + along).max(0.);
+    if nose > shape.length + 2. {
+        return Ok(None);
+    }
+    let Some(gate) = Crossing::locate(
+        &at,
+        world,
+        level,
+        nose,
+        agent.speed(),
+        shape.length,
+        shape.width,
+    ) else {
+        return Ok(None);
+    };
+    if gate.red_within(light) {
+        return Ok(Some(gate.line()));
+    }
+    let Some(centre) = at((gate.first + gate.exit) * 0.5) else {
+        return Ok(None);
+    };
+    let radius = (gate.exit - gate.first) * 0.5 + 3.;
+    let mut blocked = false;
+    snapshot.visit_combined(parked, centre.at, radius, &mut |row| {
+        blocked = blocked || gate.contains(&at, CarKey(v.id().encoded()), world, level, row.value);
+        Ok(())
+    })?;
+    Ok(blocked.then_some(gate.line()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::static_tram::Rail;
+
+    // Olšanská, edge 29527227>29403188>0. These are parts of the
+    // two real rails in 67_62, not an intersection bounding box.
+    struct Street([Rail; 2]);
+    impl Ground for Street {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            62.4
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn crossing_rail(&self, x: f64, y: f64, level: i32, along: [f64; 2]) -> bool {
+            level == 0 && self.0.iter().any(|r| r.crosses_lane(x, y, along))
+        }
+    }
+
+    fn street() -> Street {
+        let rail = |a, b| Rail {
+            kind: "tram".to_owned(),
+            pts: vec![a, b],
+        };
+        Street([
+            rail([-469.18, 2555.77], [-454.42, 2558.60]),
+            rail([-456.45, 2561.47], [-470.98, 2558.68]),
+        ])
+    }
+    fn lane(d: f64) -> Option<Lane> {
+        // Approach from ten metres before the recorded connector.
+        let angle = 3.0550012347826_f64.atan2(-1.80000072753177);
+        let (s, c) = angle.sin_cos();
+        Some(Lane {
+            at: [
+                -456.9848459015368 + (d - 10.) * c,
+                2554.6683559336284 + (d - 10.) * s,
+            ],
+            tangent: [c, s],
+        })
+    }
+    fn obstruction() -> Obstacle {
+        Obstacle {
+            x: -463.76568,
+            y: 2565.30443,
+            z: Some(62.414),
+            r: 0.895,
+            vx: 0.,
+            vy: 0.,
+            kind: ObstacleKind::Car,
+            car_key: Some(CarKey(201863462963)),
+            piece_key: None,
+        }
+    }
+
+    #[test]
+    fn olsanska_leave_both_tracks_free_if_the_back_of_the_queue_would_not_clear() {
+        let world = street();
+        let q = Crossing::locate(&lane, &world, 0, 2.4, 5., 4.8, 1.9).unwrap();
+        assert!((q.line() - 9.1).abs() < 0.1);
+        assert!(q.exit > 24. && q.exit < 26.);
+        let own = CarKey(154618822702);
+        let hold = |o| q.contains(&lane, own, &world, 0, o);
+        let mut car = obstruction();
+        assert!(hold(car));
+        assert!(!q.contains(&lane, car.car_key.unwrap(), &world, 0, car));
+        car.z = Some(68.4);
+        assert!(!hold(car));
+        car.z = None;
+        car.vx = 6.;
+        assert!(!hold(car));
+        car.vx = 0.;
+        car.kind = ObstacleKind::Player;
+        assert!(hold(car));
+        car.x += 5.;
+        assert!(!hold(car));
+    }
+
+    #[test]
+    fn account_for_the_whole_vehicle_and_only_the_actual_stop_line() {
+        let world = street();
+        let make =
+            |length| Crossing::locate(&lane, &world, 0, length / 2., 7., length, 2.).unwrap();
+        let (hatch, bus) = (make(4.), make(12.));
+        let at = lane(30.).unwrap().at;
+        let car = Obstacle {
+            x: at[0],
+            y: at[1],
+            ..obstruction()
+        };
+        let own = CarKey(12839292);
+        assert!(!hatch.contains(&lane, own, &world, 0, car));
+        assert!(bus.contains(&lane, own, &world, 0, car));
+        let stop = |distance| {
+            Some(SignalAhead {
+                distance,
+                held: true,
+            })
+        };
+        assert!(!hatch.red_within(None));
+        assert!(!hatch.red_within(stop(6.)));
+        assert!(hatch.red_within(stop(14.)));
+        assert!(!hatch.red_within(stop(30.)));
+        assert!(!hatch.red_within(stop(f64::INFINITY)));
+    }
+
+    #[test]
+    fn no_new_hold_over_a_different_deck_or_inside_the_crossing() {
+        let world = street();
+        let at = |d| lane(d + 11.);
+        assert!(Crossing::locate(&at, &world, 0, 2.4, 5., 4.8, 1.9).is_none());
+        assert!(Crossing::locate(&lane, &world, 1, 2.4, 5., 4.8, 1.9).is_none());
+        assert!(Crossing::locate(&lane, &world, 0, 2.4, 0., 4.8, 1.9).is_none());
+    }
+}

@@ -1,4 +1,21 @@
 use super::*;
+
+#[test]
+fn queue_uses_the_local_tram_tangent_and_both_limits_of_a_segment() {
+    let a = [-469.18, 2555.77];
+    let b = [-454.42, 2558.60];
+    let mut rail = Rail { kind: "tram".into(), pts: vec![a, a, b] };
+    let lane = [-0.508, 0.861];
+    assert!(rail.crosses_lane(-458.785, 2557.723, lane));
+    assert!(rail.crosses_lane(-458.785, 2557.723, [0.508, -0.861]));
+    assert!(!rail.crosses_lane(-458.785, 2557.723, [1., 0.]));
+    assert!(!rail.crosses_lane(-458.785, 2557.723, [-1., 0.]));
+    assert!(!rail.crosses_lane(-458.785, 2560., lane));
+    assert!(!rail.crosses_lane(-452., 2559., lane));
+    rail.kind = "rail".into();
+    assert!(!rail.crosses_lane(-458.785, 2557.723, lane));
+}
+
 #[test]
 #[ignore = "actual complete general deck inputs; no game/GPU"]
 fn actual_general_deck_packets() {
