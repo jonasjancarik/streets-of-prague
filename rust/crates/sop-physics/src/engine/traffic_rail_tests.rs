@@ -285,6 +285,94 @@ fn actual_garbage_queue_on_vodickova_leaves_the_running_line_clear() {
 // street and the bumper contact pose as the initial conditions. The
 // fixed sedan is a clearance constraint throughout, never moved by us.
 #[test]
+fn actual_vodickova_driver_rejoins_with_the_same_solved_car_and_stops_in_queue() {
+    use sop_core::{
+        driving::Car,
+        traffic::{CarKey, CarMode, ExternalCar, MotionIntent, Obstacle, ObstacleKind},
+        vehicle::{FourWheelClass, profile},
+    };
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(TileId(57, 61), "4747985386>25655303>0", "mini", 0.27);
+    let world = world.as_ref();
+    let (x, y, h) = (-2921.4848879962806, 2399.2607463984023, -2.403930837471726_f64);
+    let v = traffic.vehicle_mut(actor).unwrap();
+    v.car = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(), x, y, h).unwrap();
+    v.car.damage = 2.;
+    let held = MotionIntent {
+        speed: 0., heading: h, target: [x + h.cos() * 3., y + h.sin() * 3.], braking: true,
+    };
+    for _ in 0..120 {
+        traffic.track_support(world).unwrap();
+        step_driver(&mut scene, &mut traffic, actor, world, &input, held);
+        drain(&mut scene);
+    }
+    let mut vehicle = traffic.detach_after_body_contact(actor).unwrap();
+    assert!(vehicle.complete_source_contact_release());
+    vehicle.publish_source_loose().unwrap();
+    let before = &vehicle.car;
+    let stamp = before.external_motion.unwrap();
+    let pose = (before.x, before.y, before.h, before.damage);
+    let mut random = || 0.27;
+    assert!(traffic.rejoin_shared_lane(&graph, vehicle, &mut random).is_ok());
+    let a = &traffic.agents()[0];
+    assert_eq!(a.vehicle().id(), actor);
+    let c = &a.vehicle().car;
+    let m = c.external_motion.unwrap();
+    assert_eq!((m.owner, m.sequence), (stamp.owner, stamp.sequence));
+    assert_eq!((c.x, c.y, c.h, c.damage), pose);
+    let traffic_ahead = graph.edges().iter()
+        .find(|e| e.raw().id == "4747985386>25655303>0").unwrap().path().at(54.);
+    let other = Car::from_profile(profile(FourWheelClass::Hatch, None).unwrap(),
+        traffic_ahead.x, traffic_ahead.y, traffic_ahead.ang).unwrap();
+    let car = ExternalCar {
+        key: CarKey(30064771148), mode: CarMode::Traffic, h: other.h,
+        length: other.dimensions().length, working: false, bin_round: false,
+    };
+    let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+        for along in other.collision_offsets() {
+            buffer.push(Obstacle {
+                x: other.x + along * other.h.cos(), y: other.y + along * other.h.sin(),
+                z: Some(17.46), r: other.collision_radius(), vx: 0., vy: 0.,
+                kind: ObstacleKind::Car, car_key: Some(car.key), piece_key: None,
+            })?;
+        }
+        Ok(())
+    };
+    for frame in 0..720 {
+        let mut source = ControllerInputs {
+            near: &mut near, parked_cars: None, external_cars: std::slice::from_ref(&car),
+            emergencies: &[],
+            signals: SignalProvider::Street {
+                lights: None, rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic.update_guarded_with_external(
+            &graph, DT, &mut source, &mut random, &mut |_| true, &mut |a| a.vehicle().id() == actor,
+        ).unwrap();
+        let request = traffic.agents()[0].motion_intent();
+        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        drain(&mut scene);
+        let v = traffic.agents()[0].vehicle();
+        assert_eq!(v.id(), actor);
+        let c = &v.car;
+        assert_eq!(c.damage, pose.3);
+        assert_eq!(c.external_motion.unwrap().sequence, stamp.sequence + frame + 1);
+        let gap = (other.x - c.x).hypot(other.y - c.y)
+            - (other.dimensions().length + c.dimensions().length) * 0.5;
+        let progress = (c.x - x).hypot(c.y - y);
+        assert!(gap > 0., "queue contact at frame {frame}");
+        if progress > 15. && c.speed() < 0.1 && gap < 6. {
+            return;
+        }
+    }
+    let c = &traffic.agents()[0].vehicle().car;
+    panic!("failed to reach a safe stop: {} {} {}", c.x, c.y, c.speed());
+}
+
+#[test]
 fn actual_hatch_can_back_away_and_clear_both_tracks_after_hlusickova() {
     use sop_core::{
         driving::Car,
