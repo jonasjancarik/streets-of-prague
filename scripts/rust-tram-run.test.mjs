@@ -4,7 +4,25 @@ import {mkdtempSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {nativeTestArgs,auditRun,serviceState,firstChange,sync,comparison,observationCache} from './rust-tram-run.mjs';
+import {nativeTestArgs,auditRun,serviceState,firstChange,sync,comparison,observationCache,drivingClock} from './rust-tram-run.mjs';
+
+test('time accepted driving credits up to a blocked run and freeze before relief',()=>{
+  let t=2600,frames=22,requests=17;
+  const stats={completed:0,simulated_seconds:0,by_reason:{},readiness_yields:2};
+  const read=drivingClock({headless:false,processAt:600,stats,counters:()=>({frames,requests}),now:()=>t});
+  t+=1500;
+  Object.assign(stats,{completed:180,simulated_seconds:3});
+  frames+=9;requests+=12;
+  const run=read();
+  assert.equal(run.realtime_ratio,2);
+  assert.equal(run.startup_ms,2000);
+  assert.equal(run.requests,12);
+  assert.equal(run.frames,9);
+  assert.equal(run.phases.readiness_yields,2);
+  stats.completed+=60;frames+=3;t+=5000;
+  assert.equal(read().completed,180);
+  assert.equal(read().driving_ms,1500);
+});
 
 const reply=(tick=0)=>({
   random_streams:{session:{seed:11,state:11,draws:0}},

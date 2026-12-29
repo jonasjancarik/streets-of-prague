@@ -15,7 +15,7 @@ import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
-import {auditRun,nativeTestArgs,sync,comparison,observationCache} from './rust-tram-run.mjs';
+import {auditRun,nativeTestArgs,sync,comparison,observationCache,drivingClock} from './rust-tram-run.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {observeTram,passenger} from './rust-tram-passenger-check.mjs';
 
@@ -250,7 +250,7 @@ if(!lease){
   lease=await checkIn('bench',pair?'Compare native and headless line 9 to '+stops.at(-1)[1]:menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?(headless?'Headless ':'Native ')+'line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
   await lease.take();
 }
-let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
+let child,done,timer,unchanged,report,readClock,log='',connected=false,failedLog=false;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
 let tailBytes=0;
@@ -412,7 +412,7 @@ try{
    const session=dutySession({call,out,profile,...working,wetNight,early,deskOnly,synchronized:parity});
    unchanged=session.unchanged;
    let s=await session.go();
-   const started=performance.now(),framesAtStart=lastFrames,requestsAtStart=requests;
+   readClock=drivingClock({headless,processAt,stats:runner.stats,counters:()=>({frames:lastFrames,requests})});
    audit?.start(s);
    s=await step({},6);
    const id=s.trams.runtime.vehicle;
@@ -435,12 +435,7 @@ try{
    }else{
      survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain});
    }
-   const drivingMs=performance.now()-started;
-   const verification=audit?.finish();
-   const driving={headless,driving_ms:drivingMs,startup_ms:started-processAt,
-     frames:lastFrames-framesAtStart,requests:requests-requestsAtStart,completed:runner.stats.completed,
-     simulated_seconds:runner.stats.simulated_seconds,
-     realtime_ratio:runner.stats.simulated_seconds*1000/drivingMs,verification};
+   const driving={...readClock(),verification:audit?.finish()};
    console.log('Drive clock',JSON.stringify(driving));
    report=await session.results(id,again);
    report.driving=driving;
@@ -522,6 +517,15 @@ try{
    },null,2)+'\n');
  }
 }catch(error){
+ if(readClock){
+   // A failed command is never retried. Preserve time up to failure,
+   // outside the completed duty and paired comparison files.
+   try{
+     const failure=String(error.message).split('\n')[0].slice(0,240);
+     const timing={incomplete:true,direction,wetNight,failure,driving:readClock()};
+     writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
+   }catch(logError){console.warn('Incomplete timing unavailable',logError.message);}
+ }
  // The port can close before winit unwinds. Let the native error reach
  // stderr, do not replay a failed gameplay command during shutdown.
  if(!child?.killed && ['ECONNREFUSED','ECONNRESET'].includes(error.code)){

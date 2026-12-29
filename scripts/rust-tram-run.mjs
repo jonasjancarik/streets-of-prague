@@ -105,6 +105,28 @@ export function observationCache(limit=80*1024*1024){
   };
 }
 
+// The interval starts in the cab and ends before the debrief, walking
+// or a second dispatch. Keep accepted credits even if the driver stops
+// with an obstruction. The caller labels such a record as incomplete.
+export function drivingClock({headless,processAt,stats,counters,now=()=>performance.now()}){
+  const before=counters(),start=now();
+  assert.equal(stats.completed,0,'fixed stepper already in use before driving');
+  let sample;
+  return ()=>{
+    if(sample)return sample;
+    const elapsed=now()-start,{frames,requests}=counters();
+    const {completed,simulated_seconds,readiness_yields,readiness_sleep_wall_ms,by_reason}=stats;
+    const rows=Object.values(by_reason);
+    const phases=Object.fromEntries(['phase_timed_replies','tick_wall_ms','refresh_wall_ms','audio_wall_ms',
+      'status_wall_ms','outer_status_wall_ms'].map(k=>[k,rows.reduce((sum,row)=>sum+row[k],0)]));
+    sample={headless,driving_ms:elapsed,startup_ms:start-processAt,
+      frames:frames-before.frames,requests:requests-before.requests,completed,simulated_seconds,
+      realtime_ratio:elapsed>0?simulated_seconds*1000/elapsed:null,
+      phases:{...phases,readiness_yields,readiness_sleep_wall_ms}};
+    return sample;
+  };
+}
+
 export function comparison(display,hidden){
   assert(!display.headless&&hidden.headless);
   assert(display.frames>0&&hidden.frames===0);

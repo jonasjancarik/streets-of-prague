@@ -673,6 +673,12 @@ Time in the diagnostic queue, inspecting the debrief and the walk after
 handover are excluded. Compare wall times over the same completed
 interval. The ratio of game seconds to elapsed seconds is a separate
 measure of how fast each configuration ran.
+The `phases` subsection sums available native per-batch timings and
+counts readiness waits. Some timings overlap. Use `driving_ms` for
+elapsed time. A run interrupted after boarding writes `incomplete.json`
+with the failure and the accepted step count at the interruption.
+This trace can explain a blockage but cannot count as a completed trip
+or a successful replay.
 
 ### Checking a standing-tree contact refusal
 
