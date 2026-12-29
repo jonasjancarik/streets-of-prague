@@ -5672,7 +5672,7 @@ impl App {
                     if trams.passengers.vehicle.is_some() && (trams.controls.movement>0. || trams.controls.grip.value()>0.) {
                         trams.passengers.cancel_unused(&mut trams.service,crowd)?;
                     }
-                    let contact=self.pointer.door_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
+                    let contact=self.pointer.cab_contact(self.scene_epoch,trams.ride.vehicle,desk_enabled);
                     let vehicle=trams.ride.vehicle;
                     let mut drive=vehicle.and_then(|id|trams.service.actor_mut(id)).and_then(|v|v.manual.as_mut());
                     self.pointer.hold_mirror(self.scene_epoch,vehicle,desk_enabled,

@@ -638,6 +638,39 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert(!meters().charging && meters().line_v>0);
    trace('currentless',meters());
    assert.equal(actor().speed,0);
+   if(deskOnly){
+     // The real pointer edge selects once. Keeping the relay depressed
+     // must outlive a tap, then trip I without disabling the independent 0.
+     s=await shot('point-keys','eye',-.55,-.16);
+     const {index}=await press('PointThrow');
+     await advance({},96);
+     assert.equal(manual().t15.pressed,index+1);
+     assert.equal(panel().point,2);
+     assert(panel().point_held_s>1.5 && panel().point_cooldown_s===0);
+     if(retain?.has('point-throw'))s=await shot('point-throw',null,0,0,1,1);
+     await advance({},30);
+     assert.equal(panel().point,0);
+     assert(panel().point_cooldown_s>4.7);
+     assert.equal(manual().t15.pressed,index+1);
+     if(retain?.has('point-protected'))s=await shot('point-protected',null,0,0,1,1);
+     await letGo();
+     await advance({},10);
+     await click('PointThrow');
+     assert.equal(panel().point,0);
+     await press('PointCoast');
+     await advance({},90);
+     assert.equal(panel().point,1);
+     assert.equal(meters().line_a,0);
+     assert(!meters().charging && meters().line_v>0);
+     trace('point-protection',{secondsLeft:panel().point_cooldown_s,current:meters().line_a});
+     await letGo();
+     await advance({},210);
+     assert.equal(panel().point_cooldown_s,0);
+     assert.equal(panel().point,0);
+     await click('PointThrow');
+     assert.equal(panel().point,2);
+     assert.equal(actor().speed,0);
+   }
    await click('Single');
    assert.equal(panel().sweep.washes,1);
    assert.equal(panel().sweep.spray,0);

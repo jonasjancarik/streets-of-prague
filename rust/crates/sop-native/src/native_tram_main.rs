@@ -452,6 +452,7 @@ impl State {
                             _ if c.panel.drives.needs_hp() && !c.panel.drives.hp_enabled()=>hud.text("STANDBY   F   HP1","ZAPNUTO   F   HP1"),
                             _ if !c.panel.equipment.powered()=>hud.text("CHECK COLLECTOR","ZKONTROLUJTE SBĚRAČ"),
                             Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            Supply::Traction if c.panel.point==0 && c.panel.point_left>0.=>hud.text("POINTS I   RELEASE","VÝHYBKA I   UVOLNI"),
                             Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
                             _=>hud.text("CAB DOOR","DVEŘE KABINY"),
                         });
@@ -461,6 +462,7 @@ impl State {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
                     } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. && run.exchanged {hud.text("W DEPART   X REOPEN   E HAND OVER","W ODJET   X OTEVŘÍT   E PŘEDAT")}
+                        else if d.t15.is_some_and(|c|c.panel.point_cooldown_s>0.) {hud.text("POINTS I   COOLING","VÝHYBKA I   OCHRANA")}
                         else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
                         else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
                     if let Some(c)=d.t15 && c.panel.drives.hp_enabled(){

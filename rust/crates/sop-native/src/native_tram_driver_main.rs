@@ -320,7 +320,7 @@ impl App {
             Volume => {p.volume=(p.volume+1)%4;p.volume_left=2.;}
             Help => p.help=!p.help,
             PointCoast | PointThrow => {
-                p.point_pulse(button==PointThrow);
+                if !p.point_pulse(button==PointThrow) {return Ok(());}
                 // Scheduled runs keep their booked path. Free driving uses
                 // the same real graph and next switch as A/D.
                 if d.duty.is_none(){

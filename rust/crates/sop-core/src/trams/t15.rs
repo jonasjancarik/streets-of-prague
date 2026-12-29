@@ -113,6 +113,8 @@ pub struct Panel {
     pub help: bool,
     pub point: u8,
     pub point_left: f32,
+    pub point_held_s: f32,
+    pub point_cooldown_s: f32,
     pub trip_m: f64,
     pub mileage_m: f64,
     pub alarm: Alarm,
@@ -244,7 +246,7 @@ impl Panel {
             || self.rescue_cutout
             || self.cab_open
             || self.cab_stroke > 0.
-            || self.point != 0
+            || self.point_left > 0.
     }
     pub fn power(&mut self, next: Supply, speed: f64) {
         if speed != 0. {
@@ -273,6 +275,9 @@ impl Panel {
         self.supply = next;
         if matches!(next, Supply::Disconnected | Supply::Off) {
             self.gauges();
+            self.point = 0;
+            self.point_left = 0.;
+            self.point_held_s = 0.;
             self.alarm = Alarm::default();
             self.intercom = Intercom::default();
             self.equipment.reboot = 0.;
@@ -302,9 +307,44 @@ impl Panel {
             self.limit = 0;
         }
     }
-    pub fn point_pulse(&mut self, throw: bool) {
+    /// Leading edge only. The booked path is fixed. Free driving may
+    /// request a new branch only when the electrical contact accepts it.
+    pub fn point_pulse(&mut self, throw: bool) -> bool {
+        self.point_held_s = 0.;
+        if self.supply != Supply::Traction || !self.equipment.powered() || self.starting() {
+            return false;
+        }
+        if throw && self.point_cooldown_s > 0. {
+            // Moving the key can still inhibit traction, but it cannot
+            // energise I or cancel the independent currentless contact.
+            self.point_left = self.point_left.max(0.10);
+            return false;
+        }
         self.point = if throw { 2 } else { 1 };
         self.point_left = 0.8;
+        true
+    }
+
+    /// The handbook specifies temporary loss of the throw function on
+    /// a long press, without timings. Here a two second hold trips I for
+    /// five seconds. Never retrigger from a held key, even after cooling.
+    pub fn hold_point(&mut self, throw: bool, dt: f64) {
+        if self.point_left == 0. || self.supply != Supply::Traction {
+            return;
+        }
+        if (throw && self.point == 1) || (!throw && self.point != 1) {
+            return;
+        }
+        self.point_left = self.point_left.max(0.05 + dt as f32);
+        if self.point == 2 {
+            self.point_held_s += dt as f32;
+            if self.point_held_s >= 2. - 1e-5 {
+                // Both the relay and the red telltale drop out. Keep
+                // traction inhibited until the physical cap springs back.
+                self.point = 0;
+                self.point_cooldown_s = 5.;
+            }
+        }
     }
     pub fn heat(&mut self, index: usize) {
         let t = &mut self.heaters[index];
@@ -335,6 +375,7 @@ impl Panel {
 
     fn tick(&mut self, dt: f32) {
         self.chair.step(dt);
+        self.point_cooldown_s = (self.point_cooldown_s - dt).max(0.);
         if self.supply == Supply::Disconnected {
             return;
         }
@@ -354,6 +395,7 @@ impl Panel {
         self.point_left = (self.point_left - dt).max(0.);
         if self.point_left == 0. {
             self.point = 0;
+            self.point_held_s = 0.;
         }
         let error = f32::from(self.shade_target) * 0.25 - self.shade;
         self.shade += error.clamp(-dt, dt);
@@ -762,6 +804,56 @@ mod tests {
         c.tick_panel(2.);
         assert_eq!(c.panel.heaters, [0.; 3]);
     }
+    #[test]
+    fn held_point_keys_cut_power_without_retriggering_a_protected_contact() {
+        let mut c = Controller::default();
+        let dt = 1. / 60.;
+        assert!(c.panel.point_pulse(true));
+        for n in 1..=450 {
+            c.panel.hold_point(true, dt);
+            c.tick_panel(dt);
+            assert!(c.panel.interlocked());
+            assert_eq!(c.panel.point, if n < 120 { 2 } else { 0 });
+            if n == 120 {
+                assert!(c.panel.point_cooldown_s > 4.9);
+            }
+        }
+        // Cooling has finished, but a switch held down is not a new
+        // rising edge. Only release and press can energise I again.
+        assert_eq!(c.panel.point_cooldown_s, 0.);
+        c.tick_panel(0.1);
+        assert!(!c.panel.interlocked());
+        assert!(c.panel.point_pulse(true));
+        for _ in 0..122 {
+            c.panel.hold_point(true, dt);
+            c.tick_panel(dt);
+        }
+        c.tick_panel(0.1);
+        assert!(!c.panel.interlocked());
+        assert!(!c.panel.point_pulse(true));
+        assert_eq!(c.panel.point, 0);
+        // Currentless passage is still possible while I is protected.
+        assert!(c.panel.point_pulse(false));
+        for _ in 0..180 {
+            c.panel.hold_point(false, dt);
+            c.tick_panel(dt);
+            assert_eq!(c.panel.point, 1);
+            assert!(c.panel.interlocked());
+        }
+        assert!(!c.panel.point_pulse(true));
+        assert_eq!(c.panel.point, 1);
+        c.tick_panel(3.);
+        assert!(c.panel.point_pulse(true));
+        c.panel.power(Supply::Off, 0.);
+        assert_eq!(c.panel.point, 0);
+        assert!(!c.panel.point_pulse(true));
+        c.panel.power(Supply::Standby, 0.);
+        c.panel.power(Supply::Traction, 0.);
+        c.panel.equipment.collector_up = false;
+        assert!(!c.panel.point_pulse(true));
+        assert_eq!(c.panel.point_left, 0.);
+    }
+
     #[test]
     fn two_track_brake_stages_and_rescue_latch() {
         let mut c = Controller::default();

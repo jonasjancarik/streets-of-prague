@@ -151,8 +151,17 @@ receptive line. Magnetic and disc brakes cannot. Use
 fraction and the separate `drawn_kwh` and `returned_kwh` counters. These
 are model estimates for the current duty. With the collector down,
 the battery supplies low-voltage consumers. The amber undervoltage light
-and an audible alert precede the automatic cut below 18 V. VÝHYBKA 0
-briefly blocks draw and return while retaining a line-voltage reading.
+and an audible alert precede the automatic cut below 18 V.
+
+**VÝHYBKA 0 and I.** Both caps work from the press and inhibit traction.
+Hold 0 to keep line draw and regeneration off while retaining a voltage
+reading. I requests a change of branch in free driving. A continuous
+two-second press trips that contact. The red pilot goes dark, traction
+stays inhibited while the cap is held and 0 remains usable. After the
+five-second reset release and press I again. These durations are
+[game estimates](tram-15t-references.md#control-functions). Each press
+makes at most one selection. On a scheduled working the car follows
+the booked branch. The map does not identify individual EOV pickups.
 
 ### 15T desk
 

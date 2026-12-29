@@ -1,23 +1,26 @@
-//! The two door contacts work on press. The side switch needs a
-//! continuous half second. A held key or tipped lever prolongs the warning.
+//! Continuous desk contacts for the doors and electric points. The
+//! rising edge is dispatched once, then each fixed step samples the
+//! original vehicle, pointer capture and state of the physical cap.
 use super::{Capture, Panel, State, Target};
 use sop_core::trams::{TramId, manual::Drive, t15::Controller};
 use sop_render::tram_service::cab::{BUTTONS, Button};
 use winit::keyboard::KeyCode;
 
 impl Target {
-    pub(super) fn door_key(self) -> Option<Button> {
+    pub(super) fn contact_key(self) -> Option<Button> {
         if self.panel != Panel::None || self.key != KeyCode::F24 {
             return None;
         }
-        BUTTONS
-            .get(self.item?)
-            .copied()
-            .filter(|b| matches!(b, Button::Close | Button::RailRelease))
+        BUTTONS.get(self.item?).copied().filter(|b| {
+            matches!(
+                b,
+                Button::Close | Button::RailRelease | Button::PointCoast | Button::PointThrow
+            )
+        })
     }
 
     pub(super) fn on_press(self) -> Option<Button> {
-        self.door_key().or_else(|| self.mirror_arrow())
+        self.contact_key().or_else(|| self.mirror_arrow())
     }
 
     pub(super) fn momentary(self) -> bool {
@@ -34,6 +37,9 @@ pub(crate) enum Contact {
         closing: bool,
     },
     Release,
+    Point {
+        throw: bool,
+    },
 }
 
 impl Contact {
@@ -54,6 +60,17 @@ impl Contact {
         }
         match self {
             Self::Idle => (),
+            Self::Point { throw } => {
+                let key = if throw {
+                    Button::PointThrow
+                } else {
+                    Button::PointCoast
+                };
+                if c.pressed == key as u8 + 1 {
+                    c.hold_key(c.pressed, dt);
+                    c.panel.hold_point(throw, dt);
+                }
+            }
             Self::Close => c.hold_key(Button::Close as u8 + 1, dt),
             Self::Tip { .. } if c.panel.tilt > 0. => {
                 // In the middle of its 360 ms animation the grip is
@@ -76,7 +93,7 @@ impl Contact {
 
 impl State {
     /// Called once per fixed update after lever_input has validated the grip.
-    pub(crate) fn door_input(
+    pub(crate) fn cab_contact(
         &mut self,
         epoch: u32,
         tram: Option<TramId>,
@@ -90,7 +107,7 @@ impl State {
             }
             _ => None,
         };
-        let Some((t, key)) = target.and_then(|t| t.door_key().map(|k| (t, k))) else {
+        let Some((t, key)) = target.and_then(|t| t.contact_key().map(|k| (t, k))) else {
             return Contact::Idle;
         };
         if !enabled || !tram.is_some_and(|id| (u64::from(epoch) << 32 | id.0) == t.witness) {
@@ -98,10 +115,14 @@ impl State {
             self.pressed = None;
             return Contact::Idle;
         }
-        if key == Button::Close {
-            return Contact::Close;
+        match key {
+            Button::Close => Contact::Close,
+            Button::RailRelease => Contact::Release,
+            Button::PointThrow | Button::PointCoast => Contact::Point {
+                throw: key == Button::PointThrow,
+            },
+            _ => Contact::Idle,
         }
-        Contact::Release
     }
 }
 
@@ -124,8 +145,33 @@ mod tests {
     }
 
     fn step(s: &mut State, c: &mut Controller) -> (Contact, bool) {
-        let key = s.door_input(3, Some(TramId(88)), true);
+        let key = s.cab_contact(3, Some(TramId(88)), true);
         (key, key.update_key(c, 1. / 60.))
+    }
+
+    #[test]
+    fn point_contact_requires_the_same_car_and_releases_on_cancel() {
+        for touch in [false, true] {
+            for key in [Button::PointThrow, Button::PointCoast] {
+                let mut s = State::default();
+                let mut c = Controller::default();
+                let throw = key == Button::PointThrow;
+                press(&mut s, touch, key);
+                c.feedback(key as u8 + 1);
+                assert!(c.panel.point_pulse(throw));
+                for _ in 0..90 {
+                    assert_eq!(step(&mut s, &mut c), (Contact::Point { throw }, false));
+                    c.tick_panel(1. / 60.);
+                }
+                assert_eq!(c.panel.point, if throw { 2 } else { 1 });
+                assert_eq!(c.key_pressure(), 1.);
+                assert_eq!(s.cab_contact(3, Some(TramId(89)), true), Contact::Idle);
+                assert_eq!(step(&mut s, &mut c), (Contact::Idle, false));
+                c.tick_panel(0.5);
+                assert_eq!(c.panel.point, 0);
+                assert_eq!(c.pressed, 0);
+            }
+        }
     }
 
     #[test]
@@ -150,7 +196,7 @@ mod tests {
                     n => {
                         let epoch = if n == 2 { 4 } else { 3 };
                         let tram = (n != 3).then_some(TramId(88));
-                        assert_eq!(s.door_input(epoch, tram, n != 4), Contact::Idle);
+                        assert_eq!(s.cab_contact(epoch, tram, n != 4), Contact::Idle);
                     }
                 }
                 assert_eq!(step(&mut s, &mut c), (Contact::Idle, false));

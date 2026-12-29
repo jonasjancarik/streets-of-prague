@@ -368,7 +368,16 @@ and estimated physics are documented separately and are not operating instructio
 * [Page 5](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=5)
   covers the left pedal and SKLUZ key, automatic sanding under braking,
   the three pairs of sanders and yellow drive bars during slip control.
-* [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover point contacts, door release, the first passenger door, demand
+* [Page 6 of the 15T handbook](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6)
+  distinguishes the two EOV pushbuttons from radio control. 0 interrupts
+  line draw and regeneration, I requests the electric switch. Both
+  interrupt traction. [DPP technical questions 161 and 165](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/testy_d1_technika_20120401.pdf#page=20)
+  confirm a possible temporary loss of I after a long hold and automatic
+  timeouts on mirror, glass and footrest heating. The game uses a
+  two-second trip and five-second reset for I. These are simulation
+  timings, as are the 0.8 s minimum pulse and ten-minute heater cycles.
+  The source does not give a measured overload curve or a map of contacts.
+* [Pages 6–7](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=6) cover door release, the first passenger door, demand
   operation, automatic closing and obstruction handling. Page 6 places the
   second demand switch **on the side of the right grab** and calls for
   approximately half a second of pressure. Page 7 ties the departure
