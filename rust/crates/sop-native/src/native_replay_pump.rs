@@ -24,6 +24,9 @@ impl App {
 
     pub(super) fn replay_busy(&self) -> bool {
         self.physics.pending_jobs() != 0
+            // A live bus birth and its random draws wait for the real
+            // destination display. Settle the decoder before publication.
+            || self.bus_service.owner.as_ref().is_some_and(|b|b.pool.decoding())
             || self.streaming.as_ref().is_some_and(|s| s.replay_workers_busy())
     }
 
