@@ -87,6 +87,11 @@ impl Reposition {
         }
     }
 
+    /// Allow a gear change in addition to the time spent reversing.
+    pub fn delay(&self) -> f64 {
+        LENGTH / SPEED + 1.
+    }
+
     pub fn exit(&self) -> Corridor {
         self.at(LENGTH)
     }
@@ -104,16 +109,21 @@ impl Reposition {
         lane
     }
 
-    pub fn paved(&self, world: &impl Ground) -> bool {
-        (0..=18).all(|n| {
-            let lane = self.at(f64::from(n) * 0.15);
-            [-lane.half, 0., lane.half].into_iter().all(|u| {
-                [-lane.width, 0., lane.width].into_iter().all(|v| {
-                    let [x, y] = lane.at(u, v);
-                    world.ready(x, y) && world.road_at(x, y) == Some(true) && !world.solid(x, y)
-                })
+    fn footprint(lane: Corridor, world: &impl Ground) -> bool {
+        [-lane.half, 0., lane.half].into_iter().all(|u| {
+            [-lane.width, 0., lane.width].into_iter().all(|v| {
+                let [x, y] = lane.at(u, v);
+                world.ready(x, y) && world.road_at(x, y) == Some(true) && !world.solid(x, y)
             })
         })
+    }
+
+    pub fn paved(&self, world: &impl Ground) -> bool {
+        (0..=18).all(|n| Self::footprint(self.at(f64::from(n) * 0.15), world))
+    }
+
+    pub fn on_road(&self, car: &Car, world: &impl Ground) -> bool {
+        Self::footprint(Corridor::new(car), world)
     }
 
     pub fn action(&self, car: &Car, other: &Car) -> Option<Action> {
@@ -155,5 +165,115 @@ impl Reposition {
             speed: -speed,
             braking: speed < SPEED,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicle::{FourWheelClass, profile};
+
+    fn contact(mirror: f64) -> (Car, Car) {
+        let a = Car::from_profile(
+            profile(FourWheelClass::Hatch, None).unwrap(),
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap();
+        let b = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(),
+            3.3852875,
+            -2.7819263 * mirror,
+            1.942936111492128 * mirror,
+        )
+        .unwrap();
+        (a, b)
+    }
+
+    struct Street {
+        loaded: bool,
+        blocked: bool,
+        paved: bool,
+    }
+
+    impl Ground for Street {
+        fn ready(&self, _: f64, _: f64) -> bool {
+            self.loaded
+        }
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn road_at(&self, x: f64, _: f64) -> Option<bool> {
+            Some(self.paved || x > -3.8)
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            self.blocked && x < -3.8
+        }
+    }
+
+    #[test]
+    fn both_sides_open_the_contact_and_stop_before_rechecking_the_exit() {
+        for mirror in [-1., 1.] {
+            let (mut a, b) = contact(mirror);
+            let plan = Reposition::new(&a, &b).unwrap();
+            let start = separation(Corridor::new(&a), Corridor::new(&b));
+            assert!(start.abs() < 0.01);
+            let strip = plan.swept();
+            assert!(strip.car(0., &b));
+            assert!(strip.blocked(0., [-3., 1.5], [0.; 2], [0.55; 2]));
+            for step in 0..=48 {
+                let pose = plan.at(f64::from(step) / 20.);
+                a.x = pose.x;
+                a.y = pose.y;
+                a.h = pose.s.atan2(pose.c);
+                let gap = separation(pose, Corridor::new(&b));
+                assert!(gap >= start);
+                for i in [-pose.half, pose.half] {
+                    for j in [-pose.width, pose.width] {
+                        let [x, y] = pose.at(i, j);
+                        let [u, v] = strip.local(x, y);
+                        assert!(u >= -strip.half && u <= strip.reach() && v.abs() <= strip.width);
+                    }
+                }
+                if step == 48 {
+                    a.vx = -0.3;
+                    assert!(matches!(plan.action(&a, &b), Some(Action::Brake)));
+                    a.vx = 0.;
+                    assert!(matches!(plan.action(&a, &b), Some(Action::Forward)));
+                    assert!(gap > 0.4);
+                } else {
+                    let Some(Action::Reverse(i)) = plan.action(&a, &b) else { panic!("step {step}") };
+                    assert!((-0.55..0.).contains(&i.speed));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_reposition_into_moving_contact_or_off_the_checked_surface() {
+        let (mut a, mut b) = contact(1.);
+        let plan = Reposition::new(&a, &b).unwrap();
+        let mut road = Street { loaded: true, blocked: false, paved: true };
+        assert!(plan.paved(&road));
+        road.blocked = true;
+        assert!(!plan.paved(&road));
+        road.blocked = false;
+        road.paved = false;
+        assert!(!plan.paved(&road));
+        road.paved = true;
+        road.loaded = false;
+        assert!(!plan.paved(&road));
+        b.vx = 0.18;
+        assert!(plan.action(&a, &b).is_none());
+        assert!(Reposition::new(&a, &b).is_none());
+        b.vx = 0.;
+        a.y = 0.45;
+        assert!(plan.action(&a, &b).is_none());
+        a.y = 0.;
+        b.x = 2.8;
+        assert!(Reposition::new(&a, &b).is_none());
+        b.x = -3.;
+        assert!(Reposition::new(&a, &b).is_none());
     }
 }

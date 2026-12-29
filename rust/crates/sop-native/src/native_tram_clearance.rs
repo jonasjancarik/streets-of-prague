@@ -15,7 +15,10 @@ use sop_core::{
     city_identity::CityActorId,
     driving::Car,
     play::Ground,
-    traffic::rail_crossing::{Corridor, RAIL_MARGIN},
+    traffic::rail_crossing::{
+        Corridor, RAIL_MARGIN,
+        reposition::{Action, Reposition},
+    },
     traffic::{CityVehicle, MotionIntent},
     trams::TramId,
 };
@@ -26,6 +29,9 @@ const REACTION: u64 = 4 * 60;
 // First allow the driver to go forward. Only consider backing when
 // the whole alternative path can be checked after a longer standstill.
 const BACKING_DELAY: u64 = 8 * 60;
+// Try both straight exits first. A reverse turn is only for a pair of
+// stopped drivers, with one already touching or close to the other's nose.
+const TURN_DELAY: u64 = 12 * 60;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Clearance {
@@ -39,6 +45,7 @@ struct Request {
     tram: TramId,
     since: u64,
     crossing: Option<Corridor>,
+    turn: Option<(CityActorId, Reposition)>,
 }
 
 pub(crate) struct Neighbours<'a> {
@@ -54,6 +61,16 @@ pub(crate) struct Neighbours<'a> {
 
 impl Neighbours<'_> {
     fn blocked(&self, id: CityActorId, lane: Corridor, along: f64) -> bool {
+        self.obstructed(id, lane, along, None)
+    }
+
+    fn obstructed(
+        &self,
+        id: CityActorId,
+        lane: Corridor,
+        along: f64,
+        separating: Option<CityActorId>,
+    ) -> bool {
         // Look beyond the current finite contacts. A person or a parked
         // vehicle further along may not yet be an R2 collision candidate.
         if self.crowd.is_some_and(|c| {
@@ -62,7 +79,13 @@ impl Neighbours<'_> {
         }) {
             return true;
         }
-        let blocks = |v: &CityVehicle| v.id() != id && lane.car(along, &v.car);
+        // During the reverse arc the car touching the nose must pass a
+        // four-axis separation test on each tick. Its existing contact
+        // always intersects the conservative rectangle around the turn.
+        // Leave the actual bodies and contacts in the physics solve.
+        let blocks = |v: &CityVehicle| {
+            v.id() != id && separating != Some(v.id()) && lane.car(along, &v.car)
+        };
         if self.peers.iter().flatten().any(|v| blocks(v.vehicle))
             || self
                 .traffic
@@ -82,7 +105,9 @@ impl Neighbours<'_> {
             return true;
         }
         self.actors.iter().any(|a| {
-            if a.key == Key::Car(Some(id)) {
+            if a.key == Key::Car(Some(id))
+                || separating.is_some_and(|other| a.key == Key::Car(Some(other)))
+            {
                 return false;
             }
             let [x, _, z, _] = a.matrix[3];
@@ -188,8 +213,8 @@ impl State {
     // A tram still outside the contact island can reach the second
     // track before a long vehicle gets its rear clear. Sample its actual
     // route, including any turn, before committing to enter the crossing.
-    fn approaching(&self, lane: Corridor, height: f64) -> bool {
-        let seconds = lane.distance() / lane.crawl_speed() + 3.;
+    fn approaching(&self, lane: Corridor, height: f64, delay: f64) -> bool {
+        let seconds = delay + lane.distance() / lane.crawl_speed() + 3.;
         self.service.actors().iter().any(|tram| {
             let p = tram.parts[2];
             if tram.speed <= 0.1 || tram.ghost > 0. {
@@ -255,7 +280,20 @@ impl State {
                     tram,
                     since: step,
                     crossing: None,
+                    turn: None,
                 }
+            };
+            let available = |lane: Corridor, delay: f64| {
+                let lane = lane
+                    .crossing(
+                        self.service
+                            .lines()
+                            .iter()
+                            .map(|line| line.points.as_slice()),
+                    )?
+                    .paved_exit(world)?;
+                (!self.approaching(lane, height, delay) && !nearby.blocked(id, lane, 0.))
+                    .then_some(lane)
             };
             if request.crossing.is_none() {
                 if c.speed() > 0.15
@@ -269,23 +307,69 @@ impl State {
                     return (next, None);
                 }
                 let elapsed = step.saturating_sub(request.since);
-                let available = |lane: Corridor| {
-                    let lane = lane
-                        .crossing(
-                            self.service
-                                .lines()
-                                .iter()
-                                .map(|line| line.points.as_slice()),
-                        )?
-                        .paved_exit(world)?;
-                    (!self.approaching(lane, height) && !nearby.blocked(id, lane, 0.))
-                        .then_some(lane)
-                };
-                request.crossing = choose_exit(c, elapsed, available);
+                request.crossing = choose_exit(c, elapsed, |lane| available(lane, 0.));
+                if request.crossing.is_none() && elapsed >= TURN_DELAY {
+                    for other in nearby.peers.iter().flatten() {
+                        let peer = other.vehicle;
+                        if peer.id() == id || other.intent.is_some() || !eligible(peer) {
+                            continue;
+                        }
+                        let Some(turn) = Reposition::new(c, &peer.car) else {
+                            continue;
+                        };
+                        let strip = turn.swept();
+                        if !turn.paved(world)
+                            || self.approaching(strip, height, turn.delay())
+                            || nearby.obstructed(id, strip, 0., Some(peer.id()))
+                            || available(turn.exit(), turn.delay()).is_none()
+                        {
+                            continue;
+                        }
+                        request.turn = Some((peer.id(), turn));
+                        request.crossing = Some(strip);
+                        break;
+                    }
+                }
                 if request.crossing.is_none() {
                     next.request = Some(request);
                     return (next, None);
                 }
+            }
+            if let Some((other, turn)) = request.turn {
+                let Some(peer) = nearby.peers.iter().flatten().find(|row| row.vehicle.id() == other)
+                else {
+                    continue;
+                };
+                if peer.intent.is_some() || !eligible(peer.vehicle) {
+                    continue;
+                }
+                let Some(action) = turn.action(c, &peer.vehicle.car) else {
+                    continue;
+                };
+                // Hold through the change of gear. The measured pose
+                // replaces the planned exit before any forward pedal.
+                let mut pedal = None;
+                match action {
+                    Action::Forward => {
+                        if let Some(lane) = available(Corridor::new(c), 0.) {
+                            request.crossing = Some(lane);
+                            request.turn = None;
+                        }
+                    }
+                    Action::Reverse(intent) => {
+                        let strip = turn.swept();
+                        if turn.on_road(c, world) && turn.paved(world)
+                            && !self.approaching(strip, height, turn.delay())
+                            && !nearby.obstructed(id, strip, 0., Some(other))
+                        {
+                            pedal = Some((i, intent));
+                        }
+                    }
+                    Action::Brake => {}
+                }
+                next.next_scan = step + 1;
+                next.request = Some(request);
+                return (next, pedal);
             }
             let lane = request.crossing.expect("verified rail crossing");
             let Some(intent) = lane.pedal(c.x, c.y, c.h) else {
