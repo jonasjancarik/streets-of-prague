@@ -112,10 +112,6 @@ mod tests {
     fn sight_through_the_fixed_lip_hits_the_tilted_sphere_before_reflection() {
         use crate::tram_service::cab::wing;
         use glam::Vec3;
-        let inset = |xy: DVec2| {
-            let q = xy.abs() - HALF + DVec2::splat(0.019);
-            0.019 - q.max(DVec2::ZERO).length() - q.max_element().min(0.)
-        };
         for side in 0..2 {
             let mount = wing(side, 0.5, 0.5);
             for pan in [-0.096, 0., 0.096] {
@@ -238,6 +234,57 @@ mod tests {
                             }
                         }
                         assert!(total < original * 0.17_f64.powi(2));
+                    }
+                }
+            }
+        }
+    }
+
+    fn inset(xy: DVec2) -> f64 {
+        let q = xy.abs() - HALF + DVec2::splat(0.019);
+        0.019 - q.max(DVec2::ZERO).length() - q.max_element().min(0.)
+    }
+
+    #[test]
+    fn straight_platform_sight_lines_to_all_six_exchanges_clear_the_far_seal() {
+        use crate::tram_service::cab::view;
+        // Front section centre and driver mount in tram-services-v2.bin.
+        // On straight track each gate in native_tram_passengers::thresholds
+        // is 1.60 m from the centreline. Also check 25 cm farther out.
+        let datum = DVec3::X * ((31.4 - 10.75) * 0.5) + view::datum([3.835, 1.21, -0.34]);
+        let (_, normal) = mirror_plane(1, [0.; 2]);
+        let right = DVec3::Y.cross(normal).normalize();
+        let inverse = DMat3::from_cols(right, normal.cross(right), normal).transpose();
+        for lift in [-0.04, -0.02, 0., 0.02, 0.04] {
+            let lens = Lens::new(1, [0.; 2], SEATED + DVec3::Y * lift);
+            for door in [13.175, 7.375, 1.55, -1.95, -7.475, -13.275] {
+                for height in [1.42, 1.7, 1.98] {
+                    for side in [1.6, 1.85] {
+                        let target = dvec3(door, height, side) - datum;
+                        let ray = (target - lens.viewpoint).normalize();
+                        assert!(
+                            projected(ray, lens.axis, DVec3::Y)
+                                .abs()
+                                .cmplt(lens.span)
+                                .all()
+                        );
+                        // Invert the shader. The specular normal bisects the
+                        // sight line and the ray towards this door. Locate the
+                        // reflection and intersect the sight line with the lip.
+                        let wanted = inverse * ray;
+                        let mut hit = DVec3::ZERO;
+                        for _ in 0..16 {
+                            let n = (wanted + (lens.eye - hit).normalize()).normalize();
+                            hit = hit.lerp((n - DVec3::Z) * RADIUS, 0.6);
+                        }
+                        let opening = lens.eye.lerp(hit, lens.eye.z / (lens.eye.z - hit.z));
+                        assert!(surface_ray(lens.eye, hit.truncate()).distance(wanted) < 1e-7);
+                        for point in [opening, hit] {
+                            assert!(
+                                inset(point.truncate()) > 0.006,
+                                "rim at {door} {height} {side} {lift}: {point:?}"
+                            );
+                        }
                     }
                 }
             }

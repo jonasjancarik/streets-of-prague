@@ -454,6 +454,14 @@ and estimated physics are documented separately and are not operating instructio
   These distances are calculated for the model. The real rays from
   a convex surface do not all intersect at a point, so parallax for
   objects close to the glass remains an approximation.
+  A straight-platform test follows the right mirror at neutral trim to
+  [all six passenger exchanges](../rust/crates/sop-native/src/native_tram_passengers.rs).
+  It checks the ray through the aperture and the reflection on the glass
+  at least 6 mm inside the seal for 180 targets. The samples combine
+  heights of 1.42, 1.70 and 1.98 m above rail, offsets of 1.60 and 1.85 m
+  from the car axis and five seated eye heights from −40 to +40 mm.
+  This checks the optical field only. Articulation in a curve or a person
+  closer to the glass can hide someone further down the platform.
 * [Page 11](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_15t.pdf#page=11)
   shows the lower right equipment rack with the passenger handset, white
   radio microphone, separate coiled leads and seven cab
