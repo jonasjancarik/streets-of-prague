@@ -136,7 +136,19 @@ impl Approach {
             };
             self.wait = turn.conflict(o, [tx / d, ty / d], self.half_length, self.half_width);
         }
-        if projection >= 0. || projection * projection < 0.96 * norm {
+        if projection >= 0. {
+            return;
+        }
+        // On a bend away from the tram the current tangent can be oblique
+        // while the front of the car is already entering the parallel lane.
+        // Start aiming right before the straight braking ray catches the
+        // last section. Do not waive any yield or obstacle check.
+        if projection * projection < 0.96 * norm
+            && !self.path.as_ref().is_some_and(|path| {
+                let along = path.direction[0] * tx + path.direction[1] * ty;
+                path.turn < -0.15 && along < 0. && along * along >= 0.96 * norm
+            })
+        {
             return;
         }
         let dx = o.x - self.origin[0];
@@ -523,6 +535,19 @@ mod tests {
         assert!(!run(1.8, 0.41, 3.2, 4., 0., 3.));
         assert!(!run(1.8, -0.41, 3.2, 4., -5., 3.));
         assert!(!run(1.8, -0.41, 3.2, 10., 0., 3.));
+    }
+
+    #[test]
+    fn senovazne_bend_needs_room_alongside_the_trailing_section() {
+        let (s, c) = 0.28_f64.sin_cos();
+        let mut p = Approach::new([0., 0.], [c, s], 4.7, 1.82, 16.);
+        let o = circle(5.55, 3.48);
+        let rail = [-0.99953, 0.0307];
+        p.observe(o, rail);
+        assert!(!p.offset().is_finite());
+        p.preview([0., 0.], 2., [5.9, 0.75], -0.03);
+        p.observe(o, rail);
+        assert!(p.offset() > 0.7);
     }
 
     #[test]

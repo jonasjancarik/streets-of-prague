@@ -20,7 +20,13 @@ pub(super) fn running_line(
     right: f64,
     world: &impl Ground,
 ) -> Option<f64> {
+    if agent.route().head().raw().oneway && agent.route().head().raw().hw == "residential" {
+        return sop_core::traffic::rail_crossing::paired_street(agent, at, tangent, right, world);
+    }
     let edge = agent.route().legs().front()?.edge()?;
+    if !edge.raw().oneway {
+        return sop_core::traffic::rail_crossing::queue_line(agent, at, tangent, right, world);
+    }
     let support = &agent.vehicle().support;
     let level = support.level.or(support.road_level).unwrap_or(0);
     busway(edge.raw(), Lane { at, tangent }, level, right, world)
@@ -178,8 +184,10 @@ impl Crossing {
         level: i32,
         o: Obstacle,
     ) -> bool {
-        if !matches!(o.kind, ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person)
-            || o.car_key == Some(own)
+        if !matches!(
+            o.kind,
+            ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person
+        ) || o.car_key == Some(own)
             || o.vx * o.vx + o.vy * o.vy > 3. * 3.
         {
             return false;
@@ -444,11 +452,19 @@ mod tests {
         let blocked = |o| bus.contains(&lane, own, &world, 0, o);
         assert!(blocked(person));
         assert!(!car.contains(&lane, own, &world, 0, person));
-        assert!(!blocked(Obstacle { z: Some(68.), ..person }));
-        assert!(!blocked(Obstacle { x: person.x + 3., ..person }));
+        assert!(!blocked(Obstacle {
+            z: Some(68.),
+            ..person
+        }));
+        assert!(!blocked(Obstacle {
+            x: person.x + 3.,
+            ..person
+        }));
         // No release while the second pedestrian is still in the lane.
         assert!(blocked(Obstacle {
-            x: -468.02583643134284, y: 2572.8684919779867, ..person
+            x: -468.02583643134284,
+            y: 2572.8684919779867,
+            ..person
         }));
     }
 

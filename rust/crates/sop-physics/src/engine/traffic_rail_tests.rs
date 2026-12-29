@@ -1,0 +1,282 @@
+//! Real road geometry, R2 control and fixed traffic obstacles from line 9.
+use super::*;
+
+struct StreetDriver {
+    scene: Box<Scene>,
+    graph: DriveGraph,
+    _roads: sop_core::network::DriveBatch,
+    traffic: Traffic,
+    world: Arc<sop_world::bounded::World>,
+    actor: sop_core::city_identity::CityActorId,
+    input: actors::Inputs,
+}
+
+fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriver {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let files = bus_files();
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let path = format!("tiles/{}_{}.json", id.0, id.1);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&ready(files.read(&path)).unwrap()).unwrap();
+    let mut graph = DriveGraph::default();
+    let _roads = graph
+        .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
+        .unwrap();
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let world = tile.world.as_ref();
+    let cooked = Cooked::prepare(
+        tile.physics.as_ref().unwrap().as_ref().unwrap(),
+        CookLimits::default(),
+        || false,
+    )
+    .unwrap();
+    let mut scene = bus_scene(index, id, cooked);
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    traffic
+        .prepare_controller(&graph, ControllerLimits::default())
+        .unwrap();
+    let edge = graph
+        .edges()
+        .iter()
+        .find(|e| e.raw().id == entry)
+        .unwrap()
+        .clone();
+    let sampler =
+        SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Explicit(kind.into())).unwrap();
+    let mut random = || sample;
+    let SpawnOutcome::Spawned(actor) = traffic
+        .spawn(
+            &graph,
+            &sampler,
+            &mut random,
+            &mut |_, _, _| true,
+            &mut |_| true,
+        )
+        .unwrap()
+    else {
+        panic!("road constructor {kind}")
+    };
+    traffic.track_support(world).unwrap();
+    assert!(ridden::admitted(&traffic.vehicle_mut(actor).unwrap().car));
+    let input = actors::Inputs::default();
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    StreetDriver {
+        scene,
+        graph,
+        _roads,
+        traffic,
+        world: tile.world.clone(),
+        actor,
+        input,
+    }
+}
+
+// The stopped 15T at Senovážné náměstí. Follow its actual three
+// section axes and present the same seven circles per section to the driver.
+#[test]
+fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let StreetDriver {
+        mut scene,
+        graph,
+        _roads,
+        mut traffic,
+        world,
+        actor,
+        input,
+    } = street_driver(TileId(60, 64), "25655163>25655180>0", "sedan", 0.69);
+    let world = world.as_ref();
+    let mut random = || 0.69;
+    let tram = [
+        (-2226.84470, 2953.10933, 3.11088837_f64),
+        (-2237.27446, 2952.96494, -3.07981603),
+        (-2247.66045, 2951.90194, -2.99724416),
+    ];
+    let mut minimum = f64::INFINITY;
+    let mut east = false;
+    for frame in 0..3600 {
+        let request = traffic.agents()[0].motion_intent();
+        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            for (x, y, h) in tram {
+                let (s, f) = h.sin_cos();
+                for i in -3..=3 {
+                    let u = i as f64 * (5.1 - 1.25) / 3.;
+                    buffer.push_rail(
+                        Obstacle {
+                            x: x + f * u,
+                            y: y + s * u,
+                            z: None,
+                            r: 1.25,
+                            vx: 0.,
+                            vy: 0.,
+                            kind: ObstacleKind::Tram,
+                            car_key: None,
+                            piece_key: None,
+                        },
+                        [f, s],
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        let mut source = ControllerInputs {
+            near: &mut near,
+            parked_cars: None,
+            external_cars: &[],
+            emergencies: &[],
+            signals: SignalProvider::Street {
+                lights: None,
+                rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic
+            .update_guarded_with_external(
+                &graph,
+                DT,
+                &mut source,
+                &mut random,
+                &mut |_| true,
+                &mut |a| a.vehicle().id() == actor,
+            )
+            .unwrap();
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        drain(&mut scene);
+        for (x, y, h) in tram {
+            let (s, f) = h.sin_cos();
+            let (sin, cos) = (c.h - h).sin_cos();
+            let d = c.dimensions();
+            let along = ((c.x - x) * f + (c.y - y) * s).abs()
+                - 5.1
+                - 0.5 * (cos.abs() * d.length + sin.abs() * d.width);
+            let across = ((c.y - y) * f - (c.x - x) * s).abs()
+                - 1.25
+                - 0.5 * (sin.abs() * d.length + cos.abs() * d.width);
+            minimum = minimum.min(along.max(across));
+        }
+        east |= a.route().head().raw().id == "8346382207>25655177>0";
+        if c.x > -2219. {
+            assert!(east);
+            eprintln!("Senovazne passed in {frame} steps with clearance={minimum:.3}");
+            assert!(minimum > 0.25, "side clearance {minimum}");
+            return;
+        }
+    }
+    panic!("did not pass the tram, minimum clearance {minimum}");
+}
+
+#[test]
+fn actual_garbage_queue_on_vodickova_leaves_the_running_line_clear() {
+    use sop_core::{
+        traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind},
+        vehicle::{FourWheelClass, profile},
+    };
+    let StreetDriver {
+        mut scene,
+        graph,
+        _roads,
+        mut traffic,
+        world,
+        actor,
+        input,
+    } = street_driver(TileId(57, 61), "25655303>4747985386>0", "garbage", 0.52);
+    let world = world.as_ref();
+    let mut random = || 0.52;
+    let _round = traffic.configure_refuse(actor).unwrap();
+    // The hatch waiting to turn, and the final kerbside car before it,
+    // from the same observation. Leave them stationary for the queue.
+    let car = |class, x, y, h| {
+        sop_core::driving::Car::from_profile(profile(class, None).unwrap(), x, y, h).unwrap()
+    };
+    let bodies = [
+        car(FourWheelClass::Hatch, -2899.749126, 2417.197557, 1.158689),
+        car(FourWheelClass::Sedan, -2914.354235, 2396.116192, 0.891230),
+    ];
+    let metadata = [0, 1].map(|i| ExternalCar {
+        key: [CarKey(30064771148), CarKey((5u64 << 32) + 6915)][i],
+        mode: [CarMode::Traffic, CarMode::Loose][i],
+        h: bodies[i].h,
+        length: bodies[i].dimensions().length,
+        working: false,
+        bin_round: false,
+    });
+    let mut nearest = f64::INFINITY;
+    for frame in 0..1200 {
+        let request = traffic.agents()[0].motion_intent();
+        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            for (i, c) in bodies.iter().enumerate() {
+                for along in c.collision_offsets() {
+                    buffer.push(Obstacle {
+                        x: c.x + along * c.h.cos(),
+                        y: c.y + along * c.h.sin(),
+                        z: Some([17.48180, 17.51519][i]),
+                        r: c.collision_radius(),
+                        vx: 0.,
+                        vy: 0.,
+                        kind: ObstacleKind::Car,
+                        car_key: Some(metadata[i].key),
+                        piece_key: None,
+                    })?;
+                }
+            }
+            Ok(())
+        };
+        let mut source = ControllerInputs {
+            near: &mut near,
+            parked_cars: None,
+            external_cars: &metadata,
+            emergencies: &[],
+            signals: SignalProvider::Street {
+                lights: None,
+                rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic
+            .update_guarded_with_external(
+                &graph,
+                DT,
+                &mut source,
+                &mut random,
+                &mut |_| true,
+                &mut |a| a.vehicle().id() == actor,
+            )
+            .unwrap();
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        drain(&mut scene);
+        for b in &bodies {
+            for s in c.collision_offsets() {
+                for t in b.collision_offsets() {
+                    let x = c.x + s * c.h.cos() - b.x - t * b.h.cos();
+                    let y = c.y + s * c.h.sin() - b.y - t * b.h.sin();
+                    nearest = nearest.min(x.hypot(y) - c.collision_radius() - b.collision_radius());
+                }
+            }
+        }
+        let (s, f) = 0.8804113772530959_f64.sin_cos();
+        let delta = c.h - 0.8804113772530959;
+        let lateral = (c.x + 2915.71053855) * s - (c.y - 2402.19160222) * f;
+        let side = lateral
+            - c.dimensions().length * 0.5 * delta.sin().abs()
+            - c.dimensions().width * 0.5 * delta.cos().abs()
+            - 1.25;
+        if frame == 1199 {
+            assert!(c.speed() < 0.1 && (c.y - 2411.4).abs() < 3.);
+            assert!(nearest > 0.25, "road clearance {nearest}");
+            assert!(side > 0.25, "rail clearance {side}");
+        }
+    }
+}

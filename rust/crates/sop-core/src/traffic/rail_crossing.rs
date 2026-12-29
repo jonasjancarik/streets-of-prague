@@ -17,6 +17,7 @@ pub struct Corridor {
     half: f64,
     width: f64,
     end: f64,
+    perpendicular_exit: f64,
     reverse: bool,
 }
 
@@ -32,6 +33,7 @@ impl Corridor {
             half: d.length * 0.5,
             width: d.width * 0.5,
             end: 0.,
+            perpendicular_exit: 0.,
             reverse: false,
         }
     }
@@ -86,7 +88,23 @@ impl Corridor {
         let p = u + (x - u) * lo;
         let q = u + (x - u) * hi;
         if p.min(q) <= MAX_TRAVEL + nose && p.max(q) >= -nose {
-            self.end = self.end.max(p.max(q) + nose);
+            let square = p.max(q) + nose;
+            self.end = self.end.max(square);
+            // The square around a rail point overestimates the space
+            // needed at an oblique crossing. Project the whole car on the
+            // normal to the infinite rail as a second conservative bound.
+            // At either bound the body is at least RAIL_MARGIN from this
+            // segment. Keep the larger requirement across all segments.
+            let mut exit = square;
+            if (v - y).abs() > 1e-8 {
+                let slope = (x - u) / (y - v);
+                let normal = u - slope * v
+                    + self.half
+                    + slope.abs() * self.width
+                    + RAIL_MARGIN * slope.hypot(1.);
+                exit = exit.min(normal);
+            }
+            self.perpendicular_exit = self.perpendicular_exit.max(exit);
         }
     }
 
@@ -117,6 +135,20 @@ impl Corridor {
             }
         }
         (self.end > 0. && self.end <= MAX_TRAVEL).then_some(self)
+    }
+
+    // Prefer the usual generous exit. At a tight kerb, try the shorter
+    // distance only if the entire car clears every track and the full
+    // braking strip is still paved. Never extend MAX_TRAVEL.
+    pub fn paved_exit(mut self, world: &impl Ground) -> Option<Self> {
+        if self.paved(world, 0.) {
+            return Some(self);
+        }
+        if self.perpendicular_exit <= 0. || self.perpendicular_exit >= self.end {
+            return None;
+        }
+        self.end = self.perpendicular_exit;
+        self.paved(world, 0.).then_some(self)
     }
 
     // Only the strip the front end will enter. The original resting
@@ -203,6 +235,122 @@ impl Corridor {
     }
 }
 
+/// A one-way road may have its centreline surveyed over the whole
+/// double track. Follow the track on the right before an approaching
+/// tram occupies the left one. The two samples are 3.6 m apart, wider
+/// than the 3.3 m band of a single rail. Never infer a lane on a crossing,
+/// another deck, or an edge reserved for parking.
+pub fn paired_street(
+    a: &super::Agent,
+    at: [f64; 2],
+    [fx, fy]: [f64; 2],
+    right: f64,
+    world: &impl Ground,
+) -> Option<f64> {
+    use crate::network::ParkingOrientation;
+    let edge = a.route().head().raw();
+    let lane = edge.source_lane.as_ref()?;
+    let [r, l] = lane.kerbs?;
+    if !edge.oneway
+        || edge.hw != "residential"
+        || edge.lanes.is_some_and(|n| n != 1.)
+        || edge
+            .park
+            .and_then(|k| k[0])
+            .is_some_and(|p| p != ParkingOrientation::No)
+        || r < 3.3
+        || l < 3.3
+        || lane.offset > -0.3
+        || (lane.offset - lane.middle).abs() > 0.1
+    {
+        return None;
+    }
+    let vehicle = a.vehicle();
+    let level = vehicle
+        .support
+        .level
+        .or(vehicle.support.road_level)
+        .unwrap_or(0);
+    let point = |side: f64| [at[0] + fy * side, at[1] - fx * side];
+    for side in [-0.95, 2.65] {
+        let [x, y] = point(side);
+        if !world.crossing_rail(x, y, level, [fy, -fx])
+            || world.crossing_rail(x, y, level, [fx, fy])
+        {
+            return None;
+        }
+    }
+    let half = vehicle.car.dimensions().width * 0.5;
+    let shift = right.min(r - half - 0.42).min(2.7);
+    if shift < 0.2 {
+        return None;
+    }
+    for side in [shift, shift + half] {
+        let [x, y] = point(side);
+        if !world.ready(x, y) || world.solid(x, y) || world.road_at(x, y) != Some(true) {
+            return None;
+        }
+    }
+    Some(shift)
+}
+
+/// Clearance beside a track while joining a stationary queue. Only a
+/// surveyed two-way lane with room on the right can use this shoulder.
+/// Use the same 1.65 m rail band as the crossing gate. Query the side of
+/// the vehicle towards the rail, in 20 cm lateral steps. No road or no
+/// reliable margin means keep the existing lane.
+pub fn queue_line(
+    a: &super::Agent,
+    at: [f64; 2],
+    [fx, fy]: [f64; 2],
+    right: f64,
+    world: &impl Ground,
+) -> Option<f64> {
+    use crate::network::ParkingOrientation;
+    let edge = a.route().legs().front()?.edge()?.raw();
+    let lane = edge.source_lane.as_ref()?;
+    if edge.oneway
+        || lane.kerbs.is_none()
+        || right < 0.6
+        || edge
+            .park
+            .and_then(|k| k[0])
+            .is_some_and(|p| p != ParkingOrientation::No)
+        || edge.lanes.is_some_and(|n| n > 2.)
+    {
+        return None;
+    }
+    let v = a.vehicle();
+    let level = v.support.level.or(v.support.road_level).unwrap_or(0);
+    let half = v.car.dimensions().width * 0.5;
+    let point = |side: f64| [at[0] + fy * side, at[1] - fx * side];
+    let track = |side: f64| {
+        let [x, y] = point(side);
+        world.crossing_rail(x, y, level, [fy, -fx]) && !world.crossing_rail(x, y, level, [fx, fy])
+    };
+    // Allow the rear corner to swing back towards the rail as the
+    // chassis straightens. A small heading error matters on a long body.
+    let inside = half + 0.18 + 0.5 * v.car.dimensions().length * 0.18;
+    if !track(-inside) || track(0.35) {
+        return None;
+    }
+    for step in 1..=11 {
+        let offset = step as f64 * 0.2;
+        if offset > right - 0.4 {
+            break;
+        }
+        if track(offset - inside) {
+            continue;
+        }
+        let clear = [offset, offset + half].into_iter().all(|side| {
+            let [x, y] = point(side);
+            world.ready(x, y) && !world.solid(x, y) && world.road_at(x, y) == Some(true)
+        });
+        return clear.then_some(offset);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,8 +364,84 @@ mod tests {
             half: 4.8,
             width: 1.25,
             end: 0.,
+            perpendicular_exit: 0.,
             reverse: false,
         }
+    }
+
+    #[test]
+    fn slanska_oblique_exit_fits_the_kerb_and_clears_both_full_rail_bands() {
+        use crate::vehicle::{FourWheelClass, profile};
+        let mini = Car::from_profile(
+            profile(FourWheelClass::Mini, None).unwrap(),
+            -11428.582340471188,
+            673.9204756641863,
+            0.6194694943211668,
+        )
+        .unwrap();
+        let rails: [&[[f64; 2]]; 2] = [
+            &[
+                [-11439.54, 678.80],
+                [-11433.93, 676.75],
+                [-11427.86, 674.09],
+                [-11416.50, 667.71],
+            ],
+            &[
+                [-11414.75, 670.37],
+                [-11425.57, 676.52],
+                [-11434.66, 680.46],
+                [-11439.41, 682.12],
+            ],
+        ];
+        struct Kerb(Corridor, f64);
+        impl Ground for Kerb {
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn ready(&self, _: f64, _: f64) -> bool {
+                true
+            }
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+                Some(self.0.local(x, y)[0] < self.1)
+            }
+        }
+        let lane = Corridor::new(&mini).crossing(rails).unwrap();
+        assert!((8.80..8.81).contains(&lane.distance()));
+        let open = lane.paved_exit(&Kerb(lane, 11.)).unwrap();
+        assert_eq!(open.distance(), lane.distance());
+        // Along the left edge of the mini the road ends between 10.4 and 10.5 m.
+        let street = Kerb(lane, 10.4);
+        assert!(!lane.paved(&street, 0.));
+        let exit = lane.paved_exit(&street).unwrap();
+        assert!((8.18..8.21).contains(&exit.distance()));
+        assert!(lane.paved_exit(&Kerb(lane, 10.3)).is_none());
+        let mut closest = f64::INFINITY;
+        for rail in rails {
+            for pair in rail.windows(2) {
+                for j in 0..=1000 {
+                    let t = f64::from(j) / 1000.;
+                    let [u, v] = exit.local(
+                        pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                        pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+                    );
+                    let d = ((u - exit.end).abs() - exit.half)
+                        .max(0.)
+                        .hypot((v.abs() - exit.width).max(0.));
+                    closest = closest.min(d);
+                }
+            }
+        }
+        assert!(
+            (RAIL_MARGIN - 1e-10..RAIL_MARGIN + 0.001).contains(&closest),
+            "{closest}"
+        );
+        let reversed = [rails[1], rails[0]];
+        let other = Corridor::new(&mini).crossing(reversed).unwrap();
+        assert_eq!(
+            other.paved_exit(&street).unwrap().distance(),
+            exit.distance()
+        );
     }
 
     #[test]
@@ -225,8 +449,11 @@ mod tests {
         use crate::vehicle::{FourWheelClass, profile};
         let pickup = Car::from_profile(
             profile(FourWheelClass::Pickup, None).unwrap(),
-            -10311.786681876361, 620.5947454829281, -2.2933266936676917,
-        ).unwrap();
+            -10311.786681876361,
+            620.5947454829281,
+            -2.2933266936676917,
+        )
+        .unwrap();
         let rails: [&[[f64; 2]]; 2] = [
             &[[-10363.81, 622.05], [-10248.1, 621.48]],
             &[[-10247.9, 624.53], [-10305.8, 624.97], [-10363.93, 625.09]],
@@ -234,8 +461,12 @@ mod tests {
         let front = Corridor::new(&pickup).crossing(rails).unwrap();
         let rear = Corridor::backing(&pickup).crossing(rails).unwrap();
         let queue = Car::from_profile(
-            profile(FourWheelClass::Hatch, None).unwrap(), -10315.95, 614.15, 0.,
-        ).unwrap();
+            profile(FourWheelClass::Hatch, None).unwrap(),
+            -10315.95,
+            614.15,
+            0.,
+        )
+        .unwrap();
         assert!(front.car(0., &queue));
         assert!(!rear.car(0., &queue));
         assert!(rear.distance() > 12. && rear.distance() < 14.);

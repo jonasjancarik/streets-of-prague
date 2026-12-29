@@ -114,9 +114,20 @@ fn step_bus(
         request.speed = 0.;
         request.braking = true;
     }
+    step_driver(scene, traffic, bus, world, input, request);
+}
+
+fn step_driver(
+    scene: &mut Scene,
+    traffic: &mut Traffic,
+    actor: sop_core::city_identity::CityActorId,
+    world: &impl Ground,
+    input: &actors::Inputs,
+    request: sop_core::traffic::MotionIntent,
+) {
     let intent = driver::Intent::Traffic(request);
     {
-        let v = traffic.vehicle_mut(bus).unwrap();
+        let v = traffic.vehicle_mut(actor).unwrap();
         let m = matrix(v, world);
         let prepared = vec![Some(ridden::Prepared {
             vehicle: v,
@@ -129,7 +140,7 @@ fn step_bus(
     }
     let before = scene.steps();
     {
-        let v = traffic.vehicle_mut(bus).unwrap();
+        let v = traffic.vehicle_mut(actor).unwrap();
         let m = matrix(v, world);
         let mut borrowed = vec![Some(ridden::Input {
             vehicle: v,
@@ -142,6 +153,9 @@ fn step_bus(
     }
     assert_eq!(scene.steps(), before + 1);
 }
+
+#[path = "traffic_rail_tests.rs"]
+mod traffic_rail_tests;
 
 #[test]
 fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
@@ -295,7 +309,9 @@ fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
     let _ahead = ["tiles/50_60.json", "tiles/50_59.json"].map(|path| {
         let raw: serde_json::Value =
             serde_json::from_slice(&ready(files.read(path)).unwrap()).unwrap();
-        graph.add_batch(serde_json::from_value(raw["drive"].clone()).unwrap()).unwrap()
+        graph
+            .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
+            .unwrap()
     });
     let service = sop_world::bus_service::Prepared::prepare(
         index.clone(),

@@ -250,6 +250,39 @@ fn opposing_buses_share_the_missing_width_and_release_after_passing() {
     assert_eq!(bus_meeting_offset(5., -4., 6., 2.8, 0.), None);
 }
 
+/// A slow driver cannot use a gap in the planned lane to push a stranded
+/// car with the front of the physical body. The bumper and lane direction
+/// can differ by nearly a right angle halfway through a turn.
+pub(super) fn at_front_bumper(
+    [dx, dy]: [f64; 2],
+    [fx, fy]: [f64; 2],
+    length: f64,
+    width: f64,
+    radius: f64,
+) -> bool {
+    let ahead = dx * fx + dy * fy - 0.5 * length;
+    let side = ((dx * fy - dy * fx).abs() - 0.5 * width).max(0.);
+    // Use the rounded end of the other body's collision circle. Do not
+    // hold someone leaving an obstacle behind or passing it on the side.
+    ahead >= 0. && ahead * ahead + side * side < (radius + 0.20).powi(2)
+}
+
+#[test]
+fn strazni_turn_keeps_the_stationary_sedan_at_the_vans_bumper() {
+    let delta = [1229.1775620488272 - 1230.0215986144494,
+                 3649.5399060483173 - 3652.962913467563];
+    let (s, c) = (-1.8269852168207341_f64).sin_cos();
+    let van = |p, axis| at_front_bumper(p, axis, 5.2, 2., 0.93);
+    assert!(van(delta, [c, s]));
+    // Looking along the lane instead would miss the sedan.
+    assert!(!van(delta, [-1., -0.03]));
+    assert!(!van(delta, [-c, -s]));
+    assert!(!van([2.5, 0.], [1., 0.]));
+    assert!(!van([3.8, 0.], [1., 0.]));
+    assert!(!van([3.6, 1.8], [1., 0.]));
+    assert!(van([3.6, 1.3], [1., 0.]));
+}
+
 /// Relative closest approach of two Source collision circles during the
 /// physical braking horizon. Ignore separating pairs and limit straight-line
 /// extrapolation through turns. Stationary queues use the normal gap policy.

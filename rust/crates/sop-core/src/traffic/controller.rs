@@ -881,15 +881,23 @@ fn step(
     // A divided tram roadway may be surveyed as one strip of pavement.
     // Ask for the right-hand running line before the first approaching
     // tram forces a stop. The usual obstacle and kerb limits still win.
-    if migrated && a.kerb.is_none() && edge.is_some_and(|e| e.raw().hw == "busway")
+    let carry = edge.is_none() && a.off > 0.2
+        && a.route.legs()[0].turn().is_some_and(|turn| turn < 0.35);
+    if migrated && a.kerb.is_none() && (edge.is_some() || carry)
         && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
-        && let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], right)
+        && {
+            let raw = a.route.head().raw();
+            (!carry && raw.hw == "busway")
+                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some())
+        }
+        && let Some(offset) = rail_aim(a,[here.x,here.y],[hx,hy],if carry{a.off}else{right})
     {
         meeting = offset;
     }
     let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
+    let mut queue_ahead = false;
     let (mut lo, mut hi, mut still_gap, mut still) = (
         f64::NEG_INFINITY,
         f64::INFINITY,
@@ -950,11 +958,31 @@ fn step(
             })
             .transpose()?;
         let vv = o.vx * o.vx + o.vy * o.vy;
+        // A long chassis needs to start aligning with the kerb before
+        // the nearer car-following threshold calls for a full stop.
+        if !queue_ahead && vv < 0.25 && o.kind == ObstacleKind::Car
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && dx * hx + dy * hy > 0.
+            && (dx * hy - dy * hx).abs() < width * 0.5 + o.r
+        {
+            queue_ahead = true;
+        }
         let ov = if vv < 0.08 {
             0.
         } else {
             crate::interaction::distance(o.vx, o.vy)
         };
+        // Passing and jam recovery can drop a loose obstacle from
+        // consideration once its map lane diverges. Do not push another
+        // body on the real bumper during those attempts. A checked
+        // retreat can still back away.
+        if migrated && !crossing_brake && a.speed < 1.5 && ov < 0.3
+            && o.kind == ObstacleKind::Car
+            && oc.is_some_and(|car| car.mode == CarMode::Loose)
+            && external_motion::at_front_bumper([dx,dy],[fx,fy],length,width,o.r)
+        {
+            crossing_brake = true;
+        }
         if migrated && a.controller.taxi.is_some() && !crossing_brake
             && o.kind == ObstacleKind::Car && ov > 1.
             && dx * fx + dy * fy > 0. && (o.vx * fy - o.vy * fx).abs() > 1.
@@ -1240,6 +1268,17 @@ fn step(
             gap = d;
             blocker = Some(o);
         }
+    }
+    // Before braking to rest behind another driver, make use of
+    // surveyed room beside parallel rails. Parked cars and the normal
+    // lateral limit take priority over the suggested offset.
+    if migrated && a.kerb.is_none() && a.bus.is_none() && c.four_wheel().is_some()
+        && edge.is_some_and(|e| !e.raw().oneway) && right >= 0.6
+        && queue_ahead
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && let Some(offset) = rail_aim(a,[here.x,here.y],[hx,hy],right)
+    {
+        meeting = meeting.max(offset);
     }
     a.controller.sides.retain(|k, _| work.seen.contains(k));
     let mut want = clamp(nominal, lo, hi);

@@ -147,6 +147,16 @@ impl Clearance {
     }
 }
 
+// A tram can hold back from a busy crossing with the obstruction on
+// the far side. Only respond to its actual path, not a parallel line.
+const SIGHT: u32 = 30;
+fn on_path(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
+    (1..=SIGHT * 2).any(|n| {
+        let [x, y] = at(f64::from(n) * 0.5);
+        lane.intersects_rail(x, y)
+    })
+}
+
 impl State {
     fn stopped_behind(&self, lane: Corridor, height: f64) -> Option<TramId> {
         self.service
@@ -154,11 +164,12 @@ impl State {
             .iter()
             .find(|tram| {
                 let p = tram.parts[2];
+                let reach = f64::from(SIGHT) + 5.1 + lane.reach() + 4.;
                 if tram.speed > 0.1
                     || tram.dwell > 0.
                     || tram.ghost > 0.
-                    || (p.x - lane.origin()[0]).abs() > 30.
-                    || (p.y - lane.origin()[1]).abs() > 30.
+                    || (p.x - lane.origin()[0]).abs() > reach
+                    || (p.y - lane.origin()[1]).abs() > reach
                     || self
                         .body_height(tram.id, 2)
                         .is_none_or(|h| (height - h).abs() > 1.4)
@@ -166,9 +177,9 @@ impl State {
                     return false;
                 }
                 let start = self.service.front(tram);
-                (1..=34).any(|n| {
-                    let p = self.service.path_at(tram, start + n as f64 * 0.5);
-                    lane.intersects_rail(p.x, p.y)
+                on_path(lane, |distance| {
+                    let p = self.service.path_at(tram, start + distance);
+                    [p.x, p.y]
                 })
             })
             .map(|t| t.id)
@@ -259,11 +270,16 @@ impl State {
                 }
                 let elapsed = step.saturating_sub(request.since);
                 let available = |lane: Corridor| {
-                    let lane = lane.crossing(
-                        self.service.lines().iter().map(|line| line.points.as_slice()),
-                    )?;
-                    (lane.paved(world, 0.) && !self.approaching(lane, height)
-                        && !nearby.blocked(id, lane, 0.)).then_some(lane)
+                    let lane = lane
+                        .crossing(
+                            self.service
+                                .lines()
+                                .iter()
+                                .map(|line| line.points.as_slice()),
+                        )?
+                        .paved_exit(world)?;
+                    (!self.approaching(lane, height) && !nearby.blocked(id, lane, 0.))
+                        .then_some(lane)
                 };
                 request.crossing = choose_exit(c, elapsed, available);
                 if request.crossing.is_none() {
@@ -310,6 +326,46 @@ mod tests {
     };
 
     #[test]
+    fn sight_follows_the_bend_to_the_far_side_of_the_slanska_crossing() {
+        use sop_core::vehicle::{FourWheelClass, profile};
+        let car = Car::from_profile(
+            profile(FourWheelClass::Mini, None).unwrap(),
+            -11428.582340471188,
+            673.9204756641863,
+            0.6194694943211668,
+        )
+        .unwrap();
+        let lane = Corridor::new(&car);
+        let path = [
+            [-11448.30, 681.17],
+            [-11446.35, 680.80],
+            [-11439.54, 678.80],
+            [-11433.93, 676.75],
+            [-11427.86, 674.09],
+            [-11416.50, 667.71],
+        ];
+        let sample = |mut d: f64| {
+            for pair in path.windows(2) {
+                let [x, y] = pair[0];
+                let dx: f64 = pair[1][0] - x;
+                let dy = pair[1][1] - y;
+                let len = dx.hypot(dy);
+                if d <= len {
+                    return [x + dx * d / len, y + dy * d / len];
+                }
+                d -= len;
+            }
+            unreachable!()
+        };
+        assert!(!on_path(lane, |d| sample(d.min(17.))));
+        assert!(on_path(lane, sample));
+        assert!(!on_path(lane, |d| {
+            let [x, y] = sample(d);
+            [x, y + 6.]
+        }));
+    }
+
+    #[test]
     fn prefer_forward_then_check_a_short_cars_reverse_path_after_waiting() {
         let car = Car::new(0., 0., 0.);
         let back = |lane: Corridor| lane.reversing().then_some(lane);
@@ -319,8 +375,11 @@ mod tests {
         assert!(choose_exit(&car, BACKING_DELAY, |_| None).is_none());
         let bus = Car::from_profile(
             sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus, None).unwrap(),
-            0., 0., 0.,
-        ).unwrap();
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap();
         assert!(choose_exit(&bus, BACKING_DELAY, back).is_none());
     }
 
