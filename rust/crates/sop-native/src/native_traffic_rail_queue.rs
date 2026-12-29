@@ -178,7 +178,7 @@ impl Crossing {
         level: i32,
         o: Obstacle,
     ) -> bool {
-        if !matches!(o.kind, ObstacleKind::Car | ObstacleKind::Player)
+        if !matches!(o.kind, ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person)
             || o.car_key == Some(own)
             || o.vx * o.vx + o.vy * o.vy > 3. * 3.
         {
@@ -186,6 +186,10 @@ impl Crossing {
         }
         // The snapshot already contains the full sequence of bumper
         // circles. A truck can block the lane even with its cab clear.
+        // On a split crossing a pedestrian can also be waiting on the
+        // road beyond the second rail. A bus cannot enter if yielding
+        // there would leave its tail on the tracks. Test the same live
+        // footprint and deck as for vehicles, excluding the pavement.
         let r = o.r + self.width * 0.5;
         let mut d = self.first.max(0.);
         loop {
@@ -193,6 +197,9 @@ impl Crossing {
             let dx = o.x - p.at[0];
             let dy = o.y - p.at[1];
             if dx * dx + dy * dy <= r * r {
+                if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
+                    return false;
+                }
                 // Compare against the lane there, not the height of the
                 // driver's front axle some tens of metres up a slope.
                 let Some(z) = o.z else { return true };
@@ -412,6 +419,37 @@ mod tests {
         assert!(hold(car));
         car.x += 5.;
         assert!(!hold(car));
+    }
+
+    #[test]
+    fn olsanska_bus_leaves_the_tracks_free_for_a_pedestrian_on_the_exit() {
+        let world = street();
+        let own = CarKey(90194313219);
+        let gate = |length, width| {
+            Crossing::locate(&lane, &world, 0, length / 2., 7., length, width).unwrap()
+        };
+        let bus = gate(12., 2.59);
+        let car = gate(4.8, 1.9);
+        // Walker 1185 on the first half of the split crossing. A shorter
+        // car can wait clear of the tracks, the bus cannot.
+        let person = Obstacle {
+            x: -465.7997233486146,
+            y: 2570.7559317064824,
+            z: Some(62.390390614437905),
+            kind: ObstacleKind::Person,
+            r: 0.4,
+            car_key: None,
+            ..obstruction()
+        };
+        let blocked = |o| bus.contains(&lane, own, &world, 0, o);
+        assert!(blocked(person));
+        assert!(!car.contains(&lane, own, &world, 0, person));
+        assert!(!blocked(Obstacle { z: Some(68.), ..person }));
+        assert!(!blocked(Obstacle { x: person.x + 3., ..person }));
+        // No release while the second pedestrian is still in the lane.
+        assert!(blocked(Obstacle {
+            x: -468.02583643134284, y: 2572.8684919779867, ..person
+        }));
     }
 
     #[test]
