@@ -896,6 +896,35 @@ the stop. The test uses the ordinary steering, tyres, road mesh and route.
 The separate 176 service test selects its actual line and Švandovo
 divadlo call and loads the approach roads from the game bank.
 
+Two ordinary runs on 365523683 used the same menu departure and High
+setting with 60 Hz simulation and zero draws. Both triggered the physical
+progress watchdog. The times below cover driving.
+
+| From | Run | Served | Last call | Steps | Simulated s | Wall s | Rate |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Spojovací A | `1798559913766-34604` | 14/38 | Hlavní nádraží A | 83,611 | 1,393.517 | 580.096 | 2.402× |
+| Řepy C | `1798559931992-12504` | 3/38 | Slánská A | 24,703 | 411.717 | 128.164 | 3.212× |
+
+Both incomplete duty records showed zero missed calls, zero incidents
+and zero overspeed seconds. The inbound train exchanged passengers at
+both Nákladové nádraží Žižkov platforms (two boarded at A and one alighted at C), cleared
+Olšanské náměstí and stopped 307 m short of Jindřišská. Three oncoming
+cars queued opposite the train on Senovážné náměstí. Outbound the pilot
+reserved a crossing under a bridge. With that captured traffic the
+corrected lookout initially held, then allowed 3.27 m/s at the same
+location while still marking three individual conflicts.
+
+With executable c2755c80c the Slánská comparison
+(`1798561170579-15696` and `1798563186274-15696`) matched all 660
+simulation checkpoints, pilot commands and all 9,850 per-step samples.
+Residency differed at 660 checkpoints and view at two. For 164.167 s
+simulated, the display took 95.849 s (983 frames) and the headless
+replay 90.684 s (zero frames). The raw ratio was 1.057 and the ratio
+net of observation-cache time 1.016. Both used full responses. The traffic and
+installed tile states here already differed from c54c677cb at index 31.
+The first differing driver command between builds was at index 202.
+Rendering parity was measured within each build.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
