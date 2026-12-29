@@ -913,9 +913,16 @@ impl Crowd {
                         p.pause = 1. + q.random(r) * 4.;
                     }
                 }
+                if !red {
+                    p.journey.wait = Default::default();
+                }
                 if red {
                     p.pace = 0.;
-                    if p.journey.gate > 0. { self.make_room(&q, &mut p, dt); }
+                    if p.journey.gate > 0. {
+                        self.make_room(&q, &mut p, dt);
+                    } else if independent {
+                        self.wait_clear_of_lane(&q, &mut p, dt);
+                    }
                     p.stuck = 0.;
                     p.cap = f64::INFINITY;
                 } else if !local {
