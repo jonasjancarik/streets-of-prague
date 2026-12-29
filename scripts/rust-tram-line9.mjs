@@ -158,7 +158,7 @@ export function railProfile(id,trace,pts){
   return {observe,stats};
 }
 
-export function dutySession({call,out,profile,first,stops,wetNight,early}){
+export function dutySession({call,out,profile,first,stops,wetNight,early,miss}){
   const readAuto=()=>{
     const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');
     return existsSync(file)?readFileSync(file):null;
@@ -293,8 +293,21 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     assert(!same[0].rider&&same[0].dwell>0);
     assert.equal(r.takeovers,0);
     assert.equal(r.alightings,1);
-    assert.equal(t.phase,early?'early':'complete');
-    if(early){
+    assert.equal(t.phase,early||miss?'early':'complete');
+    if(miss){
+      assert.equal(t.served,2);
+      assert.equal(t.missed,1);
+      assert.equal(t.halt,first+2);
+      assert.equal(t.incidents,0);
+      assert.equal(t.overspeed_s,0);
+      assert.equal(same[0].halt,first+2);
+      assert(t.calls[0].served&&Number.isInteger(t.calls[0].departure_s));
+      assert(t.calls[1].missed&&!t.calls[1].served);
+      assert.equal(t.calls[1].departure_s,null);
+      assert(t.calls[2].served&&Number.isInteger(t.calls[2].arrival_s));
+      assert.equal(t.calls[2].departure_s,null);
+      assert(t.calls.slice(3).every(c=>!c.served&&!c.missed));
+    }else if(early){
       assert.equal(t.served,0);
       assert.equal(t.missed,0);
       assert.equal(t.halt,first);
@@ -327,7 +340,7 @@ export function dutySession({call,out,profile,first,stops,wetNight,early}){
     for(let page=2;page<=4;page++){
       await ui.click('line9',row(13,.83));
       await waitFor('log',s=>s.trams.runtime.result_page===page,15000);
-      if(!early && ((!first&&[3,4].includes(page)) || page===4))await shot('log-'+page);
+      if(!early && !miss && ((!first&&[3,4].includes(page)) || page===4))await shot('log-'+page);
     }
     await ui.click('line9',row(13,.13));
     await waitFor('log',s=>s.trams.runtime.result_page===3,15000);

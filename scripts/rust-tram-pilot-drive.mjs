@@ -996,7 +996,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(deskOnly)await lens('heated-platform-mirror',-1.18,.393,2.45);
    mirrorCheck();
  }
+ // In the missed-call drill the same train drives past the second
+ // platform without releasing its doors, then hands back at call three.
+ const drill=!!working?.miss;
+ const end=drill?2:stops.length-1;
  for(const [i,[station,name]] of stops.entries()){
+   if(i>end)break;
+   if(drill&&i===1){
+     platforms.push({});
+     continue;
+   }
    if(i>0){
      let waiting=null,still=0,bridge=false,previous=[];
      for(let k=0;k<1100;k++){
@@ -1092,8 +1101,22 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(demand)await click('Automatic');
    if(manual().locked)await capture('interlock-'+i);
    assert(!manual().locked,'door lock '+JSON.stringify(run()));
-   assert.equal(run().served,i+1);
-   assert.equal(run().missed,0);
+   if(drill&&i===0){
+     const {on,off}=s.trams.runtime.passengers;
+     await click('Open');
+     for(let j=0;j<80&&!manual().locked;j++)await advance({},15);
+     assert(manual().locked);
+     await advance({},240);
+     await click('Close');
+     await awaitClosure(180);
+     assert(!manual().locked);
+     assert.equal(s.trams.runtime.passengers.on,on);
+     assert.equal(s.trams.runtime.passengers.off,off);
+     trace('reopened',{name,on,off,served:run().served});
+   }
+   const skipped=Number(drill&&i>1);
+   assert.equal(run().served,i+1-skipped);
+   assert.equal(run().missed,skipped);
    const timing=run().timing;
    assert.equal(timing.call,actor().halt);
    assert.equal(timing.departure_minute,diagram?diagram[i].minute:(booked+[0,1,2,3,6,8][i])%1440,'booked departure at '+name);
@@ -1102,13 +1125,14 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
      assert.equal(actor().halt,working.first+i);
      assert.equal(t.halt,working.first+i);
      assert(t.calls[i].served&&Number.isInteger(t.calls[i].arrival_s));
-     assert.equal(t.served,i+1);
+     assert.equal(t.served,i+1-skipped);
+     assert.equal(t.missed,skipped);
      if(i===stops.length-1)assert.equal(t.phase,'ready');
    }
-   assert.equal(Number.isInteger(timing.last_delta_s),i>0,'departure sample at '+name);
+   assert.equal(Number.isInteger(timing.last_delta_s),i>0&&!skipped,'departure sample at '+name);
    if(routeOnly){
      if(!working || i<stops.length-1)assert(toDeparture()<=0,'premature closure at '+name);
-     if(i>0)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
+     if(i>0&&!skipped)assert(timing.last_delta_s>=0,'early pull-away from '+stops[i-1][1]);
    }
    aboard+=s.trams.runtime.passengers.on-s.trams.runtime.passengers.off;
    const {trip_m,mileage_m}=panel();
@@ -1244,8 +1268,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  }
  if(working){
    trace('track',profile.stats);
-   assert(Math.abs(profile.stats.metres-(stops.at(-1)[0]-stops[0][0]))<=9);
-   assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
+   assert(Math.abs(profile.stats.metres-(stops[end][0]-stops[0][0]))<=9);
+   if(!drill)assert.equal(checkLoad().aboard,0,'clear the saloon before returning the car');
  }
  const overspeed=run().overspeed_s;
  await capture('finished');

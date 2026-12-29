@@ -139,15 +139,17 @@ if(stills)assert(/^--stills=[a-zA-Z0-9-]+(,[a-zA-Z0-9-]+)*$/.test(stills),'provi
 const card=process.argv.find(a=>a.startsWith('--line9='));
 const direction=card?.slice('--line9='.length);
 const early=process.argv.includes('--early');
+const miss=process.argv.includes('--miss');
+assert(!miss||card&&!early&&!wetNight,'--miss requires a separate daytime line 9 working');
 const again=process.argv.includes('--again');
 const prior=process.argv.find(a=>a.startsWith('--prior='));
 assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
 assert(!card||!deskOnly&&!clean&&!process.argv.includes('--pilot'),'line 9 runs from the menu with its HUD visible');
 assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
 const city=!!card||process.argv.includes('--city');
-const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--city','--early','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -161,7 +163,7 @@ if(card){
  // start coordinates, test time, traffic placement or actor injection.
  if(prior)copyFileSync(prior.slice('--prior='.length),dest);
  const line=JSON.parse(readFileSync(resolve(bank,'praha_now','lines.json'))).lines.find(l=>l.ref==='9');
- working=schedule(line,direction);
+ working={...schedule(line,direction),miss};
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
@@ -248,7 +250,7 @@ try{
      while(tailBytes>1048576 && tail.length>1)tailBytes-=tail.shift().length;
    }
  });
- timer=setTimeout(stop,card&&!early?4*3600000:pilot?1500000:600000);
+ timer=setTimeout(stop,card&&!early&&!miss?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}

@@ -416,6 +416,7 @@ is optional. It is checked byte for byte and is never loaded for driving.
 
 ```sh
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --early --again --prior=FOOT_SAVE
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --miss
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --again
 node scripts/rust-tram-duty.mjs BANK --line9=back EXE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
@@ -429,7 +430,10 @@ It uses stop sign artwork when the bank includes `stop-bank-v2`.
 Pass `--city` to a short pilot to use the same options.
 
 The early check exercises pause, handover at the first platform and
-another launch. The other checks follow the entire working. The test
+another launch. The separate `--miss` drill reopens the doors at the
+first stop, passes the second without serving it and hands over at the
+third. It requires two served calls and a single miss with no recorded
+departure. The other checks follow the entire working. The test
 driver reads the same limits, tram sections and road actors on every
 approach. It uses normal drive inputs and pointer actions. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
