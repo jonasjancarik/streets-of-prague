@@ -462,6 +462,8 @@ impl Renderer {
         Ok(())
     }
     pub fn clear_river_boats(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Boat, []);
         if let Some(f) = &mut self.river_boats {
             f.input.clear();
             f.rows.clear();
@@ -586,6 +588,12 @@ impl Renderer {
             .filter(|i| matches!(i.part, Part::Wake))
             .count();
         f.status.draws = f.draws.len();
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Boat, input.iter().filter_map(|i| {
+            if !matches!(i.part, Part::Body { .. }) { return None; }
+            let bounds = s.metadata.models[i.page(s).ok()?].bounds;
+            Some(crate::dlss_nr::Actor::from_world(i.boat as u64, 0, i.model, bounds))
+        }));
         Ok(())
     }
 }

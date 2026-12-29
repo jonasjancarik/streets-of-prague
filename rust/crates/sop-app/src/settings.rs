@@ -50,11 +50,13 @@ pub enum Page {
     Population,
     Quality,
     Image,
+    Neural,
     Effects,
     SlowOffer,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
+    Neural, NrModel, NrProfile, NrIntensity, NrStructure, NrTone, NrSkin, NrReset,
     Overview, Fullscreen, SavePreset, LoadPreset,
     GraphicsMode,
     Classic,
@@ -226,6 +228,7 @@ impl Edit {
 pub enum Action {
     ToggleFullscreen, SavePreset, LoadPreset,
     SaveGraphicsMode(bool),
+    Neural(Neural),
     Ignored,
     Consumed,
     Edit(Edit),
@@ -402,7 +405,10 @@ enum Draft {
     /// A street setting and its position among that row's choices.
     Street(Row, u8),
 }
+mod neural;
+pub use neural::Neural;
 pub struct Panel {
+    neural: Option<Neural>,
     // The running renderer and the choice stored for the next launch.
     graphics_mode: Option<(bool, bool)>,
     web_differs: bool,
@@ -423,6 +429,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            neural: None,
             graphics_mode: None,
             web_differs: false,
             touch_drive: None,
@@ -470,6 +477,7 @@ fn order(page: Page) -> &'static [Row] {
         Page::Roofs => &ROOF_ORDER,
         Page::Population=>&POPULATION_ORDER,
         Page::Quality=>&QUALITY_ORDER,
+        Page::Neural => &[Row::NrModel, Row::NrProfile, Row::NrIntensity, Row::NrStructure, Row::NrTone, Row::NrSkin, Row::NrReset, Row::Back],
         Page::Image=>&IMAGE_ORDER,
         Page::Effects=>&EFFECTS_ORDER,
         Page::SlowOffer=>&[Row::KeepLevel,Row::SwitchAuto],
@@ -488,6 +496,7 @@ fn parent(page: Page) -> Option<(Page, Row)> {
         Page::Materials => (Page::Graphics, Row::Surfaces),
         Page::Roofs => (Page::Graphics, Row::RoofControls),
         Page::Population => (Page::Graphics, Row::PopulationControls),
+        Page::Neural => (Page::Image, Row::Neural),
         Page::Image => (Page::Graphics, Row::ImageQuality),
         Page::Effects => (Page::Graphics, Row::Effects),
     })
@@ -502,6 +511,7 @@ fn opens(row: Row) -> Option<Page> {
         Row::Surfaces => Page::Materials,
         Row::RoofControls => Page::Roofs,
         Row::PopulationControls => Page::Population,
+        Row::Neural => Page::Neural,
         Row::ImageQuality => Page::Image,
         Row::Effects => Page::Effects,
         _ => return None,
@@ -552,7 +562,17 @@ impl Panel {
         }
         editable(row, snapshot)
     }
+    pub fn neural(&self) -> Option<Neural> { self.neural }
+    pub fn expose_neural(&mut self, value: Neural) {
+        if value.valid() {
+            self.neural = Some(value);
+            self.cache = None;
+        }
+    }
     fn order(&self) -> &'static [Row] {
+        if self.page == Page::Image && self.neural.is_some() {
+            return &[Row::Antialiasing, Row::Neural, Row::TextureFiltering, Row::TextureResolution, Row::StreamingMemory];
+        }
         if self.page == Page::Overview && self.graphics_mode.is_some() {
             return &[Row::GraphicsMode, Row::Levels, Row::Sharpness, Row::Fullscreen,
                 Row::Graphics, Row::SavePreset, Row::LoadPreset];
@@ -714,6 +734,7 @@ impl Panel {
             return Action::Consumed;
         }
         match row {
+            Row::NrModel | Row::NrProfile | Row::NrIntensity | Row::NrStructure | Row::NrTone | Row::NrSkin | Row::NrReset => self.neural.map_or(Action::Consumed, |n| n.change(row, step)),
             Row::SavePreset if step == 0 => Action::SavePreset,
             Row::LoadPreset if step == 0 => Action::LoadPreset,
             Row::Fullscreen if on_off(g.fullscreen.unwrap_or(false), step).is_some() => Action::ToggleFullscreen,
@@ -899,6 +920,9 @@ impl Panel {
     /// and not applied yet.
     fn shown(&self, row: Row, s: Snapshot) -> (&'static str, &'static str) {
         let g = s.graphics;
+        if matches!(row, Row::Neural | Row::NrModel | Row::NrProfile | Row::NrIntensity | Row::NrStructure | Row::NrTone | Row::NrSkin | Row::NrReset) {
+            return (cell(row, s, None, None).0, self.neural.map_or("", |n| n.value(row)));
+        }
         match (row, self.draft) {
             (Row::GraphicsMode, _) => ("Graphics mode", if self.graphics_mode.is_some_and(|(_, saved)| saved) { "Enhanced" } else { "Classic" }),
             (Row::Classic | Row::Enhanced, draft) => {
@@ -955,7 +979,7 @@ impl Panel {
                 };
                 if picked == choice { " [o]" } else { " [ ]" }
             }
-            Row::SavePreset | Row::LoadPreset => " [!]",
+            Row::NrReset | Row::SavePreset | Row::LoadPreset => " [!]",
             Row::Apply if g.applying.is_some() || matches!(self.draft, Some(Draft::Level(_) | Draft::Mode(_))) => " [!]",
             Row::Apply => " [-]",
             Row::KeepLevel | Row::SwitchAuto | Row::Back => "",
@@ -1053,6 +1077,7 @@ fn title(page: Page) -> &'static str {
         Page::Materials => "Streets and surfaces",
         Page::Roofs => "Roofs, trees and lights",
         Page::Population => "People and traffic",
+        Page::Neural => "DLSS 5 NR",
         Page::Image => "Image quality",
         Page::Effects => "Effects and water",
         Page::SlowOffer => "The game is running slowly",
@@ -1146,6 +1171,14 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         Row::SavePreset => ("Save preset", if g.has_preset {"Replace saved"} else {""}),
         Row::LoadPreset => ("Load preset", if g.has_preset {""} else {"Empty"}),
         Row::Graphics => ("Advanced settings",""),
+        Row::Neural => ("DLSS 5 NR", ""),
+        Row::NrModel => ("Model", ""),
+        Row::NrProfile => ("Profile", ""),
+        Row::NrIntensity => ("Intensity", ""),
+        Row::NrStructure => ("Surface detail", ""),
+        Row::NrTone => ("Local tone", ""),
+        Row::NrSkin => ("Skin detail", ""),
+        Row::NrReset => ("Reset strengths", ""),
         Row::ImageQuality => ("Image quality",""),
         Row::ShadowControls => ("Shadows and reflections",""),
         Row::Surfaces => ("Streets and surfaces",""),
@@ -1217,6 +1250,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::Minimap | Row::Tunnels | Row::CrashSlowMo | Row::TouchDrive | Row::Statistics) { return false; }
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
+        Row::Neural | Row::NrModel | Row::NrProfile | Row::NrIntensity | Row::NrStructure | Row::NrTone | Row::NrSkin | Row::NrReset => true,
         Row::Overview => true,
         Row::Fullscreen => s.graphics.fullscreen.is_some() && !s.graphics.ground_preparing,
         Row::SavePreset | Row::LoadPreset => !s.graphics.ground_preparing && s.graphics.applying.is_none()
@@ -1302,6 +1336,14 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::TouchDrive => "Stick only: pull back to brake, let go to coast.",
         Row::Statistics => "Sends totals about play and performance, without your place on the map.",
         Row::KeepLevel | Row::SwitchAuto => "Auto lowers the graphics when the game slows down.",
+        Row::Neural => "Adjust neural rendering before the HUD.",
+        Row::NrModel => "Changing models may briefly pause rendering.",
+        Row::NrProfile => "Choose a profile or adjust the values below.",
+        Row::NrIntensity => "Overall strength of neural rendering.",
+        Row::NrStructure => "Adjust fine surface texture.",
+        Row::NrTone => "Adjust local light and contrast.",
+        Row::NrSkin => "Strength of skin detail on faces.",
+        Row::NrReset => "Set all four strengths to 100%.",
         Row::ImageQuality => "Smooth edges, textures and memory.",
         Row::ShadowControls => "Shadows from the sun and street lamps, and reflections on cars.",
         Row::Surfaces => "Weathering, relief, grass and how far streets are drawn.",
@@ -1351,6 +1393,24 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         return en;
     }
     match en {
+        "Adjust neural rendering before the HUD." => "Úprava obrazu před vykreslením rozhraní.",
+        "Changing models may briefly pause rendering." => "Změna modelu může na chvíli zastavit obraz.",
+        "Profile" => "Profil",
+        "Choose a profile or adjust the values below." => "Vyber profil nebo uprav hodnoty níže.",
+        "Intensity" => "Intenzita",
+        "Overall strength of neural rendering." => "Celková síla efektu.",
+        "Surface detail" => "Detaily povrchů",
+        "Adjust fine surface texture." => "Upraví jemné detaily povrchů.",
+        "Local tone" => "Lokální tónování",
+        "Adjust local light and contrast." => "Upraví místní jas a kontrast.",
+        "Skin detail" => "Detaily tváří",
+        "Strength of skin detail on faces." => "Síla úprav detailů pokožky na tvářích.",
+        "Reset strengths" => "Obnovit hodnoty",
+        "Set all four strengths to 100%." => "Nastaví všechny čtyři hodnoty na 100 %.",
+        "Subtle" => "Jemný",
+        "Natural" => "Přirozený",
+        "Realistic" => "Realistický",
+        "Maximum" => "Maximální",
         "Keep these settings"=>"Nechat nastavení",
         "Switch to Auto"=>"Přepnout na Auto",
         "Streaming memory" => "Paměť pro načítání okolí",

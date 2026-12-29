@@ -93,7 +93,7 @@ export function pairs(runs) {
 }
 
 export function report({ settings, builds, runs, comparisons, complete }) {
-  const control = (!settings.emissiveVoxels || settings.voxelControl) && !settings.solsticeFull && !settings.solsticeGi && builds.baseline.hash === builds.candidate.hash &&
+  const control = !settings.dlssNr && (!settings.emissiveVoxels || settings.voxelControl) && !settings.solsticeFull && !settings.solsticeGi && builds.baseline.hash === builds.candidate.hash &&
     builds.baseline.shopTextures === builds.candidate.shopTextures;
   const lines = [
     settings.startupFrames ? '# Native startup comparison' : settings.shopView ? '# Native stationary shop comparison' : '# Native walking comparison',
@@ -102,6 +102,8 @@ export function report({ settings, builds, runs, comparisons, complete }) {
       settings.windowSpill ? 'Emissive voxels on both sides, painted pool versus pane lighting at eye height' :
       settings.emissiveVoxels && (settings.voxelControl ? 'Native GI on both sides' : 'Native GI on both sides, emissive voxels on candidate at eye height'),
       settings.solsticeFull && 'Solstice full renderer (' + settings.solsticeFull + ') with simplified assets. Unequal workloads.',
+      settings.nrVsWorker ? 'Vulkan NR 310.8 worker versus 310.9.16 in-process ' + settings.nrVsWorker :
+        settings.dlssNr && 'Vulkan on both runs, DLSS NR before HUD on candidate only',
       settings.solsticeGi && 'Solstice screen GI on candidate only', settings.reflections && 'wet surfaces ' + settings.reflections,
       settings.ao && 'ambient shading ' + settings.ao, settings.trams && 'trams on', settings.river && 'river services on'].filter(Boolean).join(' · '),
     '',
@@ -135,5 +137,38 @@ export function report({ settings, builds, runs, comparisons, complete }) {
     lines.push(`- ${p.hour}h ${p.view} (${p.baseline}, ${p.candidate}) — ${delta}`);
   }
   lines.push('', 'See [the run data](results.json) for source paths, hashes, sample counts and frame ranges. GPU timings require 95% sample coverage.');
+  if (settings.dlssNr) {
+    if (complete && settings.mode === 'thorough') {
+      lines.push('', '## DLSS NR walking frame rates', '',
+        'Each rate divides the total rendered frames by the total time in the two matching walks. The table excludes startup. Both orders must pass the route and population checks.', '',
+        settings.nrVsWorker ? '| Hour | View | Worker (FPS) | In-process ' + settings.nrVsWorker + ' (FPS) | Change |' :
+          '| Hour | View | Without NR (FPS) | With NR (FPS) | Change |',
+        '|---:|---|---:|---:|---:|');
+      for (const hour of settings.hours) for (const view of settings.views) {
+        const group = comparisons.filter(p => p.hour === hour && p.view === view);
+        const rate = role => {
+          const windows = runs.filter(r => r.hour === hour && r.role === role)
+            .flatMap(r => r.windows.filter(w => w.view === view));
+          if (windows.length !== 2 || windows.some(w => !(w.frames > 0 && w.seconds > 0))) return null;
+          return windows.reduce((n, w) => n + w.frames, 0) / windows.reduce((s, w) => s + w.seconds, 0);
+        };
+        const a = rate('baseline'), b = rate('candidate');
+        const valid = a && b && group.length === 2 && group.every(p => !p.reason);
+        lines.push(valid
+          ? `| ${hour} | ${view} | ${a.toFixed(1)} | ${b.toFixed(1)} | ${ms(100 * (b / a - 1))}% |`
+          : `| ${hour} | ${view} | — | — | inconclusive |`);
+      }
+    }
+    lines.push('', '## DLSS NR GPU time', '',
+      'Vulkan timestamps span the model evaluation. These samples cover the whole session after the first evaluation, including camera changes. The walking windows above measure the whole game.', '');
+    for (const run of runs.filter(r => settings.nrVsWorker || r.role === 'candidate')) {
+      if (!run.nrGpu?.length) lines.push(`- ${run.name} has no worker timestamps.`);
+      for (const g of run.nrGpu ?? []) {
+        const valid = g.frames / (g.frames + g.dropped) >= .95 && !g.clipped;
+        const times = valid ? `p50 ${ms(g.p50)} ms and p95 ${ms(g.p95)} ms` : 'insufficient timestamp coverage';
+        lines.push(`- ${run.name} recorded ${g.frames} evaluations with ${times} (${g.dropped} skipped, ${g.clipped} clipped).`);
+      }
+    }
+  }
   return lines.join('\n') + '\n';
 }

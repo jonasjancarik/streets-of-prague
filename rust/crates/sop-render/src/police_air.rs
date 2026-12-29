@@ -461,6 +461,8 @@ impl Renderer {
         })
     }
     pub fn clear_police_air(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Aircraft, []);
         if let Some(ready) = &mut self.police_air {
             ready.rows.clear();
             ready.draws.clear();
@@ -552,17 +554,12 @@ impl Renderer {
         ready.rows.clear();
         ready.draws.clear();
         ready.ids.clear();
+        #[cfg(windows)]
+        let nr_input = input.clone();
         for instance in input {
             let h = instance.pose;
             let page = source.page(instance.street && !h.wrecked);
-            let body =
-                glam::DMat4::from_translation(glam::DVec3::new(h.point[0], h.z, -h.point[1]))
-                    * glam::DMat4::from_quat(glam::DQuat::from_euler(
-                        glam::EulerRot::YZX,
-                        h.heading,
-                        h.pitch,
-                        h.roll,
-                    ));
+            let body = body_transform(h);
             for group in &page.groups {
                 let disc = group.part == 0 && group.transparent && group.basic;
                 if h.wrecked && (group.part != 0 || disc) {
@@ -628,8 +625,21 @@ impl Renderer {
             .sequence
             .checked_add(1)
             .context("police air draw sequence")?;
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Aircraft, nr_input.map(|i| {
+            let bounds = source.page(i.street && !i.pose.wrecked).bounds;
+            let id = (u64::from(i.key.epoch) << 32) | u64::from(i.key.serial);
+            crate::dlss_nr::Actor::from_world(id, i.key.domain as usize, body_transform(i.pose).to_cols_array_2d(), bounds)
+        }));
         Ok(())
     }
+}
+
+fn body_transform(h: Pose) -> glam::DMat4 {
+    glam::DMat4::from_translation(glam::DVec3::new(h.point[0], h.z, -h.point[1]))
+        * glam::DMat4::from_quat(glam::DQuat::from_euler(
+            glam::EulerRot::YZX, h.heading, h.pitch, h.roll,
+        ))
 }
 
 fn paint(domain: Domain, wrecked: bool, painted: u8, transparent: bool) -> [f32; 4] {

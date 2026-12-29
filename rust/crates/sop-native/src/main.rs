@@ -82,6 +82,8 @@ mod native_urgent;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_surface;
+#[cfg(windows)]
+mod native_nr;
 mod native_police_gpu;
 mod native_contact_audio;
 mod native_controlled_view;
@@ -754,6 +756,12 @@ struct Options {
     /// Explicit backend for matched presentation profiles. Auto keeps wgpu defaults.
     #[arg(long,default_value="auto",value_parser=["auto","vulkan","dx12"])]
     gpu_backend: String,
+    /// Windows Vulkan Neural Rendering before HUD. Defaults to the legacy worker.
+    #[arg(long)]
+    dlss_nr: bool,
+    /// Run signed Neural Rendering on this device instead of using the worker.
+    #[arg(long, requires="dlss_nr", value_parser=["full","lite","saved"])]
+    dlss_nr_preset: Option<String>,
     /// Include debug information in shader builds (DX12 skips optimization).
     /// Backend and indirect-call validation stay enabled in either mode.
     #[arg(long,default_value_t=cfg!(debug_assertions))]
@@ -3771,6 +3779,16 @@ impl App {
             self.statistics.edit(edit);
         }
         match action {
+            Action::Neural(value) => {
+                #[cfg(all(windows, feature="nr-direct"))]
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.renderer.configure_direct_nr(value.preset, value.strengths)?;
+                    self.settings_panel.expose_neural(value);
+                    self.settings_receipt = Some(self.audio_preferences.set_neural(value));
+                }
+                #[cfg(not(all(windows, feature="nr-direct")))]
+                let _ = value;
+            }
             Action::ToggleFullscreen => self.toggle_fullscreen(),
             Action::SavePreset => self.settings_receipt = Some(self.audio_preferences.save_quality_preset()),
             Action::LoadPreset => self.apply_level(sop_app::persistence::graphics::Choice::Custom),
@@ -3901,6 +3919,7 @@ impl App {
             "selected":self.settings_panel.selected(),
             "page":self.settings_panel.page(),
             "rows":self.settings_panel.listed(),
+            "neural":self.settings_panel.neural(),
             "graphics":self.graphics_status(),
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
@@ -7198,6 +7217,10 @@ impl App {
                 wgpu::Dx12UseFrameLatencyWaitableObject::None;
         }
         let instance = wgpu::Instance::new(descriptor);
+        #[cfg(windows)]
+        let dlss_nr = self.options.dlss_nr;
+        #[cfg(all(windows,feature="nr-direct"))]
+        let nr_settings = self.settings_panel.neural();
         let size = window.inner_size();
         let device_ratio=window.scale_factor();
         let target_inputs=(||->Result<_>{
@@ -7209,7 +7232,7 @@ impl App {
             } else {
                 resolution.extent(display, device_ratio)?
             };
-            let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
+            let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?.with_nr(extent,self.options.dlss_nr))).transpose()?}else{None};
             let auxiliary=if source_lighting{self.streaming.as_ref().map(|stream|native_graphics_settings::AuxiliaryCredit::reserve(&stream.cache,sop_render::manual_quality::auxiliary_quote(render_samples,prepare_post,prepare_ambient,prepare_river)?,if prepare_ambient{sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES as usize}else{0})).transpose()?}else{None};
             let metrics=if source_lighting{self.streaming.as_ref().map(|stream|native_auto_metrics::Metrics::new(&stream.cache)).transpose()?}else{None};
             Ok((resolution,extent,credit,render_samples,auxiliary,metrics))
@@ -7286,10 +7309,18 @@ impl App {
                         || !mesh.double_sided.is_empty()
                         || !mesh.visibility.is_empty());
                 let empty_mesh = sop_world::Mesh::default();
-                let mut renderer = Renderer::new(
-                    &instance, Some(&surface),
-                    if resident_pages { &empty_mesh } else { mesh }, profile,
-                ).await?;
+                let base_mesh = if resident_pages { &empty_mesh } else { mesh };
+                #[cfg(windows)]
+                let mut renderer = Renderer::new_with_nr_device(&instance, Some(&surface), base_mesh, profile, dlss_nr).await?;
+                #[cfg(windows)]
+                if dlss_nr { renderer.enable_dlss_nr(Box::new(native_nr::Bridge::default())); }
+                #[cfg(all(windows,feature="nr-direct"))]
+                if let Some(n) = nr_settings {
+                    renderer.use_direct_nr(n.preset.unwrap_or(2))?;
+                    renderer.configure_direct_nr(n.preset, n.strengths)?;
+                }
+                #[cfg(not(windows))]
+                let mut renderer = Renderer::new(&instance, Some(&surface), base_mesh, profile).await?;
                 stage("gpu_device_base");
                 if generation==0 && streamed {
                     let _=proxy.send_event(Event::ColdAdapter(renderer.adapter.clone()));
@@ -8249,9 +8280,16 @@ impl App {
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
         let (width, height) = (gpu.config.width, gpu.config.height);
+        #[cfg(windows)]
+        let mut nr_picture=None;
         let (texture, capture_format, source_capture_target, capture_draw) = if r.source_scene().is_some() {
             let extent = gpu.render_extent()?;
             let target=gpu.source_target.as_ref().context("capture actual current Source target unavailable")?;
+            #[cfg(windows)]
+            if self.options.dlss_nr && !r.dlss_nr_status().is_some_and(|s| s.suspended) && !clean && feedback.is_none() && std::env::var_os("SOP_NR_CAPTURE").is_some() {
+                let stream=self.streaming.as_ref().context("paired NR capture needs the streamed scene")?;
+                nr_picture=Some(native_nr::Picture::arm(r,&stream.cache,[extent.width(),extent.height()])?);
+            }
             let texture = r.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("encoded source capture UNORM"),
                 size: wgpu::Extent3d {
@@ -8439,6 +8477,8 @@ impl App {
         };
         record["all_street_chunks"]=all_street_chunks.into();
         record["hud_omitted"]=(!overlays.hud()).into();
+        #[cfg(windows)]
+        if let Some(pair)=nr_picture {record["dlss_nr"]=pair.write(r,path)?;}
         record["photo"]=self.photo_status();
         record["metro_trip"]=self.metro_trip_status();record["police"]=self.police_status();record["player_air"]=self.player_air_status();record["medical"]=self.medical_status();record["refuse"]=self.refuse_status();record["heavy_roads"]=self.heavy_road_status();record["fire"]=self.fire_status();
         record["lane_assist"]=self.lane_assist.status();record["satnav"]=self.satnav_status();record["navigation_map"]=self.navigation_map_status();record["navigation_line"]=self.navigation_line.status();record["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);record["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));record["navigation_indicators"]=self.navigation_indicators_status();
@@ -8634,6 +8674,10 @@ impl App {
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
         status["cutaway"]=self.cutaway_status();
         status["resolution"]=self.sharpness_status();
+        #[cfg(windows)]
+        if let Some(nr)=self.gpu.as_ref().and_then(|g|g.renderer.dlss_nr_status()){
+            status["dlss_nr"]=serde_json::json!(nr);
+        }
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
         status["river_mirror"]=self.river_status();
@@ -15413,6 +15457,12 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         )
         .init();
     let mut options = Options::parse();
+    if options.dlss_nr {
+        anyhow::ensure!(options.dlss_nr_preset.is_none() || cfg!(feature="nr-direct"), "Direct NR presets require a build with --features nr-direct");
+        anyhow::ensure!(cfg!(windows) && options.gpu_backend != "dx12", "--dlss-nr requires Windows Vulkan");
+        options.gpu_backend = "vulkan".into();
+        options.source_lighting = true;
+    }
     if options.scripted {
         tracing::debug!(target: "sop_physics::wall_contact",
             "controlled lateral contact tracing enabled");
@@ -16148,6 +16198,14 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
+    #[cfg(all(windows,feature="nr-direct"))]
+    if let Some(mode) = app.options.dlss_nr_preset.as_deref() {
+        let mut nr = app.audio_preferences.neural().unwrap_or(sop_app::settings::Neural {
+            preset: Some(2), strengths: [100; 4],
+        });
+        if mode != "saved" { nr.preset = Some(if mode == "full" { 1 } else { 2 }); }
+        app.settings_panel.expose_neural(nr);
+    }
     if app.options.stream && app.options.source_atmosphere && app.options.save_dir.is_some() {
         app.settings_panel.expose_graphics_mode(enhanced, enhanced);
     }

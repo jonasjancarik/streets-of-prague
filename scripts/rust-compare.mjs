@@ -2,6 +2,7 @@
 // node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --mode quick
 // node scripts/rust-compare.mjs --baseline old.exe --candidate new.exe --startup-only --trams --river
 // node scripts/rust-compare.mjs --baseline old.exe --control --mode thorough --hours 14,22
+// node scripts/rust-compare.mjs --baseline game.exe --candidate game.exe --dlss-nr --mode quick
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -28,6 +29,8 @@ export function plan(args) {
     quality: string, map: string, assets: string, 'baseline-assets': string, weather: string, reflections: string, ao: string, fov: string,
     trams: { type: 'boolean' }, river: { type: 'boolean' }, 'gpu-backend': string, 'startup-only': { type: 'boolean' },
     'solstice-gi': { type: 'boolean' },
+    'dlss-nr': { type: 'boolean' },
+    'nr-vs-worker': string,
     'emissive-voxels': { type: 'boolean' },
     'window-spill': { type: 'boolean' },
     'window-shadows': { type: 'boolean' },
@@ -60,6 +63,18 @@ export function plan(args) {
     'gpu-backend': sceneBackend(o['gpu-backend']),
     life: true, weather, reflections: o.reflections, ao: o.ao, trams: Boolean(o.trams || places[spot].trams), season: 175 };
   const fov = walkingLens(o.fov ?? places[spot].fov);
+  if (o['nr-vs-worker'] !== undefined) {
+    assert(o['dlss-nr'] && ['full', 'lite'].includes(o['nr-vs-worker']), 'Use --dlss-nr --nr-vs-worker full or lite');
+    settings.nrVsWorker = o['nr-vs-worker'];
+  }
+  if (o['dlss-nr']) {
+    assert(!o.control && !startupFrames && settings['gpu-backend'] !== 'dx12',
+      'NR requires a Vulkan walking comparison with a candidate');
+    assert(!o['baseline-assets'] && !o['emissive-voxels'] && !o['solstice-gi'] && !o['solstice-full'],
+      'Keep the same assets and lighting in both NR runs');
+    settings.dlssNr = true;
+    settings['gpu-backend'] = 'vulkan';
+  }
   if (o['window-shadows']) {
     assert(o['emissive-voxels'] && o['shop-view'] && !o.control && !o['window-spill'], 'Compare window shadows separately from window spill');
     settings.windowShadows = true;
@@ -196,6 +211,12 @@ async function driveViews(call, ctx) {
     }
     const shot = name + '-' + view + '.png';
     await call({ op: 'capture', path: join(out, shot) });
+    if (settings.nrVsWorker) {
+      const state = read(join(out, name + '-' + view + '.json')).shared_lighting.dlss_nr;
+      assert(state?.active && !state.failed && state.extent.join('x') === settings.size, 'NR inactive or scaled');
+      const preset = ctx.role === 'baseline' ? null : settings.nrVsWorker === 'full' ? 1 : 2;
+      assert.equal(state.direct_preset ?? null, preset, 'Wrong NR mode');
+    }
     await delay(1000);
     if ((settings.emissiveVoxels || ctx.editions) && !settings.shopView) {
       // The first steps can cross a streaming boundary. Exercise the path
@@ -243,7 +264,11 @@ async function run(ctx) {
   const save = join(out, name + '-save'), metrics = join(out, name + '-metrics.json');
   const [width,height] = settings.size.split('x');
   const { port, args } = await sceneLaunch({ save, metrics, place, hour, set, options: settings, width, height, quality: settings.quality });
+  const nr = settings.dlssNr && (Boolean(settings.nrVsWorker) || ctx.role === 'candidate');
+  if (nr) args.push('--dlss-nr');
+  if (settings.nrVsWorker && ctx.role === 'candidate') args.push('--dlss-nr-preset', settings.nrVsWorker);
   const child = spawn(build.path, args, { cwd: root, windowsHide: true, env: { ...process.env,
+    ...(nr ? { SOP_NR_TIMINGS: '1' } : {}),
     ...(settings.emissiveVoxels ? {
       SOP_PROBE_GI: '1', SOP_SOLSTICE_GI: '0', SOP_LOCAL_LIGHT: 'on', SOP_FULL: 'off',
       SOP_EMISSIVE_VOXELS: settings.windowShadows || settings.windowSpill || (!settings.voxelControl && ctx.role === 'candidate') ? '1' : '0',
@@ -277,6 +302,13 @@ async function run(ctx) {
         if (ended) throw Error(log.slice(-900));
         return log.includes('Solstice full frame');
       };
+      if (nr) {
+        const until = Date.now() + 150_000;
+        while (!log.includes('DLSS NR Vulkan pre-HUD frame')) {
+          if (ended || log.includes('DLSS NR disabled') || Date.now() > until) throw Error('NR did not start in ' + name);
+          await delay(200, undefined, { signal: deadline });
+        }
+      }
       windows = await driveViews(call, ctx);
       await call({ op: 'shutdown' });
     }
@@ -289,6 +321,10 @@ async function run(ctx) {
     writeFileSync(join(out, name + '.log'), log);
   }
   assert.deepEqual(buildStamp(build.path), build, 'Binary or shop textures changed during run');
+  if (settings.dlssNr) {
+    assert.equal(log.includes('DLSS NR Vulkan pre-HUD frame'), nr, 'NR activation mismatch in ' + name);
+    assert(!/DLSS NR disabled|uncaptured GPU error|DeviceLost/.test(log), 'NR failed in ' + name);
+  }
   if (settings.solsticeGi) assert.equal(log.includes('Solstice screen GI active'), ctx.role === 'candidate',
     'Solstice activation mismatch in ' + name);
   const trace = read(metrics);
@@ -323,7 +359,10 @@ async function run(ctx) {
     }), 'No Solstice geometry during ' + w.view);
   }
   assert.equal(trace.metadata.data_built, ctx.inputs.map.built, 'Unexpected map edition');
+  const nrGpu = [...log.matchAll(/NR GPU session frames=(\d+) p50_ms=([\d.]+) p95_ms=([\d.]+) dropped=(\d+) clipped=(\d+)/g)]
+    .map(([, frames, p50, p95, dropped, clipped]) => ({ frames: +frames, p50: +p50, p95: +p95, dropped: +dropped, clipped: +clipped }));
   return { name, role: ctx.role, hour, adapter: trace.metadata.adapter, present: trace.metadata.present, startup: startup(trace, settings),
+    ...(nr ? { nrGpu } : {}),
     usedShopTextures: log.includes('using prebuilt shop textures'),
     windows: windows.map(w => measure(trace, w, settings)) };
 }
@@ -345,6 +384,7 @@ async function main() {
   }
   const baseline = buildStamp(o.baseline);
   const builds = { baseline, candidate: o.control ? baseline : buildStamp(o.candidate) };
+  if (settings.dlssNr) assert.deepEqual(builds.baseline, builds.candidate, 'Use one binary for the NR comparison');
   if (settings.emissiveVoxels) assert.deepEqual(builds.baseline, builds.candidate, 'Use the same binary for the voxel comparison');
   const result = { settings, builds, set, editions, inputs, place, started: new Date().toISOString(), runs: [], comparisons: [], complete: false };
   if (o['dry-run']) { console.log(JSON.stringify({ ...result, plan: runs }, null, 2)); return; }

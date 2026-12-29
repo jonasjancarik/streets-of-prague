@@ -630,6 +630,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlss_wgpu"
+version = "6.0.1"
+dependencies = [
+ "anyhow",
+ "ash",
+ "cc",
+ "wgpu",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3360,11 +3370,14 @@ name = "sop-render"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ash",
  "bytemuck",
+ "dlss_wgpu",
  "glam 0.30.9",
  "half",
  "image",
  "js-sys",
+ "ring",
  "serde",
  "serde_json",
  "sop-core",

@@ -712,9 +712,16 @@ impl Renderer {
             self.queue
                 .write_buffer(&p.poses, 0, bytemuck::cast_slice(&p.rows));
         }
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Fire, input.iter().map(|i| {
+            let bounds = source.metadata.pages[usize::from(i.street)].part.bounds;
+            crate::dlss_nr::Actor::new(i.id.encoded(), 0, i.pose.model, bounds.map(|p| p.map(|x| x as f32)))
+        }));
         Ok(())
     }
     pub fn clear_fire_engines(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Fire, []);
         if let Some(p) = &mut self.fire_service {
             p.rows.clear();
             p.ids.clear();

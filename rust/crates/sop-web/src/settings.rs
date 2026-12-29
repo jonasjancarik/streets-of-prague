@@ -682,7 +682,7 @@ impl<S: Storage> Settings<S> {
                 Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::CancelLevel
-            | Action::ToggleFullscreen | Action::SaveGraphicsMode(_)
+            | Action::Neural(_) | Action::ToggleFullscreen | Action::SaveGraphicsMode(_)
             | Action::Consumed
             | Action::Ignored => Applied::default(),
         }

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 [features]
 default = ["rapier-physics"]
+nr-direct = ["sop-render/nr-direct"]
 compat = ["sop-app/compat", "sop-world/compat"]
 rapier-physics = ["dep:rapier3d-f64", "dep:sop-physics"]
 # Keep obsolete pre-integration source embeddings explicitly selectable.

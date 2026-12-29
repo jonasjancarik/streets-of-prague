@@ -745,3 +745,39 @@ fn overview_shows_real_pixels_and_only_offers_load_after_saving() {
     assert!(!QUALITY_ORDER.contains(&Row::Level(Choice::Custom)));
     assert_eq!(next_graphics_choice(Choice::Custom),Choice::Auto);
 }
+
+#[test]
+fn neural_controls_are_opt_in_and_keep_faces_strong() {
+    let mut p = at(Page::Image, Row::Antialiasing);
+    assert!(!p.listed().contains(&Row::Neural));
+    let mut n = Neural { preset: Some(2), strengths: [100; 4] };
+    p.expose_neural(n);
+    select(&mut p, Row::Neural);
+    assert_eq!(p.input(Key::Activate, snap()), Action::Consumed);
+    assert_eq!(p.page(), Page::Neural);
+    for mode in [Some(1), None, Some(2)] {
+        n.preset = mode;
+        assert_eq!(p.input(Key::Activate, snap()), Action::Neural(n));
+        p.expose_neural(n);
+    }
+    select(&mut p, Row::NrProfile);
+    for _ in 0..4 {
+        let Action::Neural(next) = p.input(Key::Activate, snap()) else { panic!() };
+        assert_eq!(next.strengths[3], 100);
+        assert!(next.valid());
+        p.expose_neural(next);
+    }
+    select(&mut p, Row::NrTone);
+    n.strengths[2] = 95;
+    assert_eq!(p.input(Key::Left, snap()), Action::Neural(n));
+    p.expose_neural(n);
+    assert_eq!(n.value(Row::NrProfile), "Custom");
+    for lang in [Lang::Cs, Lang::En] {
+        p.set_language(lang);
+        p.rows(snap());
+    }
+    select(&mut p, Row::NrReset);
+    n.strengths = [100; 4];
+    assert_eq!(p.input(Key::Activate, snap()), Action::Neural(n));
+    assert!(!Neural { strengths: [255; 4], ..n }.valid());
+}

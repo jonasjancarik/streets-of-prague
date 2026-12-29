@@ -675,9 +675,16 @@ impl Renderer {
                 u.1 += calls;
             }
         }
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Tram, input.iter().filter(|i| i.surface.casts_shadow()).map(|i| {
+            let bounds = source.metadata.draws[i.draw].bounds.map(|p| p.map(|x| x as f32));
+            crate::dlss_nr::Actor::new(i.id, i.part, i.model.map(|p| p.map(|x| x as f32)), bounds)
+        }));
         Ok(())
     }
     pub fn clear_trams(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Tram, []);
         if let Some(b) = &mut self.tram_service {
             b.frame.rows.clear();
             b.frame.input.clear();

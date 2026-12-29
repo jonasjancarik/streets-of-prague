@@ -145,7 +145,8 @@ impl Renderer {
                 0
             };
         Ok(Invoice {
-            target: TargetQuote::new(extent, samples, post, ambient, self.source_mirror_ready())?,
+            target: TargetQuote::new(extent, samples, post, ambient, self.source_mirror_ready())?
+                .with_nr(extent,self.needs_nr_canvas()),
             cpu_bytes: cpu,
             auxiliary_gpu_bytes: usize::try_from(auxiliary)?,
             queue_bytes: if ambient {

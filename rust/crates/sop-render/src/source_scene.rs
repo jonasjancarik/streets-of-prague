@@ -531,6 +531,23 @@ pub fn validate_samples(samples: u32) -> Result<()> {
 #[derive(Clone,Copy,Debug)]
 pub struct TargetQuote{pub gpu:u64,pub cpu_retained:usize,pub cpu_cold:usize}
 impl TargetQuote{
+ /// Budget the local resolve pair and the four shared Vulkan allocations once.
+ /// Driver-private model memory is outside the game's resource cache.
+ pub fn with_nr(self,extent:SourceExtent,required:bool)->Self{
+    let mut quote=self.with_canvas(extent,required);
+    if required {
+        quote.gpu+=nr_texture_bytes(extent);
+        #[cfg(windows)]
+        {quote.cpu_retained+=crate::dlss_nr::cpu_bytes();}
+    }
+    quote
+ }
+ /// A pre-HUD pass needs the encoded canvas even at 1:1 display scale.
+ /// Scaled targets already include it in the base quote.
+ pub fn with_canvas(mut self, extent:SourceExtent, required:bool)->Self{
+    if required && !extent.scaled(){self.gpu+=u64::from(extent.width)*u64::from(extent.height)*4;}
+    self
+ }
  pub fn new(extent:SourceExtent,samples:u32,post:bool,ambient:bool,mirror:bool)->Result<Self>{
   validate_samples(samples)?;ensure!(!ambient||post,"AO target needs post owner");
   let mut gpu=hdr_target_bytes(extent,samples)?;
@@ -544,6 +561,12 @@ impl TargetQuote{
   let cpu_cold=4*crate::source_shaders::OUTPUT_SCALE_WGSL.len()+if post{crate::source_post::GLOW_TARGET_CPU_COLD_BYTES}else{0}+if mirror&&samples>1{2*std::mem::size_of::<wgpu::Texture>()}else{0};
   Ok(Self{gpu,cpu_retained,cpu_cold})
  }
+}
+fn nr_texture_bytes(_extent:SourceExtent)->u64{
+    #[cfg(windows)]
+    {crate::dlss_nr::gpu_bytes(_extent.width,_extent.height)}
+    #[cfg(not(windows))]
+    {0}
 }
 fn hdr_target_bytes(extent:SourceExtent,samples:u32)->Result<u64>{
  let bytes=u64::from(extent.width).checked_mul(u64::from(extent.height)).and_then(|v|v.checked_mul(if samples==1{12}else{8+u64::from(samples)*12})).context("source HDR target size overflow")?;
@@ -700,6 +723,7 @@ pub struct ReadySourceTarget {
     resolve: Option<wgpu::TextureView>,
     output: wgpu::BindGroup,
     encoded:Option<(wgpu::Texture,wgpu::TextureView,wgpu::BindGroup)>,
+    neural:bool,
     local_mist_depth:Option<wgpu::BindGroup>,
     /// Bloom chain for this exact extent, present when post was installed
     /// before this target was prepared (startup, resize and recovery order).
@@ -716,8 +740,12 @@ pub struct RetainedSourceDisplay {
     renderer:Arc<()>, scene:Arc<()>, generation:u64,
     target:std::sync::Weak<()>, extent:SourceExtent, post:bool, ambient:bool,
 }
-#[cfg(not(target_arch="wasm32"))]
 impl ReadySourceTarget {
+    pub(crate) fn resource_quote(&self)->Result<TargetQuote>{
+        Ok(TargetQuote::new(self.extent(),self.sample_count(),self.post_ready(),self.post_ambient_ready(),self.mirror_ready())?
+            .with_nr(self.extent(),self.neural))
+    }
+    #[cfg(not(target_arch="wasm32"))]
     pub fn retain_display(&self,post:bool,ambient:bool)->RetainedSourceDisplay{
         RetainedSourceDisplay{renderer:self.renderer.clone(),scene:self.scene.clone(),generation:self.generation,
             target:Arc::downgrade(&self.identity),extent:self.extent,post:post&&self.post_ready(),ambient:ambient&&self.post_ambient_ready()}
@@ -784,7 +812,7 @@ impl ReadySourceTarget {
     pub fn primary_hdr_readback_supported(&self) -> bool {
         self._color.usage().contains(wgpu::TextureUsages::COPY_SRC)
     }
-    pub fn resource_bytes(&self)->u64{self.bytes+self.post_texture_bytes()+self.mirror_texture_bytes()+if self.encoded.is_some(){u64::from(self.extent.width)*u64::from(self.extent.height)*4}else{0}+if self.post.is_some(){crate::source_post::BLUR_BUFFER_BYTES}else{0}}
+    pub fn resource_bytes(&self)->u64{self.bytes+self.post_texture_bytes()+self.mirror_texture_bytes()+if self.encoded.is_some(){u64::from(self.extent.width)*u64::from(self.extent.height)*4}else{0}+if self.post.is_some(){crate::source_post::BLUR_BUFFER_BYTES}else{0}+if self.neural{nr_texture_bytes(self.extent)}else{0}}
     /// The finished frame's depth, where a pass may read it: another scene joins the city there.
     pub fn depth(&self) -> Option<(&wgpu::TextureView, u32)> {
         self._depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING).then_some((&self.depth, self.samples))
@@ -1428,9 +1456,14 @@ impl Renderer {
         self.source_scene = Some(scene);
         Ok(())
     }
+    pub(crate) fn needs_nr_canvas(&self)->bool {
+        #[cfg(windows)] { self.dlss_nr.is_some() }
+        #[cfg(not(windows))] { false }
+    }
     pub fn source_target_quote(&self,extent:SourceExtent)->Result<TargetQuote>{
         let scene=self.source_scene().context("installed Source target scene")?;
-        TargetQuote::new(extent,scene.samples,self.source_post.is_some(),self.source_post_ambient_ready(),self.source_mirror_ready())
+        let quote=TargetQuote::new(extent,scene.samples,self.source_post.is_some(),self.source_post_ambient_ready(),self.source_mirror_ready())?;
+        Ok(quote.with_nr(extent,self.needs_nr_canvas()))
     }
     pub async fn prepare_source_target(
         &self,
@@ -1461,6 +1494,7 @@ impl Renderer {
 /// Only immutable output/depth-layout inputs. No Scene, geometry, target pixels
 /// or ground-atlas clone is retained by an asynchronous quality worker.
 pub(crate) struct TargetPreparation {
+    neural:bool,
     device:wgpu::Device,adapter:wgpu::Adapter,lighting_owner:Arc<()>,scene:Arc<()>,generation:u64,
     output_layout:wgpu::BindGroupLayout,grade:wgpu::Buffer,
     mist:Option<wgpu::BindGroupLayout>,mirror:Option<Arc<()>>,
@@ -1471,6 +1505,7 @@ impl TargetPreparation {
         r.check_source_owner(scene)?;
         r.check_mirror_target_samples(scene.samples,true)?;
         Ok(Self{device:r.device.clone(),adapter:r.adapter.clone(),lighting_owner:r.lighting_owner.clone(),scene:scene.token.clone(),generation:scene.generation,
+            neural:r.needs_nr_canvas(),
             output_layout:scene.output_layout.clone(),grade:scene.grade.clone(),mist:r.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|p|p.depth_layout_snapshot()),mirror:r.mirror_target_owner()})
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -1543,8 +1578,9 @@ impl TargetPreparation {
                 },
             ],
         });
-        let encoded=if extent.scaled(){
-            let texture=make("Source encoded world canvas",wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,1);
+        let encoded=if extent.scaled() || self.neural {
+            let transfer=if self.neural {wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::COPY_DST}else{wgpu::TextureUsages::empty()};
+            let texture=make("Source encoded world canvas",wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING|transfer,1);
             let view=texture.create_view(&Default::default());
             let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source world canvas physical display"),layout:&self.output_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:self.grade.as_entire_binding()}]});
             Some((texture,view,bind))
@@ -1588,7 +1624,7 @@ impl TargetPreparation {
             color: render_view,
             resolve: (samples > 1).then_some(color_view),
             depth: depth_view,
-            output,encoded,local_mist_depth,post,mirror:None,
+            output,encoded,neural:self.neural,local_mist_depth,post,mirror:None,
         },mirror})
     }
 }
@@ -1657,7 +1693,7 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
         #[cfg(not(target_arch="wasm32"))]
-        let gi_camera = camera;
+        let world_camera = camera;
         let source = self
             .source_scene
             .as_ref()
@@ -3016,7 +3052,7 @@ impl Renderer {
         if let Some(w)=&self.mapped_water{w.river().note_water(water.is_some()&&stats.mapped_water_open_draws+stats.mapped_water_quiet_draws>0);}
         #[cfg(not(target_arch="wasm32"))]
         if let Some(gi) = &target.solstice {
-            gi.draw(&mut encoder, &self.queue, gi_camera, target.extent.aspect(),
+            gi.draw(&mut encoder, &self.queue, world_camera, target.extent.aspect(),
                 target.resolve.as_ref().unwrap_or(&target.color));
         }
         // Source post reads the finished linear HDR scene (after weather/volumes)
@@ -3039,6 +3075,13 @@ impl Renderer {
             if let Some((p,t,frame))=post{p.draw_output(&mut pass,t,1,frame.ambient.is_some())?;}else{pass.set_pipeline(&source.output[1]);pass.set_bind_group(0,&target.output,&[]);pass.draw(0..3,0..1);}
         }
 
+        // Keep all uploads and pose reservations on the existing world submission.
+        // Only the presentation and HUD command buffer waits for the NR result.
+        #[cfg(windows)]
+        let nr_world = self.dlss_nr.as_ref().and_then(|session|target.encoded.as_ref().map(|(canvas,_,_)|{
+            let world=std::mem::replace(&mut encoder,self.device.create_command_encoder(&Default::default()));
+            (session,canvas,world.finish())
+        }));
         let mut portraits_drawn = None;
         let mut mission_portraits_drawn=None;
         let mut poster_drawn=None;
@@ -3132,14 +3175,22 @@ impl Renderer {
             let commands = encoder.finish();
             stats.encoder_finish_ms = elapsed(finish);
             #[cfg(windows)]
-            let lists = city
+            let extra = city
                 .map(|w| w.receive(&mut stats, self.profiling))
-                .transpose()?
-                .into_iter()
-                .chain([commands]);
+                .transpose()?;
+            #[cfg(windows)]
+            let submitted = if let Some((session,canvas,world))=nr_world {
+                self.submit_with_source_people(poses,extra.into_iter().chain([world]),&mut stats)?;
+                if let Ok(mut nr)=session.lock(){nr.process(self,canvas,&target.depth,world_camera,target.extent.aspect());}
+                self.queue.submit([commands])
+            } else {
+                let lists=extra.into_iter().chain([commands]);
+                // Preserve the single submission on the normal path.
+                self.submit_with_source_people(poses,lists,&mut stats)?
+            };
             #[cfg(not(windows))]
-            let lists = [commands];
-            self.submit_with_source_people(poses, lists, &mut stats)?
+            let submitted = self.submit_with_source_people(poses, [commands], &mut stats)?;
+            submitted
         };
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([encoder.finish()]);

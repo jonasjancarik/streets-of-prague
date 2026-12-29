@@ -377,6 +377,12 @@ pub struct ReadySimplePeople {
 pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadySimplePeople>()+MAX_INSTANCES*(8+size_of::<Packed>());
 pub fn source_gpu_bytes(parts:&PreparedFigureParts)->usize{parts.parts().len()*4+MAX_INSTANCES*INSTANCE_BYTES}
 impl ReadySimplePeople {
+    #[cfg(windows)]
+    pub(crate) fn nr_roots(&self) -> impl Iterator<Item=crate::dlss_nr::Actor> {
+        self.frame.ids.iter().zip(&self.frame.packed).map(|(&id, p)| {
+            crate::dlss_nr::Actor::person(id, p.model, p.skin[3])
+        })
+    }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn simple_shadow_ready(&self)->bool{self.shadow.is_some()}
     fn shadow_buffer_bytes(&self)->u64{

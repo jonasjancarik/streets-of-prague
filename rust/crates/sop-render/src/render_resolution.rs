@@ -138,6 +138,9 @@ mod tests {
         );
         let plain = TargetQuote::new(display, 4, false, false, false).unwrap();
         assert_eq!(plain.gpu, 1280 * 720 * 56);
+        assert_eq!(plain.with_canvas(display, false).gpu, plain.gpu);
+        assert_eq!(plain.with_canvas(display, true).gpu, plain.gpu + 1280 * 720 * 4);
+        assert_eq!(q.with_canvas(render, true).gpu, q.gpu);
         assert!(q.cpu_cold > 0);
         assert!(q.cpu_retained > 0);
     }

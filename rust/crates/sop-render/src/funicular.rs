@@ -349,6 +349,8 @@ impl Renderer {
         Ok(())
     }
     pub fn clear_funicular(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Funicular, []);
         if let Some(f) = &mut self.funicular {
             f.input.clear();
             f.rows.clear();
@@ -454,6 +456,11 @@ impl Renderer {
         f.status.actors = actors.into_iter().filter(|v| *v).count();
         f.status.close = close;
         f.status.draws = f.draws.len();
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Funicular, input.iter().map(|i| {
+            let page = &s.metadata.pages[i.page];
+            crate::dlss_nr::Actor::from_world(i.car as u64, usize::from(page.kind == "frame"), i.model, page.bounds)
+        }));
         Ok(())
     }
 }

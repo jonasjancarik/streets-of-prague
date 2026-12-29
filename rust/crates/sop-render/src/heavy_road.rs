@@ -619,6 +619,11 @@ impl Renderer {
                 .write_buffer(&p.poses, 0, bytemuck::cast_slice(&p.frame.rows));
         }
         p.frame.status.amber_faces=0;
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Heavy, input.iter().filter(|i| i.surface < 2).map(|i| {
+            let bounds = source.metadata.bodies[i.kind as usize].pages[i.surface as usize].bounds;
+            crate::dlss_nr::Actor::from_world(i.id, 0, i.model, bounds)
+        }));
         Ok(())
     }
     /// Source global beacon priority is Police -> Fire -> Medical -> Refuse.
@@ -641,6 +646,8 @@ impl Renderer {
         p.frame.status.amber_faces=count;Ok(())
     }
     pub fn clear_heavy_roads(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Heavy, []);
         if let Some(p) = &mut self.heavy_road {
             p.frame.input.clear();
             p.frame.rows.clear();

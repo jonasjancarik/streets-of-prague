@@ -31,13 +31,13 @@ if (!o.out) throw Error('needs --out DIR');
 // and exercise only the pointer controls to change the renderer preference.
 if (o['mode-cycle']) {
   const args = process.argv.slice(1).filter(a => a !== '--mode-cycle');
-  for (const phase of ['initial', 'enhanced', 'restored']) {
+  for (const phase of ['initial', 'classic', 'restored']) {
     execFileSync(process.execPath, [...args, '--mode-phase', phase], {stdio:'inherit'});
   }
   process.exit(0);
 }
 const phase = o['mode-phase'];
-if (phase) assert(['initial','enhanced','restored'].includes(phase));
+if (phase) assert(['initial','classic','restored'].includes(phase));
 const out = resolve(o.out, phase || '.'), save = phase ? resolve(o.out, 'mode-profile') : join(out, `.save-${process.pid}`);
 if (phase === 'initial') assert(!existsSync(save), 'Use a fresh output directory for --mode-cycle');
 mkdirSync(out, {recursive:true});
@@ -150,7 +150,7 @@ try {
     await ui.close('settings');
   });
   if (phase) await step('graphics mode ' + phase, async () => {
-    const enhanced = phase === 'enhanced';
+    const enhanced = phase !== 'classic';
     const initial = enhanced ? 'enhanced' : 'classic';
     const target = enhanced ? 'Classic' : 'Enhanced';
     const key = join(save, 'kv-' + Buffer.from('graphicsMode').toString('hex') + '.json');
@@ -160,7 +160,7 @@ try {
     assert.equal(s.indirect_light.local_reflections, enhanced);
     assert.equal(s.indirect_light.window_resources.atlas, enhanced);
     const quality = level();
-    assert.equal(quality, phase === 'restored' ? 'high' : 'ultra');
+    assert.equal(quality, phase === 'initial' ? 'ultra' : 'high');
     await open();
     await ui.settings('Overview', 'GraphicsMode');
     await shot('mode');
@@ -169,7 +169,7 @@ try {
       await shot('selected');
       await ui.back('settings');
       await ui.row('GraphicsMode');
-      assert.equal(existsSync(key) ? readFileSync(key,'utf8') : 'classic', initial);
+      assert.equal(existsSync(key) ? readFileSync(key,'utf8') : 'enhanced', initial);
       await ui.row(target);
       await ui.row('Apply');
       await shot('applied');
@@ -181,7 +181,7 @@ try {
     await ui.close('settings');
     await wait('play after mode selection', s => !s.game.paused && s.pointer_ui.panel === 'none');
   });
-  const classic = phase === 'initial' || phase === 'restored';
+  const classic = phase === 'classic';
   if (shop) await step(classic ? 'classic shop' : 'night shop quality ladder', async () => {
     const advance = async count => {
       while (count > 0) {
@@ -190,7 +190,7 @@ try {
         await delay(50);
       }
     };
-    const levels = classic ? [level()] : ['ultra','high','medium','low','lowest','high'];
+    const levels = classic || phase === 'restored' ? [level()] : ['ultra','high','medium','low','lowest','high'];
     for (const [i,tier] of levels.entries()) {
       console.log('Checking', tier);
       if (i) {

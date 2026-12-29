@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 [features]
+nr-direct = ["dep:dlss_wgpu", "dep:ring"]
 # Historical include-source assemblies; production library/unit tests remain default.
 legacy-source-carriers = []
 [[test]]
@@ -34,5 +35,9 @@ image = { version = "=0.25.8", default-features = false, features = ["webp", "pn
 js-sys = "=0.3.107"
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = ["Window"] }
+[target.'cfg(windows)'.dependencies]
+ash = "0.38"
+dlss_wgpu = { path = "../../vendor/dlss_wgpu", optional = true, default-features = false, features = ["neural-rendering"] }
+ring = { version = "0.17.14", optional = true }
 [dev-dependencies]
 serde_json.workspace = true

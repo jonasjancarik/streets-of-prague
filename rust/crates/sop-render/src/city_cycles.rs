@@ -1173,6 +1173,11 @@ impl Renderer {
         }
         bank.frame.status = status;
         bank.frame.ranges = ranges;
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Cycles, instances.iter().map(|i| {
+            let h = if i.key.courier.is_some() { 1.95 * i.figure_size } else { 1.25 };
+            crate::dlss_nr::Actor::new(i.id.encoded(), 0, i.frame, [[-1.12, 0.025, -0.36], [1.12, h, 0.36]])
+        }));
         Ok(())
     }
     pub fn city_two_wheel_wheels_ready(&self,source:&PreparedCycles,kind:Kind)->bool{

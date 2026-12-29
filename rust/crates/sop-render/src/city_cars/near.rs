@@ -1118,6 +1118,8 @@ impl Renderer {
     /// Model buffers and all prepaid vector capacities stay resident. Do not
     /// call during candidate preparation/cancellation or same-scene recovery.
     pub fn reset_city_car_scene(&mut self) {
+        #[cfg(windows)]
+        self.nr_reset_scene();
         #[cfg(not(target_arch="wasm32"))]
         self.reset_car_probe();
         self.clear_car_shade();
@@ -1618,6 +1620,16 @@ impl Renderer {
         far.frame.camera = Some(cam);
         far.frame.status = far_status;
         far.frame.ranges = far_ranges;
+        #[cfg(windows)]
+        if self.dlss_nr.is_some() {
+            let bounds = far.bounds;
+            self.nr_actors(crate::dlss_nr::Group::Traffic,
+                instances.iter().chain(player.map(|p| &p.instance)).filter_map(|i| {
+                    let mut b = bounds[super::class_index(i.class).ok()?];
+                    b[0][1] = b[0][1].max(0.025);
+                    Some(crate::dlss_nr::Actor::new(i.id.encoded(), 0, i.model, b))
+                }));
+        }
         Ok(status)
     }
     pub(crate) fn check_near_city_cars_source(&self, camera: &CameraUniform) -> Result<()> {

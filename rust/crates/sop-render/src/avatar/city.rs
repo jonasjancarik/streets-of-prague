@@ -516,6 +516,27 @@ pub struct ReadyCityAvatars {
     pose_credit:Option<Arc<super::immutable::Resident>>,
 }
 impl ReadyCityAvatars {
+    #[cfg(windows)]
+    pub(crate) fn nr_bodies(&self) -> impl Iterator<Item = crate::dlss_nr::SkinBody<'_>> {
+        // Donors draw disjoint ranges of the root's shared pose buffer.
+        std::iter::once(self).chain(&self.donors).flat_map(move |bank| {
+            let first = bank.first_instance as usize;
+            let n = bank.draw_instances.unwrap_or(bank.frame.status.visible as u32) as usize;
+            self.frame.ids.iter().zip(&self.frame.packed).skip(first).take(n)
+                .map(move |(&id, p)| crate::dlss_nr::SkinBody {
+                    id,
+                    pose: &p.pose.body,
+                    vertices: &bank.body.vertices,
+                    indices: &bank.body.indices,
+                })
+        })
+    }
+    #[cfg(windows)]
+    pub(crate) fn nr_roots(&self) -> impl Iterator<Item=crate::dlss_nr::Actor> {
+        self.frame.ids.iter().zip(&self.frame.packed).map(|(&id, p)| {
+            crate::dlss_nr::Actor::person(id, p.pose.body.model, 1.)
+        })
+    }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn borrows_figure_kit(&self)->bool{self.coarse.is_some()}
     #[cfg(not(target_arch="wasm32"))]
