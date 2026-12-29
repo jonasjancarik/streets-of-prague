@@ -362,6 +362,44 @@ impl NativeMotion {
         if self.advanced {self.active.push(id);}
         Ok(())
     }
+    /// One solved, seated driver hands the same vehicle straight to Traffic.
+    /// No player return reservation or new loose publication is involved.
+    /// On refusal put the entire row back in the same slot. The packed row
+    /// is not necessarily the rank in the city's global issue order.
+    pub fn rejoin_shared_lane(
+        &mut self,
+        id: CityActorId,
+        traffic: &mut sop_core::traffic::Traffic,
+        graph: &sop_core::network::DriveGraph,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool, Error> {
+        self.return_phase()?;
+        if self.has_external_contacts() || self.car_cursor.is_some()
+            || self.standing_cursor.is_some() || self.tram_cursor.is_some()
+        {
+            return Ok(false);
+        }
+        let i = *self.indices.get(&id).ok_or(Error::MissingBody)?;
+        let row = self.loose.get(i).ok_or(Error::MissingBody)?;
+        if row.vehicle.id() != id {
+            return Err(Error::MissingBody);
+        }
+        if row.held || !row.vehicle.crashed_driver() {
+            return Ok(false);
+        }
+        let row = self.loose.remove(i);
+        if let Err(vehicle) = traffic.rejoin_shared_lane(graph, row.vehicle, random) {
+            self.loose.insert(i, LooseVehicle { vehicle, ..row });
+            return Ok(false);
+        }
+        self.indices.remove(&id);
+        for (index, v) in self.loose.iter().enumerate().skip(i) {
+            self.indices.insert(v.vehicle.id(), index);
+        }
+        self.active.retain(|&key| key != id);
+        Ok(true)
+    }
+
     /// Same existing loose body/lease, removed in source splice order. No new
     /// ID/model/Physics or vacant placeholder body is created.
     pub fn take_for_control(&mut self, id: CityActorId) -> Result<ControlTransfer, Error> {

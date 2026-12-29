@@ -1180,14 +1180,15 @@ impl NativeTraffic {
         self.traffic.agents()
     }
     #[cfg(feature = "rapier-physics")]
-    #[allow(clippy::result_large_err, reason = "The original city lease must be returned on refusal")]
     pub(crate) fn resume_shared_lane(
-        &mut self, graph: &DriveGraph, vehicle: CityVehicle, random: &mut dyn FnMut() -> f64,
-    ) -> Result<(), CityVehicle> {
+        &mut self, graph: &DriveGraph, motion: &mut crate::native_motion::NativeMotion,
+        id: CityActorId, random: &mut dyn FnMut() -> f64,
+    ) -> anyhow::Result<bool> {
         if self.fault.is_some() || self.pending_population.is_some() || !self.initialized() {
-            return Err(vehicle);
+            return Ok(false);
         }
-        self.traffic.rejoin_shared_lane(graph, vehicle, random)
+        motion.rejoin_shared_lane(id, &mut self.traffic, graph, random)
+            .map_err(|e| anyhow::anyhow!("shared lane owner: {e:?}"))
     }
     fn walker_obstacle(&self,driving:bool)->bool{
         !driving && !self.tram_passenger && !self.standing_passenger && !self.taxi_passenger && self.bus_passenger.is_none()

@@ -244,13 +244,8 @@ impl State {
         {
             return Ok(());
         }
-        let Ok(transfer) = motion.take_for_control(id) else { return Ok(()) };
-        let (vehicle, reservation, state) = transfer.into_parts();
-        match traffic.resume_shared_lane(graph, vehicle, random) {
-            Ok(()) => self.clearance.request = None,
-            Err(original) => motion
-                .return_cancelled_entry(reservation.attach_with_state(original, state))
-                .map_err(|e| anyhow::anyhow!("restore refused shared lane handover: {:?}", e.error))?,
+        if traffic.resume_shared_lane(graph, motion, id, random)? {
+            self.clearance.request = None;
         }
         Ok(())
     }
