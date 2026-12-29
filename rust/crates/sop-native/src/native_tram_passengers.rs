@@ -1,4 +1,6 @@
 //! passengers.ts: real stop/door policy over NativeCrowd, not a person mover.
+#[path="native_tram_destinations.rs"]
+mod destinations;
 use crate::native_crowd::NativeCrowd;
 use anyhow::{Context,Result, ensure};
 use sop_core::{
@@ -22,6 +24,8 @@ pub struct Passengers {
     pub vehicle: Option<TramId>,
     pub on: usize,
     pub off: usize,
+    queued_on: usize,
+    destinations: destinations::Destinations,
     leaving: usize,
     timer: f64,
     spawn_t: f64,
@@ -141,6 +145,8 @@ impl Passengers {
             vehicle: None,
             on: 0,
             off: 0,
+            queued_on: 0,
+            destinations: Default::default(),
             leaving: 0,
             timer: 0.,
             spawn_t: 0.,
@@ -242,6 +248,8 @@ impl Passengers {
             && (!queue_space(c.load,self.boarding.len(),self.leaving) || !c.load.board()) {
             return false;
         }
+        self.destinations.board();
+        self.queued_on+=1;
         self.on+=1;
         true
     }
@@ -295,7 +303,12 @@ impl Passengers {
         self.timer = 0.;
         self.spawn_t = 0.;
         self.pending = None;
-        self.leaving=alighters(aboard,terminal,random());
+        self.queued_on=0;
+        let here=service.trip().filter(|t|t.active_for(id)).map(|t|v.halt-t.first);
+        let draw=random();
+        self.leaving=self.destinations.arrive(here,draw)
+            .unwrap_or_else(||alighters(aboard,terminal,draw));
+        ensure!(self.destinations.aboard().is_none_or(|n|n==aboard),"platform and 15T passenger counts diverged");
         ensure!(self.leaving == 0 || crowd.reserve_tram_wave(self.leaving.min(WAVE)),"actual tram alighter wave capacity");
         let gates=thresholds(service,v);
         let run=v.manual.as_ref().and_then(|d|d.duty.as_ref());
@@ -465,6 +478,7 @@ impl Passengers {
                 if let Some(l) = load.as_deref_mut() {
                     ensure!(l.alight(), "alighter from an empty 15T");
                 }
+                ensure!(self.destinations.alight(),"alighter without a due stop");
                 self.off += 1;
             }else{return Ok(false);}
         }
@@ -513,6 +527,7 @@ impl Passengers {
                 if let Some(l) = load.as_deref_mut() {
                     ensure!(l.board(), "boarding a full 15T");
                 }
+                self.destinations.board();
                 self.on += 1;
                 self.boarding.remove(i);
                 continue;
@@ -562,7 +577,7 @@ impl Passengers {
         if let Some(id)=active.filter(|id|service.driven(*id)){self.look_t-=dt;if self.look_t<0.{self.look_t=0.25;self.next=self.ahead(service,id);self.at=self.at_vehicle(service,id);}}
     }
     pub fn status(&self, service: &Service) -> serde_json::Value {
-        serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"fixed_credit":self.step_dt,"open_capacity_wait":self.open_requested,"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
+        serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"queued_on":self.queued_on,"destinations":self.destinations.aboard(),"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"fixed_credit":self.step_dt,"open_capacity_wait":self.open_requested,"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
     }
 }
 
