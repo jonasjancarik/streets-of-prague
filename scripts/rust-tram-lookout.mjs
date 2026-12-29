@@ -277,7 +277,14 @@ export function lookout(pts,clearance=null){
         // only the distance it needs to stop under hard braking (4.5 m/s²).
         const following=parallel>.92 && Math.abs(across)<.35 && Math.abs(yaw)<.14;
         const extra=following ? Math.max(0,forward)**2/9 : 0;
-        const remaining=Math.max(0,gap-2.7-.5*speed+extra);
+        // Oncoming road traffic can occupy our rail through a turn.
+        // Leave about a section of track beyond its bumper so a taxi
+        // can turn off or a truck can steer into its own lane. At rest
+        // we should still be close enough to be in the driver's view.
+        const headOn=junction && !rider && parallel<-.92 &&
+          Math.abs(left)<1.9 && forward<.3;
+        const buffer=headOn?11:2.7;
+        const remaining=Math.max(0,gap-buffer-.5*speed+extra);
         // An oncoming driver turning broadside gradually ceases to
         // close head-on. A binary heading threshold pumps the brake.
         const closing=Math.max(0,-forward)*Math.min(1,Math.max(0,(-parallel-.22)/.58));

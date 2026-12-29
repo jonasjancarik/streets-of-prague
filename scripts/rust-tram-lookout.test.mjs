@@ -152,6 +152,19 @@ test('leave the turn off Ohrada clear while a hatch is entering from the right',
   assert(read(9.77,3.73,{...next,vx:0,vy:0,angular_velocity:0}).limit>3.73);
 });
 
+test('leave the oncoming taxi space to turn off Senovážné náměstí',()=>{
+  const scan=lookout([[0,0],[100,0]]);
+  const taxi={...car,id:{slot:88,generation:8},class:'taxi',x:27,y:.54,h:Math.PI,vx:-.27,vy:0};
+  const read=(x,speed,road)=>scan(x,speed,[road],0,0,43950,[],true,null,{clock:0,last:null});
+  const far=read(0,0,taxi),turn=read(12,4.68,taxi),wait=read(14,0,taxi);
+  assert(far.limit>3);
+  assert.equal(turn.limit,0);
+  assert.equal(turn.emergency,false);
+  assert.equal(wait.limit,0);
+  assert(read(14,0,{...taxi,y:3.85,h:1.04,vx:1,vy:2}).limit>0);
+  assert(read(14,0,{...taxi,h:0,vx:0}).limit>0);
+});
+
 test('wait outside both lanes of a queued crossing before Slánská',()=>{
   // The head of the queue had to cross at 505 m. A stop at 517 m
   // left the middle car across its lane, with a taxi blocking the cab.
