@@ -159,6 +159,28 @@ function roomBesideCar(c,lead,p,along,parallel,sin,nearest,previous){
     a.braking && Math.hypot(a.forward,a.across)<.01 && Math.abs(a.yaw)<.002);
 }
 
+// A bus making a tight U-turn can leave the track, face away and
+// enter it a second time before our cab has passed. Integrate the
+// measured centre velocity and yaw through at most half a turn.
+// Only tighten the approach. Every observation starts a new forecast.
+function turningGap(car,p,ahead,left,forward,across,parallel){
+  const yaw=car.angular_velocity??0;
+  if(Math.abs(yaw)<.24 || Math.hypot(forward,across)<1)return Infinity;
+  const lateral=Math.sin(car.h)*p.fx-Math.cos(car.h)*p.fy;
+  const end=Math.min(5.5,Math.PI/Math.abs(yaw));
+  let nearest=Infinity;
+  for(let i=1;i<=22;i++){
+    const angle=yaw*end*i/22,cos=Math.cos(angle),sin=Math.sin(angle);
+    const y=left+(forward*(1-cos)+across*sin)/yaw;
+    const c=Math.abs(parallel*cos-lateral*sin),s=Math.abs(lateral*cos+parallel*sin);
+    // Include the corner, lane width and travel between samples.
+    if(Math.abs(y)>1.25+1.30*c+6*s+.7)continue;
+    const x=ahead+(forward*sin+across*(cos-1))/yaw;
+    nearest=Math.min(nearest,x-6*c-1.30*s);
+  }
+  return nearest;
+}
+
 export function lookout(pts,clearance=null){
   const segments=centreline(pts);
   return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null,junction=null)=>{
@@ -199,6 +221,14 @@ export function lookout(pts,clearance=null){
         Math.abs(parallel)>.987 && !c.braking && Math.abs(forward)>2 &&
         Math.abs(across)<.42 && Math.abs(c.angular_velocity??0)<.04 &&
         clearance(front+ahead,forward*2.5);
+      const kind=c.class??c.kind;
+      const heavy=['bus','minibus','artic','truck','garbage'].includes(kind);
+      if(lineDuty && heavy && ahead<80 && !separate){
+        const room=turningGap(c,p,ahead,left,forward,across,parallel);
+        if(Number.isFinite(room)){
+          limit=Math.min(limit,Math.sqrt(2*brake*Math.max(0,room-4-.6*speed)));
+        }
+      }
       if(ahead>55){
         if(lineDuty && !separate && ahead<180 && (Math.abs(left)<10 || across*left<0)){
           limit=Math.min(limit,Math.sqrt(8**2+2*brake*Math.max(0,ahead-78)));
@@ -206,8 +236,6 @@ export function lookout(pts,clearance=null){
         continue;
       }
       if(lineDuty && !separate && Math.abs(left)<10)limit=Math.min(limit,8);
-      const kind=c.class??c.kind;
-      const heavy=['bus','minibus','artic','truck','garbage'].includes(kind);
       const rider=kind==='bike'||kind==='moto';
       // Conservative half-extents for the visible class, projected across
       // the rail. Use the same estimate for stationary and moving cars.

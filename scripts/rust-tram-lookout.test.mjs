@@ -118,6 +118,21 @@ test('Biskupcova permits a crawl only past a braked compact car on a straight wi
   assert.equal(pass({},0,first.cars,bend).limit,0);
 });
 
+test('keep braking as a bus swings back across the line before Krematorium Motol',()=>{
+  const scan=lookout([[0,0],[100,0]]);
+  const read=(x,y,h,vx,vy,yaw)=>scan(0,8,[{...car,class:'bus',x,y,h,vx,vy,
+    angular_velocity:yaw}],0,0,43950,[],true,null,{clock:0,last:null});
+  const first=read(50.78,-2.43,Math.acos(.68),1.5,4.12,.52);
+  const crossing=read(41.36,2.74,Math.acos(.13),-1.19,4.22,.52);
+  const away=read(29.11,7.03,Math.acos(-.48),-3.42,2.71,.52);
+  const back=read(1.17,7.44,-2.98,-3.62,-2.32,.51);
+  assert(first.limit<7.5 && first.limit>5);
+  assert(crossing.limit<first.limit && away.limit<crossing.limit);
+  assert.equal(back.limit,0);
+  assert.equal(read(1.17,7.44,-2.98,0,0,0).limit,8);
+  assert.equal(read(18,9,Math.PI,-3,0,.03).limit,8);
+});
+
 test('before Kněžská luka a crossing bus needs room beyond its parked nose',()=>{
   const scan=lookout([[2407.41,3569.79],[2350.26,3580.67],[2338.77,3582.4],
     [2331.63,3583.21],[2025.42,3610.21]]);
