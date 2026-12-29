@@ -12488,7 +12488,9 @@ impl App {
                 let foot_start = (self.options.test_replay_trace && count == 1 && !self.game.driving
                     && self.game.walker.flight.is_none()).then_some([self.game.walker.x,self.game.walker.y]);
                 let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
-                let mut motion_trace = (trace.is_some() && self.options.test_startup_publications.is_some())
+                let mut motion_trace = (trace.is_some() && native_replay_pump::observes_scene(
+                    self.options.test_startup_publications, self.replay_epoch, self.scene_epoch,
+                ))
                     .then(|| Vec::with_capacity(usize::from(count)));
                 let mut wallets = self.options.test_wallet_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
@@ -14707,7 +14709,9 @@ impl App {
                     if let Some(point)=self.car_areas.take_place_query() {
                         stream.request_country_place(u64::from(self.scene_epoch),point);
                     }
-                    if self.options.test_startup_publications.is_some() || self.replay_epoch==Some(self.scene_epoch) {
+                    if native_replay_pump::observes_scene(
+                        self.options.test_startup_publications, self.replay_epoch, self.scene_epoch,
+                    ) {
                         stream.replay_demand();
                     }
                     let covered = stream.covered_pose_hints(
