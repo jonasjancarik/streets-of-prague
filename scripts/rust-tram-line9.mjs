@@ -27,6 +27,38 @@ export function schedule(line,direction) {
 
 
 // A parked bike may be metres away from its rental station.
+// Sample each walking person's waist against the sealed, pitched body.
+// The platform, pavement or a bridge above the line can occupy the same
+// plan coordinates. Check height in section space as well. This is a
+// visual cross-check between input batches, separate from incident scoring.
+function peopleSurvey(trace,stats){
+  const near=new Set(),inside=new Set();
+  return (poses,section,front,halt,part)=>{
+    const {matrix:m,primitive:{Box:{half,offset}}}=section;
+    const [x,h,z]=m[3];
+    for(const p of poses){
+      const dx=p.x-x,dz=-p.y-z;
+      if(dx*dx+dz*dz>49)continue;
+      const dy=p.height+1-h;
+      const gap=i=>Math.abs(dx*m[i][0]+dy*m[i][1]+dz*m[i][2]-offset[i])-half[i];
+      if(gap(1)>0)continue;
+      const margin=Math.max(gap(0),gap(2));
+      if(!(margin<.5))continue;
+      const key=p.id.slot+':'+p.id.generation;
+      near.add(key);
+      stats.walkersNear=near.size;
+      if(margin<0&&!inside.has(key)){
+        inside.add(key);
+        stats.walkersInside=inside.size;
+        if(inside.size<=24){
+          const {x,y,height,level,state,held}=p;
+          trace('check-walker',{front,halt,part,margin,key,x,y,height,level,state,held});
+        }
+      }
+    }
+  };
+}
+
 // Inspect actual parked poses against all four separating axes of each
 // 15T section (10.2 x 2.5 m) and the 2.3 x 0.8 m bicycle profile. This
 // reports possible obstructions separately from real physics contacts.
@@ -83,8 +115,9 @@ export function routeSurvey(pts,trace) {
     return pts[lo].map((x,i)=>x+u*(pts[hi][i]-x));
   }
   const road=new Set(),walk=new Set(),yielded=new Set();
-  const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0};
+  const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0,walkersNear:0,walkersInside:0};
   const parked=parkedBikeSurvey(trace,stats);
+  const people=peopleSurvey(trace,stats);
   const observe=(s,front,vehicle,frame)=>{
     // Keep the heaviest sampled tree search between platforms without
     // retaining every multi-megabyte world snapshot. Record one complete
@@ -121,6 +154,8 @@ export function routeSurvey(pts,trace) {
       const [x,height,z]=frame.parts[i].matrix[3];
       const bikes=s.shared_bikes?.runtime?.bikes;
       if(bikes?.length)parked(bikes,p,height,front,vehicle.halt);
+      const poses=s.crowd?.state?.poses;
+      if(vehicle.speed>0&&poses?.length)people(poses,frame.parts[i],front,vehicle.halt,i);
       const offset=Math.hypot(x-(x0+x1)/2,z+(y0+y1)/2);
       assert(Number.isFinite(offset)&&Number.isFinite(actor),'invalid rail position');
       stats.maxActorOffset=Math.max(stats.maxActorOffset,actor);

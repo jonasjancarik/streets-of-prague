@@ -375,6 +375,32 @@ test('bogie readings retain grade sign, section and independent calls with the s
   assert.equal(maxSectionGrade,-sections[29].grade);
 });
 
+test('pedestrian observation uses the moving section in 3D and counts each lifetime once',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[6,16.45,26.9].map(x=>({
+    matrix:[[1,0,0],[0,1,0],[0,0,1],[x,6,0]],
+    primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}},
+  }));
+  const t={halt:29,speed:0,parts:parts.map(p=>({x:p.matrix[3][0],y:0,angle:0}))};
+  const walker=(generation,y,height=6)=>({id:{slot:30,generation},x:16.45,y,height,state:'walk'});
+  const poses=[walker(1,.7),walker(2,1.6),walker(3,.8,11),walker(4,0,1),walker(5,3)];
+  const observe=()=>path.observe({crowd:{state:{poses}}},32,t,{parts});
+  observe();
+  assert.equal(path.stats.walkersNear,0);
+  t.speed=1;
+  observe();observe();
+  assert.equal(path.stats.walkersNear,2);
+  assert.equal(path.stats.walkersInside,1);
+  assert.equal(flags.length,1);
+  assert.equal(flags[0][0],'check-walker');
+  assert.equal(flags[0][1].key,'30:1');
+  assert.equal(flags[0][1].part,1);
+  poses[0].id.generation=6;
+  observe();
+  assert.equal(path.stats.walkersInside,2);
+});
+
 test('station clearance uses the actual pose and elevation of each parked bike',()=>{
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
