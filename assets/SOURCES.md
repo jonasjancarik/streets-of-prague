@@ -872,3 +872,7 @@ Stone, concrete, plaster, enamel, steel, rubber, wood and dirt in the walkable s
 generated for the game with `scripts/generate-art.mjs` from `assets/metro-materials/prompts.json`.
 `assets/metro-materials/pictures/` keeps them, and `assets/metro-materials/pack.py` makes them
 repeat, derives gloss and relief and packs them. No scans or photographs from elsewhere are used.
+
+## Dům ČKD and Vídeňská bankovní jednota
+
+The native models `public/city-landmarks/dum-ckd.glb` and `na-prikope-3.glb` follow [IPR Praha’s city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model), buildings 85497 and 85093 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), and the outlines of OpenStreetMap contributors ([ODbL](https://www.openstreetmap.org/copyright)). The figures are the CC0 scan in `assets/ornament/figure-youth`. The surface pictures are drawn by the builders. `assets/city-landmarks/sources/dum-ckd.md` and `na-prikope-3.md` list the photographs looked at and what is guessed. The two belong together: each outline takes part of the wall between the two old houses.

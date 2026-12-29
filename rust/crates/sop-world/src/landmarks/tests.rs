@@ -216,6 +216,7 @@ fn actual_final_two_material_banks_publish_whole_source_geometry_and_context() {
         assert!(tile.physics.unwrap().is_some());
     }
 }
+mod native_sites;
 struct SurfaceAreas {
     area: [f64; 8],
     patterned: [f64; 8],

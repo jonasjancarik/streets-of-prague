@@ -2476,6 +2476,15 @@ impl App {
                 Action::NewGame => {if let Err(error)=self.begin_live_new_game(){self.pause_menu.report(native_pause_menu::Notice::WriteFailed);tracing::warn!(%error,"New game unavailable; current scene retained");}}
                 Action::ReturnToMenu => {if let Err(error)=self.begin_return_to_menu(){self.pause_menu.report(Notice::WriteFailed);tracing::warn!(%error,"Return to main menu unavailable; current scene retained");}}
                 Action::Quit => self.request_exit(event_loop),
+                Action::QuitUnsaved => {
+                    // A partial physics tick cannot be serialized. Preserve the
+                    // last good slot and never interrupt an owned profile write.
+                    if !self.saves.busy() && self.saved_io.is_none() && !self.transfer.busy() {
+                        event_loop.exit();
+                    } else {
+                        self.pause_menu.report(Notice::Unavailable(native_pause_menu::Gate::Busy));
+                    }
+                }
                 Action::Ignored | Action::Consumed => {}
             }
         }

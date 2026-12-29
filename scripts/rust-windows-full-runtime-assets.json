@@ -60,7 +60,9 @@
         "vltava-banks.webp",
         "passage-finishes.webp",
         "infrastructure/nuselsky-most-south.glb",
-        "infrastructure/nuselsky-most-north.glb"
+        "infrastructure/nuselsky-most-north.glb",
+        "city-landmarks/dum-ckd.glb",
+        "city-landmarks/na-prikope-3.glb"
       ]
     },
     "sky": {
@@ -1331,6 +1333,14 @@
     "infrastructure/nuselsky-most-north.glb": {
       "bytes": 577880,
       "sha256": "0daffa9d534bce64b20b27895950177788f2d179cf6d4b4122e387e89240e619"
+    },
+    "city-landmarks/dum-ckd.glb": {
+      "bytes": 1064172,
+      "sha256": "cc8dd8b8af20183c3b2aed43574d03250ed6d437d73cfe17fc3288a9f547f136"
+    },
+    "city-landmarks/na-prikope-3.glb": {
+      "bytes": 1316572,
+      "sha256": "0317100865feb062469b3132e4f9d5aed7fe69c287cd157eb09ebd1887f64ae9"
     }
   }
 }

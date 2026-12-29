@@ -22,6 +22,25 @@ use std::sync::{
 };
 mod passage_neighbors;
 
+// Test the tile footprint, including the adjoining streets from which
+// vehicles can enter the player's path. Never extend the resident set.
+fn ahead_of_car(car: [f64; 2], next: [f64; 2], centre: [f64; 2], side: f64) -> bool {
+    let forward = (centre[0] - car[0]) * (next[0] - car[0])
+        + (centre[1] - car[1]) * (next[1] - car[1]);
+    forward > 0. && worker_pool::near_source(next, centre, side, side)
+}
+
+#[test]
+fn driving_capture_includes_cross_streets_but_not_remote_or_trailing_tiles() {
+    let ahead = |centre| ahead_of_car([0., 0.], [250., 0.], centre, 250.);
+    assert!(ahead([375., 0.]));
+    assert!(ahead([375., -250.]));
+    assert!(ahead([375., 250.]));
+    assert!(!ahead([-125., 0.]));
+    assert!(!ahead([750., 0.]));
+    assert!(!ahead([250., 500.]));
+}
+
 // The first landmark replaces surveyed walls and changes their colliders.
 // A spacing or roof update must reproduce all existing collision geometry.
 // Keep the first model pending for the normal landmark pass on the new ticket.
@@ -228,7 +247,7 @@ impl State {
     fn requires_cpu_room(&self,cache:&Cache<PreparedTile>)->bool {
         self.required_credit_wait.is_some_and(|ticket|
             cache.resident(ticket.tile).is_some_and(|r|
-                r.ticket==ticket&&r.required()&&r.payload.is_some()))
+                r.ticket==ticket&&(r.required()||r.cpu_required())&&r.payload.is_some()))
     }
     // The full worker still has its ordinary hard limit. Only a measured
     // shortfall on an unaliased, metered Scene can request more headroom.
@@ -1137,6 +1156,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
         continuation:Option<(u64,u64)>,
+        ahead: Option<([f64; 2], [f64; 2])>,
     ) -> Result<()> {
         if self.upgrades.pending.is_some() || physics::epoch(physics,self.source_epoch) == 0 {
             return Ok(());
@@ -1184,7 +1204,19 @@ impl Streaming {
             #[cfg(feature="rapier-physics")]
             if physics.cooking_resident(r.ticket) { continue; }
             let scene=physics.capture_required(r.ticket.tile);
-            let capture=scene||matches!(&p.physics,Ok(Some(_)));
+            // A previous low-headroom decode may have delivered the render
+            // page without collision input. Use a spare replacement turn
+            // before a nearby vehicle needs it. Never request a Scene cook
+            // or block the current step on this prediction.
+            let prefetch = !required_phase && !scene && !source_cpu_priority
+                && matches!(&p.physics, Ok(None)) && (r.gpu_requested() || r.cpu_required())
+                && ahead.is_some_and(|(car,next)| {
+                    let side = self.index.tile;
+                    let centre = [(f64::from(r.ticket.tile.0)+0.5)*side-self.index.origin[0],
+                                  (f64::from(r.ticket.tile.1)+0.5)*side-self.index.origin[1]];
+                    ahead_of_car(car, next, centre, side)
+                });
+            let capture=scene||prefetch||matches!(&p.physics,Ok(Some(_)));
             // Match joined-candidate preemption: do not reclaim the sole lane
             // for work that the next update must cancel for the same CPU need.
             if !source_priority::prepare_source(source_cpu_priority,scene,capture){continue;}
@@ -1217,7 +1249,7 @@ impl Streaming {
             // Let the same paid job finish even when no image is requested.
             let pending=unfinished_opening(p);
             if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
-            let needs_ir=scene&&matches!(&p.physics,Ok(None));
+            let needs_ir=(scene || prefetch)&&matches!(&p.physics,Ok(None));
             let ground_only=self.passage_world_only(r.ticket.tile,Some(physics));
             // Never install a partial coupled model. For an unshown
             // ground donor finish its passage now, then admit landmarks
@@ -1251,7 +1283,9 @@ impl Streaming {
             let visible = !required_phase && !passage && landmark_needed
                 && !p.world.landmarks.attempted
                 && self.view_distance.current.is_some_and(|view| view.drawn(r.ticket.tile, false));
-            let rank = (passage, visible, distance(r.ticket.tile));
+            // In the required pass, a missing collider blocks the simulation.
+            // Service it before a nearer page that only needs new render spacing.
+            let rank = (scene && needs_ir || passage, visible || prefetch, distance(r.ticket.tile));
             if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
                 selected_rank = Some(rank);
                 world_only = ground_only;
@@ -1407,7 +1441,7 @@ impl Streaming {
                 // and retry the same unattempted model on normal admission.
                 self.upgrades.required_credit_wait=self.cache.resident(old.tile)
                     .filter(|_| !landmark_only)
-                    .filter(|r|r.ticket==old&&r.required()).map(|r|r.ticket);
+                    .filter(|r|r.ticket==old&&(r.required() || scene && r.cpu_required())).map(|r|r.ticket);
                 if self.upgrades.wait!=Some("required_gameplay_or_camera_cpu_pins"){
                     tracing::warn!(target:"sop_native::r1",?old,capture,scene,donors=pins.len(),within_eligible,?budget,headroom=self.cache.cpu_headroom(),"required Source worker admission held");
                 }

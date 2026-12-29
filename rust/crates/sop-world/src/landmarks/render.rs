@@ -40,21 +40,17 @@ impl Outcome {
             start.is_multiple_of(3) && mesh.vertices.len().is_multiple_of(3),
             "landmark exact original render span"
         );
+        // A passage keeps the triangle it cuts in its place and adds the pieces after all the
+        // others (passages/render.rs), so every original is three vertices, cut or not.
         let mut skip = Vec::new();
-        let mut offset = start;
         for parent in 0..parents {
-            let edit = passages.and_then(|p| p.edits.iter().find(|e| e.parent == parent as u32));
-            let count = edit.map_or(3, |e| e.vertices.len());
             if self.excludes(parent as u32) {
-                ensure!(edit.is_none(), "landmark/passage complete parent overlap");
-                skip.push(offset..offset + count);
+                ensure!(passages.is_none_or(|p| !p.affects(parent as u32)), "landmark/passage complete parent overlap");
+                skip.push(start + parent * 3..start + parent * 3 + 3);
             }
-            offset = offset
-                .checked_add(count)
-                .context("landmark transformed parent span overflow")?;
         }
         ensure!(
-            offset <= mesh.vertices.len(),
+            start + parents * 3 <= mesh.vertices.len(),
             "landmark original parents lost before publication"
         );
         let removed = skip.iter().map(|r| r.len()).sum::<usize>();

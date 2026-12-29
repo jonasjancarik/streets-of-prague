@@ -209,7 +209,7 @@ impl App {
         self.game.paused && self.visible_panel(focused) == crate::native_pointer::Panel::Pause
             && !self.suspended && !self.occluded && self.mvp.is_some()
             && self.pause_snapshot().operation != Operation::Loading
-            && !matches!(self.pause_menu.status().notice, Notice::ConfirmNew | Notice::ConfirmReturn)
+            && !matches!(self.pause_menu.status().notice, Notice::ConfirmNew | Notice::ConfirmReturn | Notice::ConfirmQuitUnsaved)
             && !self.transfer.is_open() && !self.transfer.busy()
             && self.map_activity_ready()
     }

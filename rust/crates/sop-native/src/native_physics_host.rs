@@ -119,6 +119,14 @@ pub fn finish_owned(
     physics.finish_fixed(epoch, native_physics_main::DT, b.car, role, matrix)?;
     Ok(())
 }
+// A waiting tick can already advance twelve fixed world steps. Multiplying
+// those by a late redraw's nine catch-up ticks delays the very key release
+// that ends the wait. Estimate the next tick at the current scale, allowing
+// about one fully accelerated tick per redraw. A started tick always finishes.
+fn wait_batch_full(world_steps: u64, scale: f64) -> bool {
+    scale > 1. && world_steps as f64 + scale > 12.
+}
+
 impl App {
     pub(super) fn physics_status(&self)->serde_json::Value {
         let mut status=self.physics.status();
@@ -218,11 +226,24 @@ impl App {
             return self.physics.wait_for_data(elapsed);
         }
         let count = self.physics.realtime_steps(elapsed, paused)?;
+        let start = self.tram_service.completed_world_steps();
         for i in 0..count {
             if !self.tick_game(native_physics_main::DT)? {
                 *wait = Some(self.step_wait());
                 let retained = usize::from(self.retained_r2_frame());
                 self.physics.discard_planned(count - i - retained);
+                break;
+            }
+            if i + 1 < count
+                && self.options.rapier_r2
+                && wait_batch_full(
+                    self.tram_service.completed_world_steps() - start,
+                    self.tram_service.wait_scale,
+                )
+            {
+                // Discard only unused wall-time credit. A retained world step
+                // takes the separate path above, with its input still intact.
+                self.physics.discard_planned(count - i - 1);
                 break;
             }
         }
@@ -371,6 +392,36 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accelerated_wait_yields_before_another_full_batch_and_does_not_replay_debt() -> Result<()> {
+        use native_physics_main::clock::{DT, FixedClock, TransitClock};
+        use sop_core::trams::WorldSteps;
+        let mut clock = FixedClock::default();
+        let mut transit = TransitClock::default();
+        for (scale, expected) in [(12., 1), (8., 1), (4., 3), (2., 6), (1., 9)] {
+            let planned = clock.realtime(9. * DT, false)?;
+            let mut steps = 0;
+            let mut ticks = 0;
+            for _ in 0..planned {
+                steps += transit.steps(WorldSteps::new(DT, scale, false)?, 1.)?.count;
+                ticks += 1;
+                if ticks < planned && wait_batch_full(steps as u64, scale) {
+                    clock.discard_planned(planned - ticks);
+                    break;
+                }
+            }
+            assert_eq!(ticks, expected);
+            assert_eq!(steps, ticks * scale as usize);
+            assert_eq!(clock.realtime(0., false)?, 0);
+            assert_eq!(clock.realtime(DT, false)?, 1);
+        }
+        assert!((clock.dropped() - 25. * DT).abs() < 1e-10);
+        assert!(wait_batch_full(7, 5.25));
+        assert!(!wait_batch_full(7, 4.75));
+        assert!(!wait_batch_full(12, 1.));
+        Ok(())
+    }
+
     struct Plane; // Explicit support fixture, not a Prague collider receipt.
     impl Ground for Plane {
         fn height(&self, _: f64, _: f64) -> f64 {
