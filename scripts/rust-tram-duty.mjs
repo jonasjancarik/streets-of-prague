@@ -134,6 +134,8 @@ assert(!sun || (deskOnly&&!wetNight),'--summer-light requires --desk without --w
 const clean=process.argv.includes('--clean');
 const decisions=process.argv.includes('--decisions');
 const card=process.argv.find(a=>a.startsWith('--line9='));
+const probe=process.argv.find(a=>a.startsWith('--menu-check='));
+const menuCheck=probe?.slice('--menu-check='.length);
 const routeOnly=process.argv.includes('--route')||!!card&&!deskOnly;
 assert(!wetNight || deskOnly || routeOnly,'--wet-night requires --desk or --route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'--route already exercises the full drive, omit --desk and --pilot');
@@ -146,6 +148,8 @@ const miss=process.argv.includes('--miss');
 assert(!miss||card&&!early&&!wetNight,'--miss requires a separate daytime line 9 working');
 const again=process.argv.includes('--again');
 const prior=process.argv.find(a=>a.startsWith('--prior='));
+assert(!probe||card&&['live','unavailable'].includes(menuCheck)&&!deskOnly&&!early&&!miss&&!again,
+  '--menu-check=live or unavailable requires a separate --line9 launch');
 assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
 assert(!card||!sun&&!process.argv.includes('--pilot'),'line 9 uses the menu time and starting platform');
 assert(!card||!clean||deskOnly,'keep the duty card visible on a line 9 drive');
@@ -154,9 +158,9 @@ assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line
 const city=!!card||process.argv.includes('--city');
 const graphics=process.argv.find(a=>a.startsWith('--graphics='));
 if(graphics)assert(/^--graphics=(auto|medium|high|ultra)$/.test(graphics),'unsupported duty graphics preset');
-const argsOnly=process.argv.slice(2).filter(a=>a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -175,7 +179,7 @@ if(card){
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
- if(!early&&!deskOnly)working.clearance=lineClearance(resolve(bank,'praha_now'),track,stops);
+ if(!menuCheck&&!early&&!deskOnly)working.clearance=lineClearance(resolve(bank,'praha_now'),track,stops);
 }else if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
@@ -209,7 +213,7 @@ if(card){
  platform={station,name,letter,point};
 }else copyFileSync(seed,dest);
 console.log(out);
-const lease=await checkIn('bench',card&&deskOnly?'Native 15T controls from the duty roster':card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
+const lease=await checkIn('bench',menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
 let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
@@ -222,9 +226,17 @@ try{
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
  const args=tramCityArgs({bank,profile,city,slot:card?null:slot});
- args.push('--scripted','--mute','--test-render-hz','5','--diagnostics','basic',
-   '--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800');
- if(city)args.push('--test-step-budget-ms','250');
+ args.push('--mute','--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800');
+ const missing=menuCheck==='unavailable'?join(out,'uninstalled-tram-cache.bin'):null;
+ if(missing){
+   const key=args.indexOf('--tram-model-cache');
+   assert(key>=0);
+   args[key+1]=missing; // Only this process points at a missing file. Never move a bank.
+ }
+ if(!menuCheck){
+   args.push('--scripted','--test-render-hz','5','--diagnostics','basic');
+   if(city)args.push('--test-step-budget-ms','250');
+ }
  // The scripted 5 Hz observer can lead Auto to reduce detail. For a cab
  // comparison use the same session-only preset switch as the native game.
  if(graphics)args.push(graphics);
@@ -254,7 +266,7 @@ try{
      while(tailBytes>1048576 && tail.length>1)tailBytes-=tail.shift().length;
    }
  });
- timer=setTimeout(stop,card&&!early&&!miss?4*3600000:pilot?1500000:600000);
+ timer=setTimeout(stop,menuCheck?300000:card&&!early&&!miss?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
@@ -323,7 +335,11 @@ try{
    assert(readFileSync(path).length>1000);
    return s;
  }
- if(card){
+ if(menuCheck){
+   const session=dutySession({call,out,profile,...working,wetNight,early:true,menuCheck,missing});
+   unchanged=session.unchanged;
+   report=await session.liveMenu();
+ }else if(card){
    const session=dutySession({call,out,profile,...working,wetNight,early,deskOnly});
    unchanged=session.unchanged;
    let s=await session.go();

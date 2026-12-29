@@ -225,17 +225,25 @@ export function railProfile(id,trace,pts){
   return {observe,stats};
 }
 
-export function dutySession({call,out,profile,first,stops,wetNight,early,miss,deskOnly=false}){
+export function dutySession({call,out,profile,first,stops,wetNight,early,miss,deskOnly=false,menuCheck=null,missing=null}){
   const readAuto=()=>{
     const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');
     return existsSync(file)?readFileSync(file):null;
   };
   const saved=readAuto();
   const unchanged=()=>assert.deepEqual(readAuto(),saved,'roster changed the ordinary auto slot');
-  const status=async()=>validateReadinessFaults(await call({op:'status'}));
+  const check=s=>{
+    if(!missing||!s.trams?.error)return validateReadinessFaults(s);
+    // Negative test only. Accept the exact missing file in this run's
+    // fresh directory and check every other readiness condition normally.
+    assert(s.trams.error.includes(missing),s.trams.error);
+    validateReadinessFaults({...s,trams:{...s.trams,error:null}});
+    return s;
+  };
+  const status=async()=>check(await call({op:'status'}));
   const shot=async label=>{
     console.log(label);
-    return validateReadinessFaults(await call({op:'capture',path:join(out,label+'.png')}));
+    return check(await call({op:'capture',path:join(out,label+'.png')}));
   };
   async function waitFor(label,ready,ms=120000){
     const until=Date.now()+ms;
@@ -262,12 +270,13 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
       await sleep(120);
     }
   }
-  const action=async action=>validateReadinessFaults(await call({op:'start_screen',action}));
+  const action=async action=>check(await call({op:'start_screen',action}));
   const ui=pointer(call);
   const go=async(repeat=false)=>{
     let s=await waitFor('menu',s=>s.start_screen?.open && s.start_screen.phase==='choosing'
       && s.start_screen.saved!=='reading' && s.pointer_ui?.panel==='start' && s.presentation_frame_ready);
     assert(s.start_screen.holds && s.game.paused);
+    const original=s.start_screen;
     if(saved)assert.equal(s.start_screen.saved,'found');
     const select=async item=>{
       for(let i=0;i<13 && s.start_screen.selected!==item;i++)s=await action('down');
@@ -286,15 +295,14 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     if(!repeat){
       await select('tram');
       await shot('menu');
-      const resume=s.start_screen.resuming;
       s=await action('activate');
       assert.equal(s.start_screen.selected,'direction');
       s=await action('back');
-      assert.equal(s.start_screen.resuming,resume);
+      assert.equal(s.start_screen.resuming,original.resuming);
       unchanged();
       await select('tram');
       const index=s.start_screen.screen.items.findIndex(i=>i.item==='tram');
-      s=await ui.item('start',index);
+      s=menuCheck?await action('activate'):await ui.item('start',index);
     }
     assert(s.start_screen.departure);
     if(first)await choose('language',/^English$/);
@@ -305,8 +313,24 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     await select('go');
     const dep=s.start_screen.departure;
     await shot(repeat?'next-working':'roster');
-    s=await ui.item('start',0);
+    s=menuCheck?await action('activate'):await ui.item('start',0);
     if(s.start_screen.screen.beta)s=await action('activate');
+    if(missing){
+      s=await waitFor('unavailable',s=>s.start_screen?.open&&s.start_screen.phase==='choosing'&&s.trams?.error);
+      assert(s.game.paused&&!s.start_screen.pending&&!s.trams.runtime?.active&&!s.trams.runtime?.driving);
+      assert.deepEqual(s.start_screen.departure,dep);
+      assert.equal(s.start_screen.selected,'departure');
+      const card=s.start_screen.screen.card;
+      assert.match(JSON.stringify(card),/dispozici|No car available/);
+      await shot('unavailable');
+      s=await action('back');
+      assert(!s.start_screen.departure&&!s.start_screen.pending);
+      assert.equal(s.start_screen.resuming,original.resuming);
+      assert.equal(s.start_screen.saved,original.saved);
+      await shot('save-offer');
+      unchanged();
+      return {test:menuCheck,departure:dep,card,resume:original.resuming};
+    }
     assert(s.start_screen.pending&&!s.start_screen.pending.resume);
     assert.deepEqual(s.start_screen.pending.departure,dep);
     s=await waitFor('boarding',s=>{
@@ -417,6 +441,7 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
       assert.equal(t.meters.distance_m,0);
     }
     await shot('summary');
+    if(menuCheck)return {...t,exit:'summary'};
     const row=(n,part=.22)=>p=>{
       const rect=p.rows.find(v=>v.row===n)?.rect;
       if(!rect)return null;
@@ -502,5 +527,21 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     console.log('Walked',walked.toFixed(2),'m, AI',next.id,'now heading to call',next.halt);
     return {walked_m:walked,halt:next.halt,station:next.station,speed:next.speed,dwell:next.dwell};
   };
-  return {go,pause,results,walkAway,unchanged};
+  // Real wall clock, ordinary menu actions. Pointer injection and
+  // fixed-step movement belong only to the separate scripted drive.
+  const liveMenu=async()=>{
+    assert(menuCheck==='live'||missing);
+    const before=await go();
+    if(missing)return before;
+    await sleep(1700);
+    const s=await shot('cab');
+    const elapsed=s.progress.clock-before.progress.clock;
+    assert(elapsed>.1&&s.trams.runtime.driving&&s.trams.runtime.takeovers===0);
+    await pause();
+    await call({op:'tram',key:'interact'});
+    const trip=await results(before.trams.runtime.vehicle,false);
+    unchanged();
+    return {...trip,test:menuCheck,elapsed,traffic:s.traffic?.state?.active};
+  };
+  return {go,pause,results,walkAway,liveMenu,unchanged};
 }

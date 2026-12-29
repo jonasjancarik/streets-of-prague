@@ -465,6 +465,8 @@ opens a private profile and uses the real start menu. A prior autosave
 is optional. It is checked byte for byte and is never loaded for driving.
 
 ```sh
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --menu-check=live --prior=FOOT_SAVE
+node scripts/rust-tram-duty.mjs BANK --line9=out EXE --menu-check=unavailable --prior=FOOT_SAVE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --early --again --prior=FOOT_SAVE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --miss
 node scripts/rust-tram-duty.mjs BANK --line9=back EXE --desk --wet-night --hd --graphics=high --clean
@@ -472,6 +474,14 @@ node scripts/rust-tram-duty.mjs BANK --line9=out EXE --again
 node scripts/rust-tram-duty.mjs BANK --line9=back EXE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
 ```
+
+Both `--menu-check` runs use ordinary menu actions and the real clock
+with `--mute` and a private test port. They omit `--scripted`. The live
+check waits for the clock to advance in the cab, pauses, resumes and
+hands the car back. The unavailable check requests a missing model cache
+in the test directory, verifies the warning and retained departure,
+then backs out to the original menu. The installed bank stays intact.
+The longer drives use fixed simulation steps and pointer input.
 
 The menu runs include the native street-life preset with buses, platform
 queues, refuse collection and emergency vehicles. The city bank needs
