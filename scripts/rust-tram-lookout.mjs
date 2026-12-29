@@ -424,11 +424,16 @@ export function lookout(pts,clearance=null){
 // needed several observations per second. Measure forward progress on
 // the game's monotonic clock, including held inputs, never wall time.
 export function legWatch(start,station){
- let at=start,mark=station;
- return (clock,front)=>{
+ let at=start,mark=station,last=station;
+ return (clock,front,speed=0)=>{
    if(!Number.isFinite(front)||!Number.isFinite(clock)||clock<at)throw Error('invalid leg clock or station');
    if(front-mark>=1){mark=front;at=clock;}
-   if(clock-at>=150)return 'less than one metre of progress in 150 s';
+   // At Senovážné the traffic cleared just before the deadline.
+   // Allow a moving tram to finish its first metre, at most three
+   // seconds. A rolling speed report alone cannot renew the clock.
+   const pullingAway=front>last && speed>=.15 && clock-at<153;
+   last=front;
+   if(clock-at>=150&&!pullingAway)return 'less than one metre of progress in 150 s';
    if(clock-start>=900)return 'leg exceeded 15 simulated minutes';
    return null;
  };

@@ -1139,7 +1139,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(working&&(still===25||still===150))
          trace('queue',{time:s.progress.clock,front,name,probes:stationaryProbes(s,working.network,a.parts[1],id)});
        if(still===25)await capture('waiting-'+i);
-       const stalled=checkProgress(s.progress.clock,front);
+       const stalled=checkProgress(s.progress.clock,front,a.speed);
        if(stalled){
          trace('blocked',{...sample,reason:stalled});
          await capture('blocked-'+i);

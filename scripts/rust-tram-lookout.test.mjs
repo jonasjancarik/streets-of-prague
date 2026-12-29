@@ -65,6 +65,20 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
 });
 
+test('a late restart on Senovážné must actually clear one metre',()=>{
+  const moving=legWatch(0,23301.93);
+  assert.equal(moving(149.8,23302.1,.68),null);
+  assert.equal(moving(150,23302.367,1.02),null);
+  assert.equal(moving(150.7,23303.2,1.35),null);
+  assert.equal(moving(153,23305,1.9),null);
+  const still=legWatch(0,30);
+  assert.equal(still(149,30.2,.25),null);
+  assert.match(still(150,30.2,.25),/metre/);
+  const creep=legWatch(0,30);
+  assert.equal(creep(150,30.2,.16),null);
+  assert.match(creep(153,30.7,.17),/metre/);
+});
+
 test('a Motol queue can make progress for more than 1100 short control decisions',()=>{
   const moving=legWatch(116200,3968);
   for(let n=0;n<=1300;n++)assert.equal(moving(116200+.2*n,3968+.06*n),null);
