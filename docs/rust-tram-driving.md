@@ -620,7 +620,7 @@ The check follows both directions with the real support tracker, checks four
 rail heads across the tile boundary and pitches a section on a seven metre
 wheelbase. It checks the collision mesh every metre and samples the rails
 at 10 cm intervals across each portal. Include
-`wilsonova-in,wilsonova,wilsonova-out,wilsonova-overhead` in the
+`wilsonova-approach,wilsonova-in,wilsonova,wilsonova-out,wilsonova-depart,wilsonova-overhead` in the
 `--stills` list of a full working to check the moving camera and the view
 from above. These captures leave the tram on its route. The duty receipt
 keeps the largest absolute bogie slope, its sign, the section index and the
@@ -630,6 +630,12 @@ The 17 and 19 December maps passed all three ground spacing settings. The
 largest floor discrepancy at the four portals was 2.8 mm over the sampled
 points. The two longer runs, including the uphill street, peaked at 15.8 mm
 of discrepancy and 7.98% longitudinal grade over a seven metre wheelbase.
+
+To inspect boarding in a physical mirror, add `glance-stop-14-platform`
+to the same list. This presses the right inset during the exchange at the
+zero-based call 14 (Anděl towards Spojovací), then releases it. Add
+`doors-stop-14` and `return-stop-14-platform` to keep the view before the
+turn and the first frame back. The observation fits into the normal dwell.
 
 ### Ambrožova garden before Biskupcova
 

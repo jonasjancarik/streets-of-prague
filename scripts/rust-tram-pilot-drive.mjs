@@ -13,9 +13,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // Optional moving frames on the same live service. Keep the camera and
  // timing of the normal run unchanged when no portal views were requested.
  const portals=working&&retain?[
+   ['wilsonova-approach',working.first?22991:11782],
    ['wilsonova-in',working.first?23001:11789],
    ['wilsonova',working.first?23029:11836],
    ['wilsonova-out',working.first?23060:11865],
+   ['wilsonova-depart',working.first?23078:11877],
    ['wilsonova-overhead',working.first?23084:11890,'overhead'],
  ].filter(([name])=>retain.has(name)):[];
  const scan=lookout(track,working?.clearance);
@@ -1146,7 +1148,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    for(let j=0;j<80&&!manual().locked;j++)await advance({},15);
    if(!manual().locked)await capture('no-release-'+i);
    assert(manual().locked);
-   await advance({},75);
+   // A selected stop can exercise the actual mirror inset while the doors
+   // open. Reuse 38 ticks of the ordinary 75-tick observation window.
+   if(working&&retain?.has('glance-stop-'+i+'-platform')){
+     s=await shot('doors-stop-'+i,'eye',0,0,1,22);
+     observeIncident();
+     await glance(1,'stop-'+i+'-');
+     observeIncident();
+     assert(manual().locked&&actor().speed===0&&run().strokes.some(t=>t>0),'platform glance during exchange at '+name);
+     await advance({},15);
+   }else await advance({},75);
    if(i===0&&!routeOnly){
      await click('Open');
      assert.equal(run().warning,0);
