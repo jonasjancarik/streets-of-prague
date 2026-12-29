@@ -145,6 +145,7 @@ impl Approaches {
         // On a two-way crossing two stopped trams used to send the same
         // walker back and forth every time their relative positions changed.
         let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
+        let mut holds_probe = false;
         let mut nearest = [(f64::INFINITY, [0.; 2], 0., false, [0.; 2]); 2];
         for row in &self.rows[..self.count] {
             let Some((ahead, side, [fx, fy])) = row.crossing(x, y, level) else {
@@ -166,6 +167,10 @@ impl Approaches {
                 row.forward,
             );
             if entry.0 < nearest[0].0 {
+                // Match Service::clear's first circle exactly. Along a curve
+                // the chord projection alone is not the distance to the probe.
+                let [px, py] = row.points[0];
+                holds_probe = row.stopped && (x - px).hypot(y - py) < 1.3 + 0.4;
                 nearest[1] = nearest[0];
                 nearest[0] = entry;
             } else {
@@ -257,14 +262,21 @@ impl Approaches {
         // close the entire gap. It has no forward probes here any more.
         // Return across the stationary nose only from clear space in front
         // of it, while we ourselves hold its 1 m probe. Check every stride.
-        if against_tram
-            && stopped
-            && ahead >= 0.95
-            && (ahead - 1.).hypot(distance) < 1.69
-            && dot(right, second) >= -0.5
-            && let Some(step) = cross_nose(right.map(|v| -v))
-        {
-            return Some(step);
+        if against_tram && holds_probe && dot(right, second) >= -0.5 {
+            if ahead >= 0.95 {
+                return Some(cross_nose(right.map(|v| -v)).unwrap_or([0.; 2]));
+            }
+            // Near the corner, first walk *forwards* beside the halted
+            // vehicle. A slight inward bias can clear the next circle of
+            // the opposite flank. Never cut the corner into our own car.
+            for inward in [0_f64, 0.38, 0.72, 1.2] {
+                let step = stride / inward.hypot(1.);
+                let dx = (a[0] - right[0] * inward) * step;
+                let dy = (a[1] - right[1] * inward) * step;
+                if step_blocker(q, [x, y], [x + dx, y + dy], height).is_none() {
+                    return Some([dx, dy]);
+                }
+            }
         }
         Some([0.; 2])
     }
@@ -661,6 +673,54 @@ mod tests {
                 if speed == 0. && !wall {
                     assert!(projection(at).1 > 1.90, "walker {slot} stuck at {at:?}");
                     assert_eq!(dir, [0; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn corner_exit_clears_the_whole_blocking_arc_one_stride_at_a_time() {
+        let street = Street {
+            passing: Some(0.),
+            ..Default::default()
+        };
+        for (x, y, a) in CARS {
+            let (s, c) = a.sin_cos();
+            for i in 0..=40 {
+                let f = i as f64 * 0.05;
+                for side in [0.35_f64, 0.67, 1.18, 1.42] {
+                    if (f - 1.).hypot(side) >= 1.7 || (f + 1.25).hypot(side) < 1.55 {
+                        continue;
+                    }
+                    for slot in 0..6 {
+                        let q = Queries::new(&street, 100_000);
+                        let rail = Approaches::new(&q).unwrap();
+                        let mut at = [x + (5.1 + f) * c - side * s, y + (5.1 + f) * s + side * c];
+                        let mut exit = [0; 2];
+                        let mut clear = false;
+                        for _ in 0..180 {
+                            let [dx, dy] = rail
+                                .displacement(&q, at, 0, None, slot, 1.3, 1. / 60., &mut exit)
+                                .unwrap();
+                            assert!(dx.hypot(dy) <= 1.89 / 60.);
+                            at[0] += dx;
+                            at[1] += dy;
+                            let forward = (at[0] - x) * c + (at[1] - y) * s - 5.1;
+                            let across = (at[1] - y) * c - (at[0] - x) * s;
+                            assert!(
+                                (forward + 1.25).hypot(across) >= 1.55,
+                                "entered stopped nose"
+                            );
+                            if (forward - 1.).hypot(across) >= 1.7 {
+                                clear = true;
+                                break;
+                            }
+                        }
+                        assert!(
+                            clear,
+                            "walker {slot} held probe from {f:.2} m at {side:.2}, car {a:.3}, now {at:?}"
+                        );
+                    }
                 }
             }
         }
