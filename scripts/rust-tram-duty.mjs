@@ -349,6 +349,7 @@ try{
      survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain});
    }
    report=await session.results(id,again);
+   if(!again)report.relief=await session.walkAway(step);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
    report.steps={completed,simulated_seconds,step_wall_ms,wait_reasons};
    report.city={graphics:graphics?.slice('--graphics='.length)??'default',buses:args.includes('--buses'),queues:args.includes('--stop-waiting'),signs:args.includes('--stop-bank-cache')};

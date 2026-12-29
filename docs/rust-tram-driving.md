@@ -476,7 +476,11 @@ Each exchange in `pilot.jsonl` records the view, street population,
 resident physics tiles and standing-tree query cost for comparison.
 
 The early check exercises pause, handover at the first platform and
-another launch. The separate `--miss` drill reopens the doors at the
+another launch. Every fresh working checks for empty service counters
+and an unmarked log. Runs that finish on the street take a few steps
+on the platform and wait out the AI driver's relief dwell. They verify
+that the sole original car has resumed automatic operation and the
+closed record is unchanged. The separate `--miss` drill reopens the doors at the
 first stop, passes the second without serving it and hands over at the
 third. It requires two served calls and a single miss with no recorded
 departure. Use `--desk` with either direction to exercise the 108
@@ -502,7 +506,11 @@ vehicle on a clearly separate deck is recorded as `otherDeck`. Missing
 data, loose bodies and uncertain clearances retain the ordinary braking
 checks. This filter has no effect on the live traffic or physics. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
-and incidents. On a completed test, `duty.json` contains the platform
+and incidents. During a long hold, `queue` records identify the walkers
+within each stopped car's first clearance probe on its own route.
+These are sampled candidates. The driver never changes a traffic signal,
+a vehicle or a pedestrian to resolve a queue.
+On a completed test, `duty.json` contains the platform
 log, the hash of the line bank and the save comparison. The full run
 also records actual stop offsets, exchange duration, waiting and walk-up
 passenger counts, weather, elapsed steps, streaming waits and a track survey.

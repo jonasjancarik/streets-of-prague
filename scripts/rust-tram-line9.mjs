@@ -320,6 +320,13 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     assert.equal(trip.last,first+37);
     assert.equal(trip.halt,first);
     assert.equal(trip.phase,'boarding');
+    assert.equal(trip.served,0);
+    assert.equal(trip.missed,0);
+    assert.equal(trip.incidents,0);
+    assert.equal(trip.overspeed_s,0);
+    assert.equal(trip.meters.boarded,0);
+    assert.equal(trip.meters.distance_m,0);
+    assert(trip.calls.every(c=>!c.served&&!c.missed&&c.departure_s===null));
     assert.equal(r.vehicle,trip.tram);
     assert.equal(r.manual.duty.timing.call,first);
     assert.equal(r.manual.duty.timing.departure_minute,dep.minute);
@@ -459,5 +466,41 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     return {...t,daylight:!wetNight,exit:back?'roster':'street',takeovers:r.takeovers,
       calls:t.calls.map((c,i)=>({...c,station:stops[i][0],name:stops[i][1],platform:stops[i][2]}))};
   };
-  return {go,pause,results,unchanged};
+  // A dismissed card alone cannot prove that the released vehicle
+  // has an AI driver or that the former driver can move on the platform.
+  // Use ordinary walking input along the landing heading. Allow a queue
+  // ahead of the AI car, but its three-second relief dwell must tick.
+  const walkAway=async step=>{
+    const before=await status();
+    const t=before.trams.runtime.trip;
+    const car=s=>{
+      const r=s.trams.runtime;
+      assert(!r.active&&!r.driving&&!r.manual&&r.result_page===null);
+      assert.equal(r.takeovers,0);
+      assert.equal(r.alightings,1);
+      assert.deepEqual(r.trip,t,'second entry in a closed working');
+      const same=r.actors.filter(v=>v.id===t.tram);
+      assert.equal(same.length,1);
+      const a=same[0];
+      assert(!a.hold&&!a.rider&&a.kind==='t15'&&r.lines[a.line].ref==='9');
+      assert(!s.game.paused&&!s.game.driving&&s.game.walker.down<=0);
+      return a;
+    };
+    const start=car(before),w=before.game.walker;
+    const distance=({game:{walker:p}})=>Math.hypot(w.x-p.x,w.y-p.y);
+    let s=await step({throttle:.75},24);
+    car(s);
+    // A real obstruction can stand on either side of the door.
+    if(distance(s)<.15)s=await step({throttle:-1},36);
+    const walked=distance(s);
+    assert(walked>.1&&s.game.distance_walked>before.game.distance_walked,'unable to leave the platform on foot');
+    s=await step({},210);
+    const next=car(s);
+    assert.equal(next.line,start.line);
+    assert(next.dwell<start.dwell||next.halt!==start.halt||next.station!==start.station,'AI remained frozen after relief');
+    unchanged();
+    console.log('Walked',walked.toFixed(2),'m, AI',next.id,'now heading to call',next.halt);
+    return {walked_m:walked,halt:next.halt,station:next.station,speed:next.speed,dwell:next.dwell};
+  };
+  return {go,pause,results,walkAway,unchanged};
 }
