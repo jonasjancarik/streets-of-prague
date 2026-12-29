@@ -165,12 +165,12 @@ fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
 
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
-    postovka(true, Some(950.2));
+    postovka(true, Some(950.0));
 }
 
 #[test]
 fn actual_253_approach_to_the_queue_on_plzenska() {
-    postovka(false, Some(954.));
+    postovka(false, Some(970.));
 }
 
 fn postovka(restart: bool, obstruction: Option<f64>) {
@@ -255,6 +255,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
     scene.prepare_r2_original(1, None, &input).unwrap();
     let mut crossed = false;
     let mut stop_start = None;
+    let mut yield_start = None;
     for frame in 0_i32..2700 {
         // Brake on approach to the observed standstill, then let the
         // normal route controller pull away. The real bus, steering,
@@ -286,19 +287,29 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
                 assert!((prior.h - h).abs() < 0.4);
             }
         }
+        // In the other order the car is in view well before the
+        // junction. Let it leave only after the bus has yielded.
+        if queue && !restart && prior.y < 962. && prior.speed() < 0.1 {
+            yield_start.get_or_insert(frame);
+        }
         let waiting = obstruction.is_some_and(|at| {
             if restart {
                 stop_start.is_some_and(|start| frame >= start + 180)
             } else {
-                prior.y < at
+                prior.y < at && yield_start.is_none_or(|start| frame < start + 90)
             }
         });
-        if restart && queue && !stop && stop_start.is_none() && prior.y < 958. {
-            // The queue was approached further out on the two-way road.
-            // Recreate that line with steering, only before the brake.
-            let mut input_steer = traffic.bus_agent(bus).unwrap().motion_intent();
-            input_steer.target[0] += 1.15;
-            step_driver(&mut scene, &mut traffic, bus, world, &input, input_steer);
+        if restart && queue && !waiting && prior.y < 958. {
+            // Recreate the observed approach heading through steering
+            // and braking. Do not write a position to the physical bus.
+            let mut request = traffic.bus_agent(bus).unwrap().motion_intent();
+            let aim = prior.h + ((-0.914 - prior.h) * 0.8).clamp(-0.2, 0.2);
+            request.target = [prior.x + 3. * aim.cos(), prior.y + 3. * aim.sin()];
+            if stop {
+                request.speed = 0.;
+                request.braking = true;
+            }
+            step_driver(&mut scene, &mut traffic, bus, world, &input, request);
         } else {
             step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
         }
@@ -367,6 +378,7 @@ fn postovka(restart: bool, obstruction: Option<f64>) {
         drain(&mut scene);
         if clear {
             if queue {
+                assert_eq!(yield_start.is_some(), !restart);
                 assert!(minimum.is_finite());
                 eprintln!("Postovka queue clearance {minimum:.3} m");
             }
