@@ -20,6 +20,35 @@ function centreline(pts){
   return segments;
 }
 
+// Reconstruct the stopped AI car's first clearance probe on its own
+// route (also on curves and across chainage zero). Candidates are a
+// diagnostic sample, never a signal or a brake input. A red light,
+// a berth or a crossing reservation can also hold the tram.
+export function stationaryProbes(s,network,origin,driver=null){
+  const r=s.trams.runtime;
+  const rows=[];
+  for(const a of r.actors){
+    const {x,y}=a.parts[1];
+    if(a.id===driver||a.speed!==0||a.dwell>0||(x-origin.x)**2+(y-origin.y)**2>110**2)continue;
+    const line=network[a.line];
+    if(!line||line.ref!==r.lines[a.line]?.ref)continue;
+    const segments=centreline(line.pts);
+    const end=segments.at(-1);
+    if(!end)continue;
+    const at=(a.station+15.55+1)%(end.start+end.d);
+    const l=segments.find(p=>p.start+p.d>=at);
+    const u=l.x+(at-l.start)*l.fx,v=l.y+(at-l.start)*l.fy;
+    const people=[];
+    for(const p of s.crowd?.state?.poses??[]){
+      const d=Math.hypot(p.x-u,p.y-v);
+      if(d<1.70)people.push({id:p.id,state:p.state,held:p.held,level:p.level,x:p.x,y:p.y,d});
+    }
+    const {id,station,wait_for,blocker,for_player,hold}=a;
+    rows.push({id,ref:line.ref,station,wait_for,blocker,for_player,hold,probe:[u,v],people});
+  }
+  return rows;
+}
+
 // Walk the swept centreline and test the three articulated sections of
 // each nearby tram. Use the same clearances as the actual rail controller.
 // wait_for alone only changes after that controller has sampled a gap.

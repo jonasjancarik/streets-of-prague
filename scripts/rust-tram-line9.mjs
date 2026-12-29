@@ -26,7 +26,6 @@ export function schedule(line,direction) {
 }
 
 
-// A parked bike may be metres away from its rental station.
 // Sample each walking person's waist against the sealed, pitched body.
 // The platform, pavement or a bridge above the line can occupy the same
 // plan coordinates. Check height in section space as well. This is a
@@ -59,6 +58,7 @@ function peopleSurvey(trace,stats){
   };
 }
 
+// A parked bike may be metres away from its rental station.
 // Inspect actual parked poses against all four separating axes of each
 // 15T section (10.2 x 2.5 m) and the 2.3 x 0.8 m bicycle profile. This
 // reports possible obstructions separately from real physics contacts.

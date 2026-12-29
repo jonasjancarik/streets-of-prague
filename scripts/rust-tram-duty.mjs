@@ -9,6 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
 import {schedule,dutySession} from './rust-tram-line9.mjs';
 import {lineClearance} from './rust-tram-clearance.mjs';
+import {stationaryProbes} from './rust-tram-lookout.mjs';
 import {tramCityArgs} from './rust-tram-play.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
@@ -163,13 +164,14 @@ const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
 const dest=join(profile,'kv-'+Buffer.from('save:'+(slot??'auto')).toString('hex')+'.json');
+const network=card||pilot?JSON.parse(readFileSync(resolve(bank,'praha_now','lines.json'))).lines:null;
 let platform,stops,limits,track,working;
 if(card){
  // The optional prior slot is observed for preservation only. No resume,
  // start coordinates, test time, traffic placement or actor injection.
  if(prior)copyFileSync(prior.slice('--prior='.length),dest);
- const line=JSON.parse(readFileSync(resolve(bank,'praha_now','lines.json'))).lines.find(l=>l.ref==='9');
- working={...schedule(line,direction),miss};
+ const line=network.find(l=>l.ref==='9');
+ working={...schedule(line,direction),miss,network};
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
@@ -177,7 +179,7 @@ if(card){
 }else if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');
- const line=JSON.parse(readFileSync(join(data,'lines.json'))).lines.find(l=>l.ref==='9');
+ const line=network.find(l=>l.ref==='9');
  const start=line.stops.findIndex(([,name])=>name==='Anděl');
  stops=line.stops.slice(start,start+6);
  limits=line.speed;
@@ -396,6 +398,8 @@ try{
          const record={clock:s.progress.clock,board:r.board?.name,platform:r.board?.platform,
            railSteps:s.crowd?.state?.walking?.rail_clearance_steps,
            boardable:s.trams.boardable,here:nearby,line9};
+         const held=close.find(a=>!a.speed&&!a.dwell&&Math.abs(platform.station-a.station-15.55)<90);
+         if(held)record.probes=stationaryProbes(s,network,held.parts[1]);
          appendFileSync(join(out,'arrivals.jsonl'),JSON.stringify(record)+'\n');
          previous=here;
          next=s.progress.clock+15;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {railProfile} from './rust-tram-line9.mjs';
-import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -1072,6 +1072,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(k%100===0||waiting!==a.wait_for)console.log(name,Math.round(distance),a.speed.toFixed(1),a.wait_for);
        waiting=a.wait_for;
        still=a.speed===0?still+1:0;
+       if(working&&(still===25||still===150))
+         trace('queue',{time:s.progress.clock,front,name,probes:stationaryProbes(s,working.network,a.parts[1],id)});
        if(still===25)await capture('waiting-'+i);
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
        const {throttle,ticks,handbrake=false}=driverStep({front,distance,speed:a.speed,handle,

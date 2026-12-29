@@ -2,7 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+
+test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
+  const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
+  const base={line:0,station:45,speed:0,dwell:0,parts:[{},{x:0,y:8},{}]};
+  const actors=[{...base,id:8},{...base,id:9,dwell:1},{...base,id:10,speed:.05},{...base,id:11}];
+  const poses=[{id:7,x:1.55,y:1.69},{id:2,x:1.55,y:1.71}];
+  const s={trams:{runtime:{actors,lines:network}},crowd:{state:{poses}}};
+  const rows=stationaryProbes(s,network,{x:1,y:0},11);
+  assert.deepEqual(rows.map(a=>a.id),[8]);
+  assert(Math.abs(rows[0].probe[0]-1.55)<1e-10);
+  assert.deepEqual(rows[0].people.map(p=>p.id),[7]);
+  assert.deepEqual(stationaryProbes(s,network,{x:200,y:80}),[]);
+});
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
 const straight=lookout([[0,0],[12,0],[38,0],[60,0]]);
