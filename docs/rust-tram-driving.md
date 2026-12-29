@@ -529,7 +529,14 @@ data, loose bodies and uncertain clearances retain the ordinary braking
 checks. This filter has no effect on the live traffic or physics. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. During a long hold, `queue` records identify the walkers
-within each stopped car's first clearance probe on its own route.
+within each stopped tram's first clearance probe on its own route. They
+include displaced vehicles within 5 m and flag any that tram is pushing.
+The driver also scans physical cars after they leave the traffic list.
+A `displaced` record keeps the first loose pose above 0.12 m/s for each
+city slot and generation. It includes the earlier parking position when
+known, the attitude of the chassis and occupancy. Add
+`slanska-west,slanska-hill,slanska-platform,slanska-cab` to `--stills`
+to inspect the slope from Řepy, from overhead and from the seat.
 These are sampled candidates. The driver never changes a traffic signal,
 a vehicle or a pedestrian to resolve a queue.
 On a completed test, `duty.json` contains the platform

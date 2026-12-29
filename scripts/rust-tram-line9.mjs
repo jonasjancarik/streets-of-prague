@@ -118,10 +118,29 @@ export function routeSurvey(pts,trace) {
     return pts[lo].map((x,i)=>x+u*(pts[hi][i]-x));
   }
   const road=new Set(),walk=new Set(),yielded=new Set();
+  const parkedIds=new Map(),movingIds=new Set();
   const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0,walkersNear:0,walkersInside:0};
   const parked=parkedBikeSurvey(trace,stats);
   const people=peopleSurvey(trace,stats);
   const observe=(s,front,vehicle,frame)=>{
+    // A parked car can be handed to the rigid body solver long before it
+    // reaches the tracks. Keep its first moving pose, including which
+    // generation actually owned the dormant parking slot.
+    for(const parked of s.parking?.live?.nearby??[]){
+      const {id,x,y,h,height,logical,ticket}=parked;
+      if(logical&&id)parkedIds.set(id.slot+':'+id.generation,{x,y,h,height,tile:ticket?.tile});
+    }
+    for(const c of s.motion?.poses??[]){
+      if(!c.loose||!c.id||Math.hypot(c.vx,c.vy)<.12)continue;
+      const key=c.id.slot+':'+c.id.generation;
+      if(movingIds.has(key))continue;
+      movingIds.add(key);
+      const {id,x,y,h,height,vx,vy,level,broken}=c;
+      const cabin=s.player_vehicle?.loose_cabins?.find(v=>v.id?.slot===id.slot&&v.id?.generation===id.generation);
+      trace('displaced',{id,front,halt:vehicle.halt,time:s.progress?.clock,x,y,h,height,vx,vy,level,broken,
+        empty:cabin?.empty,handback:cabin?.source_parked_handback?.sequence,
+        axes:c.transform?.axes?.map(a=>a[2]),before:parkedIds.get(key)});
+    }
     // Keep the heaviest sampled tree search between platforms without
     // retaining every multi-megabyte world snapshot. Record one complete
     // observation, not unrelated maxima for the number of bodies and work.

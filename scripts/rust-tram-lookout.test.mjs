@@ -435,6 +435,24 @@ test('pedestrian observation uses the moving section in 3D and counts each lifet
   assert.equal(path.stats.walkersInside,2);
 });
 
+test('a drifting parking row records the first motion for each city lease',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[6,16.45,26.9].map(x=>({matrix:[[],[],[],[x,6,0]]}));
+  const tram={wait_for:null,halt:2,speed:0,parts:parts.map(p=>({x:p.matrix[3][0],y:0,angle:0}))};
+  const id={slot:6440,generation:1};
+  const row={id,x:12,y:4,h:2.41,logical:true,ticket:{tile:[23,54]}};
+  path.observe({parking:{live:{nearby:[row]}}},32,tram,{parts});
+  const cabin={id,empty:true,source_parked_handback:{sequence:7722}};
+  const pose={id,x:13,y:4,vx:.15,vy:0,loose:true,transform:{axes:[[1,0,.07],[0,1,.013],[0,0,1]]}};
+  for(const body of [{...pose,vx:0},pose,pose,{...pose,id:{...id,generation:2}}]){
+    path.observe({motion:{poses:[body]},player_vehicle:{loose_cabins:[cabin]}},32,tram,{parts});
+  }
+  assert.deepEqual(flags.map(([label,p])=>[label,p.id.generation,p.before?.x,p.handback]),
+    [['displaced',1,12,7722],['displaced',2,undefined,undefined]]);
+  assert.deepEqual(flags[0][1].axes,[.07,.013,1]);
+});
+
 test('station clearance uses the actual pose and elevation of each parked bike',()=>{
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));

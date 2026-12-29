@@ -11,8 +11,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const profile=working&&railProfile(id,trace,track);
  const platforms=[];
  // Optional moving frames on the same live service. Keep the camera and
- // timing of the normal run unchanged when no portal views were requested.
+ // timing of the normal run unchanged when no moving views were requested.
  const portals=working&&retain?[
+   ...(working.first?[]:[
+     ['slanska-west',478],['slanska-hill',573,'overhead'],['slanska-platform',665,'overhead'],['slanska-cab',685],
+   ]),
    ['wilsonova-approach',working.first?22991:11782],
    ['wilsonova-in',working.first?23001:11789],
    ['wilsonova',working.first?23029:11836],
