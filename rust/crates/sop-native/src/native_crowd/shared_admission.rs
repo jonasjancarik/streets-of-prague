@@ -44,10 +44,21 @@ impl NativeCrowd{
             }
             return Ok(());
         }
-        let at=self.shared_people.iter().position(|p|p.is_some_and(|(old,_)|old==id))
-            .or_else(||self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|self.contact_person(old).is_none())))
-            .ok_or(NetworkError::Limit("shared civilian role records"))?;
-        self.shared_people[at]=Some((id,role));Ok(())
+        // A busy interchange can have more live alighters than the 48
+        // physical contact slots. Bound role ownership by the pre-paid
+        // logical population. Only scan the high-water mark, not the
+        // thousands of empty slots in the full city.
+        let at = self.shared_people.iter().position(|p| p.is_some_and(|(old, _)| old == id))
+            .or_else(|| self.shared_people.iter()
+                .position(|p| p.is_none_or(|(old, _)| self.contact_person(old).is_none())));
+        if let Some(i) = at {
+            self.shared_people[i] = Some((id, role));
+        } else if self.shared_people.len() < self.capacity {
+            self.shared_people.push(Some((id, role)));
+        } else {
+            return Err(NetworkError::Limit("shared civilian role records"));
+        }
+        Ok(())
     }
     fn stop_credit(&self,requested:bool)->usize{usize::from(requested&&!self.shared_role_live(Role::Stop))}
     fn driver_credit(&self,requested:bool)->usize{usize::from(requested&&!self.driver_reserved&&!self.shared_role_live(Role::BusDriver))}
@@ -101,6 +112,40 @@ mod tests{
         assert!(source.primary_actor_protection(&foreign,8).is_err());
         assert!(legacy.primary_actor_protection(&ids,1025).is_err());
         assert_eq!((ids.available(),ids.crowd_pool().unwrap().available(),graph.budget().usage().bytes),before);
+    }
+    #[test]
+    fn busy_interchange_keeps_alighters_beyond_the_physical_contact_limit() {
+        let f: serde_json::Value = serde_json::from_slice(
+            include_bytes!("../../../../tests/fixtures/crowd.json")
+        ).unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(
+            f["cases"][0]["definition"]["edges"].clone()
+        ).unwrap()).unwrap();
+        let settings = crowd::population::Settings::default();
+        let ids = CityIds::new_with_crowd_pool(graph.budget(), 1024, settings.capacity()).unwrap();
+        let mut c = NativeCrowd::new_source(&graph, ids, MAX_CIVILIANS, settings).unwrap();
+        let p = graph.edges()[0].path().at(2.);
+        let spawn = |c: &mut NativeCrowd| {
+            c.waiting_spawn(&graph, &Clear, [p.x, p.y], [0., 1.], Wardrobe::default(),
+                1, &mut || 0.4, &mut |_| true).unwrap().unwrap()
+        };
+        let room = c.shared_people.capacity();
+        let n = 2 * MAX_CIVILIANS + 1;
+        let users: Vec<_> = (0..n).map(|_| spawn(&mut c)).collect();
+        assert_eq!(c.shared_people.len(), n);
+        for id in &users {
+            assert!(c.contact_person(*id).is_some());
+        }
+        assert!(c.retire(users[7]));
+        let next = spawn(&mut c);
+        assert!(c.contact_person(users[7]).is_none());
+        assert!(c.contact_person(next).is_some());
+        assert_eq!(c.shared_people.len(), n);
+        assert_eq!(c.shared_people.capacity(), room);
+        assert_eq!(c.waiting_protected(0, true), 1);
+        assert_eq!(c.tram_available(), TRAM_PEOPLE);
+        assert_eq!(c.fire_driver_available(), FIRE_DRIVER_PEOPLE);
     }
     #[test]
     fn actual_stop_and_driver_credits_do_not_reserve_all_far_logical_mounts(){

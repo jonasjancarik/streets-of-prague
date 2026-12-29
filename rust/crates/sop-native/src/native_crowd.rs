@@ -353,7 +353,7 @@ pub struct NativeCrowd {
     tours_needed:Option<[[f64;2];2]>,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
-    shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
+    shared_people:Vec<Option<(CityActorId,shared_admission::Role)>>,
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
@@ -418,6 +418,7 @@ impl NativeCrowd {
         let records = std::mem::size_of::<Self>() + 64
             + capacity * (2 * std::mem::size_of::<Pose>() + std::mem::size_of::<PersonObstacle>() + std::mem::size_of::<bool>())
             + capacity * std::mem::size_of::<bus_driver::Picture>()
+            + capacity * std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()
             + ambient * std::mem::size_of::<CityActorId>()
             + 2048 * (std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + 1025 * std::mem::size_of::<Threat>()
@@ -474,7 +475,7 @@ impl NativeCrowd {
             waiting_spawn: None,
             driver_pictures: Vec::with_capacity(capacity),
             driver_reserved: false,tram_spawn:None,_tram_memory:tram_memory,
-            shared_people:[None;MAX_CIVILIANS],shared_admission:Default::default(),
+            shared_people:Vec::with_capacity(capacity),shared_admission:Default::default(),
         })
     }
     pub fn future_actor_obligations(&self)->usize{usize::from(self.source_birth_kind().is_some())+usize::from(self.driver_reserved)+self.waiting_future()+self.tram_reserved+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
@@ -645,6 +646,7 @@ impl NativeCrowd {
             + self.tours.as_deref().map_or(0,crowd::tours::Tours::retained_bytes)
             + self.tours_snapshot.as_deref().map_or(0,tours::Snapshot::retained_bytes)
             +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)
+            + self.shared_people.capacity() * std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()
             + std::mem::size_of_val(&self.ambient_pending)
             + usize::from(self.ambient_pending.is_some()) * (std::mem::size_of::<crowd::ParkedPerson>() + 64)
             + 64
