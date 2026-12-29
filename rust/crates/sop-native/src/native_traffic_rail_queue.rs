@@ -122,8 +122,13 @@ impl Crossing {
         let look = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
         let mut first = None;
         let mut last = 0.;
+        // At a fan of points, two curved branches can extend a double
+        // crossing beyond 17 m. Only grow the envelope for distinct
+        // bands that the driver crosses on a through movement.
+        const MAX_SPAN: f64 = 24.;
+        let mut split = false;
         let mut d = 0.;
-        while d <= look + 22. {
+        while d <= look + MAX_SPAN + 4. {
             if first.is_none() && d > look || first.is_some() && d > last + 4. {
                 break;
             }
@@ -134,14 +139,25 @@ impl Crossing {
                 if d < nose - 0.35 {
                     return None;
                 }
-                first.get_or_insert(d);
+                split |= first.is_some() && d - last > 1.;
+                if d - *first.get_or_insert(d) > MAX_SPAN {
+                    return None;
+                }
                 last = d;
             }
             d += 1.;
         }
         let start = first?;
         if last - start > 17. {
-            return None;
+            let entry = at(0.)?;
+            let exit = at(last)?;
+            let [fx, fy] = entry.tangent;
+            if !split
+                || exit.tangent[0] * fx + exit.tangent[1] * fy < 0.8
+                || (exit.at[0] - entry.at[0]) * fx + (exit.at[1] - entry.at[1]) * fy < last * 0.8
+            {
+                return None;
+            }
         }
         // A connector turning OUT of a shared tram lane changes heading
         // while it is still on the same rail. Its first transverse sample
@@ -271,9 +287,7 @@ mod tests {
     use super::*;
     use sop_world::static_tram::Rail;
 
-    // Olšanská, edge 29527227>29403188>0. These are parts of the
-    // two real rails in 67_62, not an intersection bounding box.
-    struct Street([Rail; 2]);
+    struct Street(Vec<Rail>);
     impl Ground for Street {
         fn height(&self, _: f64, _: f64) -> f64 {
             62.4
@@ -286,12 +300,14 @@ mod tests {
         }
     }
 
+    // Olšanská, edge 29527227>29403188>0. These are parts of the
+    // two real rails in 67_62, not an intersection bounding box.
     fn street() -> Street {
         let rail = |a, b| Rail {
             kind: "tram".to_owned(),
             pts: vec![a, b],
         };
-        Street([
+        Street(vec![
             rail([-469.18, 2555.77], [-454.42, 2558.60]),
             rail([-456.45, 2561.47], [-470.98, 2558.68]),
         ])
@@ -304,7 +320,7 @@ mod tests {
             kind: "tram".to_owned(),
             pts: vec![a, b],
         };
-        let street = Street([
+        let street = Street(vec![
             rail([231.79, 3210.99], [233.22, 3206.69]),
             rail([236.12, 3207.64], [206.14, 3298.15]),
         ]);
@@ -332,7 +348,7 @@ mod tests {
         assert!(left < 1.25 + 0.9 && left + shift > 1.25 + 0.9 + 0.46);
         assert!(busway(&edge, axis, 0, 0.3, &street).is_none());
         assert!(busway(&edge, axis, 1, right, &street).is_none());
-        let single = Street([
+        let single = Street(vec![
             rail([231.79, 3210.99], [233.22, 3206.69]),
             rail([0., 0.], [1., 0.]),
         ]);
@@ -346,7 +362,7 @@ mod tests {
 
     #[test]
     fn spalena_sedan_is_already_on_the_track_before_turning_into_ostrovni() {
-        let street = Street([
+        let street = Street(vec![
             Rail {
                 kind: "tram".into(),
                 pts: vec![
@@ -404,6 +420,59 @@ mod tests {
             car_key: Some(CarKey(201863462963)),
             piece_key: None,
         }
+    }
+
+    #[test]
+    fn narodni_divadlo_wait_before_the_whole_fan_if_the_exit_is_occupied() {
+        use sop_core::{
+            network::{DriveGraph, RawStreetEdge},
+            routing::{RouteChoice, RouteOptions, SearchLimits},
+        };
+        // From the embankment across the bridge approach, including both
+        // rounded lane connectors. A coarse line between the three nodes
+        // would miss the short gap beside the incoming shared track.
+        let base = std::env::var_os("SOP_PRAGUE_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../public/data/praha_now")
+            });
+        let tile: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(base.join("tiles/54_61.json")).unwrap(),
+        )
+        .unwrap();
+        let world = Street(serde_json::from_value(tile["rails"].clone()).unwrap());
+        let streets: Vec<RawStreetEdge> =
+            serde_json::from_value(tile["drive"].clone()).unwrap();
+        let legs = ["1548825601>1014526019>0", "1014526019>8810430>0", "8810430>1014526065>0"];
+        let mut graph = DriveGraph::default();
+        let _batch = graph
+            .add_batch(streets.into_iter().filter(|e| legs.contains(&e.id.as_str())).collect())
+            .unwrap();
+        let edge = graph.edges().iter().find(|e| e.raw().id == legs[0]).unwrap();
+        let route = Route::new(
+            &graph,
+            edge.clone(),
+            edge.path().length() - 7.6,
+            &mut RouteChoice { random: &mut || 0.5, pick: None },
+            RouteOptions { main: false, lean: false },
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let mut car = obstruction();
+        car.x = -3757.27;
+        car.y = 2421.90;
+        car.z = None;
+        let own = CarKey(28);
+        for progress in [0., 4.5, 6., 8.5] {
+            let at = |d| sample(&route, progress + d);
+            let q = Crossing::locate(&at, &world, 0, 2.3, 5., 4.6, 1.82).unwrap();
+            assert!((8.0..10.1).contains(&(progress + q.line())), "{progress} {q:?}");
+            assert!(q.exit - q.first > 23.);
+            assert!(q.contains(&at, own, &world, 0, car));
+        }
+        let inside = |d| sample(&route, 15. + d);
+        assert!(Crossing::locate(&inside, &world, 0, 2.3, 2., 4.6, 1.82).is_none());
     }
 
     #[test]
