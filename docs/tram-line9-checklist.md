@@ -38,6 +38,17 @@ V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru
 - [ ] Ověřit i nedostupný vůz, předčasné předání, vynechanou zastávku, opakované dveře, pauzu a nový start po dokončení. Výsledek se nikdy nepřičte dvakrát.
 - [ ] Po předání zůstává jediný původní vůz s automatickým řidičem. Hráč může bezpečně pokračovat a původní uložená hra zůstala dostupná.
 
+### Krátké zkoušky služby
+
+Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).
+
+| Volba pro `rust-tram-duty.mjs` | Ověřené chování |
+| --- | --- |
+| `--line9=out --menu-check=live` | Hra běžela v reálném čase. Z hlavního menu se řidič dostal do kabiny v Řepích. Během pauzy stál čas a výkaz se nezměnil. Předání bez obsluhy první zastávky ukázalo 0/38. |
+| `--line9=out --menu-check=unavailable` | Při záměrně nedostupném modelu v testovacím profilu zůstala zachována volba odjezdu a šlo se vrátit k nabídce uložené hry. |
+| `--line9=back --early --again` | Na Spojovací se řidič vzdal služby ještě před prvním otevřením, gamepadem prolistoval výkaz a znovu nastoupil do stojícího vozu na výchozím nástupišti. |
+| `--line9=out --miss` | Po opakovaném otevření v Řepích, projetí Blatin a předání na Slánské výkaz uváděl dvě obsloužená zastavení a jedno vynechané. Hráč pokračoval pěšky. Stejná 15T s automatickým řidičem se rozjela k další zastávce. |
+
 ### Kontrola kabiny a předání
 
 Obě zkoušky proběhly přes [diagnostickou frontu](../scripts/game-lock.mjs) při rozlišení 1920 × 1200 s vysokou kvalitou grafiky. Kontrolují i pohled chodce a běžný pohled shora.
