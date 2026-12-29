@@ -254,19 +254,31 @@ fn postovka(restart: bool, queue: bool) {
         // normal route controller pull away. The real bus, steering,
         // suspension, support and gear stay active during the stop.
         let prior = &traffic.bus_agent(bus).unwrap().vehicle().car;
-        if restart && prior.y < 949. {
+        // The crossing queue stopped the bus earlier than the kerb did.
+        if restart && prior.y < if queue { 949.60 } else { 949. } {
             stop_start.get_or_insert(frame);
         }
         let stop = stop_start.is_some_and(|at| frame < at + 180);
         if stop_start == Some(frame - 180) {
             assert!(prior.speed() < 0.1);
-            let d = (prior.x + 8268.708).hypot(prior.y - 947.173);
+            let (x, y, h, tolerance) = if queue {
+                (-8268.1505, 949.2286, -0.91374, 0.35)
+            } else {
+                (-8268.708, 947.173, -1.222, 3.)
+            };
+            let d = (prior.x - x).hypot(prior.y - y);
             eprintln!(
-                "Postovka restart: offset={d:.3} m h={:.3} v={:.3}",
+                "Postovka restart: offset={d:.3} m x={:.3} y={:.3} h={:.3} v={:.3} station={:.3}",
+                prior.x,
+                prior.y,
                 prior.h,
-                prior.speed()
+                prior.speed(),
+                traffic.bus_agent(bus).unwrap().route().station()
             );
-            assert!(d < 3.);
+            assert!(d < tolerance);
+            if queue {
+                assert!((prior.h - h).abs() < 0.1);
+            }
         }
         step_bus(&mut scene, &mut traffic, bus, world, &input, stop);
         let waiting = queue && stop_start.is_some_and(|at| frame >= at + 180);
