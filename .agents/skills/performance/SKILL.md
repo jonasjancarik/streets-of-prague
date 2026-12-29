@@ -1,6 +1,6 @@
 ---
 name: performance
-description: Measure or improve Streets of Prague performance in native Rust and browser TypeScript. Use for slow test and build cycles, frame pacing, simulation stalls, streaming, GPU work and before/after benchmarks.
+description: Measure or improve Streets of Prague performance in native Rust and browser TypeScript. Use for slow test and build cycles, frame pacing, input lag, simulation stalls and freezes, streaming, GPU work and before/after benchmarks.
 ---
 
 # Performance in Streets of Prague
@@ -9,7 +9,9 @@ description: Measure or improve Streets of Prague performance in native Rust and
 
 - For native Rust, Windows traces or a port comparison, read
   [Native performance](references/native-performance.md). Check which worktree
-  produced the binary. Separate simulation progress from frame delivery.
+  produced the binary. For a freeze or delayed input, [measure the affected
+  window](references/native-performance.md#measure-a-live-stall) against
+  both simulation progress and frame delivery.
 - For slow native tests, first separate queue time, compilation, startup and
   test execution. Use the [focused Rust checks](../scene-testing/references/native-scenes.md#focused-rust-checks)
   to avoid rebuilding a game just to run a unit test.

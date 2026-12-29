@@ -8,6 +8,20 @@ import { measure, pairs, report, startup } from './rust-compare-report.mjs';
 import { compareStreetGi, pendingRailPictures, pictureLog, sceneLaunch, verifyScene } from './rust-scene.mjs';
 import { fileHash, inferFixtures, trafficStamp, verifyFixtures } from './rust-test-assets.mjs';
 
+test('NR isolates the Vulkan candidate and labels a same-build comparison', () => {
+  const args = ['--baseline','game','--candidate','game','--dlss-nr'];
+  const { settings } = plan(args);
+  assert(settings.dlssNr);
+  assert.equal(settings['gpu-backend'], 'vulkan');
+  for (const extra of [['--gpu-backend','dx12'],['--startup-only'],['--solstice-gi'],['--baseline-assets','other']]) {
+    assert.throws(() => plan([...args, ...extra]));
+  }
+  const build = { hash: 'same' };
+  const output = report({ settings, builds: { baseline: build, candidate: build }, runs: [], comparisons: [], complete: false });
+  assert.match(output, /A\/B comparison/);
+  assert.match(output, /DLSS NR before HUD/);
+});
+
 test('different skyline editions can compare default shop views without enabling experiments', () => {
   const args = ['--baseline','rc','--candidate','next','--baseline-assets','rc/public','--shop-view','--spot','bistro-wide'];
   const { settings } = plan(args);
@@ -389,4 +403,34 @@ test('BA pairs use the baseline denominator and report incomparable paths and po
   assert.match(text, /A\/A control/);
   assert.match(text, /Inconclusive.*parking/);
   assert.match(text, /test.png/);
+});
+
+test('direct NR comparisons require the same Vulkan game and a known preset', () => {
+  const args = ['--baseline','game','--candidate','game','--nr-vs-worker'];
+  assert.throws(() => plan([...args,'lite']));
+  assert.throws(() => plan([...args,'typo','--dlss-nr']));
+  for (const preset of ['full','lite']) {
+    const {settings} = plan([...args,preset,'--dlss-nr','--mode','thorough']);
+    assert.equal(settings.nrVsWorker,preset);
+    assert.equal(settings['gpu-backend'],'vulkan');
+    const build = {hash:'a'};
+    const result = report({settings, builds:{baseline:build,candidate:build},runs:[],comparisons:[],complete:true});
+    assert(result.includes('In-process '+preset+' (FPS)'));
+    assert(!result.includes('Without NR'));
+  }
+});
+
+test('NR totals weight both orders by time and omit a comparison when one walk changed', () => {
+  const w = measure(trace(), window, settings);
+  const runs = ['baseline', 'candidate', 'candidate', 'baseline'].map((role, i) => ({
+    role, name: String(i), hour: 14, windows: [{...structuredClone(w), view: 'eye',
+      frames: [100, 80, 120, 500][i], seconds: [1, 1, 1, 3][i]}],
+  }));
+  const build = { hash: 'same' };
+  const summary = () => report({ settings: { ...settings, mode: 'thorough', hours: [14], views: ['eye'], dlssNr: true },
+    builds: { baseline: build, candidate: build }, runs, comparisons: pairs(runs), complete: true });
+  assert.match(summary(), /150\.0 \| 100\.0 \| -33\.33%/);
+  runs[3].windows[0].first.cars++;
+  assert.match(summary(), /eye \| — \| — \| inconclusive/);
+  assert.doesNotMatch(summary(), /-33\.33%/);
 });

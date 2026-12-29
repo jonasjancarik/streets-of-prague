@@ -400,8 +400,22 @@ where
         }
     }
 
+    pub fn neural(&self) -> Option<sop_app::settings::Neural> {
+        let data = self.store.get_item("dlssNR").ok()??;
+        serde_json::from_str::<sop_app::settings::Neural>(&data).ok().filter(|n| n.valid())
+    }
+
+    pub fn set_neural(&mut self, value: sop_app::settings::Neural) -> Persistence {
+        let Ok(data) = serde_json::to_string(&value) else { return Persistence::Failed };
+        let outcome = match self.store.set_item("dlssNR", &data) {
+            Ok(()) => PersistenceOutcome::Stored,
+            Err(_) => PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
+    }
+
     pub fn enhanced_graphics(&self) -> bool {
-        self.store.get_item("graphicsMode").ok().flatten().as_deref() == Some("enhanced")
+        self.store.get_item("graphicsMode").ok().flatten().as_deref() != Some("classic")
     }
 
     pub fn set_enhanced_graphics(&mut self, on: bool) -> Persistence {

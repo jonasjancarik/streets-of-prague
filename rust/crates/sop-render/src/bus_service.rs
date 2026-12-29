@@ -716,6 +716,11 @@ impl Renderer {
         if b.frame.prepare(source, &b.slots, input,cockpit)? && !b.frame.rows.is_empty() {
             b.poses.write(&self.queue,bytemuck::cast_slice(&b.frame.rows));
         }
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Bus, input.iter().filter(|i| i.surface < 2).map(|i| {
+            let bounds = source.metadata.bodies[i.kind as usize].pages[i.surface as usize].bounds;
+            crate::dlss_nr::Actor::new(i.id, 0, i.model.map(|p| p.map(|x| x as f32)), bounds.map(|p| p.map(|x| x as f32)))
+        }));
         Ok(())
     }
     /// A slot can be replaced only after the actual retained cohort stops using
@@ -781,6 +786,8 @@ impl Renderer {
         Ok(())
     }
     pub fn clear_buses(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Bus, []);
         if let Some(b) = &mut self.bus_service {
             b.frame.input.clear();
             b.frame.rows.clear();

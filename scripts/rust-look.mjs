@@ -15,6 +15,9 @@
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, storm, snow or mist
 //   --gpu-backend auto   match native play, or pin dx12 or vulkan
+//   --dlss-nr            verify the experimental Vulkan worker in an exclusive slot
+//   --nr-pair            also save the identical pre-HUD frame before and after NR
+//   --dpr 0.75           fixed world pixel ratio, preserving HUD resolution
 //   --reflections mirror   none, lights or mirror
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --fov 20          vertical degrees for the walking camera (8 to 80), overrides a named lens
@@ -70,11 +73,14 @@ const { values: o } = parseArgs({ options: {
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
   settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
   map: { type: 'string' }, river: { type: 'boolean', default: false }, reflections: { type: 'string' }, 'no-hud': { type: 'boolean' },
-  'compare-gi': { type: 'boolean' }, 'gpu-backend': { type: 'string' },
+  'compare-gi': { type: 'boolean' }, 'gpu-backend': { type: 'string' }, 'dlss-nr': { type: 'boolean' }, 'nr-pair': { type: 'boolean' }, dpr: { type: 'string' },
+  'dlss-nr-preset': { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
 o['gpu-backend'] = sceneBackend(o['gpu-backend']);
+if (o['nr-pair'] && !o['dlss-nr']) throw Error('--nr-pair requires --dlss-nr');
+if (o['dlss-nr-preset'] !== undefined && (!o['dlss-nr'] || !['full','lite'].includes(o['dlss-nr-preset']))) throw Error('Use --dlss-nr --dlss-nr-preset full or lite');
 if (o['compare-gi']) {
   if (!o.tour && !o.views.split(',').includes('eye')) throw Error('--compare-gi needs the eye view');
   o['no-hud'] = true;
@@ -124,10 +130,14 @@ async function look(place, hour, slot, set, tour, again = false) {
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   const quality = o.quality ?? (tour ? 'ultra' : 'auto');
   const { port, args } = await sceneLaunch({ save, place, hour, quality, set, options: o, width, height });
+  if (o['dlss-nr']) args.push('--dlss-nr');
+  if (o['dlss-nr-preset']) args.push('--dlss-nr-preset', o['dlss-nr-preset']);
+  if (o.dpr !== undefined) args.push('--dpr', o.dpr);
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     ...(o['compare-gi'] ? { SOP_PROBE_GI: '1' } : {}),
-    RUST_LOG: pictureLog() } });
+    ...(o['nr-pair'] ? { SOP_NR_CAPTURE: '1' } : {}),
+    RUST_LOG: pictureLog() + (o['dlss-nr'] ? ',sop_render::dlss_nr=info' : '') } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
   const until = Date.now() + 420_000 + (tour?.length ?? 0) * 100_000;
@@ -231,6 +241,14 @@ async function look(place, hour, slot, set, tour, again = false) {
     }
     s = await step(Number(o.settle));
     await arrived();
+    if (o['dlss-nr']) {
+      const deadline = Date.now() + 60_000;
+      while (!log.includes('DLSS NR Vulkan pre-HUD frame')) {
+        if (log.includes('DLSS NR disabled') || Date.now() > deadline) throw Error('NR did not initialize before capture');
+        await step(2);
+        await delay(50);
+      }
+    }
     for (const stop of tour ?? [undefined]) {
     try {
     let [name, facing, pitch] = [label, place.at[2] ?? 0, o.pitch ?? place.pitch];
@@ -277,9 +295,21 @@ async function look(place, hour, slot, set, tour, again = false) {
       }
       const capture = async (label) => {
         await call({ op: 'capture', path: join(out, `${label}.png`), hide_hud: o['no-hud'] });
-        if (!o['no-hud']) return;
+        if (!o['no-hud'] && !o['nr-pair']) return;
         const frame = JSON.parse(readFileSync(join(out, `${label}.json`), 'utf8'));
-        if (!frame.hud_omitted) throw Error('This build did not omit the HUD');
+        if (o['no-hud'] && !frame.hud_omitted) throw Error('This build did not omit the HUD');
+        if (o['nr-pair']) {
+          const nr = frame.dlss_nr;
+          if (!nr?.geometry_pixels || !(nr.rgb_mae > 0) || !(nr.depth_range[1] > nr.depth_range[0])) {
+            throw Error('NR pair is unchanged or lacks varying world depth in ' + label);
+          }
+          for (const plane of ['input', 'output']) {
+            const bytes = readFileSync(join(out, `${label}.nr-${plane}.png`));
+            if (bytes.readUInt32BE(16) !== nr.size[0] || bytes.readUInt32BE(20) !== nr.size[1]) {
+              throw Error('Wrong NR image size in ' + label);
+            }
+          }
+        }
         return frame;
       };
       for (const begun = Date.now(); ; s = await step(6)) {
@@ -305,6 +335,9 @@ async function look(place, hour, slot, set, tour, again = false) {
       s = await step(6);
     }
     }
+    if (o['dlss-nr'] && (!log.includes('DLSS NR Vulkan pre-HUD frame') || /DLSS NR disabled|uncaptured GPU error|DeviceLost/.test(log))) {
+      throw Error('DLSS NR did not stay active. Check the game log for the worker result.');
+    }
     const w = s.game.walker;
     if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
     console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}; detailed fronts drawn: ${shown.join(', ') || 'not asked for'}`);
@@ -323,8 +356,13 @@ async function look(place, hour, slot, set, tour, again = false) {
     child.kill();
     process.exitCode = 1;
   } finally {
-    writeFileSync(join(out, `${label}.log`), log);
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
+    writeFileSync(join(out, `${label}.log`), log);
+    if (o['dlss-nr'] && !retry && !process.exitCode && child.exitCode !== 0) {
+      child.kill();
+      console.error(label + ' failed to shut down normally after NR');
+      process.exitCode = 1;
+    }
     if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
     if (retry) { await delay(20_000); await look(place, hour, slot, set, tour, true); }
@@ -341,7 +379,7 @@ for (const set of sets) {
   const trams = o.trams || places.some(p => p.trams);
   verifyScene(set, main, { life: o.life || trams, trams, river: o.river });
 }
-const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
+const slot = await checkIn(o['dlss-nr'] ? 'bench' : 'game', `rust-look.mjs ${o.spots ?? o.name}`);
 for (const place of places) for (const hour of hoursAt(place)) for (const tour of tours) for (const set of sets) {
   await waitForMachine();
   await look(place, hour, slot, set, tour);

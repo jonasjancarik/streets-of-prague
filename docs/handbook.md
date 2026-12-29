@@ -83,8 +83,8 @@ physical viewport dimension. The HUD stays full size. Desktop memory limits
 can reduce the render size. A launch-time DPR override locks this control.
 
 Open **Escape → Display → Graphics options → Graphics mode**
-in a native streamed game with a save profile. Choose **Classic** (the default)
-or **Enhanced (experimental)**, press **Apply**, then restart the game with the
+in a native streamed game with a save profile. New profiles start in **Enhanced (experimental)**.
+To change modes, choose **Classic** or **Enhanced (experimental)**, press **Apply**, then restart the game with the
 same profile. The menu shows which mode is in use and which will start next.
 Backing out before Apply discards the selection. Both modes use the same saves
 and graphics level. Level changes still apply during play.
@@ -102,6 +102,13 @@ See [Native lighting and reflections](graphics-reflections.md) for the
 Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
 Display > Graphics level picks a level and changes it once, on Apply. See the
 [native menu notes](rust-native-menu.md).
+
+For [direct Vulkan DLSS 5 NR](dlss5-signed-vulkan.md), use a Windows build with
+`nr-direct` and the staged libraries. Launch with `--dlss-nr --dlss-nr-preset saved`.
+Open **Display → Graphics options → Advanced settings → Image quality → DLSS 5 NR**.
+Model and strength changes take effect during play and are stored per save
+profile. The first launch uses Lite with all four strengths at 100%. Explicit
+`full` and `lite` launch choices override the saved model for that launch.
 
 ## Historical implementation notes
 
@@ -156,6 +163,19 @@ with all required tiles. Each run starts a new process. Driver shader caches
 may persist between launches, so record the first run separately.
 The shared queue prioritizes benchmarks. There is no fixed delay between runs.
 Memory checks, reserved quiet periods and the four-load limit still apply.
+
+On Windows x64, `--dlss-nr` enables the optional Vulkan pass before the HUD.
+With the optional `nr-direct` build and [local SDK setup](dlss5-signed-vulkan.md),
+add `--dlss-nr-preset full` or `--dlss-nr-preset lite` to run the signed 310.9.16
+model on the game's device. Omitting the preset selects the
+[original worker](dlss5-vulkan-plan.md#živá-integrace-pro-windows) and its private
+310.8 model, which fails signature verification. Keep both runtimes local.
+Use `rust-look.mjs --dlss-nr --nr-pair` with
+the normal picture arguments to save both versions of one frame. For the NR
+comparison only, pass the same executable to both sides of `rust-compare.mjs`
+and add `--dlss-nr`. The candidate alone runs NR by default. Adding
+`--nr-vs-worker full` or `--nr-vs-worker lite` instead compares the legacy
+worker with that in-process preset.
 
 For a real-time test, save two release binaries under distinct paths.
 The comparison runner uses the same Prague data, assets, quality and population

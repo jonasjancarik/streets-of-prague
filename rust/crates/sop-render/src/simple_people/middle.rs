@@ -495,6 +495,9 @@ impl Renderer {
             return Ok(());
         };
         bank.stage(frame)?;
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Middle,
+            frame.rows.iter().map(|p| crate::dlss_nr::Actor::person(p.person as u64, p.frame, 1.)));
         self.mark_source_people_dirty();
         Ok(())
     }

@@ -850,9 +850,13 @@ impl Renderer {
             upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0}+if dent_write{256}else{0};
             upload.1 += 1+u64::from(wheel_write)+u64::from(dent_write);
         }
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Hatch, [crate::dlss_nr::Actor::car(0, pose.model)]);
         Ok(())
     }
     pub fn clear_source_hatch(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::SecondHatch, []);
         if let Some(h) = &mut self.hatch
             && let Some(i) = &mut h.secondary
         {
@@ -914,6 +918,8 @@ impl Renderer {
             .write_buffer(&i.dents, 0, bytemuck::bytes_of(&dents));
         i.id = Some(id);
         i.ready = true;
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::SecondHatch, [crate::dlss_nr::Actor::car(id.encoded(), pose.model)]);
         Ok(())
     }
     pub fn hatch_active(&self) -> bool {

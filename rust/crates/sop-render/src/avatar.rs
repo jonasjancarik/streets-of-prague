@@ -395,6 +395,18 @@ struct AvatarAssets {
 }
 
 impl ReadyAvatar {
+    #[cfg(windows)]
+    pub(crate) fn nr_body<'a>(
+        &'a self,
+        pose: &'a sop_world::models::avatar::AvatarBodyUniform,
+    ) -> crate::dlss_nr::SkinBody<'a> {
+        crate::dlss_nr::SkinBody {
+            id: 0,
+            pose,
+            vertices: &self.body.vertices,
+            indices: &self.body.indices,
+        }
+    }
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.pose.size()}
     pub fn owns(&self, source: &AvatarSource) -> bool {
@@ -847,6 +859,10 @@ impl Renderer {
             actor.owns(source) && packet.owns(source),
             "avatar pose owner mismatch"
         );
+        #[cfg(windows)]
+        if let Some(nr) = self.dlss_nr.as_mut().and_then(|n| n.get_mut().ok()) {
+            nr.player_pose(&packet.uniform().body);
+        }
         #[cfg(not(target_arch="wasm32"))]
         if staged{
             *actor.staged_pose.lock().expect("actual SELF pose stage")=Some(*packet.uniform());

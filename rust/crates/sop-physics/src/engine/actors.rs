@@ -1215,14 +1215,27 @@ mod tests {
     }
     #[test]
     fn overlapping_person_cannot_jack_a_parked_car_or_support_wheels() {
+        parked_contact(false);
+    }
+    #[test]
+    fn walking_into_a_parked_car_cannot_push_it() {
+        parked_contact(true);
+    }
+    fn parked_contact(walking: bool) {
         let mut b=Backend::new();
         b.world.gravity=Vector::ZERO;
         let (body,collider)=b.world.insert(RigidBodyBuilder::dynamic(),
             ColliderBuilder::cuboid(1.,0.5,0.5).mass(1100.).user_data(super::super::bridge_opening::SOURCE_ORIGIN));
         let mut input=Inputs::default();
         let pose=glam::DMat4::from_translation(glam::DVec3::new(0.65,-0.75,0.35));
-        input.push(Snapshot{key:Key::Walker,primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
-            matrix:pose.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
+        let mut walker=Snapshot{key:Key::Walker,primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
+            matrix:pose.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
+        if walking {
+            walker.velocity = [0., 0., -3.];
+            input.push_walking(walker).unwrap();
+        } else {
+            input.push(walker).unwrap();
+        }
         let mut proxies=Proxies::default();
         proxies.prepare(&mut b,&input).unwrap();
         let person=proxies.slots[0].unwrap().body;
@@ -1248,7 +1261,7 @@ mod tests {
         );
         let mut input = Inputs::default();
         input
-            .push(Snapshot {
+            .push_walking(Snapshot {
                 key: Key::Walker,
                 primitive: Primitive::Box {
                     half: [1., 0.5, 1.],

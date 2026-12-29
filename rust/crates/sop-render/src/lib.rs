@@ -78,6 +78,11 @@ pub mod sky_composition;
 pub mod sky_textures;
 mod frame_uniform;
 pub mod source_scene;
+#[cfg(windows)]
+#[allow(dead_code, reason="shared interop module also contains the worker side")]
+mod nr_share;
+#[cfg(windows)]
+pub mod dlss_nr;
 #[cfg(not(target_arch = "wasm32"))]
 mod solstice;
 pub mod source_host;
@@ -213,6 +218,8 @@ use std::sync::Mutex;
 use web_time::Instant;
 
 pub struct Renderer {
+    #[cfg(windows)]
+    dlss_nr: Option<Box<Mutex<dlss_nr::Session>>>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub adapter: wgpu::Adapter,
@@ -452,13 +459,13 @@ impl Renderer {
         mesh: &Mesh,
         profile: Profile,
     ) -> Result<Self> {
-        Self::new_configured(instance,surface,mesh,profile,None).await
+        Self::new_configured(instance,surface,mesh,profile,None,false).await
     }
     /// Captured Source cold request; no asset/target allocation precedes its
     /// real adapter/format/descriptor admission. Default Native API is unchanged.
     pub async fn new_with_shadow_quality(instance:&wgpu::Instance,surface:Option<&wgpu::Surface<'_>>,mesh:&Mesh,profile:Profile,q:shadow_quality::Quality)->Result<Self>{
         q.validate()?;
-        Self::new_configured(instance,surface,mesh,profile,Some(q)).await
+        Self::new_configured(instance,surface,mesh,profile,Some(q),false).await
     }
     async fn new_configured(
         instance: &wgpu::Instance,
@@ -466,6 +473,7 @@ impl Renderer {
         mesh: &Mesh,
         profile: Profile,
         shadows:Option<shadow_quality::Quality>,
+        _neural:bool,
     ) -> Result<Self> {
         anyhow::ensure!(
             mesh.double_sided.is_empty() && mesh.visibility.is_empty() && mesh.materials.is_empty(),
@@ -502,10 +510,21 @@ impl Renderer {
             }
             anyhow::ensure!(descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU transport/binding limits unavailable");
         }
-        let (device, queue) = adapter
-            .request_device(&descriptor)
-            .await
-            .context("GPU device creation")?;
+        #[cfg(all(windows,feature="nr-direct"))]
+        use dlss_wgpu::neural_rendering::open_nr_device as open_neural;
+        #[cfg(all(windows,not(feature="nr-direct")))]
+        use nr_share::open_device as open_neural;
+        #[cfg(windows)]
+        let interop = _neural.then(|| open_neural(&adapter, &descriptor))
+            .and_then(|result| result.map_err(|error| {
+                tracing::warn!(?error, "NR device unavailable, using regular renderer");
+            }).ok());
+        #[cfg(not(windows))]
+        let interop = None;
+        let (device, queue) = match interop {
+            Some(pair) => pair,
+            None => adapter.request_device(&descriptor).await.context("GPU device creation")?,
+        };
         let device_ready = Instant::now();
         device.on_uncaptured_error(std::sync::Arc::new(|error| {
             tracing::error!(%error, "uncaptured GPU error");
@@ -587,6 +606,8 @@ impl Renderer {
             })
             .collect();
         Ok(Self {
+            #[cfg(windows)]
+            dlss_nr: None,
             device,
             queue,
             adapter,

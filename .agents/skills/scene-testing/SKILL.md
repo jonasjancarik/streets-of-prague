@@ -1,6 +1,6 @@
 ---
 name: scene-testing
-description: Verify Streets of Prague gameplay and visual changes, reproduce a reported scene, capture screenshots, or run focused regression tests. Covers native Rust, TypeScript browser scenarios, coordinates and “Copy this situation” replays. Use performance for timing.
+description: Verify Streets of Prague gameplay and visual changes, reproduce a reported scene or input sequence, capture screenshots, or run focused regression tests. Covers native Rust, TypeScript browser scenarios, coordinates and “Copy this situation” replays. Use performance for timing.
 ---
 
 # Testing in the game
@@ -12,7 +12,8 @@ the final build in the game. Keep screenshots and local records in
 
 - **Native Rust** — read [Native tests and screenshots](references/native-scenes.md)
   for focused unit tests, map and model checks, and batched `rust-look.mjs`
-  captures. A unit test rebuild and a new game load have different costs.
+  captures. For a player report, follow [live native reproductions](references/native-scenes.md#live-native-reproductions)
+  for the game queue, isolated saves, real-time controls and menu recovery.
 - **TypeScript browser** — read [Browser scenes](references/browser-scenes.md).
   Reuse the loaded `scripts/scene.mjs` server. Run one named scenario while
   iterating and `run all` before committing gameplay changes. See **Looking at a change**

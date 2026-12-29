@@ -627,6 +627,10 @@ impl Renderer {
         if !self.stage_service_poses() {
             self.flush_source_police_bodies();
         }
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Police, input.iter().map(|i| {
+            crate::dlss_nr::Actor::car(i.id.encoded(), i.pose.model)
+        }));
         Ok(())
     }
     pub(crate) fn flush_source_police_bodies(&self) -> bool {
@@ -648,6 +652,8 @@ impl Renderer {
         false
     }
     pub fn clear_police_cars(&mut self) {
+        #[cfg(windows)]
+        self.nr_actors(crate::dlss_nr::Group::Police, []);
         // Clear coupled donors too: a cleared/replaced body cannot retain a driver.
         if let Some(d) = &mut self.near_city_drivers {
             d.clear_draws();

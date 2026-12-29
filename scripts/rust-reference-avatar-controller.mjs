@@ -1,5 +1,8 @@
 // Actual LifeSize.claim/pose/frame on real source rig. Renderer/resource-only
 // collaborators are inert; the animation, gaze, footing and DriverExit run.
+// Reproduce the fixture with Node 24 in a checkout of f4c7bf030, before
+// the TypeScript game was removed. Its PlayerFooting.sit corrects the feet
+// in the seat frame during DriverExit (frames 74 through 80).
 import{sourceKind,sourceAction}from'./rust-reference-avatar-clips.mjs';import*as THREE from'three';import{readFileSync,writeFileSync}from'node:fs';import{gzipSync,gunzipSync}from'node:zlib';import{createHash}from'node:crypto';
 const{LifeSize}=await import('../src/rocketbox.ts'),{DriverExit}=await import('../src/driverExit.ts');const root=new URL('../',import.meta.url),{kind}=sourceKind('female-adult-01','f');
 const life=Object.create(LifeSize.prototype);Object.assign(life,{group:new THREE.Group(),middle:{frame(){}},enabled:true,warmed:[true],kinds:[kind],baseKinds:Array(14).fill(0),figureActions:Object.fromEntries(Object.entries(kind.clips).filter(([k])=>sourceAction(k))),live:new Map(),spare:[[]],ids:new WeakMap(),ids_:0,on:true,cam:new THREE.Vector3(),waiting:[],state:'ready',offered:[],waitingPriority:0,reserved:0,nextSeen:false,batches:{available:false,setEnabled(){}},umbrellas:{instanceMatrix:{},setMatrixAt(){},setColorAt(){}}});

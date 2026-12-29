@@ -50,6 +50,21 @@ impl PhysicsHooks for Hooks<'_>{
             return;
         }
         if tags.into_iter().any(super::raycast_vehicle::person_proxy) {
+            // Walking already tests solid cars. Replaying the player's requested
+            // velocity each tick mustn't drive a stationary chassis. Keep impacts
+            // where the car itself approaches, including a swinging corner.
+            if tags.contains(&super::raycast_vehicle::FOOT_PROXY) {
+                let first = tags[1] == super::raycast_vehicle::FOOT_PROXY;
+                let handle = if first { c.rigid_body1 } else { c.rigid_body2 };
+                let bodies = c.bodies;
+                if let (Some(car), Some(m)) = (handle.and_then(|h| bodies.get(h)), c.rigid_mut()) {
+                    let toward_player = if first { *m.normal } else { -*m.normal };
+                    m.solver_contacts.retain(|p| {
+                        let point = if first { p.anchor1 } else { p.anchor2 };
+                        car.velocity_at_point(point).dot(toward_player) > 0.05
+                    });
+                }
+            }
             // A new Source pose may already overlap a vehicle. Keep every
             // manifold point and relative approach speed, but don't convert
             // that pre-existing overlap into a fresh push on each rebind.
