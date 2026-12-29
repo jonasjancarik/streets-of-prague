@@ -257,6 +257,18 @@ export function lookout(pts,clearance=null){
       const starting=Math.abs(parallel)<.49 && left*across<0 && Math.abs(across)>.27 &&
         Math.abs(left)<radius+Math.abs(across)*t+.68*t*t;
       if(starting)limit=Math.min(limit,Math.max(3.4,Math.sqrt(2*brake*Math.max(0,gap-3-.55*speed))));
+      // Ohrada. A crossing driver starting a left turn can come back
+      // towards our nose as both headings change. On a sharp curve
+      // leave one section's length for the turn, before either vehicle
+      // commits. Use the crossing driver's motion, not the side street
+      // itself. A stopped car clear of the tracks can be passed.
+      if(junction && enters && (starting || conflicting) && ahead<35){
+        const here=road.find(q=>q.start+q.d>=front-3);
+        if(here && Math.abs(here.fx*p.fy-here.fy*p.fx)>.30){
+          const room=Math.max(0,gap-10.2-.60*speed);
+          limit=Math.min(limit,Math.sqrt(2*Math.min(.78,brake)*room));
+        }
+      }
       const caution=slowing||merging||curling||starting;
       let brakeNow=false;
       if(conflicting){

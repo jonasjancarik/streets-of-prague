@@ -138,6 +138,20 @@ test('a braking estate starts to turn across the track at Arbesovo náměstí',(
   }
 });
 
+test('leave the turn off Ohrada clear while a hatch is entering from the right',()=>{
+  const scan=lookout([[191.52,3420.3],[187.04,3418.47],[184.96,3417.27],
+    [181.84,3414.95],[180.24,3413.46],[177.28,3409.96],[174.63,3405.45],
+    [173.63,3403.07],[172.57,3399.26],[172.12,3396.33],[172,3393.01]]);
+  const first={...car,x:155.421,y:3412.316,h:-.853,vx:3.67,vy:-3.37,angular_velocity:.452};
+  const next={...first,x:160.636,y:3409.519,h:-.364,vx:4.762,vy:-1.410,angular_velocity:.313};
+  const read=(x,speed,c)=>scan(x,speed,[c],-.0126,0,43950,[],true,null,{clock:0,last:null});
+  const a=read(5.28,3.72,first),b=read(9.77,3.73,next);
+  assert(a.limit>2 && a.limit<3.45);
+  assert(b.limit<a.limit && b.limit<2.);
+  assert.equal(a.emergency||b.emergency,false);
+  assert(read(9.77,3.73,{...next,vx:0,vy:0,angular_velocity:0}).limit>3.73);
+});
+
 test('wait outside both lanes of a queued crossing before Slánská',()=>{
   // The head of the queue had to cross at 505 m. A stop at 517 m
   // left the middle car across its lane, with a taxi blocking the cab.
