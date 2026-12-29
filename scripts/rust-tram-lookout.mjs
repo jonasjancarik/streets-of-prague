@@ -3,8 +3,17 @@
 // space-bar brake inputs as a driver. It cannot change a traffic pose.
 // Cycles and motorcycles have their own presentation array. Include
 // moving and stopped riders. Parked racks are not part of this stream.
-export function liveDrivers(traffic){
-  return [...traffic.poses,...(traffic.cycle_poses??[])];
+export function liveDrivers(traffic,motion){
+  const road=[...traffic.poses,...(traffic.cycle_poses??[])];
+  // A city car in contact with an AI tram can leave the traffic list
+  // while the loose body and its driver are still on the tracks.
+  for(const car of motion?.poses??[]){
+    if(!car.loose||!car.id)continue;
+    const at=road.findIndex(p=>p.id.slot===car.id.slot&&p.id.generation===car.id.generation);
+    if(at<0)road.push(car);
+    else road[at]=car;
+  }
+  return road;
 }
 
 function centreline(pts){
@@ -44,7 +53,15 @@ export function stationaryProbes(s,network,origin,driver=null){
       if(d<1.70)people.push({id:p.id,state:p.state,held:p.held,level:p.level,x:p.x,y:p.y,d});
     }
     const {id,station,wait_for,blocker,for_player,hold}=a;
-    rows.push({id,ref:line.ref,station,wait_for,blocker,for_player,hold,probe:[u,v],people});
+    const detached=[];
+    for(const car of s.motion?.poses??[]){
+      if(!car.loose||!car.id||Math.hypot(car.x-u,car.y-v)>5)continue;
+      const {id,x,y,h,vx,vy,height}=car;
+      const key=id.generation*2**32+id.slot+3;
+      const pushed=Number.isSafeInteger(key)&&!!a.shove?.slice(0,a.shove_count).includes(key);
+      detached.push({id,x,y,h,vx,vy,height,pushed});
+    }
+    rows.push({id,ref:line.ref,station,wait_for,blocker,for_player,hold,probe:[u,v],people,detached});
   }
   return rows;
 }

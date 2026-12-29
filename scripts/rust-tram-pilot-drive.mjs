@@ -1108,7 +1108,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          continue; // recompute live gaps and controller after the capture
        }
        const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
-       const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead);
+       const sight=scan(front,a.speed,liveDrivers(s.traffic,s.motion),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead);
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
        const separate=working?.clearance?.(front,Math.max(32,a.speed*4))??false;

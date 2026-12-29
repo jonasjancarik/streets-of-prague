@@ -65,6 +65,25 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
 });
 
+test('a hatchback pushed off the traffic list is still in the way on Spálená',()=>{
+  const mini={id:{slot:37,generation:34},class:'mini',x:3.4,y:.85,h:0,vx:0,vy:0,loose:true};
+  const retired={...mini,loose:false,x:18}, earlier={...mini,id:{slot:37,generation:30},x:50};
+  const motion={poses:[mini,{...mini,loose:false,x:13},{...mini,id:null}]};
+  const traffic={poses:[]};
+  const road=liveDrivers(traffic,motion);
+  assert.deepEqual(road,[mini]);
+  assert.equal(straight(0,4,road).limit,0);
+  assert.deepEqual(liveDrivers({poses:[earlier,retired]},motion),[earlier,mini]);
+  const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
+  const train={id:91,line:0,station:45,speed:0,dwell:0,parts:[{},{x:0,y:8},{}],
+    shove:[146028888104],shove_count:1};
+  const s={trams:{runtime:{actors:[train],lines:network}},motion};
+  const [probe]=stationaryProbes(s,network,{x:1,y:0});
+  assert.deepEqual(probe.detached.map(p=>[p.id,p.pushed]),[[mini.id,true]]);
+  train.shove_count=0;
+  assert.equal(stationaryProbes(s,network,{x:1,y:0})[0].detached[0].pushed,false);
+});
+
 test('ease off before overtaking a braking rider who may turn across the track',()=>{
   const rider={id:{slot:25,generation:11},kind:'moto',x:19,y:-3.22,h:0,vx:6.4,vy:0,braking:true};
   const careful=straight(0,8,[rider]);
