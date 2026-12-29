@@ -356,8 +356,11 @@ export function lookout(pts,clearance=null){
       // A yielding car on the near side can restart in a much
       // tighter turn than its approach suggests. Keep one nose
       // length in reserve while it is braking across our path.
-      const turnRoom=junction && !heavy && !rider && !c.loose && c.braking &&
-        parallel<-.06 && parallel>-.5 && through*left<0 && Math.abs(left)<radius+.12;
+      const yielding=c.braking && parallel<-.06 && parallel>-.5 && through*left<0;
+      const restarting=parallel<-.12 && parallel>-.8 && forward<-.35 &&
+        through*across>.35 && Math.hypot(forward,across)<2 && Math.abs(left)<1.25;
+      const turnRoom=junction && !heavy && !rider && !c.loose &&
+        (yielding || restarting) && Math.abs(left)<radius+.12;
       const advance=diagonal || turnRoom ?
         -parallel*Math.max(0,radius+.12-through*left)/sin+(turnRoom?nose:0) : 0;
       const buffer=headOn||facingCab?11:2.7+Math.min(10.2,advance);
