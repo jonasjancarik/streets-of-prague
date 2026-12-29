@@ -589,6 +589,13 @@ The approach log in `arrivals.jsonl` records line 9 vehicles, boarding
 opportunities, and the number of pedestrian steps yielding to a tram.
 Walkers use the same path samples as the train's braking queries, including
 the tight curve just beyond Anděl. Their crossing route remains active.
+At Anděl two short footways meet over the tracks. Their local normals
+point in opposite directions. Independent walkers in a stream on 2–3.5 m
+footways keep to their right through the join when the measured space
+allows. They pace a slower leader instead of cutting through the
+oncoming stream. The [crossing test](../rust/crates/sop-core/tests/crowd.rs)
+uses both arrival orders, three starting lane patterns and 20 walkers.
+The signal, single-file and moving tram checks still apply.
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

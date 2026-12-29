@@ -26,7 +26,7 @@ Stav ve worktree `codex/tram-15t` k 29. 12. 2026. Zaškrtnuté body v oddílu P0
 - [x] **4. Průběh jízdy.** [Panel](../rust/crates/sop-native/src/native_tram_main.rs) ukazuje cíl, příští zastávku, plánovaný čas, odchylku a postup. Čítač bere opakované otevření jen jednou. Nákladové nádraží Žižkov má vlastní indexy 29 a 30 (D, B) a v protisměru 45 a 46 (A, C). Chybějící `Timing` nebo prohozená dvojice zastaví výběr před převzetím.
 - [ ] **5. Průjezdnost celé linky.** Prověřit výhybky, křížení, přednost, návěsti, provoz a načítání města v obou směrech. Zaznamenat a odstranit místa s blokací, propadem vozu nebo chybným nástupištěm. [Lokální řešení křížení](../rust/crates/sop-core/src/trams/crossing.rs) funguje nezávisle na signalizaci.
 - [x] **6. Konečná a předání.** Na výstupní hraně [cestující](../rust/crates/sop-native/src/native_tram_passengers.rs) postupně vystoupí. Při zavřených dveřích a stojícím voze stačí E. Brzda drží soupravu u označníku. Výsledek vzniká při vrácení před uvolněním řízení. [Testy](../rust/crates/sop-core/src/trams/line9/tests.rs) kontrolují konečnou v obou směrech i jednorázové vrácení původní tramvaje.
-- [x] **7. Výsledek.** [Výkaz](../rust/crates/sop-native/src/native_line9.rs) rozlišuje dokončení, jízdu s chybami a předčasné předání. Ukazuje obsloužená a vynechaná zastavení, dochvilnost, čas nad limitem a incidenty. Na poslední zastávce hodnotí příjezd. Po předání lze pokračovat pěšky nebo vybrat další službu.
+- [x] **7. Výsledek.** [Výkaz](../rust/crates/sop-native/src/native_line9.rs) rozlišuje dokončení, jízdu s chybami a předčasné předání. Ukazuje obsloužená a vynechaná zastavení, dochvilnost, čas nad limitem a incidenty. Na poslední zastávce hodnotí příjezd. Čtyři stránky uvádějí časové odchylky jednotlivých zastavení. Z přehledu vede šipka vlevo na provozní údaje s dobou jízdy, vzdáleností, počty cestujících, odběrem a rekuperací. Po předání lze pokračovat pěšky nebo vybrat další službu.
 - [x] **8. Ověření přes [game-lock](../scripts/game-lock.mjs).** [Pilot](../scripts/rust-tram-duty.mjs) startuje přes [skutečné menu](../scripts/rust-tram-line9.mjs). Jede běžnými vstupy bez přesunu vozu či přepisu času a provozu. Ukládá místní protokol a zvolené snímky. Výsledky jízd se sledují níže.
 
 ### Podmínky převzetí milníku
@@ -36,6 +36,17 @@ Stav ve worktree `codex/tram-15t` k 29. 12. 2026. Zaškrtnuté body v oddílu P0
 - [ ] Ověřit i nedostupný vůz, předčasné předání, vynechanou zastávku, opakované dveře, pauzu a nový start po dokončení. Výsledek se nikdy nepřičte dvakrát.
 - [ ] Po předání zůstává jediný původní vůz s automatickým řidičem. Hráč může bezpečně pokračovat a původní uložená hra zůstala dostupná.
 
+### Kontrola kabiny a předání
+
+Obě zkoušky proběhly přes [diagnostickou frontu](../scripts/game-lock.mjs) při rozlišení 1920 × 1200 s vysokou kvalitou grafiky. Kontrolují i pohled chodce a běžný pohled shora.
+
+| Začátek zkoušky | Co ověřuje | Výsledek |
+| --- | --- | --- |
+| Anděl za světla | Převzetí přijíždějící 15T z běžného provozu, 108 ovladačů, oba pohledy do zrcátek a osm kamer | Stejný vůz převzal zpět automatický řidič, bez incidentu a překročení limitu |
+| Spojovací A za tmy a deště | Výběr služby v hlavním menu, stejných 108 ovladačů, vyhřívání zrcátek, krátké popojetí a předání na téže hraně | Jedno obsloužené zastavení i po opakování dveří, výkaz předčasného předání, návrat pěšky, původní automatická pozice beze změny |
+
+Rozmístění porovnáváme s [fotografiemi pultu](tram-15t-references.md#matching-the-photographed-desk) a [rozměry zrcátek](tram-15t-references.md#exterior-mirrors). Při držení okrajového pohledu se řidič otočí k příslušnému zrcátku. Test sleduje skutečný odraz, pohyb motorku v průběhu stisku a návrat po uvolnění pohledu. V noční zkoušce kleslo po zapnutí vyhřívání simulované množství vody na zrcátkách z 1,00 na 0,20. Rychlost schnutí je odhad pro hru.
+
 ## P1 · Další provozní funkce
 
 - [ ] Ukládání a obnovení aktivní služby včetně spoje, času, dveří a hodnocení. [Současný formát](rust-tram-driving.md) po načtení obnovuje hráče pěšky.
@@ -43,7 +54,7 @@ Stav ve worktree `codex/tram-15t` k 29. 12. 2026. Zaškrtnuté body v oddílu P0
 - [ ] Navázat protisměr, obrat, pobyt na konečné a střídání řidiče. Dále doplnit výjezd z vozovny a zatažení.
 - [ ] Výuková služba, mimořádnosti, poruchy a úkoly od dispečinku. Využít současný panel, DORIS a simulované ochrany.
 - [ ] Kalibrace trakce, brzd a spotřeby vůči měření. Ověřit zvuk pohonu, obsluhy dveří a srozumitelnost hlášení po celé trase.
-- [ ] Uzavřít vizuální kontrolu kabiny, materiálů, odrazů a použitelnosti za tmy. Ověřit výhled řidiče, pohled chodce i běžnou kameru shora. Závady bránící bezpečné obsluze mají přednost v P0.
+- [x] Vizuální kontrola kabiny, materiálů, odrazů a použitelnosti za tmy proběhla z pohledu řidiče, chodce i běžné kamery shora. [Průběh zkoušek](#kontrola-kabiny-a-předání) je uveden výše.
 
 ## P2 · Rozšíření po devítce
 
