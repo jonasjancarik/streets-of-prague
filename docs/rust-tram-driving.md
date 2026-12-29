@@ -949,6 +949,42 @@ repeatedly lost sight of the obstruction. The slow-driver record shows
 the van advancing from (1230.02, 3652.96) to (1226.23, 3644.40) in
 156 s, still requesting 1.79 m/s in the last sample.
 
+The next run from Řepy, `1798564405339-12976`, passed the Slánská
+overpass, Motol, Anděl, Arbesovo náměstí and Újezd. The queue before
+Národní divadlo moved again. With 19/38 served and 403.7 m left to
+Národní třída the game stopped advancing for 15 wall seconds. At the
+last readiness sample (clock 117303.267) the game reported
+`world_preparing`, all 81 collision tiles ready, no required tile missing,
+no pending job, no explicit R2 consumer hold and no memory pressure
+flag. This does not identify which subsystem deferred the tick.
+No skipped stops, incidents or overspeed were recorded. There were
+23 boardings, 14 alightings and 9 passengers still aboard. The peaks
+were 1,200 people, 38 active road vehicles, 4,689 parked cars and 321
+trams. This was the same c2755c80c executable as the two shorter runs.
+
+| Ordinary High run from Řepy | 60 Hz steps | Simulated s | Wall s | Rate | Tick ms/step | Refresh ms/step | Outer ms/reply | Total ms/step |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `1798548598741-25060` | 108,049 | 1,800.817 | 898.197 | 2.005× | 4.006 | 1.133 | 20.491 | 8.313 |
+| `1798564405339-12976` | 109,995 | 1,833.250 | 729.046 | 2.515× | 4.114 | 1.216 | 5.360 | 6.628 |
+
+Both ran without drawing. At the latter rate 1,800 s takes about
+716 s. The target is 180 s. These are similar-duration live runs
+with different traffic histories and other work on the host. For the
+second process two samples 372 seconds apart showed 608 CPU seconds
+used, working sets of 3,010 and 5,731 MiB, and dedicated GPU allocations
+of 2,100 and 2,352 MiB. Busy GPU engines peaked at 3% and 0% at those
+two instants.
+
+The shared driver changes in 201a30b1e were checked with real street
+tiles and R2 tyre motion. The road obstacles in these two isolated tests
+are fixed inputs. In Vodičkova the queued refuse lorry ended with 0.35 m
+between the rear corner and a 2.50 m wide tram, with a minimum 0.31 m
+between road collision circles. At Senovážné náměstí the sedan passed
+all three stationary tram sections in 2,297 ticks with a minimum
+separating gap of 0.844 m. The crossing test west of Slánská checks
+both track polylines, the 1.7 m rail margin, and an extra 0.35 m of
+paved braking room. These checks do not replace the live routes.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
