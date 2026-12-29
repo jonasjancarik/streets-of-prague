@@ -124,7 +124,7 @@ impl App {
         }
         let size=[gpu.config.width,gpu.config.height];
         if let Ok(Some(picture))=self.poster_picture(size) && let Some(gpu)=&mut self.gpu {
-            gpu.renderer.update_start_poster(Some(picture));
+            gpu.renderer.update_start_poster_with_timetable(Some(picture), self.start.screen.departure().is_some());
         }
     }
 
@@ -205,7 +205,7 @@ impl App {
         let extent = [gpu.config.width, gpu.config.height];
         let picture = self.poster_picture(extent)?;
         if let Some(gpu) = &mut self.gpu {
-            gpu.renderer.update_start_poster(picture);
+            gpu.renderer.update_start_poster_with_timetable(picture, self.start.screen.departure().is_some());
         }
         Ok(())
     }
