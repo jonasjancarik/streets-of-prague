@@ -165,6 +165,10 @@ pub struct Prepared {
     occupancy_revision: AtomicU64,
     recipe: [u8; 32],
 }
+fn same_placement(a: &[f32; 16], b: &[f32; 16]) -> bool {
+    a.iter().zip(b).enumerate().all(|(i, (a, b))| i == 13 || a == b)
+}
+
 impl Prepared {
     pub(crate) const PRISTINE_PARKING_BYTES:usize=MAX_CELLS*(3*size_of::<u32>()+size_of::<AtomicU16>())+size_of::<NativeKnownTrunks>();
     pub(crate) fn pristine_parking_occupancy(&self,available:usize)->Result<NativeKnownTrunks>{
@@ -375,21 +379,27 @@ impl Prepared {
                 .matrices
                 .iter()
                 .zip(&old.instances.matrices)
-                .all(|(a, b)| {
-                    a.iter()
-                        .zip(b)
-                        .enumerate()
-                        .all(|(i, (a, b))| i == 13 || a == b)
-                })
+                .all(|(a, b)| same_placement(a, b))
             && self.instances.yearly == old.instances.yearly
             && self.instances.outlines == old.instances.outlines
             && self.instances.colours == old.instances.colours
     }
     pub fn inherit_runtime(&self, old: &Self) -> Result<()> {
-        ensure!(
-            self.runtime_compatible(old),
-            "changed standing Source identity"
-        );
+        if !self.runtime_compatible(old) {
+            // Report the first changed slot even if an insertion also changed
+            // the count. Keep the successful publication path allocation free.
+            let (before, after) = (&old.instances, &self.instances);
+            let first = before.matrices.iter().zip(&after.matrices)
+                .position(|(a, b)| !same_placement(a, b))
+                .unwrap_or(before.matrices.len().min(after.matrices.len()));
+            let counts = |p: &tree_instances::Instances| (p.count(), p.big, p.shrubs, p.conifers);
+            let root = |p: &tree_instances::Instances| p.matrices.get(first).map(|m| (m[12], -m[14]));
+            anyhow::bail!(
+                "changed standing Source identity (recipe_equal={}, counts {:?} -> {:?}, first placement {first} {:?} -> {:?}, yearly_equal={}, outlines_equal={}, colours_equal={})",
+                self.recipe == old.recipe, counts(before), counts(after), root(before), root(after),
+                before.yearly == after.yearly, before.outlines == after.outlines, before.colours == after.colours
+            );
+        }
         for (i, f) in old.falls.iter().enumerate() {
             if old.down(i) {
                 self.falls[i]
@@ -558,13 +568,19 @@ impl Environment for Ground<'_> {
     }
 }
 pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
-    prepare_source(world,raw,bytes,None)
+    let planting = world.landmarks.garden_plan(&world.index, None, &world.tiles[0].metadata)?;
+    prepare_source(world, raw, bytes, None, &planting)
 }
-pub(crate) fn prepare_with_effective_areas(world:&World,raw:&[u8],bytes:usize,patches:&crate::sound_surface::effective_areas::Receipt)->Result<Prepared>{
-    patches.check(world,raw)?;
-    prepare_source(world,raw,bytes,Some(patches))
-}
-fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::sound_surface::effective_areas::Receipt>)->Result<Prepared>{
+pub(crate) fn prepare_source(
+    world: &World,
+    raw: &[u8],
+    bytes: usize,
+    patches: Option<&crate::sound_surface::effective_areas::Receipt>,
+    planting: &crate::landmark_sites::GardenPlan,
+) -> Result<Prepared> {
+    if let Some(receipt) = patches {
+        receipt.check(world, raw)?;
+    }
     ensure!(
         bytes <= PREPARATION_BYTES && raw.len() <= 16 * 1024 * 1024,
         "standing source preparation budget"
@@ -601,7 +617,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
     let (ginkgos,sorting)=crate::furniture_placement::paved_conifers(&d.trees,&d.areas,&d.roads.0,Default::default())
         .map_err(|e|anyhow::anyhow!("standing trees in paving: {e}"))?;
     for i in ginkgos {d.trees[i][2]=tree_instances::GINKGO;}
-    world.landmarks.planting(&world.index,d.bounds,&mut d.trees,&mut d.shrubs);
+    planting.plant(d.bounds, &mut d.trees, &mut d.shrubs);
     ensure!(d.trees.len()<=MAX_TREES && d.shrubs.len()<=MAX_TREES,"landmark planting credit");
     world.fit_trees(&mut d.trees)?;
     if crate::rokytka::active(&world.tiles[0].metadata){crate::rokytka::trim(&mut d.trees)}

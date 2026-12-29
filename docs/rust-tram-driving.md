@@ -613,7 +613,7 @@ For the CPU regression set `SOP_PRAGUE_DATA` to the directory containing
 `index.json`, `lines.json` and `tiles/`. Repeat with the other map when available.
 
 ```sh
-node scripts/rust-worktree.mjs cargo test --release --locked -p sop-world --test tram_line9_ground -- --ignored --nocapture --test-threads=1
+node scripts/rust-worktree.mjs cargo test --release --locked -p sop-world --features landmark-assets --test tram_line9_ground -- --ignored --nocapture --test-threads=1
 ```
 
 The check follows both directions with the real support tracker, checks four
@@ -630,6 +630,16 @@ The 17 and 19 December maps passed all three ground spacing settings. The
 largest floor discrepancy at the four portals was 2.8 mm over the sampled
 points. The two longer runs, including the uphill street, peaked at 15.8 mm
 of discrepancy and 7.98% longitudinal grade over a seven metre wheelbase.
+
+### Ambrožova garden before Biskupcova
+
+The same command loads tile `71_65` first as a visual page, then with the
+public Ambrožova model and collision data. The embedded site manifest supplies
+the planting plan on both pages. Waiting for the model used to insert nine
+plants and move slot 24 about 86 m from its original root. The test snaps a
+tree, refines the page and checks the exact identity, pivot and angle of the
+fallen tree and the state of all its neighbours. Only standing roots can
+change elevation. An incompatible placement still blocks publication.
 
 ### Reproducing the pilot
 

@@ -1138,8 +1138,9 @@ impl TileBytes {
             }
             _ => (coverage, 0),
         };
-        let gardens=landmarks.landscape(&index,&mut tile)?;
-        metadata_budget=checked_bytes([metadata_budget,gardens])?;
+        let planting = landmarks.garden_plan(&index, sources.as_deref(), &tile)?;
+        let gardens = planting.landscape(&mut tile)?;
+        metadata_budget = checked_bytes([metadata_budget, gardens, planting.retained_bytes()])?;
         let court=courtyard::replace(&mut tile,&landmarks,&decoded_metadata,&mut osm_excluded_rows,&mut metadata_budget)?;
         if court || gardens>0 {
             let source=sources.as_ref().context("landmark garden map owner")?;
@@ -1481,7 +1482,7 @@ impl TileBytes {
             self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facade_staging_bytes,
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
         let tree_budget=worker_bytes.checked_sub(tree_live).map(|n|n.min(crate::standing_trees::PREPARATION_BYTES));
-        match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|match effective_patches.as_ref(){Ok(p)=>crate::standing_trees::prepare_with_effective_areas(&world,&decoded_metadata,budget,p),Err(_)=>crate::standing_trees::prepare(&world,&decoded_metadata,budget)}){
+        match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|crate::standing_trees::prepare_source(&world, &decoded_metadata, budget, effective_patches.as_ref().ok(), &planting)){
             Ok(prepared)=>world.standing=Some(prepared),Err(error)=>world.standing_error=Some(format!("{error:#}")),
         }
         }

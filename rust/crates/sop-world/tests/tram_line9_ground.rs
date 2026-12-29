@@ -1,4 +1,4 @@
-//! Metre-by-metre check of both ground-level tracks under Wilsonova.
+//! Line 9 streaming regressions at Wilsonova and the Žižkov garden in Ambrožova.
 //! Uses the same streamed worlds, cooked ground triangles and route as native.
 use sop_world::{
     AssetSource, MapIndex,
@@ -330,4 +330,102 @@ fn line9_wilsonova_both_directions() {
             passage(&index, &data, &points, from, to, ends);
         }
     }
+}
+
+#[cfg(feature = "landmark-assets")]
+fn zizkov_tile(
+    files: &Files,
+    index: &Arc<MapIndex>,
+    sources: &Arc<sop_world::tile_sources::TileSources>,
+    catalogue: &Arc<sop_world::native_bins::Catalogue>,
+    id: TileId,
+    capture: bool,
+) -> sop_world::tile_job::PreparedTile {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let mut bytes = ready(TileBytes::fetch(files, index, id))
+        .unwrap()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_worker_budget(WorkerBudget::Generated)
+        .with_roof_clutter(false)
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .with_land_use_request(sop_world::land_use::Request::Requested)
+        .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+        .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+    if capture {
+        bytes = bytes
+            .with_ground_spacing(sop_world::ground_quality::Spacing { fine: 4., flat: 8. })
+            .unwrap();
+        ready(bytes.fetch_landmarks(
+            &Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")),
+            index,
+            sources,
+            &[],
+        ))
+        .unwrap();
+    }
+    ready(bytes.fetch_shell(files, index, sop_world::building_shell::Request::Requested));
+    ready(bytes.fetch_ground_relief(files, index));
+    ready(bytes.fetch_traffic_signs(files, index, sources, Default::default(), &|| false)).unwrap();
+    if capture {
+        bytes
+            .build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap()
+    } else {
+        bytes
+            .build_with_sources_and_coverage_and_bins(
+                index.clone(),
+                Some(sources.clone()),
+                &[],
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap()
+    }
+}
+
+#[cfg(feature = "landmark-assets")]
+#[test]
+#[ignore = "uses the installed native Praha bank and the public Ambrožova model"]
+fn line9_biskupcova_keeps_tree_identity_across_an_upgrade() {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        sop_world::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let id = TileId(71, 65);
+    let visual = zizkov_tile(&files, &index, &sources, &catalogue, id, false);
+    let capture = zizkov_tile(&files, &index, &sources, &catalogue, id, true);
+    let models = &capture.world.landmarks;
+    assert!(visual.world.landmarks.sites().next().is_none());
+    assert!(models.errors.is_empty(), "{:?}", models.errors);
+    assert!(models.sites().any(|m| m.model.name.as_ref() == "ambrozova"));
+
+    let before = visual.world.standing.as_ref().unwrap();
+    let after = capture.world.standing.as_ref().unwrap();
+    // In the old visual-only build the plant in slot 24 became a different
+    // tree 86 m away. Exercise an actual fallen state across that boundary.
+    let slot = (24..before.instances.count())
+        .find(|&i| before.breakable(i).is_some())
+        .unwrap();
+    assert!(before.snap(slot, 0.4));
+    assert!(before.set_fall_angle(slot, 0.7));
+    assert!(!after.down(slot));
+    after.inherit_runtime(before).unwrap();
+    assert!(after.down(slot));
+    assert_eq!(after.ground(slot), before.ground(slot));
+    assert_eq!(after.matrix(slot), before.matrix(slot));
+    assert_eq!(before.occupancy_revision(), after.occupancy_revision());
+    assert!((0..after.instances.count()).all(|i| after.down(i) == (i == slot)));
 }
