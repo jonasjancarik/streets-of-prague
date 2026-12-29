@@ -96,28 +96,69 @@ fn actual_legii_bridge_start_keeps_source_foot_original_and_starter_on_prepared_
  drop(starter);drop(player);drop(game);drop(edges);drop(selection);drop(batch);drop(graph);drop(worlds);drop(sources);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
 
-#[test]
-#[ignore = "requires SOP_NATIVE_DATA=December 23 Prague"]
-fn ujezd_memorial_starters_use_a_stable_kerb() -> Result<()> {
+fn startup_tile(id: TileId) -> Result<sop_world::tile_job::PreparedTile> {
     let files = Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(TileSources::fetch(&files))?);
-    let mut input = ready(TileBytes::fetch(&files, &index, TileId(51, 61)))?;
+    let mut input = ready(TileBytes::fetch(&files, &index, id))?;
     ready(input.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
     let catalogue = Arc::new(sop_world::native_bins::Catalogue::from_map(index.clone(), ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
-    let tile = input.with_source_ground()
+    input.with_source_ground()
         .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
         .with_standing_request(sop_world::standing_trees::Request::Requested)
-        .build_with_sources_and_coverage_and_bins_and_physics(index, Some(sources), &[], Some(catalogue), true, || false)?;
-    let world = tile.world.clone();
-    struct Street<'a>(&'a sop_world::bounded::World, &'a sop_world::native_bins::Receipt);
-    impl Ground for Street<'_> {
-        fn solid(&self,x:f64,y:f64)->bool { self.0.solid(x,y) }
-        fn height(&self,x:f64,y:f64)->f64 { self.0.height(x,y) }
-        fn road_at(&self,x:f64,y:f64)->Option<bool> { self.0.road_at(x,y) }
-        fn starter_bay_clear(&self,x:f64,y:f64)->bool { self.0.starter_bay_clear(x,y) }
-        fn starter_furniture_clear(&self,car:&Car,z:f64)->bool { self.1.starter_clear(car,z) }
+        .build_with_sources_and_coverage_and_bins_and_physics(index, Some(sources), &[], Some(catalogue), true, || false)
+}
+
+struct Street<'a>(&'a sop_world::bounded::World, &'a sop_world::native_bins::Receipt);
+impl Ground for Street<'_> {
+    fn solid(&self,x:f64,y:f64)->bool { self.0.solid(x,y) }
+    fn height(&self,x:f64,y:f64)->f64 { self.0.height(x,y) }
+    fn road_at(&self,x:f64,y:f64)->Option<bool> { self.0.road_at(x,y) }
+    fn starter_bay_clear(&self,x:f64,y:f64)->bool { self.0.starter_bay_clear(x,y) }
+    fn starter_furniture_clear(&self,car:&Car,z:f64)->bool { self.1.starter_clear(car,z) }
+    fn crossing_rail(&self, x: f64, y: f64, level: i32, tangent: [f64; 2]) -> bool {
+        self.0.crossing_rail(x, y, level, tangent)
     }
+}
+
+#[test]
+#[ignore = "requires SOP_NATIVE_DATA=actual Prague with street furniture"]
+fn spojovaci_fresh_pair_stays_clear_of_both_tram_tracks() -> Result<()> {
+    let tile = startup_tile(TileId(78, 66))?;
+    let world = &tile.world;
+    let street = Street(world, tile.bins.as_ref().unwrap().as_deref().unwrap());
+    let mut graph = DriveGraph::default();
+    let batch = graph.add_batch(world.tiles[0].metadata.drive.iter()
+        .map(sop_world::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?)?;
+    let target = [2362.34, 3578.37];
+    let mut search = StreetSearch::new(&graph, batch.edges().iter(), 1, target)?;
+    let first = search.advance(&graph, 1)?.context("missing street")?;
+    assert_eq!(first.edge.raw().id, "318031956>8533550691>0");
+    assert_eq!(first.station, 54.);
+    let p = resolve_fresh_foot(&first, &street)?;
+    assert!(p.ready && p.omitted.is_none() && p.bike_omitted.is_none());
+    let [x, y, _] = p.bike.unwrap();
+    assert!((x - 2356.791).hypot(y - 3576.493) < 0.02);
+    assert!(street.crossing_rail(x, y, 0, [0., 1.]));
+    assert!(search.alternative(&street, &first, &p, false)?.is_none());
+    let (bay, parked) = search.alternative(&street, &first, &p, true)?
+        .context("missing kerb clear of the tracks")?;
+    assert!(parked.ready && parked.omitted.is_none() && parked.bike_omitted.is_none());
+    assert!(!bay.on_tracks(&parked, &street));
+    assert!(search.alternative(&street, &bay, &parked, true)?.is_none());
+    let [x, y, _] = parked.bike.unwrap();
+    assert!(street.starter_bay_clear(x, y));
+    assert_eq!(street.road_at(x, y), Some(false));
+    assert!((x - target[0]).hypot(y - target[1]) <= 30.);
+    println!("Spojovací fresh start {:?}, bike {:?} at {:.1}", bay.pose, parked.bike, bay.station);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires SOP_NATIVE_DATA=December 23 Prague"]
+fn ujezd_memorial_starters_use_a_stable_kerb() -> Result<()> {
+    let tile = startup_tile(TileId(51, 61))?;
+    let world = tile.world.clone();
     let street = Street(&world, tile.bins.as_ref().unwrap().as_deref().unwrap());
     let old = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, -4365.2932, 2423.0460, 1.5751).unwrap();
     assert_eq!(native_car::starter(&old, &street), Ok(native_car::Starter::Blocked));
