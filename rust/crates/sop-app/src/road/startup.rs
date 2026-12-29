@@ -210,8 +210,10 @@ impl StreetSearch {
         let deck = sop_core::support::Support::default().track(world, x, y);
         let edge = &original.edge;
         let penalty = if edge.raw().name.as_ref().is_some_and(|n| !n.is_empty()) { 0. } else { 60. };
-        for step in 1..=10 {
-            let d = step as f64 * 3.;
+        // Street selection uses 3 m intervals. Near a crossing those can
+        // put every tested bicycle on a bollard, post or dropped kerb.
+        for step in 1..=30 {
+            let d = step as f64;
             for station in [original.station - d, original.station + d] {
                 if station < 3. || station + 3. > edge.path().length() {
                     continue;
