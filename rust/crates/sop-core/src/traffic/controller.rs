@@ -1237,11 +1237,27 @@ fn step(
                 }
             }
         }
-        if !in_path
-            && crate::interaction::distance(o.x - look.p.x, o.y - look.p.y)
+        if !in_path {
+            if crate::interaction::distance(o.x - look.p.x, o.y - look.p.y)
                 >= width / 2. + o.r + 0.4
-        {
-            continue;
+            {
+                continue;
+            }
+            // On a tight bend the route preview is measured from the
+            // rear axle. It can still cover a waiting car beside the
+            // middle of the bus. At walking pace use the actual front
+            // axle to decide whether that circle is still in front.
+            // Keep the full lane test and the merge priority above.
+            if physical_bus && a.speed < 1.5 && vv < 0.1 * 0.1
+                && o.kind == ObstacleKind::Car
+                && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+                && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
+                && ahead + o.r < bus.axles.front
+                && side.abs() > width / 2. + o.r + 0.35
+            {
+                target = target.min(0.9);
+                continue;
+            }
         }
         if o.kind == ObstacleKind::Car && ov > 1. {
             let cos = (o.vx * fx + o.vy * fy) / ov;
