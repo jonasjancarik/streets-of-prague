@@ -220,20 +220,34 @@ impl StreetSearch {
                 }
                 let q = edge.path().at(station);
                 let score = (q.x - self.target[0]).hypot(q.y - self.target[1]) + penalty;
-                let candidate = Selection::along(edge, self.revision, station, q, score, original.samples)?;
-                let [x, y] = candidate.foot_target;
-                if [0., 1.5, 3., 4.].into_iter().any(|d| {
-                    let px = x + d * q.ang.cos();
-                    let py = y + d * q.ang.sin();
-                    world.road_at(px, py) != Some(false) || !world.starter_bay_clear(px, py)
-                }) || sop_core::support::Support::default().track(world, x, y) != deck {
+                let mut candidate = Selection::along(edge, self.revision, station, q, score, original.samples)?;
+                let [cx, cy, h] = candidate.pose;
+                if !matches!(native_car::starter(&Car::new(cx, cy, h), world),
+                    Ok(native_car::Starter::Clear))
+                {
                     continue;
                 }
-                let Ok(p) = resolve_fresh_foot(&candidate, world) else { continue };
-                if p.ready && p.omitted.is_none() && p.bike_omitted.is_none()
-                    && p.foot == Some(candidate.foot_target) && !candidate.on_tracks(&p, world)
-                {
-                    return Ok(Some((candidate, p)));
+                // A clear bay does not guarantee a clear footway. A post
+                // can occupy the space next to the driver's door. Check
+                // along the same kerb without changing the car or drawing
+                // a new walking location elsewhere in the city.
+                let [ax, ay] = candidate.foot_target;
+                let (s, c) = h.sin_cos();
+                for shift in [0., -1.5, -3., -4.5, -6., 1.5] {
+                    let (x, y) = (ax + shift * c, ay + shift * s);
+                    if [0., 1.5, 3., 4.].into_iter().any(|d| {
+                        let (px, py) = (x + d * c, y + d * s);
+                        world.road_at(px, py) != Some(false) || !world.starter_bay_clear(px, py)
+                    }) || sop_core::support::Support::default().track(world, x, y) != deck {
+                        continue;
+                    }
+                    candidate.foot_target = [x, y];
+                    let Ok(p) = resolve_fresh_foot(&candidate, world) else { continue };
+                    if p.ready && p.omitted.is_none() && p.bike_omitted.is_none()
+                        && p.foot == Some(candidate.foot_target) && !candidate.on_tracks(&p, world)
+                    {
+                        return Ok(Some((candidate, p)));
+                    }
                 }
             }
         }
