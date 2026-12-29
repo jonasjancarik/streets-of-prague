@@ -1172,6 +1172,20 @@ fn step(
         let merge = o
             .car_key
             .map_or(0., |k| cached_merge(a, other, &mut work.memo, k));
+        // The driver ahead on this same lane can pull away from a
+        // stationary flank. Keep the queue order and every obstacle
+        // outside that one checked body.
+        if migrated && merge <= 0. && a.speed < 1. && vv < 0.04 * 0.04
+            && o.kind == ObstacleKind::Car && (dx * dx + dy * dy) < 25.
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && let Some(b) = o.car_key.and_then(|k| other.agent(k))
+            && edge.is_some() && current_id(a) == current_id(b)
+            && a.route.station() > b.route.station()
+            && super::rail_crossing::reposition::opening_side(c, &b.vehicle.car, [look.p.x, look.p.y])
+        {
+            target = target.min(0.65);
+            continue;
+        }
         // traffic.ts keeps passing order behind a stopped driver on
         // this edge, but not one waiting on a different approach.
         if merge > 0.

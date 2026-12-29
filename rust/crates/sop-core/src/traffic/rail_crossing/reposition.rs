@@ -33,6 +33,57 @@ fn separation(a: Corridor, b: Corridor) -> f64 {
     axes(a, b).max(axes(b, a))
 }
 
+/// Two stopped cars can be abreast after a glancing impact. Their
+/// obstacle circles overlap even if the actual bodies are separate.
+/// The leading driver may start turning away, provided both a straight
+/// roll and the steering sweep keep the other body clear. Check again
+/// on every tick, with the real pose and wheelbase.
+pub(in crate::traffic) fn opening_side(car: &Car, other: &Car, target: [f64; 2]) -> bool {
+    if !still(other) || (other.h - car.h).cos() < 0.94 {
+        return false;
+    }
+    let Some(model) = car.four_wheel() else { return false };
+    if !model.class.ordinary() || !other.four_wheel().is_some_and(|p| p.class.ordinary()) {
+        return false;
+    }
+    let start = Corridor::new(car);
+    let [u, v] = start.local(other.x, other.y);
+    let [ahead, turn] = start.local(target[0], target[1]);
+    if u > 0.5 || u < -start.half || v.abs() < start.width || v.abs() > 3.2
+        || ahead < 0.5 || turn * v.signum() > -0.15 || car.w * v.signum() > 0.02
+    {
+        return false;
+    }
+    let peer = Corridor::new(other);
+    let initial = separation(start, peer);
+    if initial <= 0. || initial > 0.75 {
+        return false;
+    }
+    let rear = -model.axles.rear;
+    for fraction in [0., 0.5, 1.] {
+        let bend = -v.signum() * fraction / model.physical_spec.radius;
+        for i in 1..=8 {
+            let d = f64::from(i) * 0.1;
+            let (s, c) = (bend * d).sin_cos();
+            let [x, y] = if bend == 0. {
+                start.at(d, 0.)
+            } else {
+                start.at(s / bend + rear * (c - 1.), (1. - c) / bend + rear * s)
+            };
+            let next = Corridor {
+                x, y,
+                c: start.c * c - start.s * s,
+                s: start.s * c + start.c * s,
+                ..start
+            };
+            if separation(next, peer) + 1e-8 < initial {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn still(c: &Car) -> bool {
     c.speed() < 0.04 && c.w.abs() < 0.02
 }
