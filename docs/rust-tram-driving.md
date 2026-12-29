@@ -833,6 +833,22 @@ at all checkpoints and view at two. Displayed time was 93.233 s
 (974 frames) and replay 92.177 s (0 frames). Their raw ratio was 1.011,
 or 0.975 after removing the reference observation cost.
 
+For a detached prop the initial contact estimate still uses its own
+translation, twice its angular speed, the 2.5 × primary speed term and
+0.25 m clearance. When there is no Original body, the primary term can
+come from a car anywhere in the active set. If this alone would refuse
+the step, the engine first builds **all** the original expanded boxes.
+It follows overlaps from every detached prop back through every
+reachable car, including chains through stationary cars. Only a
+vehicle disconnected from that entire set can drop out of the speed
+estimate. Every vehicle, prop and contact candidate remains present.
+The recalculation uses the row scratch before sorting and is charged to
+the same 65,536-unit work budget. Missing capacity, non-finite motion,
+any remaining sweep above 5 m or a connected excessive impulse still
+refuses the step. The regression uses the observed speed and two test
+layouts. The original refusal did not retain the geometry needed to
+prove that this particular vehicle was disconnected.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in

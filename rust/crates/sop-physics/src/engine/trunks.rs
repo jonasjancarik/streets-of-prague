@@ -10,6 +10,7 @@ use rapier3d_f64::{
 use sop_world::models::standing_trees::PreparedTrees;
 pub(super) mod root_proxy;
 mod cooking;
+mod prop_sweep;
 use cooking::CookingWood;
 #[cfg(test)]
 mod tests;
@@ -1843,33 +1844,57 @@ impl Scene {
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra))?;
         }
-        for p in self.props.iter().filter(|p| p.detached && !self.post_suspended(p)) {
-            refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
+        let cars = bodies.len;
+        let props = self.props.iter().filter(|p| p.detached && !self.post_suspended(p));
+        let swept = |p: &Prop, speed: f64| -> Result<_, Error> {
             let c = &self.backend.world.colliders[p.body.collider];
             let at = *self.backend.world.bodies[p.body.body].position()
                 * *c.position_wrt_parent().ok_or(Error::Backend)?;
             let aabb = c.shape().compute_aabb(&at);
             let velocity = DVec3::from_array(self.backend.velocity(p.body)).length();
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
-            let extra = (velocity + omega * 2. + primary_speed * 2.5) * DT + 0.25;
+            let extra = prop_sweep::margin(velocity, omega, speed);
+            let area = Bounds {
+                min: DVec3::from_array(aabb.mins.to_array()),
+                max: DVec3::from_array(aabb.maxs.to_array()),
+            };
+            Ok((area.expand(extra), extra, velocity, omega))
+        };
+        let mut refine = false;
+        for p in props.clone() {
+            refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
+            let (area, extra, velocity, omega) = swept(p, primary_speed)?;
             refusal.sweep(extra);
-            if !extra.is_finite() || extra > 5. {
+            if !extra.is_finite()
+                || extra > 5. && (original.is_some() || prop_sweep::margin(velocity, omega, 0.) > 5.)
+            {
                 tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
                 return Err(Error::Limit);
             }
-            bodies.push(
-                Bounds {
-                    min: DVec3::from_array(aabb.mins.to_array()),
-                    max: DVec3::from_array(aabb.maxs.to_array()),
+            refine |= extra > 5.;
+            bodies.push(area)?;
+        }
+        if refine {
+            // With no Original, primary_speed is the fastest of every
+            // local car. Prove separation before discarding a remote
+            // contribution. Never clip a sweep or change vehicle state.
+            let speeds = owned.iter().map(|(c, _)| c.speed())
+                .chain(ridden.iter().flatten().map(|p| p.vehicle.car.speed()));
+            let speed = bodies.prop_contact_speed(cars, speeds, &mut work)?;
+            for (i, p) in props.enumerate() {
+                let (area, extra, velocity, omega) = swept(p, speed)?;
+                if !extra.is_finite() || extra > 5. {
+                    tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,speed,"standing prop sweep exceeds supported bound");
+                    return Err(Error::Limit);
                 }
-                .expand(extra),
-            )?;
+                bodies.bodies[cars + i] = area;
+            }
         }
         let mut selected: [Option<Candidate>; STORAGE_CAPACITY] = [None; STORAGE_CAPACITY];
         // The entire retained node arrays are paid by records_bytes above;
         // also meter their one-time source reads/merges before this frame's
         // ordinary query work. An existing bank never repeats construction.
-        let mut count=0;work=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum());
+        let mut count=0;work+=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum::<usize>());
         refusal.bodies=bodies.len;refusal.stage="body index";
         let body_index_prefix=work;
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
