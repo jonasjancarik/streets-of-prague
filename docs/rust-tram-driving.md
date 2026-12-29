@@ -778,6 +778,27 @@ fell to 0.301 and 0.380 ms/step respectively. The game tick alone took
 3.146 and 3.904 ms/step. The two `incomplete.json` files are in
 `1798555692640-20272` and `1798555695914-25224`.
 
+For a closer look at reply cost, two High builds ran the same
+`--line9=out --headless --miss` drill with `SOP_NATIVE_CPU_SPANS=1`.
+Both reopened at Řepy, deliberately passed Blatiny, served Slánská
+and handed vehicle 81 back to the AI. These use live driver decisions
+and a fresh city on each run. They cover comparable track and work,
+with slightly different numbers of ticks. Use the paired run above
+for equal inputs.
+
+| Replies | Run | Steps | Simulated s | Wall s | Simulated / wall | Outer ms per timed reply | Tick ms per step | Refresh ms per step |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | `1798552619842-44256` | 9,946 | 165.767 | 80.344 | 2.063 | 19.684 | 4.110 | 1.084 |
+| Reduced between stops | `1798557027132-19692` | 10,060 | 167.667 | 64.710 | 2.591 | 5.547 | 4.112 | 1.120 |
+
+On the second run, 0.382 ms per step went to those replies and another
+0.697 ms per step remained outside the named timings. The bounded log
+tail covers just 51 ticks around handover. There the world step averaged
+3.97 ms, including 1.92 ms in city traffic. The R2 prepare and solve
+spans averaged 0.86 and 1.03 ms. Parking selection (0.26 ms) sits inside
+R2 preparation. Adding nested spans double counts work. Even the tick
+alone exceeds the 1.667 ms budget for 10× at 60 Hz.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
