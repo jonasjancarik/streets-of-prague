@@ -30,6 +30,14 @@ Each working has 38 calls. At Nákladové nádraží Žižkov serve **D then B**
 towards Spojovací, **A then C** towards Řepy. The two calls have distinct
 positions in the log even though their names match.
 
+On a menu working, [passenger destinations](../rust/crates/sop-native/src/native_tram_destinations.rs)
+are assigned when people enter the tram. The game favours short journeys
+but a passenger may ride to the terminus. These are simulated choices.
+They do not estimate observed passenger volumes. A missed call carries
+its alighters forward to the next exchange. At most seven alighters are
+reserved in the city crowd at a time. The doors wait for further groups
+until everyone due has reached the platform.
+
 At the last stop let the whole saloon alight and prove the doors closed.
 The car stays braked. Press **E** to hand the car back. The log measures
 departures at the first 37 calls and arrival at the last. The simulation
@@ -160,7 +168,11 @@ Check the space just in front of the tram with camera 5.
   yellow releases doors on demand. A second release is on the left bend
   of the right grab. **Hold the side button for half a second** without
   sliding off. The button inside the grab announces the stop. In scheduled
-  service, waiting people use their nearest entrance.
+  service, the platform queue matches the line and stop sign. People
+  request their nearest entrance and board through open pairs. Walk-ups
+  are selected from the platform side of the six portals. Both groups
+  share the 200-person capacity. A repeated release at the same stop
+  leaves the passenger count intact.
   The game distributes alighters across the sections because it does not
   track individual seats. With automatic mode enabled each released door
   waits for its own passengers, gives a warning and closes independently.
@@ -402,6 +414,13 @@ node scripts/rust-tram-duty.mjs BANK --line9=back EXE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
 ```
 
+The menu runs include the native street-life preset with buses, platform
+queues, refuse collection and emergency vehicles. The city bank needs
+`bus-service-v1.bin` and the matching timetable files. The runner looks
+for the latter in the bank and falls back to `public/data/praha_now`.
+It uses stop sign artwork when the bank includes `stop-bank-v2`.
+Pass `--city` to a short pilot to use the same options.
+
 The early check exercises pause, handover at the first platform and
 another launch. The other checks follow the entire working. The test
 driver reads the same limits, tram sections and road actors on every
@@ -409,8 +428,12 @@ approach. It uses normal drive inputs and pointer actions. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. On a completed test, `duty.json` contains the platform
 log, the hash of the line bank and the save comparison. The full run
-also records actual stop offsets, passenger counts, weather, elapsed
-steps, streaming waits and a track survey. The survey checks the bogie
+also records actual stop offsets, exchange duration, waiting and walk-up
+passenger counts, weather, elapsed steps, streaming waits and a track survey.
+The driver checks the number of assigned future alightings against the
+controller's load and the saloon count. Logs retain up to 4 MiB at the
+start (8 MiB with `--decisions`) plus the last 1 MiB in `run-tail.log`
+if the opening file fills. The survey checks the bogie
 pairs against the line polyline just before and after the service update.
 It counts nearby road and pedestrian heads separately. These heads do
 not represent a tram signal. A persistent wait leaves a small

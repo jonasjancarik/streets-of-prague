@@ -1116,7 +1116,13 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(i>0)assert(trip_m>100);
    if(working){
      const {on,off}=s.trams.runtime.passengers;
-     platforms.push({gap:gap(station),aboard,on,off,rain:s.progress.weather.conditions.rain});
+     const {destinations,queued_on}=s.trams.runtime.passengers;
+     assert.equal(destinations,aboard,'future alightings after '+name);
+     assert(queued_on>=0 && queued_on<=on,'platform count at '+name);
+     const q=s.stop_waiting;
+     assert(q.ready && q.tram_catalog>0,'waiting platform catalogue at '+name);
+     platforms.push({gap:gap(station),aboard,on,off,rain:s.progress.weather.conditions.rain,
+       stop_s:s.trams.runtime.passengers.timer,queued_on,queues:q.queues.length,network_tram_boardings:q.boarded[1]});
    }
    trace('service',{name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});

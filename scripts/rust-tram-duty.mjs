@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync} from 'node:fs';
+import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync,existsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -144,9 +144,10 @@ const prior=process.argv.find(a=>a.startsWith('--prior='));
 assert(!card||['out','back'].includes(direction),'--line9=out or --line9=back');
 assert(!card||!deskOnly&&!clean&&!process.argv.includes('--pilot'),'line 9 runs from the menu with its HUD visible');
 assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
-const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--early','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const city=!!card||process.argv.includes('--city');
+const argsOnly=process.argv.slice(2).filter(a=>a!==stills&&a!==card&&a!==prior&&!['--city','--early','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--early] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--early] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -198,7 +199,10 @@ if(card){
 }else copyFileSync(seed,dest);
 console.log(out);
 const lease=await checkIn('bench',card?'Native line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
-let child,done,timer,unchanged,report,log='';
+let child,done,timer,unchanged,report,log='',connected=false,failedLog=false;
+let remaining=(decisions?8:4)*1024*1024;
+const tail=[];
+let tailBytes=0;
 const stop=()=>child?.kill();
 try{
  await lease.take();
@@ -207,6 +211,17 @@ try{
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
  const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',resolve(bank,'tram-services-v2.bin'),'--near-traffic-cache',resolve(bank,'near-traffic-v1.bin'),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',resolve(bank,'praha_now'),'--assets',join(root,'public'),'--save-dir',profile,...(card?['--start-screen','on']:['--resume',slot]),'--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800','--rapier-r1','--rapier-r2'];
+ // Match the native street-life preset in rust-scene, including actual
+ // platform queues. Take timetable shards from this edition when present.
+ if(city){
+   const local=resolve(bank,'praha_now');
+   const departures=existsSync(join(local,'bus-timetable-0.json'))?local:join(root,'public/data/praha_now');
+   const signs=resolve(bank,'stop-bank-v2');
+   assert(existsSync(join(departures,'bus-timetable-0.json')),'missing bus timetable');
+   args.push('--buses','--bus-model-cache',resolve(bank,'bus-service-v1.bin'),
+     '--departures',departures,'--refuse','--ambulances','--fire-brigade','--stop-waiting','--test-step-budget-ms','250');
+   if(existsSync(signs))args.push('--stop-bank-cache',signs);
+ }
  child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
  done=new Promise(ok=>child.once('close',(code,signal)=>{
    if(!child.killed && (signal||code!==0)){
@@ -218,15 +233,26 @@ try{
  }));
  child.once('error',e=>console.error(e));
  for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{
-   // A full direction emits over six times the frame telemetry of the bridge run.
-   if(log.length>(decisions?24:card&&!early?16:4)*1024*1024)return stop();
-   log+=b;
-   appendFileSync(join(out,'run.log'),b);
+   // A long shift can outlive the frame log budget. Keep its opening,
+   // scan every chunk for faults, and save the last 1 MiB if it fills.
+   const incoming=b.toString();
+   failedLog||=/panicked|uncaptured GPU error/i.test(log.slice(-64)+incoming);
+   log=(connected?log.slice(-4096):log.slice(-262144))+incoming;
+   if(remaining>=b.length){
+     remaining-=b.length;
+     appendFileSync(join(out,'run.log'),b);
+   }else{
+     remaining=0;
+     tail.push(b);
+     tailBytes+=b.length;
+     while(tailBytes>1048576 && tail.length>1)tailBytes-=tail.shift().length;
+   }
  });
  timer=setTimeout(stop,card&&!early?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
+ connected=true;
  const call=cmd=>{
    assert(child.exitCode===null&&!child.killed);
    return send(cmd,port);
@@ -302,6 +328,7 @@ try{
      assert(r.driving&&r.manual.duty&&r.trip.tram===id);
      assert.equal(r.takeovers,0);
      assert.equal(s.police.heat,0);
+     assert(s.stop_waiting.requested && !s.stop_waiting.error && !s.stop_waiting.degraded,'platform queues');
      return a;
    };
    check(s);
@@ -318,6 +345,7 @@ try{
    report=await session.results(id,again);
    const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
    report.steps={completed,simulated_seconds,step_wall_ms,wait_reasons};
+   report.city={buses:args.includes('--buses'),queues:args.includes('--stop-waiting'),signs:args.includes('--stop-bank-cache')};
    if(survey){
      report.track=survey.track;
      report.calls.forEach((c,i)=>Object.assign(c,survey.platforms[i]));
@@ -358,7 +386,7 @@ try{
  await call({op:'shutdown'});
  assert.equal(await done,0);
  unchanged?.();
- assert(!/panicked|uncaptured GPU error/i.test(log));
+ assert(!failedLog,'native panic or GPU fault during tram run');
  if(report){
    const lines=readFileSync(resolve(bank,'praha_now','lines.json'));
    const sha256=createHash('sha256').update(lines).digest('hex');
@@ -380,4 +408,5 @@ try{
  stop();
  await done;
  lease.out();
+ if(tail.length)writeFileSync(join(out,'run-tail.log'),Buffer.concat(tail));
 }
