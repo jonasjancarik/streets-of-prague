@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
+import {trackClearance} from './rust-tram-clearance.mjs';
 import {lookout,driverStep,liveDrivers,railLookout} from './rust-tram-lookout.mjs';
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};
@@ -373,6 +374,31 @@ test('measure all six bogies through the loop origin and count roadside heads on
   assert.equal(path.stats.mismatch,1);
   assert.equal(flags[0][0],'check-path');
   assert.equal(flags[0][1].i,1);
+});
+
+test('separate a parallel road only with continuous lane coverage away from junctions',()=>{
+  const pts=[[0,0],[400,0]],index={origin:[100,100],tile:250};
+  const roads=[{pts:[[0,7],[400,7]]},{pts:[[250,-20],[250,20]]}];
+  const clear=trackClearance(pts,0,400,index,()=>roads);
+  assert(clear(160,28) && clear(178,-50));
+  assert(!clear(222,20) && !clear(286,-40));
+  assert(!clear(13,-6) && !clear(379,15));
+  assert(!trackClearance(pts,0,400,index,key=>key==='1_0'?null:roads)(140,4),'missing adjacent tile');
+  const scan=lookout(pts,clear);
+  const c={...car,h:0,vx:9,vy:0,x:173,y:7,angular_velocity:0,braking:false};
+  const cap=other=>scan(100,10,[{...c,...other}],0,0,48000,[],true).limit;
+  assert.equal(cap({}),Infinity);
+  assert.equal(cap({y:3}),8);
+  assert.equal(cap({vy:-2}),8);
+  assert.equal(cap({angular_velocity:-.1}),8);
+  assert.equal(cap({braking:true}),8);
+  assert.equal(cap({vx:0}),8);
+  assert.equal(scan(160,10,[{...c,x:230}],0,0,48000,[],true).limit,8);
+  const moving={front:100,distance:637,speed:11.6,handle:0,grade:0,limits:[[0,50]],road:Infinity,ceiling:50/3.6,bookedIn:60,separate:true};
+  assert.equal(driverStep(moving).throttle,1);
+  assert.equal(driverStep({...moving,separate:false}).throttle,-1);
+  assert.equal(driverStep({...moving,ceiling:9}).throttle,-1);
+  assert.equal(driverStep({...moving,road:8}).throttle,-1);
 });
 
 test('use clear open track to keep time and coast for traffic beyond the street lookout',()=>{

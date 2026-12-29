@@ -56,10 +56,10 @@ export function railLookout(pts){
   };
 }
 
-export function lookout(pts){
+export function lookout(pts,clearance=null){
   const segments=centreline(pts);
   return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false)=>{
-    const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+(lineDuty?150:60));
+    const road=segments.filter(p=>p.start+p.d>=front-6 && p.start<=front+(lineDuty?185:60));
     // Leave half a second for the next observation and handle travel.
     // On a descent the train needs more room even at the same speed.
     const service=Math.min(68000/mass,9.81*(.20-.10*wet));
@@ -81,18 +81,24 @@ export function lookout(pts){
       if(closest>22)continue;
       const {p,left,ahead}=lane;
       if(ahead<0)continue;
+      const forward=p.fx*c.vx+p.fy*c.vy;
+      const across=p.fx*c.vy-p.fy*c.vx;
+      const parallel=Math.cos(c.h)*p.fx+Math.sin(c.h)*p.fy;
+      // The street-speed precaution still applies to stopped traffic,
+      // turns and junctions. Only discount a separate, straight parallel
+      // lane over the car's next 2.5 seconds of travel. Every body still
+      // enters the normal close-range collision and emergency tests below.
+      const separate=lineDuty && clearance && Math.abs(left)>6 &&
+        Math.abs(parallel)>.987 && !c.braking && Math.abs(forward)>2 &&
+        Math.abs(across)<.42 && Math.abs(c.angular_velocity??0)<.04 &&
+        clearance(front+ahead,forward*2.5);
       if(ahead>55){
-        // Keep the street running speed through traffic. Give up the
-        // extra cruising speed well before entering the short lookout.
-        if(lineDuty && ahead<145 && (Math.abs(left)<10 || (c.vy*p.fx-c.vx*p.fy)*left<0)){
+        if(lineDuty && !separate && ahead<180 && (Math.abs(left)<10 || across*left<0)){
           limit=Math.min(limit,Math.sqrt(8**2+2*brake*Math.max(0,ahead-78)));
         }
         continue;
       }
-      if(lineDuty && Math.abs(left)<10)limit=Math.min(limit,8);
-      const forward=p.fx*c.vx+p.fy*c.vy;
-      const across=p.fx*c.vy-p.fy*c.vx;
-      const parallel=Math.cos(c.h)*p.fx+Math.sin(c.h)*p.fy;
+      if(lineDuty && !separate && Math.abs(left)<10)limit=Math.min(limit,8);
       const kind=c.class??c.kind;
       const heavy=['bus','minibus','artic','truck','garbage'].includes(kind);
       const rider=kind==='bike'||kind==='moto';
@@ -218,14 +224,14 @@ export function lookout(pts){
 
 // One decision for the diagnostic driver. Nothing here changes the speed,
 // timetable or contact response in the game. Speeds are in m/s.
-export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity,bookedIn=null,wet=0}){
+export function driverStep({front,distance,speed,handle,grade,limits,road,waiting,mass=48000,emergency=false,ceiling=Infinity,bookedIn=null,wet=0,separate=false}){
   if(emergency)return {throttle:-1,ticks:6,handbrake:true};
   // A full working includes fast segregated track. Adapt to the next
   // booked platform, allowing for the stop and exchange. Limit the
   // approach by available service braking on the current downgrade.
   const scheduled=bookedIn!==null;
   const decel=scheduled?Math.max(.26,Math.min(.8,.77*Math.min(68000/mass,9.81*(.20-.10*wet))+9.81*Math.min(grade,0))):.8;
-  const pace=scheduled?Math.min(11.45,Math.sqrt(228*decel),Math.max(8,distance/Math.max(1,bookedIn-23))):8;
+  const pace=scheduled?Math.min(separate?12.9:11.45,Math.sqrt(228*decel),Math.max(8,distance/Math.max(1,bookedIn-23))):8;
   let cruise=pace;
   for(const [at,kmh] of limits){
     if(at<=front)cruise=Math.min(pace,kmh/3.6-.42);

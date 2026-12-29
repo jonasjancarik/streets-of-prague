@@ -10,7 +10,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const actor=()=>passenger(s,id);
  const profile=working&&railProfile(id,trace,track);
  const platforms=[];
- const scan=lookout(track);
+ const scan=lookout(track,working?.clearance);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
  const incidents=[];
@@ -1019,7 +1019,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const sight=scan(front,a.speed,liveDrivers(s.traffic),grade,manual().t15.wet,load.mass_kg,previous,!!working);
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
-       const sample={name,distance,speed:a.speed,front,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
+       const separate=working?.clearance?.(front,Math.max(32,a.speed*4))??false;
+       const sample={name,distance,speed:a.speed,front,separate,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
          cars:sight.cars,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
          rail,nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        if(!working || k%6===0 || distance<10 || waiting!==a.wait_for || sight.emergency || rail?.emergency)trace('drive',sample);
@@ -1035,7 +1036,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(still===25)await capture('waiting-'+i);
        if(still>150){await capture('blocked-'+i);throw Error('Stationary before '+name+' '+JSON.stringify(sample));}
        const {throttle,ticks,handbrake=false}=driverStep({front,distance,speed:a.speed,handle,
-         grade,mass:load.mass_kg,limits,road:Math.min(sight.limit,rail?.limit??Infinity),waiting,
+         grade,mass:load.mass_kg,limits,separate,road:Math.min(sight.limit,rail?.limit??Infinity),waiting,
          bookedIn:diagram?(60*diagram[i].minute-s.progress.clock%86400+129600)%86400-43200:null,
          wet:manual().t15.wet,ceiling:working?ema.ceiling:Infinity,emergency:sight.emergency||rail?.emergency});
        await advance({throttle,handbrake},ticks);

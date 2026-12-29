@@ -8,6 +8,7 @@ import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
 import {schedule,dutySession} from './rust-tram-line9.mjs';
+import {lineClearance} from './rust-tram-clearance.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
@@ -167,6 +168,7 @@ if(card){
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
+ if(!early)working.clearance=lineClearance(resolve(bank,'praha_now'),track,stops);
 }else if(pilot){
  const ujezd=deskOnly&&!process.argv.includes('--pilot');
  const data=resolve(bank,'praha_now');

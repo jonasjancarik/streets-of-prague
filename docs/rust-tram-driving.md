@@ -443,7 +443,14 @@ first stop, passes the second without serving it and hands over at the
 third. It requires two served calls and a single miss with no recorded
 departure. The other checks follow the entire working. The test
 driver reads the same limits, tram sections and road actors on every
-approach. It uses normal drive inputs and pointer actions. A private
+approach. It uses normal drive inputs and pointer actions. A
+[lane survey](../scripts/rust-tram-clearance.mjs) samples the mapped
+street lanes every metre. It allows cruising up to 46.4 km/h on clear
+track when the timetable, physical braking distance and EMA permit.
+The driver keeps the ordinary precaution for adjacent traffic at turns,
+junctions and gaps in coverage. It only discounts a distant straight
+parallel lane when the car is moving steadily on separate pavement.
+Close-range braking and emergency checks run for every vehicle. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. On a completed test, `duty.json` contains the platform
 log, the hash of the line bank and the save comparison. The full run
