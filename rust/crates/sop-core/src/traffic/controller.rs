@@ -133,12 +133,17 @@ pub struct SignalAhead {
 type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
 type DriverSignalFn<'a> = dyn FnMut(&Route, f64, f64, bool) -> Result<SignalAhead, NetworkError> + 'a;
 type RailQueueFn<'a> = dyn FnMut(&Agent, Option<SignalAhead>) -> Result<Option<f64>, NetworkError> + 'a;
+type RailAimFn<'a> = dyn Fn(&Agent, Point, Point, f64) -> Option<f64> + 'a;
 pub enum SignalProvider<'a> {
     Absent,
     Query(&'a mut SignalFn<'a>),
     Driver(&'a mut DriverSignalFn<'a>),
     /// A physical crossing can be blocked even with no traffic lights.
-    Street { lights: Option<&'a mut DriverSignalFn<'a>>, rail_queue: &'a mut RailQueueFn<'a> },
+    Street {
+        lights: Option<&'a mut DriverSignalFn<'a>>,
+        rail_queue: &'a mut RailQueueFn<'a>,
+        rail_aim: &'a RailAimFn<'a>,
+    },
 }
 type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
 pub struct ControllerInputs<'a> {
@@ -873,6 +878,15 @@ fn step(
     let mut meet_slow=false;
     let physical_bus = migrated && a.bus.is_some() && !edge.is_some_and(|e| e.raw().oneway);
     let mut meeting = f64::NEG_INFINITY;
+    // A divided tram roadway may be surveyed as one strip of pavement.
+    // Ask for the right-hand running line before the first approaching
+    // tram forces a stop. The usual obstacle and kerb limits still win.
+    if migrated && a.kerb.is_none() && edge.is_some_and(|e| e.raw().hw == "busway")
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], right)
+    {
+        meeting = offset;
+    }
     let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
@@ -1375,7 +1389,7 @@ fn step(
         SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
         SignalProvider::Query(query) => Some(query(&a.route, length / 2., a.speed)?),
         SignalProvider::Driver(query) => Some(query(&a.route, length / 2., a.speed, app)?),
-        SignalProvider::Street{lights,rail_queue:check}=>{
+        SignalProvider::Street{lights,rail_queue:check,..}=>{
             let light=match lights {
                 Some(query)=>Some(query(&a.route,length/2.,a.speed,app)?),
                 None=>None,

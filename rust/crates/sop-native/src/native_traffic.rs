@@ -2195,6 +2195,7 @@ impl NativeTraffic {
                 SignalProvider::Street{
                     lights:if lights{Some(&mut signal_query)}else{None},
                     rail_queue:&mut rail_queue,
+                    rail_aim:&|a, point, tangent, right| rail_queue::running_line(a,point,tangent,right,world),
                 }
             }else if lights{
                 SignalProvider::Driver(&mut signal_query)

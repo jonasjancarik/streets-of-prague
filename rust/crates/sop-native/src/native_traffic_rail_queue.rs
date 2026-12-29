@@ -10,6 +10,64 @@ use sop_core::{
     traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead},
 };
 
+/// Paired one-way busways sometimes inherit the same surveyed centre
+/// between the kerbs. Keep the two opposing paths on their own tracks.
+/// This is a steering request only, never a lane edit or a second solve.
+pub(super) fn running_line(
+    agent: &Agent,
+    at: [f64; 2],
+    tangent: [f64; 2],
+    right: f64,
+    world: &impl Ground,
+) -> Option<f64> {
+    let edge = agent.route().legs().front()?.edge()?;
+    let support = &agent.vehicle().support;
+    let level = support.level.or(support.road_level).unwrap_or(0);
+    busway(edge.raw(), Lane { at, tangent }, level, right, world)
+}
+
+fn busway(
+    edge: &sop_core::network::RawStreetEdge,
+    axis: Lane,
+    level: i32,
+    right: f64,
+    world: &impl Ground,
+) -> Option<f64> {
+    use sop_core::network::ParkingOrientation;
+    if edge.hw != "busway"
+        || !edge.oneway
+        || edge.lanes.is_some_and(|n| n != 1.)
+        || edge
+            .park
+            .and_then(|k| k[0])
+            .is_some_and(|p| p != ParkingOrientation::No)
+    {
+        return None;
+    }
+    let lane = edge.source_lane.as_ref()?;
+    let [r, l] = lane.kerbs?;
+    if r < 2.5 || l < 2.5 || lane.offset > -1. || (lane.offset - lane.middle).abs() > 0.1 {
+        return None;
+    }
+    // Require two parallel rails on this deck. The probes are four
+    // metres apart, wider than the full 3.30 m band of a single rail.
+    let [fx, fy] = axis.tangent;
+    let transverse = [fy, -fx];
+    for d in [-2., 2.] {
+        let x = axis.at[0] + d * fy;
+        let y = axis.at[1] - d * fx;
+        if !world.crossing_rail(x, y, level, transverse)
+            || world.crossing_rail(x, y, level, axis.tangent)
+        {
+            return None;
+        }
+    }
+    // Aim back towards the original directed way, leaving a 40 cm
+    // margin beyond this particular vehicle's half-width.
+    let shift = (-lane.offset).min(right - 0.4);
+    (shift > 0.).then_some(shift)
+}
+
 #[derive(Clone, Copy)]
 struct Lane {
     at: [f64; 2],
@@ -223,6 +281,54 @@ mod tests {
             rail([-456.45, 2561.47], [-470.98, 2558.68]),
         ])
     }
+    #[test]
+    fn zelivskeho_pair_keeps_its_side_before_the_oncoming_tram_arrives() {
+        // Tile 70_65, just south of Biskupcova. Both preprocessed paths
+        // share nearly the same centre despite two distinct directed ways.
+        let rail = |a, b| Rail {
+            kind: "tram".to_owned(),
+            pts: vec![a, b],
+        };
+        let street = Street([
+            rail([231.79, 3210.99], [233.22, 3206.69]),
+            rail([236.12, 3207.64], [206.14, 3298.15]),
+        ]);
+        let mut edge: sop_core::network::RawStreetEdge =
+            serde_json::from_value(serde_json::json!({
+                "id":"4142343072>4142343073>0", "u":"4142343072", "v":"4142343073",
+                "hw":"busway", "oneway":true, "lanes":1, "width":6.,
+                "pts":[[236.45,3207.75],[214.16,3274.95]],
+                "sourceLane":{"offset":-1.877988, "middle":-1.877988, "width":5.666712,
+                    "kerbs":[2.833356,2.833356], "speed":9.,
+                    "path":[[234.673819,3207.160847],[233.435260,3210.894106]]}
+            }))
+            .unwrap();
+        let angle = (3210.894106_f64 - 3207.160847).atan2(233.435260 - 234.673819);
+        let (s, c) = angle.sin_cos();
+        let axis = Lane {
+            at: [233.435260, 3210.894106],
+            tangent: [c, s],
+        };
+        let right = 2.833356 - 0.90;
+        let shift = busway(&edge, axis, 0, right, &street).unwrap();
+        assert!((shift - (right - 0.4)).abs() < 1e-8);
+        let [x, y] = axis.at;
+        let left = (3210.99 - y) * c - (231.79 - x) * s;
+        assert!(left < 1.25 + 0.9 && left + shift > 1.25 + 0.9 + 0.46);
+        assert!(busway(&edge, axis, 0, 0.3, &street).is_none());
+        assert!(busway(&edge, axis, 1, right, &street).is_none());
+        let single = Street([
+            rail([231.79, 3210.99], [233.22, 3206.69]),
+            rail([0., 0.], [1., 0.]),
+        ]);
+        assert!(busway(&edge, axis, 0, right, &single).is_none());
+        edge.oneway = false;
+        assert!(busway(&edge, axis, 0, right, &street).is_none());
+        edge.oneway = true;
+        edge.source_lane.as_mut().unwrap().kerbs = None;
+        assert!(busway(&edge, axis, 0, right, &street).is_none());
+    }
+
     #[test]
     fn spalena_sedan_is_already_on_the_track_before_turning_into_ostrovni() {
         let street = Street([
