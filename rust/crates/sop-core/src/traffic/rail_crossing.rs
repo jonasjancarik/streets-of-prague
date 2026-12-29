@@ -17,6 +17,7 @@ pub struct Corridor {
     half: f64,
     width: f64,
     end: f64,
+    reverse: bool,
 }
 
 impl Corridor {
@@ -31,7 +32,26 @@ impl Corridor {
             half: d.length * 0.5,
             width: d.width * 0.5,
             end: 0.,
+            reverse: false,
         }
+    }
+
+    /// Evaluate a straight reverse move with exactly the same footprint,
+    /// swept margins, road coverage and rail-exit test as forward travel.
+    pub fn backing(car: &Car) -> Self {
+        let mut lane = Self::new(car);
+        lane.reverse = true;
+        lane.c = -lane.c;
+        lane.s = -lane.s;
+        lane
+    }
+
+    pub fn reversing(&self) -> bool {
+        self.reverse
+    }
+
+    pub fn crawl_speed(&self) -> f64 {
+        if self.reverse { 0.7 } else { CRAWL }
     }
 
     pub fn local(&self, x: f64, y: f64) -> [f64; 2] {
@@ -164,19 +184,21 @@ impl Corridor {
     pub fn pedal(&self, x: f64, y: f64, h: f64) -> Option<MotionIntent> {
         let [along, side] = self.local(x, y);
         let left = self.end - along;
+        let direction = if self.reverse { -1. } else { 1. };
         if left <= 0.
             || along < -0.3
             || side.abs() > 0.35
-            || h.cos() * self.c + h.sin() * self.s < 0.98
+            || direction * (h.cos() * self.c + h.sin() * self.s) < 0.98
         {
             return None;
         }
-        let speed = CRAWL.min((2. * left).sqrt());
+        let crawl = self.crawl_speed();
+        let speed = crawl.min((2. * left).sqrt());
         Some(MotionIntent {
             target: self.at(along + 3., 0.),
-            heading: self.s.atan2(self.c),
-            speed,
-            braking: speed < CRAWL,
+            heading: (self.s * direction).atan2(self.c * direction),
+            speed: speed * direction,
+            braking: speed < crawl,
         })
     }
 }
@@ -194,7 +216,38 @@ mod tests {
             half: 4.8,
             width: 1.25,
             end: 0.,
+            reverse: false,
         }
+    }
+
+    #[test]
+    fn motol_checks_the_rear_path_separately_and_keeps_both_tracks_clear() {
+        use crate::vehicle::{FourWheelClass, profile};
+        let pickup = Car::from_profile(
+            profile(FourWheelClass::Pickup, None).unwrap(),
+            -10311.786681876361, 620.5947454829281, -2.2933266936676917,
+        ).unwrap();
+        let rails: [&[[f64; 2]]; 2] = [
+            &[[-10363.81, 622.05], [-10248.1, 621.48]],
+            &[[-10247.9, 624.53], [-10305.8, 624.97], [-10363.93, 625.09]],
+        ];
+        let front = Corridor::new(&pickup).crossing(rails).unwrap();
+        let rear = Corridor::backing(&pickup).crossing(rails).unwrap();
+        let queue = Car::from_profile(
+            profile(FourWheelClass::Hatch, None).unwrap(), -10315.95, 614.15, 0.,
+        ).unwrap();
+        assert!(front.car(0., &queue));
+        assert!(!rear.car(0., &queue));
+        assert!(rear.distance() > 12. && rear.distance() < 14.);
+        let mid = rear.at(6., 0.);
+        assert!(rear.blocked(0., mid, [0.; 2], [0.55; 2]));
+        assert!(rear.blocked(0., rear.at(7., 2.), [2. * rear.s, -2. * rear.c], [0.55; 2]));
+        assert!(rear.car(0., &Car::new(mid[0], mid[1], 0.)));
+        let wrong = pickup.h + std::f64::consts::PI;
+        assert!(rear.pedal(pickup.x, pickup.y, wrong).is_none());
+        let pedal = rear.pedal(pickup.x, pickup.y, pickup.h).unwrap();
+        assert!(pedal.speed < 0. && pedal.speed.abs() < CRAWL);
+        assert!(rear.local(pedal.target[0], pedal.target[1])[0] > 0.);
     }
 
     #[test]

@@ -207,6 +207,104 @@ fn contact_does_not_brake_a_car_still_in_an_impact_or_burnt() {
 }
 
 #[test]
+fn olsanska_truck_reacts_after_the_impact_without_coasting_into_the_next_stop() {
+    // Measured 10.51 m/s at the instant a refuse lorry left traffic.
+    // Rotate the observed surface normal into the lorry's forward frame.
+    let spec = sop_core::vehicle::profile(FourWheelClass::Garbage, None).unwrap();
+    let (s, c) = (-2.9368004474332623_f64).sin_cos();
+    let [nx, ny] = [-0.013486048521581147, 0.017094008094170582];
+    let mut distances = [0.; 2];
+    for (index, seated) in [false, true].into_iter().enumerate() {
+        let truck = Car::from_profile(spec.clone(), 0., 0., 0.).unwrap();
+        let (mut b, mut h, mut car) = inclining_road(truck, -nx*c-ny*s, nx*s-ny*c);
+        for _ in 0..180 {
+            park(&mut b, &mut h, &mut car);
+        }
+        let start = car.x;
+        let id = h.body();
+        let speed = 10.294093156704022_f64.hypot(2.1362172196705327);
+        b.world.bodies[id].apply_impulse(Vector::X * (h.mass * speed), true);
+        let mut reaction = None;
+        for tick in 1..=600 {
+            if seated {
+                let tires = h.source_tire_targets(&car, Default::default(), false).unwrap();
+                h.update_after_contact(&mut b, tires, &car, &[]).unwrap();
+                b.step();
+                h.publish(&b, 7, &mut car).unwrap();
+            } else {
+                step(&mut b, &mut h, &mut car, None);
+            }
+            if tick == 1 {
+                assert!(car.speed() > 10. && !car.braking);
+            }
+            if car.braking {
+                reaction.get_or_insert(tick);
+            }
+        }
+        assert_eq!(h.body(), id);
+        distances[index] = car.x - start;
+        if seated {
+            assert_eq!(reaction, Some(45));
+            assert!(car.braking && car.speed() < 0.05);
+        } else {
+            assert_eq!(reaction, None);
+        }
+    }
+    eprintln!("Olsanska 10s coast {:.2} m vs seated stop {:.2} m", distances[0], distances[1]);
+    assert!(distances[0] > 65.);
+    assert!((15. ..40.).contains(&distances[1]));
+}
+
+#[test]
+fn motol_pickup_backs_across_both_tracks_at_walking_pace() {
+    use super::super::super::{driver::Intent, ridden::controls};
+    use sop_core::traffic::rail_crossing::Corridor;
+    let spec = sop_core::vehicle::profile(FourWheelClass::Pickup, None).unwrap();
+    let pickup = Car::from_profile(spec, 0., 0., 0.).unwrap();
+    // Motol, measured in the pickup's local coordinates at rest.
+    let rails: [&[[f64; 2]]; 2] = [
+        &[[33.311, -39.987], [-42.779, 47.188]],
+        &[[-45.199, 45.321], [-7.241, 1.598], [31.11, -42.087]],
+    ];
+    let (mut b, mut h, mut c) = inclining_road(pickup, 0.01494, -0.02064);
+    let id = h.body();
+    let brake = |b: &mut Backend, h: &mut Hatch, c: &mut Car| {
+        let tires = h.source_tire_targets(c, Default::default(), false).unwrap();
+        h.update_after_contact(b, tires, c, &[]).unwrap();
+        b.step();
+        h.publish(b, 7, c).unwrap();
+    };
+    for _ in 0..480 {
+        brake(&mut b, &mut h, &mut c);
+    }
+    let lane = Corridor::backing(&c).crossing(rails).unwrap();
+    let mut peak = 0_f64;
+    let mut ticks = 0;
+    for _ in 0..60 * 32 {
+        let Some(pedal) = lane.pedal(c.x, c.y, c.h) else { break };
+        assert!(pedal.speed < 0.);
+        let ctl = controls(&c, Some(Intent::Traffic(pedal))).unwrap();
+        step(&mut b, &mut h, &mut c, ctl);
+        peak = peak.max(c.speed());
+        ticks += 1;
+    }
+    for _ in 0..180 {
+        brake(&mut b, &mut h, &mut c);
+    }
+    let [run, side] = lane.local(c.x, c.y);
+    let end = lane.distance();
+    eprintln!(
+        "Motol reverse {end:.3} m after {ticks} steps, actual {run:.3} m, drift {side:.3} m, peak {peak:.3} m/s, residual {:.4} m/s",
+        c.speed()
+    );
+    assert_eq!(h.body(), id);
+    assert!((12. ..14.).contains(&end));
+    assert!(run >= end && run < end + 0.35);
+    assert!(peak < 0.9 && side.abs() < 0.2);
+    assert!(c.braking && c.speed() < 0.04);
+}
+
+#[test]
 fn narodni_driver_clears_two_tracks_via_real_pedals_and_brakes_again() {
     use super::super::super::{driver::Intent, ridden::controls};
     use sop_core::traffic::rail_crossing::{CRAWL, Corridor};

@@ -44,6 +44,7 @@ pub struct Hatch {
     gear: f64,
     reverse_wait: f64,
     braking: bool,
+    contact_driver_ticks: u8,
     rear_lock:f64,
     skid:[f64;2],
     sequence: u64,
@@ -304,6 +305,7 @@ impl Hatch {
             gear: 1.,
             reverse_wait: 0.,
             braking: false,
+            contact_driver_ticks: 0,
             rear_lock:0.,skid:[0.;2],
             sequence: 0,
             tipped_still:0.,
@@ -397,9 +399,9 @@ impl Hatch {
         self.wheel_step(backend, None, tires, source, chunks, Hold::Parked)
     }
 
-    /// The road agent no longer drives this body, but the original
-    /// driver is still in the cab. Apply a service stop near walking
-    /// pace without requesting reverse gear through the throttle.
+    /// The original driver remains in the cab after contact release.
+    /// Hold a slow car immediately. Give the driver time to react to
+    /// a moving impact before applying the same service brake.
     pub(super) fn update_after_contact(
         &mut self,
         backend: &mut Backend,
@@ -451,10 +453,18 @@ impl Hatch {
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
         let ctl = controls.unwrap_or(Controls { handbrake: hold == Hold::Parked, ..Default::default() });
-        // Never clip the impulse of a crash. Once slow, a moderate
-        // four-wheel brake keeps a released car from reversing downhill.
-        let foot = hold == Hold::Seated && source.burnt != Some(true)
-            && velocity.length_squared() <= 1.5 * 1.5;
+        // At Olšanská a coasting truck took nearly 250 m to slow to
+        // walking pace. Charge reaction once per city tick, never once
+        // per wheel substep. The solver still owns the entire impulse.
+        const REACTION: u8 = 45;
+        let seated = hold == Hold::Seated && source.burnt != Some(true);
+        if !seated {
+            self.contact_driver_ticks = 0;
+        } else if !backend.second_half() {
+            self.contact_driver_ticks = self.contact_driver_ticks.saturating_add(1).min(REACTION);
+        }
+        let foot = seated && (velocity.length_squared() <= 1.5 * 1.5
+            || self.contact_driver_ticks == REACTION);
         // Per-step driver commands never change the chassis identity used
         // by import, handoff, suspension and damage validation.
         let tune = tires.driver;

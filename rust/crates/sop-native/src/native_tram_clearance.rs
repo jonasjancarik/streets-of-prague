@@ -15,7 +15,7 @@ use sop_core::{
     city_identity::CityActorId,
     driving::Car,
     play::Ground,
-    traffic::rail_crossing::{CRAWL, Corridor, RAIL_MARGIN},
+    traffic::rail_crossing::{Corridor, RAIL_MARGIN},
     traffic::{CityVehicle, MotionIntent},
     trams::TramId,
 };
@@ -23,6 +23,9 @@ use sop_core::{
 // Driver behaviour in the game. A blocked crossing is not an entitlement
 // to move. In particular there is no timed removal or collision bypass.
 const REACTION: u64 = 4 * 60;
+// First allow the driver to go forward. Only consider backing when
+// the whole alternative path can be checked after a longer standstill.
+const BACKING_DELAY: u64 = 8 * 60;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Clearance {
@@ -100,6 +103,19 @@ impl Neighbours<'_> {
     }
 }
 
+fn choose_exit(
+    car: &Car,
+    elapsed: u64,
+    mut clear: impl FnMut(Corridor) -> Option<Corridor>,
+) -> Option<Corridor> {
+    clear(Corridor::new(car)).or_else(|| {
+        if elapsed < BACKING_DELAY || car.dimensions().length > 6. {
+            return None;
+        }
+        clear(Corridor::backing(car))
+    })
+}
+
 fn eligible(vehicle: &CityVehicle) -> bool {
     let c = &vehicle.car;
     vehicle.crashed_driver()
@@ -125,7 +141,7 @@ impl Clearance {
     pub(super) fn status(&self) -> serde_json::Value {
         let request=self.request.map(|r|serde_json::json!({
             "driver":r.driver,"tram":r.tram.0,"since":r.since,
-            "crossing":r.crossing.map(|c|serde_json::json!({"origin":c.origin(),"distance":c.distance()}))
+            "crossing":r.crossing.map(|c|serde_json::json!({"origin":c.origin(),"distance":c.distance(),"reverse":c.reversing()}))
         }));
         serde_json::json!({"next_scan":self.next_scan,"request":request})
     }
@@ -162,7 +178,7 @@ impl State {
     // track before a long vehicle gets its rear clear. Sample its actual
     // route, including any turn, before committing to enter the crossing.
     fn approaching(&self, lane: Corridor, height: f64) -> bool {
-        let seconds = lane.distance() / CRAWL + 3.;
+        let seconds = lane.distance() / lane.crawl_speed() + 3.;
         self.service.actors().iter().any(|tram| {
             let p = tram.parts[2];
             if tram.speed <= 0.1 || tram.ghost > 0. {
@@ -241,22 +257,19 @@ impl State {
                     next.request = Some(request);
                     return (next, None);
                 }
-                let Some(lane) = Corridor::new(c).crossing(
-                    self.service
-                        .lines()
-                        .iter()
-                        .map(|line| line.points.as_slice()),
-                ) else {
-                    continue;
+                let elapsed = step.saturating_sub(request.since);
+                let available = |lane: Corridor| {
+                    let lane = lane.crossing(
+                        self.service.lines().iter().map(|line| line.points.as_slice()),
+                    )?;
+                    (lane.paved(world, 0.) && !self.approaching(lane, height)
+                        && !nearby.blocked(id, lane, 0.)).then_some(lane)
                 };
-                if !lane.paved(world, 0.) {
-                    continue;
-                }
-                if self.approaching(lane, height) || nearby.blocked(id, lane, 0.) {
+                request.crossing = choose_exit(c, elapsed, available);
+                if request.crossing.is_none() {
                     next.request = Some(request);
                     return (next, None);
                 }
-                request.crossing = Some(lane);
             }
             let lane = request.crossing.expect("verified rail crossing");
             let Some(intent) = lane.pedal(c.x, c.y, c.h) else {
@@ -295,6 +308,21 @@ mod tests {
         network::DriveGraph,
         traffic::{SpawnKind, SpawnOutcome, SpawnSampler, Traffic},
     };
+
+    #[test]
+    fn prefer_forward_then_check_a_short_cars_reverse_path_after_waiting() {
+        let car = Car::new(0., 0., 0.);
+        let back = |lane: Corridor| lane.reversing().then_some(lane);
+        assert!(choose_exit(&car, BACKING_DELAY - 1, back).is_none());
+        assert!(choose_exit(&car, BACKING_DELAY, back).unwrap().reversing());
+        assert!(!choose_exit(&car, BACKING_DELAY, Some).unwrap().reversing());
+        assert!(choose_exit(&car, BACKING_DELAY, |_| None).is_none());
+        let bus = Car::from_profile(
+            sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus, None).unwrap(),
+            0., 0., 0.,
+        ).unwrap();
+        assert!(choose_exit(&bus, BACKING_DELAY, back).is_none());
+    }
 
     #[test]
     fn only_a_seated_driver_after_a_completed_release_may_clear_the_rails() {

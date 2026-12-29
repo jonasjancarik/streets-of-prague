@@ -28,11 +28,16 @@ habits or model a manual transmission left in gear.
 
 An occupied car after a road contact uses a different brake. When the
 traffic agent has let go, [the recorded driver](../rust/crates/sop-core/src/traffic/contact_release.rs)
-can still be sitting in the cab. Once a four-wheel car slows below 1.5 m/s,
-that driver holds the service pedal at 60% and the stop lamps come on.
-These thresholds are simulation choices. The brake force goes through
-all four tyres, leaving the collision impulse and the actual road grip
-in the solve. The hold ends on takeover or driver departure. It is
+can still be sitting in the cab. A seated driver in a four-wheel car
+applies a 60% service brake and lights the stop lamps after a 45-tick
+reaction (0.75 s). Below 1.5 m/s the driver holds the pedal immediately.
+This also catches a vehicle still rolling at road speed after a collision.
+A lorry at Olšanská had coasted about 250 m while waiting for speed alone
+to trigger the brake. On a test plane with the measured slope, that
+lorry coasted 96.88 m in 10 s with a free pedal. With the new reaction
+it stopped after 24.76 m. The reaction and pedal force are game estimates.
+The force goes through all four tyres, leaving the collision impulse and
+actual road grip in the solve. The hold ends on takeover or departure. It is
 disabled on a burnt car. [The slope tests](../rust/crates/sop-physics/src/engine/parking_brake.rs)
 compare the two brakes and check that the same chassis can drive away.
 
@@ -57,12 +62,23 @@ burnt body or an existing controller request excludes the vehicle.
 One driver at a time may try a straight exit up to 18 m. Before starting,
 the driver checks approaching trams on their actual routes. The remaining
 road must be resident, paved and clear of obstacles. Another road user
-entering the corridor interrupts the 0.9 m/s crawl request. The seated
-driver then brakes. The same city identity, vehicle, damage and wheel
-solver remain in control. This behaviour applies during ordinary play
-as well as during diagnostics. The thresholds are game estimates.
-The status field `trams.runtime.rail_clearance` records the reaction
-timer and the original crossing if the driver has committed to it.
+entering the corridor interrupts the 0.9 m/s forward crawl request.
+The seated driver then brakes. After eight seconds at rest, if forward
+travel is still blocked, a vehicle up to 6 m long can also try reversing
+at 0.7 m/s. The driver checks the full path in the other direction,
+including the far track and the space for the front of the vehicle to
+clear it. The original controller engages reverse. The same city identity,
+vehicle, damage and wheel solver remain in control. This behaviour applies
+during ordinary play as well as during diagnostics. The thresholds are
+game estimates. The status field `trams.runtime.rail_clearance` records
+the reaction timer, direction and committed crossing.
+
+The Motol regression uses the observed 5.9 m pickup, queue position and
+two track centre lines. The queue blocks its forward exit. On an empty
+test surface with the observed pitch and roll, the pickup reversed
+12.862 m on a 12.861 m request. Lateral drift was 10 mm, peak speed
+0.719 m/s and final speed below 0.001 m/s. This isolates the manoeuvre
+from incoming road and rail traffic.
 A parallel pile-up, serious damage or no usable exit can leave a
 genuine obstruction in place.
 
