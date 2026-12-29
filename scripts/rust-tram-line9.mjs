@@ -7,6 +7,28 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {pointer} from './rust-ui-pointer-check.mjs';
 import {validateReadinessFaults} from './rust-fixed-steps.mjs';
 
+// A completed Step can publish its tram frame just as the refreshed
+// camera makes new street furniture mandatory for the next solve.
+// Wait for the support on that very frame. Never replay a driving input
+// or advance time to obtain a different, more convenient observation.
+export async function publishedStreet(s,call){
+  const waits=t=>t.physics?.r2_requested && t.physics.ready===false &&
+    t.physics.r2_ready===false && !t.physics.r2_consumer_wait && !t.physics.r2_unsupported_trunk;
+  if(!waits(s))return s;
+  validateReadinessFaults(s);
+  const clock=s.progress.clock,steps=s.trams.runtime.world_steps,epoch=s.physics.epoch;
+  const until=Date.now()+10000;
+  while(waits(s)){
+    assert(Date.now()<until,'street support still pending on the completed tram frame');
+    await sleep(20);
+    s=validateReadinessFaults(await call({op:'status'}));
+    assert.equal(s.progress.clock,clock,'street publication moved the simulation clock');
+    assert.equal(s.trams.runtime.world_steps,steps,'street publication advanced the tram');
+    assert.equal(s.physics.epoch,epoch,'street publication replaced the scene');
+  }
+  return s;
+}
+
 export function schedule(line,direction) {
   assert.equal(line.ref,'9');
   assert.equal(line.stops.length,76);

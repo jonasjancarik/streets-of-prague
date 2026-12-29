@@ -5,6 +5,26 @@ import {gunzipSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {nativeTestArgs,auditRun,serviceState,firstChange,sync,comparison,observationCache,drivingClock} from './rust-tram-run.mjs';
+import {publishedStreet} from './rust-tram-line9.mjs';
+
+test('a late street publication only reads the same sealed tram step',async()=>{
+  const state=(ready,steps=77)=>({
+    physics:{r2_requested:true,ready,r2_ready:ready,epoch:1},
+    progress:{clock:116619.66},trams:{runtime:{world_steps:steps}},
+  });
+  const commands=[];
+  const ready=state(true);
+  assert.equal(await publishedStreet(state(false),async cmd=>{
+    commands.push(cmd);
+    return ready;
+  }),ready);
+  assert.deepEqual(commands,[{op:'status'}]);
+  assert.equal(await publishedStreet(ready,assert.fail),ready);
+  await assert.rejects(publishedStreet(state(false),async()=>state(true,78)),/advanced the tram/);
+  const broken=state(false);
+  broken.physics.error='support failure';
+  await assert.rejects(publishedStreet(broken,assert.fail),/support failure/);
+});
 
 test('time accepted driving credits up to a blocked run and freeze before relief',()=>{
   let t=2600,frames=22,requests=17;

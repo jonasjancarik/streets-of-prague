@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {railProfile} from './rust-tram-line9.mjs';
+import {publishedStreet,railProfile} from './rust-tram-line9.mjs';
 import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null}){
@@ -84,7 +84,11 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    return (due-s.progress.clock%86400+129600)%86400-43200;
  };
  assert(Number.isInteger(booked)&&booked>=0&&booked<1440,'line 9 running card at relief');
- const advance=async (input,count,betweenStops=false)=>{s=await step(input,count,betweenStops);observeIncident();};
+ const advance=async (input,count,betweenStops=false)=>{
+   s=await step(input,count,betweenStops);
+   observeIncident();
+   if(working&&s.physics?.ready===false)s=await publishedStreet(s,call);
+ };
  const capture=async (label,view='eye')=>{s=await shot(label,view);observeIncident();};
  const lens=async (label,yaw,pitch,magnification,settle=12)=>{
    const fov=s.camera.fov;
