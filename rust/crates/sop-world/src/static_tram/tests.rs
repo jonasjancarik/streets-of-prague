@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
+    let bounds = [-500., 2500., -250., 2750.];
+    let track = |a, b| Rail { kind: "tram".into(), pts: vec![a, b] };
+    let rails = [
+        track([-503., 2550.], [-490., 2550.]),
+        track([-469.18, 2555.77], [-454.42, 2558.60]),
+        track([-375., 2600.], [-375., 2700.]),
+        track([-450., 2670.], [-240., 2670.]),
+    ];
+    let cells = LaneCells::new(bounds, &rails).unwrap();
+    let mut skipped = 0;
+    for i in 0..=512 {
+        for j in 0..=512 {
+            let x = bounds[0] + f64::from(i) * 250. / 512.;
+            let y = bounds[1] + f64::from(j) * 250. / 512.;
+            if !cells.near(x, y) {
+                skipped += 1;
+                for heading in [[1., 0.], [0., 1.], [-0.508, 0.861]] {
+                    assert!(!rails.iter().any(|r| r.crosses_lane(x, y, heading)));
+                }
+            }
+        }
+    }
+    assert!(skipped > 200_000);
+    for [x, y] in rails.iter().flat_map(|r| r.pts.iter().copied()) {
+        for offset in [-CROSSING_RADIUS, 0., CROSSING_RADIUS] {
+            assert!(cells.near(x + offset, y) && cells.near(x, y + offset));
+        }
+    }
+}
+
+#[test]
 fn queue_uses_the_local_tram_tangent_and_both_limits_of_a_segment() {
     let a = [-469.18, 2555.77];
     let b = [-454.42, 2558.60];

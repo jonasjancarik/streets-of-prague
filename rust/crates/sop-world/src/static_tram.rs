@@ -28,12 +28,64 @@ pub struct Rail {
     pub kind: String,
     pub pts: Vec<[f64; 2]>,
 }
+const CROSSING_RADIUS: f64 = 1.65;
+
+/// Cheap rejection for the many points between road crossings. A
+/// streamed tile is immutable. Mark the *whole* expanded AABB used
+/// by crosses_lane, including both ends and the seam with a neighbour.
+/// Collisions in this 128-byte table only cost an extra exact query.
+pub(crate) struct LaneCells {
+    origin: [f64; 2],
+    scale: [f64; 2],
+    rows: [u32; 32],
+}
+
+impl LaneCells {
+    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail]) -> Option<Self> {
+        let [x, y, u, v] = bounds;
+        if rails.is_empty() || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
+            return None;
+        }
+        let mut cells = Self {
+            origin: [x, y],
+            scale: [32. / (u - x), 32. / (v - y)],
+            rows: [0; 32],
+        };
+        for rail in rails.iter().filter(|r| r.kind == "tram") {
+            for pair in rail.pts.windows(2) {
+                let ([a, b], [c, d]) = (pair[0], pair[1]);
+                if ![a, b, c, d].iter().all(|n| n.is_finite()) {
+                    return None;
+                }
+                let [left, first] = cells.index(a.min(c) - CROSSING_RADIUS, b.min(d) - CROSSING_RADIUS);
+                let [right, last] = cells.index(a.max(c) + CROSSING_RADIUS, b.max(d) + CROSSING_RADIUS);
+                let mask = (u32::MAX << left) & (u32::MAX >> (31 - right));
+                for row in &mut cells.rows[first..=last] {
+                    *row |= mask;
+                }
+            }
+        }
+        Some(cells)
+    }
+
+    fn index(&self, x: f64, y: f64) -> [usize; 2] {
+        let column = ((x - self.origin[0]) * self.scale[0]) as usize;
+        let row = ((y - self.origin[1]) * self.scale[1]) as usize;
+        [column.min(31), row.min(31)]
+    }
+
+    pub(crate) fn near(&self, x: f64, y: f64) -> bool {
+        let [i, j] = self.index(x, y);
+        self.rows[j] & (1 << i) != 0
+    }
+}
+
 impl Rail {
     /// Keep a road junction clear of queues. Cars following a shared
     /// tram lane are ordinary longitudinal traffic, including on bends.
     pub fn crosses_lane(&self, x:f64, y:f64, along:[f64;2]) -> bool {
         if self.kind != "tram" { return false; }
-        const R: f64 = 1.65;
+        const R: f64 = CROSSING_RADIUS;
         self.pts.windows(2).any(|p|{
             let ([a,b],[u,v])=(p[0],p[1]);
             if x<a.min(u)-R || x>a.max(u)+R || y<b.min(v)-R || y>b.max(v)+R {

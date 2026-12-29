@@ -146,6 +146,7 @@ pub struct World {
     pub static_tram_request:crate::static_tram::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
     pub standing_error:Option<String>,
+    lane_cells: Option<crate::static_tram::LaneCells>,
     pub tiles: Vec<Tile>,
     pub mesh: Mesh,
     pub terrain_triangles: usize,
@@ -499,7 +500,13 @@ impl World {
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(|rows|rows.filter(|e|e.applies(&tiles[0].metadata)).count()));
         let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
+        let lane_cells = match tiles.as_slice() {
+            [tile] => tile.metadata.rails.as_deref().and_then(|rails|
+                crate::static_tram::LaneCells::new(tile.metadata.r#box, rails)),
+            _ => None,
+        };
         let mut world = Self {
+            lane_cells,
             osm_buildings:None,
             planned_furniture:Vec::new(),
             source_osm_expected,source_landmarks_expected,source_shelters_expected:surfaces.source_shelters_expected,
@@ -2614,6 +2621,9 @@ fn crowd_decks_use_only_positive_masked_cells() {
 }
 impl sop_core::play::Ground for World {
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
+        if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
+            return false;
+        }
         let Some(tile)=self.tiles.iter().find(|t|{
             let [a,b,c,d]=t.metadata.r#box;
             x>=a && x<c && y>=b && y<d
