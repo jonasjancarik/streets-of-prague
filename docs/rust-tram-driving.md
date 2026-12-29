@@ -1043,6 +1043,60 @@ before creeping at a target of 0.75 m/s. Moving traffic, uncertain
 poses and bends retain the standard check. The collision shapes and
 responses in the world are unchanged.
 
+### Separate crossing and route tests on the M5
+
+Use `pilot.jsonl` for what the driver saw, `blocked-N.json` for the
+fleet and signal state after a standstill, and `incomplete.json` for
+elapsed time on failed runs. All five intervals below used the normal
+day service with High detail and zero rendered frames. None reached
+handover. Elapsed time excludes startup.
+
+| Local evidence | Start | Stops | Steps | Simulated s | Elapsed s | Rate | Last observation |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `1798567860784-33545` | Spojovací | 35 | 202,180 | 3,369.67 | 806.46 | 4.18× | After Hlušičkova, two damaged cars in contact. One earlier incident near Kněžská luka |
+| `1798569387334-37870` | Řepy | 18 | 100,114 | 1,668.57 | 331.55 | 5.03× | Queue at the far end of Most Legií, 136.65 m short of Národní divadlo |
+| `1798570721974-42531` | Spojovací | 1 | 11,533 | 192.22 | 20.41 | 9.42× | A 195 bus waiting across a tram queue before Kněžská luka |
+| `1798571144995-44146` | Řepy | 8 | 53,224 | 887.07 | 127.75 | 6.94× | A second 253 and a waiting estate at Poštovka |
+| `1798571692390-46186` | Spojovací | 6 | 32,218 | 536.97 | 89.39 | 6.01× | Passed Kněžská luka, then a turning SUV between Ohrada and Biskupcova |
+
+On the 35-stop run a 108,000-step interval between two timestamped
+traffic decisions took 426.005 s for 1,800 s of simulation. That is
+4.23×, well short of the 180 s target. A short wait on the outskirts
+costs much less per step than moving through the centre.
+
+The start at Spojovací selected the kerb on Českobrodská at 54 m
+along the street. That put the bike at (2356.79, 3576.49) on the
+other track. In the last run the same selection process found a
+clear stretch at 41 m, with the bike at (2373.22, 3567.35). Both
+the hatch and the bike kept their original constructor draw ranges
+30,006–30,008 and 30,008–30,009. The check runs before spawning
+the vehicles and leaves saved vehicle placement alone.
+
+The Poštovka test with an external obstacle cleared the waiting
+hatch. Registering its driver on the outgoing Plzeňská edge instead
+reproduced the standstill. A rear-axle preview point still overlapped
+a car beside the bus. The driver now checks the front axle and the
+lateral gap before creeping forward. The same 253 cleared the held
+car after 1,786 steps with 0.203 m minimum separation between oriented
+body rectangles. This is a fixed-car regression test. The moving
+queue still needs the full duty run.
+
+### Matched input check on macOS
+
+At `246fb5824` the windowed run `1798570552527-41462` and headless
+run `1798570637660-41462` each executed the same 631 commands and
+9,820 steps through the deliberate Blatiny miss and Slánská handover.
+All per-step simulation samples matched. The comparison reported
+residency differences on all 631 records and view differences on two.
+The earlier headless recording `1798568821810-36065` also matched the
+new commands and simulation samples after the crowd query change.
+
+The window drew 956 frames in 58.22 s of driving. The headless run
+drew zero in 49.17 s. The ratio was 1.18× between modes, or 3.33×
+against simulated time in headless mode. The earlier headless timing
+was 46.66 s. Recording the detailed witnesses on this short route
+does not demonstrate a speed gain from the crowd change.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
