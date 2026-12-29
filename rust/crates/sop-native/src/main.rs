@@ -15523,10 +15523,13 @@ impl App {
                     event_loop.exit();
                     return;
                 }
-                let waiting = self.replay_boundary().is_some_and(|(target,n,_)| n==target)
-                    || self.frame_ready_for_input();
                 // A TCP command or worker event wakes a settled viewport.
-                // Keep pumping required uploads until that point.
+                // A buffered command has already sent its wake. Service it
+                // after this publication without waiting for another event.
+                let waiting = self.replay_pump.idle() && match self.replay_boundary() {
+                    Some((target, n, _)) => n == target,
+                    None => self.frame_ready_for_input(),
+                };
                 event_loop.set_control_flow(if waiting { ControlFlow::Wait } else { ControlFlow::Poll });
                 return;
             }

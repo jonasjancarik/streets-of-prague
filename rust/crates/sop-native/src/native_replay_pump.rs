@@ -11,6 +11,12 @@ pub(super) struct Pump {
     waiting: Option<(Instant, Box<Event>)>,
 }
 
+impl Pump {
+    pub(super) fn idle(&self) -> bool {
+        !self.draw && self.waiting.is_none()
+    }
+}
+
 impl App {
     fn replay_running(&self) -> bool {
         self.replay_epoch == Some(self.scene_epoch) && !self.exit_requested
@@ -85,5 +91,24 @@ impl App {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffered_request_keeps_the_windowless_pump_awake_after_publication() {
+        let mut pump = Pump::default();
+        assert!(pump.idle());
+        pump.draw = true;
+        assert!(!pump.idle());
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        pump.waiting = Some((Instant::now(), Box::new(Event::Command(Command::Status, tx))));
+        pump.draw = false;
+        assert!(!pump.idle());
+        pump.waiting = None;
+        assert!(pump.idle());
     }
 }
