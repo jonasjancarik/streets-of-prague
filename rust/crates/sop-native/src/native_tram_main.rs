@@ -327,11 +327,8 @@ impl State {
             let p = o.service.path_at(v,v.station + i as f64 * 60.);
             Some(([p.x, p.y], [p.x, p.y]))
         });
-        #[cfg(feature="rapier-physics")]
-        let physics=self.owner.iter().flat_map(|o|o.physics_needed()).map(|b|([b[0],b[1]],[b[2],b[3]]));
-        #[cfg(not(feature="rapier-physics"))]
-        let physics=std::iter::empty();
-        missing.into_iter().chain(ahead).chain(physics).chain(self.exit.and_then(|e|e.interest())).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
+        // R2 footprints are mandatory CPU queries in consumer_regions.
+        missing.into_iter().chain(ahead).chain(self.exit.and_then(|e|e.interest())).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
     }
     pub fn rows(
         &mut self,

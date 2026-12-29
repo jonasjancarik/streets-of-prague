@@ -408,7 +408,9 @@ impl State {
         self.physics.prepare(&self.service,self.epoch,self.ride.vehicle,clock,world,near,input,reserved)
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn physics_needed(&self)->impl Iterator<Item=[f64;4]>+'_ {self.physics.needed.iter().copied()}
+    pub(crate) fn physics_support(&self) -> impl Iterator<Item = [[f64; 2]; 2]> + '_ {
+        self.physics.needed.iter().map(|&[x0,y0,x1,y1]| [[x0,y0],[x1,y1]])
+    }
     #[cfg(feature="rapier-physics")]
     fn body_height(&self,id:TramId,part:usize)->Option<f64>{self.physics.height(id,part).or_else(||self.pictures.height(id,part))}
     #[cfg(not(feature="rapier-physics"))]

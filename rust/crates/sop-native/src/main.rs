@@ -14620,6 +14620,15 @@ impl ApplicationHandler<Event> for App {
                             .and_then(|p| p.person_floor)
                             .map(|(_, point)| Ok(Some(native_crowd::support_bounds(point))))
                     );
+                    // A rail actor selected by R2 may be next to a retained
+                    // car or prop well outside the driver's view. Its three
+                    // bogie pairs need CPU terrain even when optional city
+                    // predictions are suspended by this very same wait.
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_regions = consumer_regions.chain(
+                        self.tram_service.owner.iter().flat_map(|o|o.physics_support())
+                            .map(|bounds| Ok(Some(bounds)))
+                    );
                     // A car search extends 52m on each side. The ordinary
                     // passenger target only requests 24m and is speculative.
                     let consumer_regions=consumer_regions.chain(self.missions.iter()

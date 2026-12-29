@@ -16,6 +16,7 @@ pub(super) struct Physics{
     pub needed:Vec<[f64;4]>,
     pub clock:Option<f64>,
     pub hold:Option<&'static str>,
+    waiting_at:Option<(TramId,[f64;2])>,
     pub peak_trams:usize,
     _memory:GraphMemory,
 }
@@ -42,14 +43,14 @@ impl Physics{
         }
         let bytes=2*MAX_TRAMS*size_of::<Retained>()+3*MAX_TRAMS*size_of::<[f64;4]>();
         let memory=budget.reserve_memory(bytes)?;
-        Ok(Self{profiles,retained:Vec::with_capacity(MAX_TRAMS),staged:Vec::with_capacity(MAX_TRAMS),needed:Vec::with_capacity(MAX_TRAMS*3),clock:None,hold:None,peak_trams:0,_memory:memory})
+        Ok(Self{profiles,retained:Vec::with_capacity(MAX_TRAMS),staged:Vec::with_capacity(MAX_TRAMS),needed:Vec::with_capacity(MAX_TRAMS*3),clock:None,hold:None,waiting_at:None,peak_trams:0,_memory:memory})
     }
     pub fn heap_bytes(&self)->usize{(self.retained.capacity()+self.staged.capacity())*size_of::<Retained>()+self.needed.capacity()*size_of::<[f64;4]>()}
-    pub fn reset(&mut self){self.retained.clear();self.staged.clear();self.needed.clear();self.clock=None;self.hold=None;}
+    pub fn reset(&mut self){self.retained.clear();self.staged.clear();self.needed.clear();self.clock=None;self.hold=None;self.waiting_at=None;}
     #[allow(clippy::too_many_arguments,reason="Actual service, frame, shared terrain and reserved peer union; no copied actor owner")]
     pub fn prepare(&mut self,service:&Service,epoch:u32,rider:Option<TramId>,clock:f64,world:&impl Ground,near:&impl Fn(f64,f64,f64)->bool,input:&mut Inputs,reserved:usize)->Result<Option<&'static str>>{
         ensure!(epoch>0&&clock.is_finite(),"actual tram physics epoch/clock");
-        self.needed.clear();self.staged.clear();self.hold=None;
+        self.needed.clear();self.staged.clear();self.hold=None;self.waiting_at=None;
         let selected=|v:&sop_core::trams::Actor|rider==Some(v.id)||v.parts.iter().any(|p|near(p.x,p.y,v.speed));
         // Immutable centres and service poses stay fixed through preparation.
         // Query them once, then use the same cohort for bounds and all bogies.
@@ -72,7 +73,11 @@ impl Physics{
                 let c=v.station+(part as f64-1.)*STEP;let pivot=SECTION/2.-1.6;
                 let a=service.path_at(v,c+pivot);let b=service.path_at(v,c-pivot);let p=v.parts[part];
                 for at in [[p.x,p.y],[a.x,a.y],[b.x,b.y]]{
-                    if !world.ready(at[0],at[1]){self.hold=Some("actual_tram_bogie_support");return Ok(self.hold);}
+                    if !world.ready(at[0],at[1]){
+                        self.waiting_at=Some((v.id,at));
+                        self.hold=Some("actual_tram_bogie_support");
+                        return Ok(self.hold);
+                    }
                 }
                 supports[part].track_tram(world,p.x,p.y);
                 let hf=supports[part].sample(world,a.x,a.y);let hb=supports[part].sample(world,b.x,b.y);
@@ -90,5 +95,5 @@ impl Physics{
     }
     pub fn height(&self,id:TramId,part:usize)->Option<f64>{self.retained.iter().find(|r|r.id==id).and_then(|r|r.snapshots.get(part)).map(|r|r.matrix[3][1])}
     pub fn contains(&self,id:TramId)->bool{self.retained.iter().any(|r|r.id==id)}
-    pub fn status(&self)->serde_json::Value{serde_json::json!({"clock":self.clock,"hold":self.hold,"selected_trams":self.retained.len(),"selected_parts":3*self.retained.len(),"peak_selected_trams":self.peak_trams,"retained_bytes":self.heap_bytes(),"frozen":self.retained.iter().map(|r|serde_json::json!({"id":r.id,"parts":r.snapshots})).collect::<Vec<_>>(),"authority":"source_frozen_before_traffic_one_later_service_update","scope":"exact_selected_occupied_retained_support_union_not_global_population"})}
+    pub fn status(&self)->serde_json::Value{serde_json::json!({"clock":self.clock,"hold":self.hold,"waiting_at":self.waiting_at,"selected_trams":self.retained.len(),"selected_parts":3*self.retained.len(),"peak_selected_trams":self.peak_trams,"retained_bytes":self.heap_bytes(),"frozen":self.retained.iter().map(|r|serde_json::json!({"id":r.id,"parts":r.snapshots})).collect::<Vec<_>>(),"authority":"source_frozen_before_traffic_one_later_service_update","scope":"exact_selected_occupied_retained_support_union_not_global_population"})}
 }
