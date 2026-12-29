@@ -167,6 +167,39 @@ fn same_vehicle_returns_once_on_early_relief() {
 }
 
 #[test]
+fn preview_comes_from_the_same_diagram_as_the_apex() {
+    for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
+        let (service, _, _) = roster(direction);
+        let trip = service.trip().unwrap();
+        let card = trip.departure.preview();
+        assert_eq!((card[0].number, card[0].name), (1, direction.origin()));
+        assert_eq!(
+            (card[10].number, card[10].name),
+            (38, direction.destination())
+        );
+        for row in card {
+            let call = &trip.calls[usize::from(row.number) - 1];
+            let h = &service.line.halts[usize::from(call.halt)];
+            assert_eq!(row.name, h.name);
+            if row.platform.is_some() {
+                assert_eq!(row.platform, h.platform.as_deref());
+            }
+            assert_eq!(row.minute, call.minute);
+        }
+        let pair = card.windows(2).find(|p| p[0].name == p[1].name).unwrap();
+        assert_eq!(pair[0].number + 1, pair[1].number);
+        assert_ne!(pair[0].platform, pair[1].platform);
+        assert_ne!(pair[0].minute, pair[1].minute);
+        let late = Departure {
+            direction,
+            minute: 1430,
+        }
+        .preview();
+        assert_eq!(late[10].minute, direction.minutes() - 10);
+    }
+}
+
+#[test]
 fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
     for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
         let (mut service, mut ride, net) = roster(direction);

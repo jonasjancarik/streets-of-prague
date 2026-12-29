@@ -54,7 +54,7 @@ impl Direction {
     }
     // Timing checks the ordered names. Nákladové nádraží Žižkov has
     // two consecutive calls with the same name on each working.
-    fn platforms_match(self, line: &Line) -> bool {
+    fn key_platforms(self) -> [(usize, &'static str); 4] {
         let (start, end) = self.platforms();
         let (index, a, b) = match self {
             Self::ToSpojovaci => (29, "D", "B"),
@@ -67,8 +67,11 @@ impl Direction {
             (pair + 1, b),
             (self.last(), end),
         ]
-        .into_iter()
-        .all(|(i, label)| line.halts.get(i).and_then(|h| h.platform.as_deref()) == Some(label))
+    }
+    fn platforms_match(self, line: &Line) -> bool {
+        self.key_platforms()
+            .into_iter()
+            .all(|(i, label)| line.halts.get(i).and_then(|h| h.platform.as_deref()) == Some(label))
     }
     pub fn minutes(self) -> u16 {
         Timing::duration(self.first())
@@ -87,7 +90,41 @@ pub enum Unavailable {
     NoService,
 }
 
+/// Selected calls on the menu's printed timetable. Letters are shown
+/// for platforms the dispatcher checks before offering the working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub number: u8,
+    pub name: &'static str,
+    pub platform: Option<&'static str>,
+    pub minute: u16,
+}
+
 impl Departure {
+    pub fn preview(self) -> [Preview; 11] {
+        let stops = [0, 6, 11, 14, 17, 19, 22, 24, 29, 30, 37];
+        let dir = self.direction;
+        std::array::from_fn(|i| {
+            let at = match dir {
+                Direction::ToSpojovaci => stops[i],
+                Direction::ToRepy => COUNT - 1 - stops[stops.len() - 1 - i],
+            };
+            let index = dir.first() + at;
+            let (name, offset) = Timing::timetable_row(index);
+            let platform = dir
+                .key_platforms()
+                .into_iter()
+                .find(|&(key, _)| key == index)
+                .map(|(_, letter)| letter);
+            Preview {
+                name,
+                platform,
+                number: (at + 1) as u8,
+                minute: (self.minute % 1440 + u16::from(offset)) % 1440,
+            }
+        })
+    }
+
     pub fn clock_start(self) -> f64 {
         (f64::from(self.minute) * 60. - PREPARATION).rem_euclid(86400.)
     }

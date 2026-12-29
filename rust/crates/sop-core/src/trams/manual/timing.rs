@@ -48,6 +48,10 @@ fn leg(i: usize) -> Option<Leg> {
 }
 
 impl Timing {
+    pub(in crate::trams) fn timetable_row(call: usize) -> (&'static str, u8) {
+        entry(call)
+    }
+
     pub(in crate::trams) fn duration(first: usize) -> u16 {
         u16::from(entry(first + CALLS.len() - 1).1)
     }
