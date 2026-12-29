@@ -86,6 +86,18 @@ export function routeSurvey(pts,trace) {
   const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0};
   const parked=parkedBikeSurvey(trace,stats);
   const observe=(s,front,vehicle,frame)=>{
+    // Keep the heaviest sampled tree search between platforms without
+    // retaining every multi-megabyte world snapshot. Record one complete
+    // observation, not unrelated maxima for the number of bodies and work.
+    const tree=s.physics?.trunks?.selection_required_new_bodies_work_peak;
+    if(tree){
+      const [required,added,bodies,work]=tree;
+      assert([required,added,bodies,work].every(x=>Number.isSafeInteger(x)&&x>=0));
+      stats.treeSamples=(stats.treeSamples??0)+1;
+      if(!stats.treePeak || work>stats.treePeak.work){
+        stats.treePeak={front,halt:vehicle.halt,required,added,bodies,work,chunks:s.physics.scene?.chunks};
+      }
+    }
     for(let i=0;i<3;i++){
       const centre=front-15.55+(i-1)*10.45;
       // Traffic freezes rail bodies before the service advances. The

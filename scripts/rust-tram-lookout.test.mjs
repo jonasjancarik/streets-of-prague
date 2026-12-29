@@ -381,7 +381,12 @@ test('measure all six bogies through the loop origin and count roadside heads on
   const tram={wait_for:0,halt:0,speed:12,parts:[26,15.55,5.1].map(y=>({x:0,y:y-.2}))};
   const signal=(key,walk,z)=>({key,walk,root:[[],[],[],[1,2,z]]});
   const state={streaming:{failed:0},signal_heads:{instances:[signal(4,false,4),signal(5,true,15),signal(6,false,29)]}};
-  for(let i=0;i<2;i++)path.observe(state,.2,tram,{parts});
+  for(const [bodies,work] of [[74,11220],[73,14280],[76,12591]]){
+    state.physics={trunks:{selection_required_new_bodies_work_peak:[4,1,bodies,work,1080]},scene:{chunks:25}};
+    path.observe(state,.2,tram,{parts});
+  }
+  assert.equal(path.stats.treeSamples,3);
+  assert.deepEqual(path.stats.treePeak,{front:.2,halt:0,required:4,added:1,bodies:73,work:14280,chunks:25});
   assert(path.stats.maxActorOffset<1e-8);
   assert(path.stats.maxOffset<1e-8);
   assert.equal(path.stats.roadHeads,1);
