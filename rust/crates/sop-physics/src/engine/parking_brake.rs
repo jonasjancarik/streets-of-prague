@@ -3,8 +3,11 @@
 use super::*;
 
 fn hill(grade: f64, cross: f64) -> (Backend, Hatch, Car) {
+    inclining_road(Car::new(0., 0., 0.), grade, cross)
+}
+
+fn inclining_road(c: Car, grade: f64, cross: f64) -> (Backend, Hatch, Car) {
     let mut b = Backend::new();
-    let c = Car::new(0., 0., 0.);
     let pitch = glam::DQuat::from_rotation_z(grade.atan());
     let roll = glam::DQuat::from_rotation_x(cross.atan());
     let q = pitch * roll;
@@ -100,4 +103,105 @@ fn parked_hatch_can_be_pushed_then_driven_away_on_the_same_wheels() {
         "parking brake stuck after pickup"
     );
     assert_eq!(id, h.body());
+}
+
+// At Spálená a released SUV was rolling uphill at 0.27 m/s at the
+// end of a minor contact. Its seated driver stayed in place while the
+// transmission alone allowed it to run backwards towards the crossing.
+#[test]
+fn spalena_seated_driver_holds_the_pedal_without_selecting_reverse() {
+    fn released(grade: f64, with_driver: bool) -> f64 {
+        let suv = sop_core::vehicle::profile(FourWheelClass::Suv, None).unwrap();
+        let car = Car::from_profile(suv, 0., 0., 0.).unwrap();
+        let (mut b, mut h, mut c) = inclining_road(car, grade, -0.01407);
+        let id = h.body();
+        for _ in 0..180 {
+            park(&mut b, &mut h, &mut c);
+        }
+        let x = c.x;
+        b.world.bodies[id].apply_impulse(Vector::X * (h.mass * 0.27), true);
+        let mut worst = 0_f64;
+        // Keep the unbraked comparison on the same 400 m test plane.
+        let seconds = if grade >= 0.07 { 10 } else { 150 };
+        for _ in 0..(60 * seconds) {
+            if with_driver {
+                let tires = h
+                    .source_tire_targets(&c, Default::default(), false)
+                    .unwrap();
+                h.update_after_contact(&mut b, tires, &c, &[]).unwrap();
+                b.step();
+                h.publish(&b, 7, &mut c).unwrap();
+            } else {
+                step(&mut b, &mut h, &mut c, None);
+            }
+            worst = worst.max((c.x - x).abs());
+        }
+        eprintln!(
+            "Spalena grade {grade} at {seconds} s, seated={with_driver}: travel {worst:.3} m, final {:.3} m, speed {:.4} m/s",
+            c.x - x,
+            c.speed()
+        );
+        assert!(c.external_motion.unwrap().wheel_contact.iter().all(|v| *v));
+        if with_driver {
+            assert!(c.braking && c.speed() < 0.04);
+            let wheels = h.vehicle.snapshot_after_step(&b.world).unwrap().wheels;
+            assert!(wheels[0].brake > 0.);
+            assert!(
+                wheels
+                    .iter()
+                    .all(|w| w.engine_force == 0. && w.brake == wheels[0].brake)
+            );
+            assert_eq!(h.body(), id);
+            // Returning control releases the service brake on this very body.
+            step(&mut b, &mut h, &mut c, None);
+            assert!(!c.braking);
+            let start = c.x;
+            for _ in 0..90 {
+                step(
+                    &mut b,
+                    &mut h,
+                    &mut c,
+                    Some(Controls {
+                        throttle: 0.72,
+                        ..Default::default()
+                    }),
+                );
+            }
+            assert!(c.x > start + 0.25);
+        }
+        worst
+    }
+    // Measured chassis angles at the end of the contact on Spálená.
+    // The test plane isolates wheel braking from changing road camber,
+    // curbs, other cars and suspended body motion on the actual street.
+    let free = released(0.00914, false);
+    let held = released(0.00914, true);
+    assert!(held < 0.12 && held < free * 0.5);
+    // On the steeper street in Řepy, rolling will not stop by itself.
+    let free = released(0.07, false);
+    let held = released(0.07, true);
+    assert!(free > 2. && held < 0.12);
+}
+
+#[test]
+fn contact_does_not_brake_a_car_still_in_an_impact_or_burnt() {
+    for burnt in [false, true] {
+        let (mut b, mut h, mut c) = hill(0.00914, -0.01407);
+        for _ in 0..180 {
+            park(&mut b, &mut h, &mut c);
+        }
+        if burnt {
+            c.burnt = Some(true);
+        }
+        let speed = if burnt { 0.27 } else { 4. };
+        let id = h.body();
+        b.world.bodies[id].apply_impulse(Vector::X * (h.mass * speed), true);
+        let tires = h
+            .source_tire_targets(&c, Default::default(), false)
+            .unwrap();
+        h.update_after_contact(&mut b, tires, &c, &[]).unwrap();
+        b.step();
+        h.publish(&b, 7, &mut c).unwrap();
+        assert!(!c.braking && c.speed() > speed * 0.8);
+    }
 }

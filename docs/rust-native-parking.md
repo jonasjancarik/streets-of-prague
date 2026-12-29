@@ -26,6 +26,16 @@ taking it over supplies their own inputs on the next step. This models
 secured parking on both level and sloping roads. It does not sample driver
 habits or model a manual transmission left in gear.
 
+An occupied car after a road contact uses a different brake. When the
+traffic agent has let go, [the recorded driver](../rust/crates/sop-core/src/traffic/contact_release.rs)
+can still be sitting in the cab. Once a four-wheel car slows below 1.5 m/s,
+that driver holds the service pedal at 60% and the stop lamps come on.
+These thresholds are simulation choices. The brake force goes through
+all four tyres, leaving the collision impulse and the actual road grip
+in the solve. The hold ends on takeover or driver departure. It is
+disabled on a burnt car. [The slope tests](../rust/crates/sop-physics/src/engine/parking_brake.rs)
+compare the two brakes and check that the same chassis can drive away.
+
 The [Slánská regression](../rust/crates/sop-physics/src/engine/parking_brake.rs)
 uses a 7% hill in both directions with 1.3% crossfall. With only engine drag
 the test hatchback rolls about 14.8 m in ten seconds. With the brake applied

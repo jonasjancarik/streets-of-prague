@@ -15,6 +15,15 @@ mod skid;
 #[path="police_handoff.rs"]
 mod police_handoff;
 #[path="police_mass.rs"]pub(super) mod police_mass;
+/// The loose chassis still knows who is pressing which brake. Only a
+/// confirmed driver may use the service pedal after a contact.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Free,
+    Parked,
+    Seated,
+}
+
 pub struct Hatch {
     class: FourWheelClass,
     reference_up: f64,
@@ -372,7 +381,7 @@ impl Hatch {
         source:&Car,
         chunks:&[super::Chunk],
     ) -> Result<(), Error> {
-        self.wheel_step(backend, controls, tires, source, chunks, false)
+        self.wheel_step(backend, controls, tires, source, chunks, Hold::Free)
     }
 
     /// Keep a Source parking brake applied through physical promotion.
@@ -385,7 +394,20 @@ impl Hatch {
         source: &Car,
         chunks: &[super::Chunk],
     ) -> Result<(), Error> {
-        self.wheel_step(backend, None, tires, source, chunks, true)
+        self.wheel_step(backend, None, tires, source, chunks, Hold::Parked)
+    }
+
+    /// The road agent no longer drives this body, but the original
+    /// driver is still in the cab. Apply a service stop near walking
+    /// pace without requesting reverse gear through the throttle.
+    pub(super) fn update_after_contact(
+        &mut self,
+        backend: &mut Backend,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+    ) -> Result<(), Error> {
+        self.wheel_step(backend, None, tires, source, chunks, Hold::Seated)
     }
 
     fn wheel_step(
@@ -395,7 +417,7 @@ impl Hatch {
         tires: super::tires::Targets,
         source: &Car,
         chunks: &[super::Chunk],
-        parked: bool,
+        hold: Hold,
     ) -> Result<(), Error> {
         let dt = backend.world.integration_parameters.dt;
         Self::validate_controls(controls)?;
@@ -428,7 +450,11 @@ impl Hatch {
         let forward = body.rotation() * Vector::X;
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
-        let ctl = controls.unwrap_or(Controls { handbrake: parked, ..Default::default() });
+        let ctl = controls.unwrap_or(Controls { handbrake: hold == Hold::Parked, ..Default::default() });
+        // Never clip the impulse of a crash. Once slow, a moderate
+        // four-wheel brake keeps a released car from reversing downhill.
+        let foot = hold == Hold::Seated && source.burnt != Some(true)
+            && velocity.length_squared() <= 1.5 * 1.5;
         // Per-step driver commands never change the chassis identity used
         // by import, handoff, suspension and damage validation.
         let tune = tires.driver;
@@ -457,7 +483,9 @@ impl Hatch {
                 self.reverse_wait = 0.;
             }
         }
-        let brake = if input != 0. && (direction != self.gear || input * speed < -0.25) {
+        let brake = if foot {
+            0.6
+        } else if input != 0. && (direction != self.gear || input * speed < -0.25) {
             input.abs()
         } else {
             0.
@@ -487,7 +515,7 @@ impl Hatch {
             * (1. - (abs / max).powi(4)).max(0.)
             * self.mass;
         let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
-        self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
+        self.braking = foot || (controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.));
         let braking = self.mass * (brake * spec.brake * 0.62).max((over * 2.).min(3.));
         let engine = (1. - self.pedal.abs()) * spec.drag * 0.65 * self.mass;
         let front = match spec.drive {
