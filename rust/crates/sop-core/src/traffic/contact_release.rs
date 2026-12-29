@@ -47,20 +47,43 @@ impl CityVehicle {
     }
 }
 
-/// Identify the lane the driver is already facing. A nearby parallel
-/// street, an opposite lane and a grade-separated crossing do not count.
+/// Identify a lane under the stopped vehicle. Never take a crossing,
+/// an opposing lane or a different deck. At a junction the two map
+/// centrelines may be offset by a lane width (e.g. Vodičkova). Only
+/// continue across that gap via a connected, forward road.
 fn return_lane(graph: &DriveGraph, car: &Car) -> Option<(Arc<DriveEdge>, f64)> {
+    let street = |e: &DriveEdge| e.refs() > 0 && !e.raw().bridge && !e.raw().tunnel;
     graph.edges().iter()
-        .filter(|e| e.refs() > 0 && !e.raw().bridge && !e.raw().tunnel)
+        .filter(|e| street(e))
         .filter_map(|edge| {
             let path = edge.path();
             let p = project(path, car.x, car.y, 0., path.length());
-            (p.d <= 2. && p.s >= 1.5 && p.s + 2. <= path.length()
-                && (p.ang - car.h).cos() > 0.96 && level_on_lane(edge, p.s).unwrap_or(0) == 0)
-                .then_some((edge, p))
+            if p.d > 2. || p.s < 0.5 || (p.ang - car.h).cos() < 0.935
+                || level_on_lane(edge, p.s).unwrap_or(0) != 0
+            {
+                return None;
+            }
+            if p.s + 2. <= path.length() {
+                return Some((edge, p.s, p.d));
+            }
+            // The rear is still on the incoming lane. Require the
+            // centre to have passed the start of the exit and leave
+            // room for the entire vehicle to re-enter that lane.
+            graph.outgoing(&edge.raw().v).iter()
+                .filter(|e| Some(e.serial()) != edge.twin() && street(e))
+                .filter_map(|next| {
+                    let path = next.path();
+                    let q = project(path, car.x, car.y, 0., path.length());
+                    (q.s > 0. && q.s <= 4. && q.s + car.dimensions().length <= path.length()
+                        && q.d <= 3.5 && (q.ang - p.ang).cos() > 0.97
+                        && (q.ang - car.h).cos() > 0.96
+                        && level_on_lane(next, q.s).unwrap_or(0) == 0)
+                        .then_some((next, q.s, q.d))
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2))
         })
-        .min_by(|(_, a), (_, b)| a.d.total_cmp(&b.d))
-        .map(|(edge, p)| (edge.clone(), p.s))
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(edge, s, _)| (edge.clone(), s))
 }
 
 impl Traffic {
@@ -90,23 +113,23 @@ impl Traffic {
         };
         let p = edge.path().at(station);
         let offset = (c.x - p.x) * p.ang.sin() - (c.y - p.y) * p.ang.cos();
-        let merge = (offset.abs() * 3.).clamp(8., 20.);
         let Ok(route) = Route::new(
             graph, edge, station, &mut RouteChoice { random, pick: None },
             RouteOptions::default(), SearchLimits::default(),
         ) else {
             return Err(vehicle);
         };
-        // Same gentle lateral merge as a returning police patrol. Use the
-        // regular obstacle, crossing, signal and steering code from tick one.
+        // Already on the road, not emerging from a parking bay.
+        // Keep the measured offset so that bumper checks, tram
+        // priority and crossing reservations apply from tick one.
         vehicle.car.remove_source_loose();
         vehicle.cabin = CabinProvenance::Unknown;
         vehicle.support.hint = Some(crate::support::Hint::Kind(crate::support::Kind::Ground));
         self.agents.push(Agent {
             vehicle, route, speed: 0., cruise: 1., stuck: 0., jam: 0., ignore: 0.,
-            off: 0., off_v: None, notice: None, controller: Default::default(),
+            off: offset, off_v: Some(0.), notice: None, controller: Default::default(),
             bus: None, hired: false, refuse: None, police_birth_step: false,
-            kerb: Some(Kerb { off: offset, left: merge, merge }),
+            kerb: None,
         });
         Ok(())
     }
@@ -175,7 +198,9 @@ mod tests {
             v.car.y = p.y + 0.6;
             let position = (v.car.x, v.car.y, v.car.h, v.car.damage);
             assert!(traffic.rejoin_shared_lane(graph, v, &mut || 0.5).is_ok());
-            let v = traffic.agents()[0].vehicle();
+            let driver = &traffic.agents()[0];
+            assert!(driver.kerb.is_none());
+            let v = driver.vehicle();
             assert_eq!(v.id(), id);
             assert_eq!(ids.available(), 0);
             assert_eq!((v.car.x, v.car.y, v.car.h, v.car.damage), position);

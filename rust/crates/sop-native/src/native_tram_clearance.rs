@@ -202,7 +202,10 @@ fn shared_lane(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
         }
         let [a, b] = at(d + 5.);
         let [along, side] = lane.local(a, b);
-        along - u > 4.75 && (side - v).abs() < 1.4
+        // A driver pushed obliquely by a side impact can be angled
+        // slightly across the shared lane. Require at least 4.6 m of
+        // forward track and less than half a lane of drift over 5 m.
+        along - u > 4.6 && (side - v).abs() < 1.75
     })
 }
 
@@ -562,6 +565,8 @@ mod tests {
         for (class, x, y, h, fx, fy, heading) in [
             (FourWheelClass::Mini, -2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
             (FourWheelClass::Smallvan, -2684.224, 2676.650, 0.85876, -2690.877, 2672.778, 0.80028_f64),
+            (FourWheelClass::Hatch, -3014.117, 2278.383, 1.05184, -3023.235, 2265.700, 0.92008_f64),
+            (FourWheelClass::Suv, -3012.131, 2277.425, 1.25099, -3023.235, 2265.700, 0.92008_f64),
         ] {
             let car = Car::from_profile(profile(class, None).unwrap(), x, y, h).unwrap();
             let lane = Corridor::new(&car);
