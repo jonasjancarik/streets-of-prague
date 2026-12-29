@@ -214,13 +214,11 @@ impl Riders {
             if !backend.second_half() { r.bike.commit_import(backend,&mut p.vehicle.car)?; }
             let ctl = controls(&p.vehicle.car, p.intent)?;
             let tires = r.bike.tire_targets(&p.vehicle.car,road, ctl.is_some())?;
-            r.bike.update(
-                backend,
-                ctl,
-                tires,
-                &p.vehicle.car,
-                chunks,
-            )?;
+            if let (Controller::FourWheel(hatch), Some(Intent::Parked)) = (&mut r.bike, p.intent) {
+                hatch.update_parked(backend, tires, &p.vehicle.car, chunks)?;
+            } else {
+                r.bike.update(backend, ctl, tires, &p.vehicle.car, chunks)?;
+            }
         }
         Ok(())
     }

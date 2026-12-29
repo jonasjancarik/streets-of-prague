@@ -536,7 +536,9 @@ A `displaced` record keeps the first loose pose above 0.12 m/s for each
 city slot and generation. It includes the earlier parking position when
 known, the attitude of the chassis and occupancy. Add
 `slanska-west,slanska-hill,slanska-platform,slanska-cab` to `--stills`
-to inspect the slope from Řepy, from overhead and from the seat.
+to inspect the slope from Řepy, from overhead and from the seat. The
+[parking brake](rust-native-parking.md) stays applied to stationary parked
+cars when they enter the active physics scene.
 These are sampled candidates. The driver never changes a traffic signal,
 a vehicle or a pedestrian to resolve a queue.
 On a completed test, `duty.json` contains the platform

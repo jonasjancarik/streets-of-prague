@@ -372,6 +372,31 @@ impl Hatch {
         source:&Car,
         chunks:&[super::Chunk],
     ) -> Result<(), Error> {
+        self.wheel_step(backend, controls, tires, source, chunks, false)
+    }
+
+    /// Keep a Source parking brake applied through physical promotion.
+    /// The empty car still uses its unattended tyre/weather targets and
+    /// the ordinary rear axle. It has neither a driver nor a brake lamp.
+    pub(super) fn update_parked(
+        &mut self,
+        backend: &mut Backend,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+    ) -> Result<(), Error> {
+        self.wheel_step(backend, None, tires, source, chunks, true)
+    }
+
+    fn wheel_step(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+        parked: bool,
+    ) -> Result<(), Error> {
         let dt = backend.world.integration_parameters.dt;
         Self::validate_controls(controls)?;
         backend.world.colliders[self.collider()].user_data=super::bridge_opening::source_origin_tag(self.reference_up);
@@ -403,7 +428,7 @@ impl Hatch {
         let forward = body.rotation() * Vector::X;
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
-        let ctl = controls.unwrap_or_default();
+        let ctl = controls.unwrap_or(Controls { handbrake: parked, ..Default::default() });
         // Per-step driver commands never change the chassis identity used
         // by import, handoff, suspension and damage validation.
         let tune = tires.driver;
@@ -618,6 +643,7 @@ mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
     mod parking_approaches { include!("parking_approaches.rs"); }
+    mod parking_brake { include!("parking_brake.rs"); }
     #[test]
     fn spinning_car_sweep_contains_intermediate_refuse_truck_corners() {
         use glam::{DMat4, DQuat, DVec3};

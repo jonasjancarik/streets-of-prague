@@ -17,6 +17,21 @@ JSON, graph, recipe, post snapshots and old/new result overlap stay paid by the
 existing cold worker/Cache owners. Cancellation drops only that actual job;
 replacement publication must authenticate the same map, source and full ticket.
 
+A four-wheel car with [Parked intent](../rust/crates/sop-physics/src/engine/ridden.rs)
+keeps the [mechanical rear brake](../rust/crates/sop-physics/src/engine/hatch.rs)
+when it enters the live physics scene. An empty car keeps unattended tyre
+and weather settings. The brake uses the existing wheel impulses and leaves
+the stop lamps off. A collision can still push the same body, and a driver
+taking it over supplies their own inputs on the next step. This models
+secured parking on both level and sloping roads. It does not sample driver
+habits or model a manual transmission left in gear.
+
+The [Slánská regression](../rust/crates/sop-physics/src/engine/parking_brake.rs)
+uses a 7% hill in both directions with 1.3% crossfall. With only engine drag
+the test hatchback rolls about 14.8 m in ten seconds. With the brake applied
+its largest displacement in thirty seconds is about 1 cm. The test also
+applies a separate impulse, then drives away with the original body.
+
 The completed accepted census funds a separate Parked pool within the same
 CityIds issuer/generation state, alongside unchanged primary and Crowd pools.
 The actual count is logged before any ID publication. No prototype 1024 parked
