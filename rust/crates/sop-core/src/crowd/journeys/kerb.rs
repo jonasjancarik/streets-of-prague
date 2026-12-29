@@ -21,8 +21,13 @@ impl Crowd {
             let turn = p.edge.path().at(p.station);
             let (s, c) = turn.ang.sin_cos();
             let anchor = [turn.x, turn.y];
-            let goal = refuge(q, start, anchor, [c, s], p.support.height)
-                .filter(|&end| gap(q, p, start, end, true));
+            let goal = refuge(q, start, anchor, [c, s], p.support.height, |end| {
+                (1..=4).all(|i| {
+                    let next = mix(start, end, f64::from(i) * 0.25);
+                    self.local_crowding(q, p, start, next) == Some(false)
+                })
+            })
+            .filter(|&end| gap(q, p, start, end, true));
             p.journey.wait.goal = goal;
         }
         let Some(end) = p.journey.wait.goal else { return };
@@ -50,6 +55,7 @@ impl Crowd {
 
 fn refuge(
     q: &Queries<'_>, a: Point, anchor: Point, axis: Point, height: Option<f64>,
+    room: impl Fn(Point) -> bool,
 ) -> Option<Point> {
     let road = q.road(a[0], a[1])?;
     if dist(a, anchor) > 3.5 || !q.charge() {
@@ -86,8 +92,26 @@ fn refuge(
             })
     };
     if !road {
+        // At a crowded kerb the person immediately behind may also
+        // be waiting. Only try a diagonal if the straight retreat
+        // stays on the pavement and would run into another walker.
         let end = [a[0] + away[0], a[1] + away[1]];
-        return clear(end).then_some(end);
+        if !clear(end) {
+            return None;
+        }
+        if room(end) {
+            return Some(end);
+        }
+        for side in [0.6, -0.6] {
+            let end = [
+                a[0] + 0.8 * away[0] - side * away[1],
+                a[1] + 0.8 * away[1] + side * away[0],
+            ];
+            if clear(end) && room(end) {
+                return Some(end);
+            }
+        }
+        return None;
     }
     for i in 1..=12 {
         for sign in [1., -1.] {
@@ -145,7 +169,7 @@ mod tests {
             kerb: 207.93,
             fence: false,
         };
-        let escape = |s: &Street| refuge(&Queries::new(s, 256), start, anchor, axis, Some(72.2));
+        let escape = |s: &Street| refuge(&Queries::new(s, 256), start, anchor, axis, Some(72.2), |_| true);
         let end = escape(&street).unwrap();
         assert!(end[0] < street.kerb - 0.35);
         assert!(dist(start, end) < 2.5);
@@ -163,6 +187,35 @@ mod tests {
     }
 
     #[test]
+    fn olsanske_namesti_waiter_can_step_diagonally_out_of_a_bus_corner() {
+        let p = [-467.667, 2572.39];
+        let street = Street {
+            front: obstacle(-468.06, 2570.15, 1.275),
+            kerb: -466.85,
+            fence: false,
+        };
+        let queue = [[-468.197, 2572.539], [-467.936, 2573.086]];
+        let room = |end: Point| {
+            (1..=4).all(|i| {
+                let next = mix(p, end, f64::from(i) * 0.25);
+                queue.into_iter().all(|other| dist(next, other) >= 0.6
+                    || dist(next, other) >= dist(p, other))
+            })
+        };
+        let choose = |s: &Street, test: &dyn Fn(Point) -> bool| {
+            refuge(&Queries::new(s, 512), p, p, [1., 0.], Some(72.2), test)
+        };
+        let straight = choose(&street, &|_| true).unwrap();
+        assert!(!room(straight));
+        let end = choose(&street, &room).unwrap();
+        assert!(end[0] < street.kerb && end[0] > straight[0] && room(end));
+        assert!(dist(p, end) <= 1.00001);
+        assert!(choose(&street, &|_| false).is_none());
+        let narrow = Street { kerb: p[0] + 0.45, ..street };
+        assert!(choose(&narrow, &room).is_none());
+    }
+
+    #[test]
     fn postovka_waiter_only_backs_away_on_the_pavement() {
         let p = [-8264.61, 941.36];
         let mut street = Street {
@@ -170,7 +223,7 @@ mod tests {
             kerb: -8262.,
             fence: false,
         };
-        let escape = |s: &Street| refuge(&Queries::new(s, 256), p, p, [1., 0.], Some(72.2));
+        let escape = |s: &Street| refuge(&Queries::new(s, 256), p, p, [1., 0.], Some(72.2), |_| true);
         let end = escape(&street).unwrap();
         let nose = [street.front.x, street.front.y];
         assert!((dist(nose, end) - dist(nose, p) - 1.).abs() < 1e-8);
