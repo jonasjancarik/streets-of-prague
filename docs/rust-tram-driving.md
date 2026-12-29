@@ -612,10 +612,11 @@ queue or replaces an actor to get through a blockage.
 
 On ordinary headless journeys the pilot can request `brief_tram_drive`
 with a Step between stops. Status still refreshes the world. The reply
-omits scenery inspection and avatar drawing data. It retains all crowd
-positions and identities, road traffic, loose vehicles, nearby trams,
-the sealed rigid bodies and the driver's probes. Stops, menu interactions,
-failures, ground waits, recording and replay use full observations.
+omits scenery inspection and avatar drawing data. It retains the full
+crowd count, local walking poses and identities, road traffic, loose
+vehicles, nearby trams, the sealed rigid bodies and the driver's probes.
+Stops, menu interactions, failures, ground waits, recording and replay
+use full observations.
 An older server can always send a full reply.
 
 For a paired comparison under a single `scripts/game-lock.mjs` lease, use
@@ -723,13 +724,21 @@ the cost of retries. The 10× target allows 1.667 ms for the entire step.
 A driving command still completes the normal 60 Hz callbacks. Only a
 successful between-stop reply in an ordinary headless run may use the
 smaller projection. The driver receives the active road traffic,
-positions and levels of the crowd and sealed tram transforms. The native
+positions and levels of nearby people and sealed tram transforms. The native
 reply retains the ridden vehicle and every tram within 200 m on both axes
 from the driven middle section, in fleet order. The three lookout queries
 use radii of 181, 110 and 85 m from this same point. Only occupied slots
 in the contact arrays are sent. `actors_total` counts the complete fleet.
 This filter runs after the simulation. The two departure tests compare
 each retained row against the full service and check all other fields.
+As of c983e9f30 walking poses are selected in a square extending 144 m
+on each axis from the same middle section. This covers the 7 m survey at
+each of the three section centres and the probes one metre beyond a
+nearby tram (110 + 16.55 + 1.70 m). Both the active count and the order
+of retained people are preserved. On 14 saved full traffic states the
+same walking survey and stationary probes produced identical results
+for all 42 sections and 37 stationary probes with 3,328 of 6,083 poses.
+The simulation and its physics contacts still use the full population.
 A failed validation restores full tram, crowd and physics reports. Recording,
 paired checks, departure controls and exchanges use the regular responses.
 The transit clock is read directly from the tram owner even during a
