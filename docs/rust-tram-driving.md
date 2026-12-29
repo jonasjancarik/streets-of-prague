@@ -275,6 +275,10 @@ Check the space just in front of the tram with camera 5.
   mirror. Release to return to the previous view. Looking down or
   zooming into the controls clears these insets. A glance turns the
   head at the current seat height and leaves the mirror setting alone.
+  A selected camera preview remains on the central LCD while the two
+  insets stay live. In that view both mirrors refresh together, alternating
+  with the LCD. Holding an inset returns the relevant mirror to full target
+  resolution. Its aim and the selected camera survive the turn.
 * **Grab handle.** Click the upper lip near the left end of the right
   grab to press the duplicate announcement key inside the opening. It
   shares the stop and power logic of the speaker button on the panel.

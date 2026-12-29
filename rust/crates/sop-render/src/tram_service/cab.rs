@@ -521,7 +521,7 @@ impl crate::Renderer {
         let insets = camera.fov >= 47.
             && trams
                 .cab_plan(cab, look, camera.fov)
-                .is_some_and(|p| p.display == super::mirrors::Display::Mirrors);
+                .is_some_and(|p| p.display.insets());
         Some(Panel {
             switches: Switches {
                 handset: ((glass.cab_indications >> 21) & 15) as f32 / 15.,

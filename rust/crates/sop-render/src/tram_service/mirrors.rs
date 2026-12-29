@@ -193,8 +193,14 @@ impl Mirrors {
         let h = extent.height() as f32;
         pass.set_pipeline(&self.pipeline[index]);
         pass.set_vertex_buffer(0, self.screens.slice(..));
+        if matches!(views.display, Display::RoadPreview(_)) && views.valid >= 2 {
+            // The central LCD uses the lower half of the first image.
+            // Draw it on the actual desk before switching to inset viewports.
+            pass.set_bind_group(0, &views.sides[0].bind, &[]);
+            pass.draw(8..12, 0..1);
+        }
         for (i, s) in views.sides[..views.count()].iter().enumerate() {
-            if views.display == Display::Mirrors {
+            if views.display.insets() {
                 let [x, y, width, height] = super::cab::glance::inset([w, h], i);
                 pass.set_viewport(x, y, width, height, 0., 1.);
             }

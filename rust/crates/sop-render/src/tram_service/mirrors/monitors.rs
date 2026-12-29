@@ -17,7 +17,46 @@ pub(crate) enum Display {
     Quad,
     Pair([u32; 2]),
     Desk(u32),
+    // Row 0 in both targets holds the two insets. The desk image
+    // occupies row 1 in the first target only.
+    RoadPreview(u32),
 }
+impl Display {
+    pub(crate) fn insets(self) -> bool {
+        matches!(self, Self::Mirrors | Self::RoadPreview(_))
+    }
+
+    fn rows(self) -> u32 {
+        match self {
+            Self::Quad => 4,
+            Self::RoadPreview(_) => 2,
+            _ => 1,
+        }
+    }
+
+    // One or two full scene passes per frame. The two mirrors share a
+    // refresh, so left and right never show different instants.
+    pub(crate) fn cameras(self, strip: Option<Strip>) -> usize {
+        match self {
+            Self::Desk(_) | Self::Wing(_) => 1,
+            Self::RoadPreview(_) if strip.is_some_and(|s| s.row == 1) => 1,
+            _ => 2,
+        }
+    }
+
+    fn refresh(self, next: &mut u32, valid: &mut u32) -> Option<Strip> {
+        let n = self.rows();
+        if n == 1 {
+            return None;
+        }
+        let row = *next;
+        let preserve = *valid > 0;
+        *next = (row + 1) % n;
+        *valid = (*valid + 1).min(n);
+        Some(Strip { row, preserve })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Strip {
     pub row: u32,
@@ -95,7 +134,11 @@ impl ReadyTrams {
         let display = if up > 0.192 && forward > 0.24 && lateral.abs() < 0.64 && (aux & 3) >= 2 {
             overhead(channels)?
         } else if selected != 0 && (aux & 3) >= 2 && forward > 0.67 {
-            Display::Desk(selected)
+            if exterior_display(forward, up, lateral, fov) == Some(Display::Mirrors) {
+                Display::RoadPreview(selected)
+            } else {
+                Display::Desk(selected)
+            }
         } else {
             exterior_display(forward, up, lateral, fov)?
         };
@@ -134,7 +177,7 @@ pub(super) struct Vertex {
     span: [f32; 2],
     aperture: [f32; 3],
 }
-pub(crate) const SCREEN_BYTES: u64 = (size_of::<Vertex>() * 8) as u64;
+pub(crate) const SCREEN_BYTES: u64 = (size_of::<Vertex>() * 12) as u64;
 impl Views {
     /// Keep a full colour buffer between partial strip updates, including
     /// the multisample surface. The shared depth texture is cleared each pass.
@@ -152,17 +195,13 @@ impl Views {
             self.valid = 0;
             self.next = 0;
         }
-        let strip = (self.display == Display::Quad).then(|| {
-            let row = self.next;
-            let preserve = self.valid > 0;
-            self.next = (row + 1) % 4;
-            self.valid = (self.valid + 1).min(4);
-            Strip { row, preserve }
-        });
+        let strip = self.display.refresh(&mut self.next, &mut self.valid);
+        let preview = matches!(self.display, Display::RoadPreview(_));
+        let mirrors = self.display.insets() || matches!(self.display, Display::Wing(_));
         // The large and inset views must sample the very same rays.
         let mut glass = [Vertex::default(); 2];
         let mut openings = [[DVec3::ZERO; 2]; 2];
-        if matches!(self.display, Display::Wing(_) | Display::Mirrors) {
+        if mirrors {
             for (index, v) in glass.iter_mut().enumerate().take(self.count()) {
                 let mount = if let Display::Wing(side) = self.display {
                     side
@@ -171,16 +210,16 @@ impl Views {
                 };
                 let lens = plan.lens(origin, mount);
                 openings[index] = lens.aperture;
-                v.settings = plan.mirror_glass(mount);
+                v.settings = plan.mirror_glass(mount) | (u32::from(preview) << 8);
                 v.eye = lens.eye.extend(lens.normal_y).as_vec4().to_array();
                 v.span = lens.span.as_vec2().to_array();
             }
         }
-        let vertices: [Vertex; 8] = std::array::from_fn(|idx| {
+        let corner = |idx: usize| {
             let side = idx / 4;
             let x = (idx % 2) as f64;
             let y = ((idx / 2) % 2) as f64;
-            if matches!(self.display, Display::Wing(_) | Display::Mirrors) {
+            if mirrors && side < 2 {
                 let (index, position) = if let Display::Wing(mount) = self.display {
                     let face = wing(mount, x, y);
                     (0, (clip * plan.cab * face.extend(1.)).as_vec4().to_array())
@@ -215,6 +254,7 @@ impl Views {
                 }
                 Display::Pair(pair) => pair[side],
                 Display::Desk(channel) => channel,
+                Display::RoadPreview(channel) => channel | (1 << 28),
                 Display::Mirrors | Display::Wing(_) => unreachable!(),
             };
             Vertex {
@@ -222,8 +262,24 @@ impl Views {
                 settings: settings | (plan.controls << 20) | (u32::from(slot == 2) << 27),
                 ..Vertex::default()
             }
-        });
-        queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
+        };
+        // At the LCD refresh keep the last pair's optical rays together
+        // with their image, even while the glass motors are moving.
+        let first = if preview && strip.is_some_and(|s| s.row == 1) {
+            8
+        } else {
+            0
+        };
+        let end = if preview { 12 } else { 4 * self.count() };
+        let mut vertices = [Vertex::default(); 12];
+        for i in first..end {
+            vertices[i] = corner(i);
+        }
+        queue.write_buffer(
+            buffer,
+            (first * size_of::<Vertex>()) as u64,
+            bytemuck::cast_slice(&vertices[first..end]),
+        );
         strip
     }
     pub(crate) fn count(&self) -> usize {
@@ -241,7 +297,7 @@ impl Plan {
         Lens::new(side, self.trim[side], observer)
     }
 
-    /// Keeping the low 16 bits zero selects the mirror fragment.
+    /// A zero low byte selects the mirror fragment. Bit 8 selects a half-height image.
     fn mirror_glass(&self, side: usize) -> u32 {
         (self.water << 16) | ((side as u32) << 22) | (self.clock << 23)
     }
@@ -256,13 +312,14 @@ impl Plan {
     ) -> [Option<crate::SphereFrustum>; 8] {
         let n = match self.display {
             Display::Quad => 8,
+            Display::RoadPreview(_) => 3,
             Display::Wing(_) | Display::Desk(_) => 1,
             Display::Pair([a, b]) if a == b => 1,
             _ => 2,
         };
         std::array::from_fn(|i| {
             (i < n).then(|| {
-                let strip = (self.display == Display::Quad).then_some(Strip {
+                let strip = (self.display.rows() > 1).then_some(Strip {
                     row: (i / 2) as u32,
                     preserve: false,
                 });
@@ -290,6 +347,13 @@ impl Plan {
             Display::Quad => CHANNELS[i][strip.unwrap().row as usize],
             Display::Pair(pair) => pair[i],
             Display::Desk(ch) => ch,
+            Display::RoadPreview(ch) => {
+                if strip.unwrap().row == 0 {
+                    0
+                } else {
+                    ch
+                }
+            }
         };
         let mut mirror_aspect = 1.;
         let mut near = 0.09;
@@ -351,7 +415,8 @@ impl Plan {
         // inside the larger rectangular cone captured by the rear pass.
         let aspect = match self.display {
             Display::Mirrors | Display::Wing(_) => mirror_aspect,
-            Display::Desk(_) => 0.224 / 0.167,
+            Display::RoadPreview(_) if channel == 0 => mirror_aspect,
+            Display::Desk(_) | Display::RoadPreview(_) => 0.224 / 0.167,
             _ => 0.228 / 0.16,
         };
         let projection = DMat4::perspective_rh(fov, aspect, near, 115.);
@@ -365,7 +430,7 @@ impl Plan {
             relative: (vp * DMat4::from_translation(origin.into()))
                 .as_mat4()
                 .to_cols_array_2d(),
-            extent: [w, if strip.is_some() { h / 4 } else { h }],
+            extent: [w, h / self.display.rows()],
             plane: 0.,
             texture: glam::Mat4::IDENTITY.to_cols_array_2d(),
         }
@@ -558,6 +623,62 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn desk_preview_preserves_the_two_separate_mirror_views_and_people() {
+        let start = DMat4::from_translation(dvec3(-4380., 9., -1380.))
+            * DMat4::from_rotation_y(0.74)
+            * DMat4::from_rotation_z(0.055);
+        let parts = std::array::from_fn(|i| {
+            start * DMat4::from_translation(dvec3(-10. * i as f64, 0., 0.))
+        });
+        let origin = start.transform_point3(cab::view::SEATED).to_array();
+        let mut plan = Plan {
+            display: Display::Mirrors,
+            car: 3,
+            cab: start,
+            parts,
+            trim: [[-0.06, 0.07], [0.12, -0.01]],
+            controls: 0,
+            water: 63,
+            clock: 510,
+        };
+        for channel in 1..=8 {
+            let combined = Display::RoadPreview(channel);
+            let (mut next, mut valid) = (0, 0);
+            assert!(combined.insets());
+            for n in 0..6 {
+                plan.display = combined;
+                let strip = combined.refresh(&mut next, &mut valid).unwrap();
+                assert_eq!(strip.row, n % 2);
+                assert_eq!(strip.preserve, n > 0);
+                assert_eq!(valid, (n + 1).min(2));
+                assert_eq!(plan.people_views(origin, 0.).iter().flatten().count(), 3);
+                let count = combined.cameras(Some(strip));
+                assert_eq!(count, if n % 2 == 0 { 2 } else { 1 });
+                for side in 0..count {
+                    plan.display = combined;
+                    let actual = plan.project(origin, side, Some(strip), [W, H]);
+                    plan.display = if n % 2 == 0 {
+                        Display::Mirrors
+                    } else {
+                        Display::Desk(channel)
+                    };
+                    let full = plan.project(origin, side, None, [W, H]);
+                    assert_eq!(actual.eye, full.eye);
+                    assert_eq!(actual.view_projection, full.view_projection);
+                    assert_eq!(actual.extent, [W, H / 2]);
+                }
+            }
+        }
+        let (mut next, mut valid) = (0, 0);
+        for n in 0..8 {
+            let strip = Display::Quad.refresh(&mut next, &mut valid).unwrap();
+            assert_eq!(strip.row, n % 4);
+            assert_eq!(valid, (n + 1).min(4));
+            assert_eq!(Display::Quad.cameras(Some(strip)), 2);
         }
     }
 

@@ -80,7 +80,8 @@ fn monitor(s:Screen)->vec3f{
     let standby=(s.settings>>17u)&7u;
     if edge.x<.003 || edge.y<.004 || (quad && row>=standby){return vec3f(.03,.04,.05);}
     let view=vec2f(select(uv.x,1.-uv.x,channel<=4u),uv.y);
-    let rgb=sample_picture(view,select(1.,4.,quad),row);
+    let split=(s.settings&(1u<<28u))!=0u;
+    let rgb=sample_picture(view,select(select(1.,4.,quad),2.,split),select(row,1u,split));
     // Wide-angle CCTV with its own exposure. Lift shadows in the
     // vestibules without clipping sunlit platform edges or the street.
     let sensor=2.24*rgb/(1.+1.45*rgb);
@@ -156,7 +157,7 @@ fn silver_ray(s:Screen,point:vec3f)->vec2f {
 @fragment fn fragment(s: Screen) -> @location(0) vec4f {
     let size=vec2f(181.,366.);
     let pixel=clamp(max(length(dpdx(s.uv*size)),length(dpdy(s.uv*size))),.3,2.4);
-    if (s.settings&65535u)!=0u {return vec4f(monitor(s),1.);}
+    if (s.settings&255u)!=0u {return vec4f(monitor(s),1.);}
     // Millimetres on the physical glass, independent of the camera
     // resolution. The visible corner arc also defines the pointer target.
     let q = abs(s.uv-.5)*size - size*.5 + 19.;
@@ -188,7 +189,8 @@ fn silver_ray(s:Screen,point:vec3f)->vec2f {
         drop=mirror_drop(glass_uv*vec2f(18.,36.)+shift,water,phase,pixel);
     }
     let warped=uv+drop.xy*vec2f(-.078,.044);
-    let rgb=sample_picture(warped,1.,0u);
+    let rows=select(1.,2.,(s.settings&256u)!=0u);
+    let rgb=sample_picture(warped,rows,0u);
     let shadow=.56+.44*smoothstep(6.,13.,inward);
     let silver=(rgb*vec3f(.94,.99,1.)+.022)*shadow;
     let sheen=(.11+.87*rgb.g)*vec3f(.851,.92,1.);

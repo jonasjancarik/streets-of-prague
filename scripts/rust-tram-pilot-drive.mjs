@@ -167,8 +167,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  };
  // Hold a real edge picture. A manual orbit or a "view" command in
  // the middle would mask a failed press or a failure to look back.
- const glance=async side=>{
-   const name=side?'platform':'driver';
+ const glance=async (side,prefix='')=>{
+   const name=prefix+(side?'platform':'driver');
    const before=s.camera;
    const delta=(a,b)=>a.map((v,i)=>v-b[i]);
    const length=a=>Math.hypot(...a);
@@ -718,7 +718,16 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    assert.equal(panel().limit,0);
    await click('Minus');
    assert.equal(panel().camera_lcd,1);
-   if(deskOnly)s=await shot('camera-lcd','eye',0,-.18);
+   if(deskOnly){
+     // Hold an edge view while the front LCD is showing a door camera.
+     // Both insets and the preview must be available on returning to the road.
+     s=await shot('camera-and-mirrors','eye',0,0,2);
+     assert.equal(s.pointer_ui.tram_mirrors?.length,2);
+     await glance(1,'preview-');
+     assert.equal(panel().camera_lcd,1);
+     s=await shot('camera-lcd','eye',0,-.18);
+     assert.equal(s.pointer_ui.tram_mirrors,null);
+   }
    await click('CameraLeft');
    if(deskOnly){
      // The published photo has both monitors showing the nose. Reach
