@@ -47,10 +47,78 @@ impl CityVehicle {
     }
 }
 
+/// Identify the lane the driver is already facing. A nearby parallel
+/// street, an opposite lane and a grade-separated crossing do not count.
+fn return_lane(graph: &DriveGraph, car: &Car) -> Option<(Arc<DriveEdge>, f64)> {
+    graph.edges().iter()
+        .filter(|e| e.refs() > 0 && !e.raw().bridge && !e.raw().tunnel)
+        .filter_map(|edge| {
+            let path = edge.path();
+            let p = project(path, car.x, car.y, 0., path.length());
+            (p.d <= 2. && p.s >= 1.5 && p.s + 2. <= path.length()
+                && (p.ang - car.h).cos() > 0.96 && level_on_lane(edge, p.s).unwrap_or(0) == 0)
+                .then_some((edge, p))
+        })
+        .min_by(|(_, a), (_, b)| a.d.total_cmp(&b.d))
+        .map(|(edge, p)| (edge.clone(), p.s))
+}
+
+impl Traffic {
+    /// A seated driver obstructing a tram in a shared lane can resume the
+    /// usual route controller. No constructor, replacement ID or pose write.
+    /// On any refusal the host gets back the exact original loose occupant.
+    #[allow(clippy::result_large_err, reason = "The existing vehicle owns a linear city lease")]
+    pub fn rejoin_shared_lane(
+        &mut self,
+        graph: &DriveGraph,
+        mut vehicle: CityVehicle,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), CityVehicle> {
+        let c = &vehicle.car;
+        if !self.owns_graph(graph) || !self.ids.owns(&vehicle.identity)
+            || self.agents.len() >= self.limits.agents
+            || self.agents.iter().any(|a| a.vehicle.id() == vehicle.id())
+            || !vehicle.crashed_driver() || vehicle.source_parked_origin()
+            || !c.source_loose().is_member() || c.burnt == Some(true) || c.damage >= 35.
+            || c.speed() > 0.15 || c.w.abs() > 0.08
+            || !c.four_wheel().is_some_and(|p| p.class.ordinary() && p.class != FourWheelClass::Taxi)
+        {
+            return Err(vehicle);
+        }
+        let Some((edge, station)) = return_lane(graph, c) else {
+            return Err(vehicle);
+        };
+        let p = edge.path().at(station);
+        let offset = (c.x - p.x) * p.ang.sin() - (c.y - p.y) * p.ang.cos();
+        let merge = (offset.abs() * 3.).clamp(8., 20.);
+        let Ok(route) = Route::new(
+            graph, edge, station, &mut RouteChoice { random, pick: None },
+            RouteOptions::default(), SearchLimits::default(),
+        ) else {
+            return Err(vehicle);
+        };
+        // Same gentle lateral merge as a returning police patrol. Use the
+        // regular obstacle, crossing, signal and steering code from tick one.
+        vehicle.car.remove_source_loose();
+        vehicle.cabin = CabinProvenance::Unknown;
+        vehicle.support.hint = Some(crate::support::Hint::Kind(crate::support::Kind::Ground));
+        self.agents.push(Agent {
+            vehicle, route, speed: 0., cruise: 1., stuck: 0., jam: 0., ignore: 0.,
+            off: 0., off_v: None, notice: None, controller: Default::default(),
+            bus: None, hired: false, refuse: None, police_birth_step: false,
+            kerb: Some(Kerb { off: offset, left: merge, merge }),
+        });
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn with_agent(kind: &str, run: impl FnOnce(&mut Traffic, CityActorId, &CityIds)) {
+        with_graph(kind, |t, id, ids, _| run(t, id, ids));
+    }
+    fn with_graph(kind: &str, run: impl FnOnce(&mut Traffic, CityActorId, &CityIds, &DriveGraph)) {
         let fixture: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json"))
                 .unwrap();
@@ -82,7 +150,39 @@ mod tests {
         else {
             panic!("source constructor admission");
         };
-        run(&mut traffic, id, &ids);
+        run(&mut traffic, id, &ids, &graph);
+    }
+    #[test]
+    fn only_a_released_driver_with_a_matching_live_lane_can_rejoin() {
+        with_graph("mini", |traffic, id, ids, graph| {
+            let mut v = traffic.detach_after_body_contact(id).unwrap();
+            let p = graph.edges()[0].path().at(30.);
+            v.car.x = p.x;
+            v.car.y = p.y;
+            v.car.h = p.ang;
+            v.car.vx = 0.;
+            v.car.vy = 0.;
+            v.publish_source_loose().unwrap();
+            let mut never = || panic!("refusing a return consumed a route draw");
+            let mut v = traffic.rejoin_shared_lane(graph, v, &mut never).unwrap_err();
+            assert!(v.complete_source_contact_release());
+            v.car.h = p.ang + 1.;
+            let mut v = traffic.rejoin_shared_lane(graph, v, &mut never).unwrap_err();
+            v.car.h = p.ang;
+            v.car.damage = 40.;
+            let mut v = traffic.rejoin_shared_lane(graph, v, &mut never).unwrap_err();
+            v.car.damage = 2.;
+            v.car.y = p.y + 0.6;
+            let position = (v.car.x, v.car.y, v.car.h, v.car.damage);
+            assert!(traffic.rejoin_shared_lane(graph, v, &mut || 0.5).is_ok());
+            let v = traffic.agents()[0].vehicle();
+            assert_eq!(v.id(), id);
+            assert_eq!(ids.available(), 0);
+            assert_eq!((v.car.x, v.car.y, v.car.h, v.car.damage), position);
+            assert!(!v.crashed_driver() && !v.has_empty_cabin());
+            assert!(!v.car.source_loose().is_member());
+            assert!(traffic.ordinary_driver_candidate(id));
+        });
     }
     #[test]
     fn completed_contact_retains_driver_until_actual_departure() {
