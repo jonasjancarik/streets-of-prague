@@ -1,0 +1,365 @@
+//! A seated driver who has come to rest across a tram line can finish
+//! crossing at walking pace. This only proposes a normal Traffic pedal
+//! request for an already admitted physical body. The collision, damage,
+//! contact ownership and the ordinary post-impact brake all remain live.
+use super::State;
+use crate::{
+    native_crowd::NativeCrowd,
+    native_motion::NativeMotion,
+    native_parking_registry::Registry,
+    native_physics::actors::{Inputs, Key, Primitive},
+    native_physics::ridden::Prepared,
+    native_traffic::NativeTraffic,
+};
+use sop_core::{
+    city_identity::CityActorId,
+    driving::Car,
+    play::Ground,
+    traffic::rail_crossing::{CRAWL, Corridor, RAIL_MARGIN},
+    traffic::{CityVehicle, MotionIntent},
+    trams::TramId,
+};
+
+// Driver behaviour in the game. A blocked crossing is not an entitlement
+// to move. In particular there is no timed removal or collision bypass.
+const REACTION: u64 = 4 * 60;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Clearance {
+    next_scan: u64,
+    request: Option<Request>,
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    driver: CityActorId,
+    tram: TramId,
+    since: u64,
+    crossing: Option<Corridor>,
+}
+
+pub(crate) struct Neighbours<'a> {
+    pub peers: &'a [Option<Prepared<'a>>],
+    pub traffic: Option<&'a NativeTraffic>,
+    pub motion: Option<&'a NativeMotion>,
+    pub crowd: Option<&'a NativeCrowd>,
+    pub parking: Option<&'a Registry>,
+    pub poles: Option<&'a crate::native_signal_placement::State>,
+    pub players: [Option<&'a Car>; 2],
+    pub actors: &'a Inputs,
+}
+
+impl Neighbours<'_> {
+    fn blocked(&self, id: CityActorId, lane: Corridor, along: f64) -> bool {
+        // Look beyond the current finite contacts. A person or a parked
+        // vehicle further along may not yet be an R2 collision candidate.
+        if self.crowd.is_some_and(|c| {
+            c.contact_people()
+                .any(|(_, p, _)| lane.blocked(along, [p.x, p.y], [p.vx, p.vy], [0.55; 2]))
+        }) {
+            return true;
+        }
+        let blocks = |v: &CityVehicle| v.id() != id && lane.car(along, &v.car);
+        if self.peers.iter().flatten().any(|v| blocks(v.vehicle))
+            || self
+                .traffic
+                .is_some_and(|t| t.agents().iter().any(|a| blocks(a.vehicle())))
+            || self
+                .motion
+                .is_some_and(|m| m.loose().iter().any(|a| blocks(a.vehicle())))
+            || self.players.iter().flatten().any(|&v| lane.car(along, v))
+            || self
+                .parking
+                .is_some_and(|p| p.logical().any(|v| lane.car(along, v.car())))
+            || self.poles.is_some_and(|p| {
+                p.nearby_poles(lane.origin(), lane.reach() + 2.)
+                    .any(|v| lane.blocked(along, v.point, [0.; 2], [0.35; 2]))
+            })
+        {
+            return true;
+        }
+        self.actors.iter().any(|a| {
+            if a.key == Key::Car(Some(id)) {
+                return false;
+            }
+            let [x, _, z, _] = a.matrix[3];
+            let v = [a.velocity[0], -a.velocity[2]];
+            let extents = match a.primitive {
+                Primitive::Capsule { radius, .. } | Primitive::Cylinder { radius, .. } => {
+                    [radius + 0.25; 2]
+                }
+                Primitive::Box { half, offset } => lane.project(
+                    a.matrix[0][0],
+                    -a.matrix[0][2],
+                    half[0] + offset[0].abs(),
+                    half[2] + offset[2].abs(),
+                ),
+            };
+            lane.blocked(along, [x, -z], v, extents)
+        })
+    }
+}
+
+fn eligible(vehicle: &CityVehicle) -> bool {
+    let c = &vehicle.car;
+    vehicle.crashed_driver()
+        && !vehicle.source_parked_origin()
+        && c.burnt != Some(true)
+        && c.damage < 35.
+        && c.four_wheel().is_some()
+        && vehicle
+            .support
+            .level
+            .or(vehicle.support.road_level)
+            .unwrap_or(0)
+            == 0
+        && c.external_motion.is_some_and(|m| {
+            m.wheel_count == 4
+                && m.valid_wheels()
+                && m.up > 0.95
+                && m.wheel_contact.iter().all(|&b| b)
+        })
+}
+
+impl Clearance {
+    pub(super) fn status(&self) -> serde_json::Value {
+        let request=self.request.map(|r|serde_json::json!({
+            "driver":r.driver,"tram":r.tram.0,"since":r.since,
+            "crossing":r.crossing.map(|c|serde_json::json!({"origin":c.origin(),"distance":c.distance()}))
+        }));
+        serde_json::json!({"next_scan":self.next_scan,"request":request})
+    }
+}
+
+impl State {
+    fn stopped_behind(&self, lane: Corridor, height: f64) -> Option<TramId> {
+        self.service
+            .actors()
+            .iter()
+            .find(|tram| {
+                let p = tram.parts[2];
+                if tram.speed > 0.1
+                    || tram.dwell > 0.
+                    || tram.ghost > 0.
+                    || (p.x - lane.origin()[0]).abs() > 30.
+                    || (p.y - lane.origin()[1]).abs() > 30.
+                    || self
+                        .body_height(tram.id, 2)
+                        .is_none_or(|h| (height - h).abs() > 1.4)
+                {
+                    return false;
+                }
+                let start = self.service.front(tram);
+                (1..=34).any(|n| {
+                    let p = self.service.path_at(tram, start + n as f64 * 0.5);
+                    lane.intersects_rail(p.x, p.y)
+                })
+            })
+            .map(|t| t.id)
+    }
+
+    // A tram still outside the contact island can reach the second
+    // track before a long vehicle gets its rear clear. Sample its actual
+    // route, including any turn, before committing to enter the crossing.
+    fn approaching(&self, lane: Corridor, height: f64) -> bool {
+        let seconds = lane.distance() / CRAWL + 3.;
+        self.service.actors().iter().any(|tram| {
+            let p = tram.parts[2];
+            if tram.speed <= 0.1 || tram.ghost > 0. {
+                return false;
+            }
+            let distance = seconds * tram.speed;
+            let reach = distance + lane.reach() + 12.;
+            if (p.x - lane.origin()[0]).abs() > reach
+                || (p.y - lane.origin()[1]).abs() > reach
+                || self
+                    .body_height(tram.id, 2)
+                    .is_some_and(|h| (height - h).abs() > 1.4)
+            {
+                return false;
+            }
+            let start = self.service.front(tram);
+            (0..=distance.ceil() as usize).any(|n| {
+                let p = self.service.path_at(tram, start + n as f64);
+                lane.blocked(0., [p.x, p.y], [0.; 2], [RAIL_MARGIN; 2])
+            })
+        })
+    }
+
+    /// Stage against the admitted roster. Only commit the small timer
+    /// with that plan, so worker retries never consume reaction time.
+    pub(crate) fn prepare_clearance(
+        &self,
+        step: u64,
+        world: &impl Ground,
+        nearby: Neighbours<'_>,
+    ) -> (Clearance, Option<(usize, MotionIntent)>) {
+        let mut next = self.clearance;
+        if step < next.next_scan {
+            return (next, None);
+        }
+        let old = next.request.take();
+        next.next_scan = step + 15;
+        for (i, candidate) in nearby.peers.iter().enumerate() {
+            let Some(row) = candidate else { continue };
+            let vehicle = row.vehicle;
+            let id = vehicle.id();
+            if row.intent.is_some() || !eligible(vehicle) || old.is_some_and(|r| r.driver != id) {
+                continue;
+            }
+            let c = &vehicle.car;
+            let Some(height) = vehicle.support.height else {
+                continue;
+            };
+            let mut request = if let Some(r) = old {
+                if c.speed() > 1.4 || c.w.abs() > 0.12 || step.saturating_sub(r.since) > 60 * 60 {
+                    continue;
+                }
+                r
+            } else {
+                if c.speed() > 0.15 || c.w.abs() > 0.08 {
+                    continue;
+                }
+                let Some(tram) = self.stopped_behind(Corridor::new(c), height) else {
+                    continue;
+                };
+                Request {
+                    driver: id,
+                    tram,
+                    since: step,
+                    crossing: None,
+                }
+            };
+            if request.crossing.is_none() {
+                if c.speed() > 0.15
+                    || c.w.abs() > 0.08
+                    || self.stopped_behind(Corridor::new(c), height) != Some(request.tram)
+                {
+                    continue;
+                }
+                if step.saturating_sub(request.since) < REACTION {
+                    next.request = Some(request);
+                    return (next, None);
+                }
+                let Some(lane) = Corridor::new(c).crossing(
+                    self.service
+                        .lines()
+                        .iter()
+                        .map(|line| line.points.as_slice()),
+                ) else {
+                    continue;
+                };
+                if !lane.paved(world, 0.) {
+                    continue;
+                }
+                if self.approaching(lane, height) || nearby.blocked(id, lane, 0.) {
+                    next.request = Some(request);
+                    return (next, None);
+                }
+                request.crossing = Some(lane);
+            }
+            let lane = request.crossing.expect("verified rail crossing");
+            let Some(intent) = lane.pedal(c.x, c.y, c.h) else {
+                continue;
+            };
+            let [along, _] = lane.local(c.x, c.y);
+            // Returning no intent lets the seated driver use the ordinary
+            // all-wheel brake, including if somebody steps into the path.
+            let pedal = (lane.paved(world, along) && !nearby.blocked(id, lane, along))
+                .then_some((i, intent));
+            next.next_scan = step + 1;
+            next.request = Some(request);
+            return (next, pedal);
+        }
+        (next, None)
+    }
+
+    pub(crate) fn commit_clearance(&mut self, next: Clearance) {
+        let moving = |s: Clearance| {
+            s.request
+                .and_then(|r| r.crossing.map(|p| (r.driver, r.tram, p.distance())))
+        };
+        if moving(next) != moving(self.clearance) {
+            tracing::debug!(target:"sop_native::tram_lookout",before=?moving(self.clearance),after=?moving(next),"seated driver clearing rails");
+        }
+        self.clearance = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{
+        city_identity::CityIds,
+        driving::ExternalMotion,
+        network::DriveGraph,
+        traffic::{SpawnKind, SpawnOutcome, SpawnSampler, Traffic},
+    };
+
+    #[test]
+    fn only_a_seated_driver_after_a_completed_release_may_clear_the_rails() {
+        let src: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+        let mut graph = DriveGraph::default();
+        let _roads = graph
+            .add_batch(serde_json::from_value(src["raws"].clone()).unwrap())
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut traffic = Traffic::new(&graph, ids, Default::default()).unwrap();
+        let sampler = SpawnSampler::new(
+            &graph,
+            vec![graph.edges()[0].clone()],
+            SpawnKind::Explicit("hatch".into()),
+        )
+        .unwrap();
+        let car = traffic
+            .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
+            .unwrap()
+            .unwrap();
+        let SpawnOutcome::Spawned(id) = traffic
+            .admit_vehicle(
+                &graph,
+                car,
+                &mut |_| true,
+                &mut || 0.5,
+                sop_core::crowd::Wardrobe::default(),
+            )
+            .unwrap()
+        else {
+            panic!("road constructor")
+        };
+        let mut v = traffic.detach_after_body_contact(id).unwrap();
+        v.support.level = Some(0);
+        v.car.external_motion = Some(ExternalMotion {
+            owner: 3,
+            sequence: 1440,
+            linear_velocity: [0.; 3],
+            angular_velocity: [0.; 3],
+            wheel_rotation: [0.; 4],
+            wheel_steering: [0.; 4],
+            wheel_contact: [true; 4],
+            suspension_length: [0.04; 4],
+            up: 1.,
+            sleeping: true,
+            wheel_count: 4,
+        });
+        assert!(!eligible(&v));
+        assert!(v.complete_source_contact_release());
+        assert!(eligible(&v));
+        v.car.damage = 35.;
+        assert!(!eligible(&v));
+        v.car.damage = 0.;
+        v.car.external_motion.as_mut().unwrap().wheel_contact[3] = false;
+        assert!(!eligible(&v));
+        v.car.external_motion.as_mut().unwrap().wheel_contact[3] = true;
+        v.support.level = Some(1);
+        assert!(!eligible(&v));
+        v.support.level = Some(0);
+        v.car.burnt = Some(true);
+        assert!(!eligible(&v));
+        v.car.burnt = None;
+        assert!(eligible(&v));
+        v.fire_driver_departed();
+        assert!(!eligible(&v));
+    }
+}

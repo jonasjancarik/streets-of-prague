@@ -531,7 +531,13 @@ the leading section against both the road surface and the car pose. It
 allows for the cab length, a 14% slope ahead and a 45 cm margin. A
 vehicle on a clearly separate deck is recorded as `otherDeck`. Missing
 data, loose bodies and uncertain clearances retain the ordinary braking
-checks. This filter has no effect on the live traffic or physics. A private
+checks. This filter has no effect on the live traffic or physics.
+When two opposing streams cross a few metres apart, the driver remembers
+both approaches and holds outside the near lane until both are clear
+for 1.6 seconds. On the curved approach to Slánská, stopping behind a
+taxi on the far side previously left the middle car across the turn
+needed by the head of the same queue. A `box` observation records the
+two positions and the last conflict on the game clock. A private
 `pilot.jsonl` records stops, passenger loads, energy, nearby vehicles
 and incidents. During a long hold, `queue` records identify the walkers
 within each stopped tram's first clearance probe on its own route. They

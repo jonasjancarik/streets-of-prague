@@ -48,6 +48,24 @@ plane the centre advanced 15.003 m for a 15 m request, with 8 mm lateral
 drift. This test isolates tyres and controls. A city intersection also
 depends on live traffic, road coverage and physical obstacles.
 
+In a streamed city with tram physics, a stopped tram 17 m or less from
+a lightly damaged vehicle can prompt [its seated driver to finish crossing](../rust/crates/sop-native/src/native_tram_clearance.rs).
+The four-second wait advances only on accepted 60 Hz steps. The driver
+has to be at rest, upright on four wheels, at street level, below 35
+damage and across that tram’s booked path. A parked origin, empty seat,
+burnt body or an existing controller request excludes the vehicle.
+One driver at a time may try a straight exit up to 18 m. Before starting,
+the driver checks approaching trams on their actual routes. The remaining
+road must be resident, paved and clear of obstacles. Another road user
+entering the corridor interrupts the 0.9 m/s crawl request. The seated
+driver then brakes. The same city identity, vehicle, damage and wheel
+solver remain in control. This behaviour applies during ordinary play
+as well as during diagnostics. The thresholds are game estimates.
+The status field `trams.runtime.rail_clearance` records the reaction
+timer and the original crossing if the driver has committed to it.
+A parallel pile-up, serious damage or no usable exit can leave a
+genuine obstruction in place.
+
 The [Slánská regression](../rust/crates/sop-physics/src/engine/parking_brake.rs)
 uses a 7% hill in both directions with 1.3% crossfall. With only engine drag
 the test hatchback rolls about 14.8 m in ten seconds. With the brake applied
