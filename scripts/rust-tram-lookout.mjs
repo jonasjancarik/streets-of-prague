@@ -309,6 +309,16 @@ export function lookout(pts,clearance=null){
         // we should still be close enough to be in the driver's view.
         const headOn=junction && !rider && parallel<-.92 &&
           Math.abs(left)<1.9 && forward<.3;
+        // On a bend the nearest rail segment can already point across
+        // a driver facing the cab. Leave the corner open while the car
+        // is on the swept track. Moving up to the bumper here blocks its
+        // only exit as soon as the car starts turning across the rails.
+        const cabAxis=junction && !heavy && !rider && !c.loose &&
+          parallel<-.3 && parallel>=-.92 && forward<.3 && Math.abs(left)<radius &&
+          road.find(q=>q.start+q.d>=front-3);
+        const facingCab=cabAxis &&
+          Math.abs(cabAxis.fx*p.fy-cabAxis.fy*p.fx)>.33 &&
+          Math.cos(c.h)*cabAxis.fx+Math.sin(c.h)*cabAxis.fy<-.85;
         // A long vehicle can be stationary in the near lane, then cross
       // diagonally towards the cab. Reserve the distance it will close
       // before its tail clears our side. Otherwise it can swing into a
@@ -316,7 +326,7 @@ export function lookout(pts,clearance=null){
       const diagonal=junction && heavy && parallel<-.22 && parallel>-.92;
       const through=diagonal ? Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy) : 0;
       const advance=diagonal ? -parallel*Math.max(0,radius+.12-through*left)/sin : 0;
-      const buffer=headOn?11:2.7+Math.min(10.2,advance);
+      const buffer=headOn||facingCab?11:2.7+Math.min(10.2,advance);
         const remaining=Math.max(0,gap-buffer-.5*speed+extra);
         // An oncoming driver turning broadside gradually ceases to
         // close head-on. A binary heading threshold pumps the brake.

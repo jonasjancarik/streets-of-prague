@@ -183,10 +183,27 @@ test('a braking estate starts to turn across the track at Arbesovo náměstí',(
   }
 });
 
-test('leave the turn off Ohrada clear while a hatch is entering from the right',()=>{
-  const scan=lookout([[191.52,3420.3],[187.04,3418.47],[184.96,3417.27],
+const ohradaCorner=lookout([[191.52,3420.3],[187.04,3418.47],[184.96,3417.27],
     [181.84,3414.95],[180.24,3413.46],[177.28,3409.96],[174.63,3405.45],
     [173.63,3403.07],[172.57,3399.26],[172.12,3396.33],[172,3393.01]]);
+
+test('leave the oncoming SUV space to cross the bend between Ohrada and Biskupcova',()=>{
+  const suv={...car,id:{slot:51,generation:9},class:'suv',x:177.87,y:3407.83,
+    h:.108,vx:0,vy:0,braking:true};
+  const scan=(front,speed,obs={})=>ohradaCorner(front,speed,[{...suv,...obs}],
+    -.0126,0,43950,[],true,null,{clock:0,last:null});
+  const stopped=scan(9.95,0);
+  assert(stopped.cars[0].parallel>-.7 && stopped.cars[0].conflicting);
+  assert.equal(stopped.limit,0);
+  assert.equal(scan(9.95,2.17).limit,0);
+  assert(!stopped.emergency);
+  assert(scan(0,0).limit>0);
+  assert(scan(9.95,0,{x:176.64,y:3421.26,h:1.75}).limit>0);
+  assert(scan(9.95,0,{loose:true}).limit>0);
+});
+
+test('leave the turn off Ohrada clear while a hatch is entering from the right',()=>{
+  const scan=ohradaCorner;
   const first={...car,x:155.421,y:3412.316,h:-.853,vx:3.67,vy:-3.37,angular_velocity:.452};
   const next={...first,x:160.636,y:3409.519,h:-.364,vx:4.762,vy:-1.410,angular_velocity:.313};
   const read=(x,speed,c)=>scan(x,speed,[c],-.0126,0,43950,[],true,null,{clock:0,last:null});
