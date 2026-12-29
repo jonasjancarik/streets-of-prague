@@ -50,16 +50,24 @@ export function routeSurvey(pts,trace) {
     return pts[lo].map((x,i)=>x+u*(pts[hi][i]-x));
   }
   const road=new Set(),walk=new Set(),yielded=new Set();
-  const stats={maxOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0};
+  const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0};
   const observe=(s,front,vehicle,frame)=>{
     for(let i=0;i<3;i++){
       const centre=front-15.55+(i-1)*10.45;
-      const [x0,y0]=point(centre-3.5),[x1,y1]=point(centre+3.5);
+      // Traffic freezes rail bodies before the service advances. The
+      // published 60 Hz driver tick then travels exactly speed * dt.
+      // Compare both positions with the diagram at their own times.
+      const prior=centre-vehicle.speed/60;
+      const [x0,y0]=point(prior-3.5),[x1,y1]=point(prior+3.5);
+      const [u0,v0]=point(centre-3.5),[u1,v1]=point(centre+3.5);
+      const p=vehicle.parts[i];
+      const actor=Math.hypot(p.x-(u0+u1)/2,p.y-(v0+v1)/2);
       const [x,,z]=frame.parts[i].matrix[3];
       const offset=Math.hypot(x-(x0+x1)/2,z+(y0+y1)/2);
-      assert(Number.isFinite(offset),'invalid rail position');
+      assert(Number.isFinite(offset)&&Number.isFinite(actor),'invalid rail position');
+      stats.maxActorOffset=Math.max(stats.maxActorOffset,actor);
       stats.maxOffset=Math.max(stats.maxOffset,offset);
-      if(offset>.10 && stats.mismatch++<12)trace('check-path',{front,i,offset,halt:vehicle.halt});
+      if(Math.max(actor,offset)>.10 && stats.mismatch++<12)trace('check-path',{front,i,actor,offset,halt:vehicle.halt});
     }
     const [x,y]=point(front);
     for(const head of s.signal_heads?.instances??[]){

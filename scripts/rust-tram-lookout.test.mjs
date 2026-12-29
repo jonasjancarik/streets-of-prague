@@ -337,9 +337,11 @@ test('measure all six bogies through the loop origin and count roadside heads on
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
   const parts=[26,15.55,5.1].map(y=>({matrix:[[],[],[],[0,6,-y]]}));
+  const tram={wait_for:0,halt:0,speed:12,parts:[26,15.55,5.1].map(y=>({x:0,y:y-.2}))};
   const signal=(key,walk,z)=>({key,walk,root:[[],[],[],[1,2,z]]});
   const state={streaming:{failed:0},signal_heads:{instances:[signal(4,false,4),signal(5,true,15),signal(6,false,29)]}};
-  for(let i=0;i<2;i++)path.observe(state,0,{wait_for:0,halt:0},{parts});
+  for(let i=0;i<2;i++)path.observe(state,.2,tram,{parts});
+  assert(path.stats.maxActorOffset<1e-8);
   assert(path.stats.maxOffset<1e-8);
   assert.equal(path.stats.roadHeads,1);
   assert.equal(path.stats.walkHeads,1);
@@ -347,7 +349,7 @@ test('measure all six bogies through the loop origin and count roadside heads on
   assert.equal(flags.length,0);
   parts[1].matrix[3][0]+=.4;
   state.streaming.failed=1;
-  path.observe(state,0,{wait_for:null,halt:0},{parts});
+  path.observe(state,.2,{...tram,wait_for:null},{parts});
   assert.equal(path.stats.maxOffset,.4);
   assert.equal(path.stats.streamFailures,1);
   assert.equal(path.stats.mismatch,1);

@@ -231,7 +231,28 @@ try{
    assert(child.exitCode===null&&!child.killed);
    return send(cmd,port);
  };
- const {step}=fixedStepper({call,validate:validateReadinessFaults,fast:true});
+ const runner=fixedStepper({call,validate:validateReadinessFaults,fast:true});
+ // Preserve one small readiness witness if a world query is repeatedly
+ // deferred. Neither retry a game command nor extend the idle timeout.
+ let stalledAt=0,lastWrite=0;
+ const onReply=s=>{
+   if(s.batch?.completed || !['ground','preparing'].includes(s.batch?.reason)){stalledAt=0;return;}
+   const now=Date.now();
+   if(!stalledAt)stalledAt=now;
+   if(now-stalledAt<1800 || now-lastWrite<3000)return;
+   lastWrite=now;
+   const r=s.trams?.runtime,p=s.physics;
+   const witness={
+     clock:s.progress?.clock,delay_ms:now-stalledAt,reason:s.batch?.reason,streaming:s.streaming,
+     ground:s.ground_ready,position:s.game?.walker,stage:r?.trip?.phase,halt:r?.trip?.halt,
+     vehicle:r?.actors?.find(a=>a.rider),hold:r?.physics?.hold,waiting_at:r?.physics?.waiting_at,
+     consumer:p?.r2_consumer_wait,trunk:p?.r2_unsupported_trunk,region:p?.source_consumer_support,
+     upgrade:p?.io?.upgrade?.wait,admission:p?.io?.cpu_admission,world:p?.world_ready,
+     trams:s.trams?.hold,pictures:r?.pictures?.missing
+   };
+   writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
+ };
+ const step=card?(input,count)=>runner.step(input,count,{onReply}):runner.step;
  if(!card){
   for(;;){
     const s=validateReadinessFaults(await call({op:'status'}));
@@ -295,6 +316,8 @@ try{
      survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly:false,routeOnly,wetNight,working});
    }
    report=await session.results(id,again);
+   const {completed,simulated_seconds,step_wall_ms,wait_reasons}=runner.stats;
+   report.steps={completed,simulated_seconds,step_wall_ms,wait_reasons};
    if(survey){
      report.track=survey.track;
      report.calls.forEach((c,i)=>Object.assign(c,survey.platforms[i]));
