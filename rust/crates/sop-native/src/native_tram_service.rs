@@ -300,7 +300,7 @@ impl State {
             let c=v.station+model.length/2.-spec.front-spec.length/2.;let a=self.service.path_at(v,c+spec.pivot);let b=self.service.path_at(v,c-spec.pivot);let xy=[(a.x+b.x)/2.,(a.y+b.y)/2.];
             if [xy,[a.x,a.y],[b.x,b.y]].into_iter().any(|p|!world.ready(p[0],p[1])){return Ok(None);}
             let mut support=self.pictures.support(v.id,2).unwrap_or_default();support.track_tram(world,xy[0],xy[1]);
-            let hf=support.sample(world,a.x,a.y);let hb=support.sample(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
+            let hf=support.sample_bogie(world,a.x,a.y);let hb=support.sample_bogie(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
             let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
             let at=if v.manual.as_ref().is_some_and(|d|d.t15.is_some()){
                 use sop_render::tram_service::cab::view;

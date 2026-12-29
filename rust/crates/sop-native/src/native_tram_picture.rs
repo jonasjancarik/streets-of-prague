@@ -355,8 +355,8 @@ impl Pictures {
                 }
                 let s = &mut row.support[support_index];
                 s.track_tram(world, xy[0], xy[1]);
-                let hf = s.sample(world,a.x,a.y);
-                let hb = s.sample(world,b.x,b.y);
+                let hf = s.sample_bogie(world,a.x,a.y);
+                let hb = s.sample_bogie(world,b.x,b.y);
                 ensure!(
                     [hf, hb].into_iter().all(f64::is_finite),
                     "tram actual bogie height unavailable"

@@ -24,6 +24,33 @@ pub(crate) fn project_cell(world:&(impl Ground + ?Sized),x:f64,y:f64)->Option<u8
 mod cold_cell_tests{
     use super::*;
     #[test]
+    fn only_a_bogie_follows_reachable_rails_into_the_portal() {
+        struct Portal;
+        impl Ground for Portal {
+            fn ready(&self, _: f64, _: f64) -> bool { true }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, x: f64, _: f64) -> f64 { if x > 0. { 19.3 } else { 18. } }
+            fn tram_level(&self, x: f64, _: f64) -> Option<i32> {
+                Some(if x > 0. { -1 } else { 0 })
+            }
+            fn level_height(&self, x: f64, y: f64, l: i32) -> f64 {
+                match l {
+                    -1 if y == 0. => 18.05,
+                    -1 if y == 1. => 13.,
+                    0 => self.height(x, y),
+                    _ => f64::NAN,
+                }
+            }
+        }
+        let mut s = Support::default();
+        assert_eq!(s.track_tram(&Portal, 0., 0.), 0);
+        assert_eq!(s.sample(&Portal, 3.5, 0.), 19.3);
+        assert_eq!(s.sample_bogie(&Portal, 3.5, 0.), 18.05);
+        assert_eq!(s.sample_bogie(&Portal, 3.5, 1.), 19.3);
+        assert_eq!(s.sample_bogie(&Portal, 3.5, 2.), 19.3);
+        assert_eq!(s.sample_bogie(&Portal, -3.5, 0.), 18.);
+    }
+    #[test]
     fn tram_retries_until_surveyed_then_reacquires_after_jump() {
         struct Deck(std::cell::Cell<u32>);
         impl Ground for Deck {
@@ -292,6 +319,24 @@ pub fn surface_near(world:&impl Ground,x:f64,y:f64,level:i32,near:Option<f64>)->
 impl Support {
     pub fn sample(&self,world:&impl Ground,x:f64,y:f64)->f64 {
         surface_near(world,x,y,self.level.unwrap_or(0),self.height.filter(|_|!self.grounded))
+    }
+    /// One end of a car can already be through a tunnel mouth while its
+    /// centre is still on the open track. The bank over the portal can
+    /// be within CLIMB of the centre height, so a generic offset sample
+    /// would climb that bank. Prefer a surveyed, reachable rail floor
+    /// here only. A road over a deep bore still stays on its own level.
+    pub fn sample_bogie(&self, world: &impl Ground, x: f64, y: f64) -> f64 {
+        if self.on_rails && self.level == Some(0)
+            && let Some(z) = self.height
+            && let Some(l) = world.tram_level(x, y)
+            && l < 0
+        {
+            let h = world.level_height(x, y, l);
+            if (h - z).abs() < CLIMB {
+                return h;
+            }
+        }
+        self.sample(world, x, y)
     }
     /// Source teleportTo clears level/_tx before awaiting real World readiness.
     /// Other hints/retained height are not fabricated or replaced by ground0.

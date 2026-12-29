@@ -80,7 +80,7 @@ impl Physics{
                     }
                 }
                 supports[part].track_tram(world,p.x,p.y);
-                let hf=supports[part].sample(world,a.x,a.y);let hb=supports[part].sample(world,b.x,b.y);
+                let hf=supports[part].sample_bogie(world,a.x,a.y);let hb=supports[part].sample_bogie(world,b.x,b.y);
                 if ![hf,hb].into_iter().all(f64::is_finite){self.hold=Some("actual_tram_bogie_height");return Ok(self.hold);}
                 let pitch=(hf-hb).atan2(2.*pivot);
                 let matrix=glam::DMat4::from_translation(glam::dvec3(p.x,(hf+hb)/2.,-p.y))*glam::DMat4::from_rotation_y(p.angle)*glam::DMat4::from_rotation_z(pitch);
