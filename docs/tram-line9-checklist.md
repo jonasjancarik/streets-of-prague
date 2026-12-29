@@ -49,6 +49,12 @@ Při každé zkoušce se porovnaly původní bajty automaticky uložené hry př
 | `--line9=back --early --again` | Na Spojovací se řidič vzdal služby ještě před prvním otevřením, gamepadem prolistoval výkaz a znovu nastoupil do stojícího vozu na výchozím nástupišti. |
 | `--line9=out --miss` | Po opakovaném otevření v Řepích, projetí Blatin a předání na Slánské výkaz uváděl dvě obsloužená zastavení a jedno vynechané. Hráč pokračoval pěšky. Stejná 15T s automatickým řidičem se rozjela k další zastávce. |
 
+### Stav kabiny při přechodu na celé jízdy
+
+- **Hotové pro službu** jsou tvar a materiály pultu, ruční řadič, výškově stavitelná podnožka s pedály, sedadlo, sluneční clona, pravé madlo a vysílačka. Fungují jízdní displej EMA, terminál APEX, dveřní skupina včetně výstrahy, osvětlení, stěrače, topení, ovládání výhybek a jejich kontrolky. Jde o herní model sériové 15T s [přehledem zdrojů a odhadů](tram-15t-references.md).
+- **Hotová a ověřená ve hře** jsou obě živá zrcátka, pohled do každého z nich a zpět, seřízení skel, déšť a vyhřívání. Ve dne i za deště v noci prošla kontrola 108 ovladačů, osmi kamer a návratu z kabiny. Test potvrzuje reakce ve hře. Funkce bez doloženého podkladu zůstávají omezené.
+- **Rozpracované a pozastavené** jsou poslední úpravy roztečí, obrub, popisků a kontrolek čtyř dveřních tlačítek podle snímku U5. V testu podle detailu U5 se průměrná kvadratická odchylka středů snížila z 23,1 na 4,6 px. U 46 bodů v širších záběrech mírně stoupla z 13,71 na 13,99 px. Dosavadní herní zkoušky předcházejí této úpravě. Význam neoznačeného zeleného prvku pod volbou zrcátek zůstává nedoložený. Rozměry podle fotografií a doby odezvy nejsou výrobní údaje.
+
 ### Kontrola kabiny a předání
 
 Obě zkoušky proběhly přes [diagnostickou frontu](../scripts/game-lock.mjs) při rozlišení 1920 × 1200 s vysokou kvalitou grafiky. Kontrolují i pohled chodce a běžný pohled shora.
