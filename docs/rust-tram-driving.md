@@ -712,6 +712,44 @@ traffic on a Core Ultra 5 225F, GeForce RTX 5060 Ti 16 GB and 32 GB RAM.
 All component costs are wall milliseconds per completed step, including
 the cost of retries. The 10× target allows 1.667 ms for the entire step.
 
+### Between-stop replies and memory pressure
+
+A driving command still completes the normal 60 Hz callbacks. Only a
+successful between-stop reply in an ordinary headless run may use the
+smaller projection. The driver receives the active road traffic,
+positions and levels of the crowd, every tram and the sealed transforms
+of its sections. The unused tail of each tram's contact array is omitted.
+A failed validation restores the full crowd and physics reports. Recording,
+paired checks, departure controls and exchanges use the regular responses.
+The transit clock is read directly from the tram owner even during a
+partial frame. Asking for the bus, ferry and funicular times no longer
+serializes the fleet three more times.
+
+Two early runs with the smaller crowd replies (before the clock and
+physics changes) illustrate how much the section of line matters.
+
+| From | Last call | Steps | Simulated s | Elapsed s | Multiple | Outer ms/step | Local run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Spojovací | Václavské náměstí | 93,457 | 1,557.617 | 735.178 | 2.119 | 0.813 | `1798553236153-15324` |
+| Sídliště Řepy | Poštovka | 61,695 | 1,028.250 | 356.337 | 2.886 | 0.723 | `1798553332914-35296` |
+
+Both runs presented zero frames. The first reached 16 calls but the
+first door remained obstructed on call 16. The second stopped waiting
+for CPU tile (35, 56) before Kotlářka. The OS reported 2.65 GiB available
+and the memory policy had a pending smaller budget. A single headless
+sample in each drive used about 2,100 MiB of dedicated GPU memory, with
+1–2% peak engine usage at the time of sampling. Process working sets
+reached 5,210 MiB and 4,586 MiB respectively by those observations.
+Neither row measures a full trip or a controlled before/after comparison.
+
+The paired Slánská check in `1798553487144-35316` and
+`1798555427124-35316` matched all sampled motion and input hashes up to
+and including step 9,160. Command 581 then reported 64 vs 74 streamed
+tiles, a different navigation revision and different memory charges for
+walking and police routing. This fails the comparison even though the
+simulated poses still match. The clock used for OS memory samples is
+wall time. A concurrent build can affect the two runs differently.
+
 ### Checking a standing-tree contact refusal
 
 A finished run keeps the most expensive sampled query in
