@@ -131,11 +131,13 @@ const root=resolve(import.meta.dirname,'..');
 const deskOnly=process.argv.includes('--desk');
 const hd=process.argv.includes('--hd');
 const wetNight=process.argv.includes('--wet-night');
+const afternoon=process.argv.includes('--afternoon');
 const sun=process.argv.includes('--summer-light');
 assert(!sun || (deskOnly&&!wetNight),'--summer-light requires --desk without --wet-night');
 const clean=process.argv.includes('--clean');
 const decisions=process.argv.includes('--decisions');
 const card=process.argv.find(a=>a.startsWith('--line9='));
+assert(!afternoon||card&&!wetNight,'--afternoon selects a dry line 9 working at 16:30');
 const probe=process.argv.find(a=>a.startsWith('--menu-check='));
 const menuCheck=probe?.slice('--menu-check='.length);
 const live=process.argv.includes('--live-pilot');
@@ -177,9 +179,9 @@ if(observeOnly){
  if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
  if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
 }
-const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--live-pilot','--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--live-pilot','--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--afternoon','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--live-pilot|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--live-pilot|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--afternoon|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -211,7 +213,7 @@ if(card){
  // start coordinates, test time, traffic placement or actor injection.
  if(prior)copyFileSync(prior.slice('--prior='.length),dest);
  const line=network.find(l=>l.ref==='9');
- working={...schedule(line,direction),miss,network};
+ working={...schedule(line,direction),miss,network,afternoon};
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
@@ -324,7 +326,7 @@ try{
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
  connected=true;
  const audit=parity?auditRun({out,from,observations,witness:witness?Number(witness.slice(10)):null,scenario:{
-   bank:basename(resolve(bank)),direction,early,miss,again,wetNight,graphics,hd,
+   bank:basename(resolve(bank)),direction,early,miss,again,wetNight,...(afternoon?{afternoon}:{}),graphics,hd,
    prior:prior?createHash('sha256').update(readFileSync(dest)).digest('hex'):null,
    timetable:createHash('sha256').update(readFileSync(resolve(bank,'praha_now','lines.json'))).digest('hex'),
  }}):null;
@@ -553,7 +555,7 @@ try{
    // outside the completed duty and paired comparison files.
    try{
      const failure=String(error.message).split('\n')[0].slice(0,240);
-     const timing={incomplete:true,direction,wetNight,failure,driving:readClock(),binary_sha256,traffic_holds:holds?.summary()};
+     const timing={incomplete:true,direction,wetNight,afternoon,failure,driving:readClock(),binary_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
    }catch(logError){console.warn('Incomplete timing unavailable',logError.message);}
  }

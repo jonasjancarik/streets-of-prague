@@ -269,7 +269,7 @@ export function railProfile(id,trace,pts){
   return {observe,stats};
 }
 
-export function dutySession({call,out,profile,first,stops,wetNight,early,miss,deskOnly=false,menuCheck=null,missing=null,synchronized=false}){
+export function dutySession({call,out,profile,first,stops,wetNight,afternoon=false,early,miss,deskOnly=false,menuCheck=null,missing=null,synchronized=false}){
   const readAuto=()=>{
     const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json');
     return existsSync(file)?readFileSync(file):null;
@@ -351,11 +351,12 @@ export function dutySession({call,out,profile,first,stops,wetNight,early,miss,de
     assert(s.start_screen.departure);
     if(first)await choose('language',/^English$/);
     await choose('direction',first?/^Sídliště Řepy$/:/^Spojovací$/);
-    await choose('departure',wetNight?/^22:30$/:/^08:05$/);
+    await choose('departure',wetNight?/^22:30$/:afternoon?/^16:30$/:/^08:05$/);
     await choose('season',/^(Summer|Léto)$/);
     await choose('weather',wetNight?/^(Rain|Déšť)$/:/^(Clear|Jasno)$/);
     await select('go');
     const dep=s.start_screen.departure;
+    assert.equal(dep.minute,wetNight?1350:afternoon?990:485);
     await shot(repeat?'next-working':'roster');
     s=menuCheck?await action('activate'):await ui.item('start',0);
     if(s.start_screen.screen.beta)s=await action('activate');
