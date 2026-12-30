@@ -3,6 +3,118 @@ use serde_json::{Value, json};
 use sop_core::{network::*, routing::*};
 use std::{cell::Cell, sync::Arc};
 
+#[test]
+fn opletalova_does_not_send_an_ordinary_driver_around_the_tram_stop_to_turn_back() {
+    // Mapped lane paths at Senovazne namesti. The first and last
+    // tangents differ by 2.38 rad, the connector tangents by 2.54.
+    let road = |a: u8, b: u8, name: &str, pts: &[[f64; 2]]| {
+        serde_json::from_value::<RawStreetEdge>(json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(), "name":name,
+            "hw":"secondary", "oneway":true, "lanes":1, "width":3.75, "pts":pts
+        })).unwrap()
+    };
+    let approach = road(0, 1, "Opletalova", &[
+        [-2212.856,2940.985], [-2211.916,2948.306], [-2211.705,2950.002],
+    ]);
+    let back = road(1, 2, "Opletalova", &[
+        [-2210.369,2946.686], [-2211.941,2945.389], [-2214.416,2942.641],
+        [-2217.4,2939.925], [-2220.424,2937.186],
+    ]);
+    let onward = road(1, 3, "Senovazne namesti", &[
+        [-2212.818,2956.112], [-2217.037,2956.249], [-2225.2,2956.5],
+    ]);
+    let mut g = DriveGraph::default();
+    let _roads = g.add_batch(vec![approach, back]).unwrap();
+    let pick = |g: &DriveGraph, lean| {
+        g.next_edge(&g.edges()[0], 0., false, lean).unwrap().unwrap().raw().id.clone()
+    };
+    assert_eq!(pick(&g, true), "1>2");
+    let _exit = g.add_batch(vec![onward]).unwrap();
+    assert_eq!(pick(&g, false), "1>2");
+    assert_eq!(pick(&g, true), "1>3");
+}
+
+#[test]
+fn shared_dead_end_uses_the_current_exits_and_keeps_a_sole_continuation() {
+    struct Tracks { parallel: bool }
+    impl sop_core::play::Ground for Tracks {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn crossing_rail(&self, x: f64, _: f64, level: i32, along: [f64; 2]) -> bool {
+            level == 0 && x > 34. && (self.parallel == (along[1].abs() > 0.9))
+        }
+    }
+
+    let node = [[0., 0.], [20., 0.], [40., 0.], [20., -20.], [60., 0.]];
+    let road = |a: usize, b: usize| {
+        serde_json::from_value::<RawStreetEdge>(json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+            "hw":"residential", "lanes":2, "width":7., "pts":[node[a],node[b]]
+        })).unwrap()
+    };
+    let mut g = DriveGraph::default();
+    let streets = g.add_batch(vec![road(0, 1), road(1, 2), road(2, 1)]).unwrap();
+    let approach = &streets.edges()[0];
+    let choice = |g: &DriveGraph| g.next_edge(approach, 0., false, true).unwrap().unwrap().raw().id.clone();
+    let exit = g.add_batch(vec![road(1, 3)]).unwrap();
+    streets.record_shared_lanes(&Tracks { parallel: false });
+    assert_eq!(choice(&g), "1>2");
+    streets.record_shared_lanes(&Tracks { parallel: true });
+    assert_eq!(choice(&g), "1>3");
+    let onward = g.add_batch(vec![road(2, 4)]).unwrap();
+    assert_eq!(choice(&g), "1>2");
+    drop(g.release(onward).unwrap());
+    assert_eq!(choice(&g), "1>3");
+    drop(g.release(exit).unwrap());
+    assert_eq!(choice(&g), "1>2");
+}
+
+#[test]
+fn ordinary_driver_leaves_the_spojovaci_triangle_when_an_exit_is_available() {
+    let node = [
+        [2333.81, 3586.95],
+        [2322.69, 3587.91],
+        [2329.36, 3580.33],
+        [2334.01, 3576.18],
+    ];
+    let road = |a: usize, b: usize| {
+        serde_json::from_value::<RawStreetEdge>(json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+            "hw":"secondary", "oneway":true, "lanes":1, "width":3.75, "pts":[node[a],node[b]]
+        }))
+        .unwrap()
+    };
+    let mut g = DriveGraph::default();
+    let _batch = g.add_batch(vec![road(0, 1), road(1, 2), road(2, 0)]).unwrap();
+    let third = |g: &DriveGraph, main, lean, draw| {
+        let mut random = || draw;
+        let route = Route::new(
+            g,
+            g.edges()[0].clone(),
+            0.,
+            &mut RouteChoice { random: &mut random, pick: None },
+            RouteOptions { main, lean },
+            SearchLimits::default(),
+        )
+        .unwrap();
+        let mut edges = route.legs().iter().filter_map(RouteLeg::edge);
+        edges.nth(2).unwrap().raw().id.clone()
+    };
+    assert_eq!(third(&g, false, true, 0.), "2>0");
+    let mut busway = road(2, 3);
+    busway.hw = "busway".into();
+    let reserved = g.add_batch(vec![busway]).unwrap();
+    assert_eq!(third(&g, false, true, 0.999), "2>0");
+    drop(g.release(reserved).unwrap());
+
+    let _exit = g.add_batch(vec![road(2, 3)]).unwrap();
+    assert_eq!(third(&g, false, false, 0.), "2>0");
+    assert_eq!(third(&g, true, true, 0.), "2>0");
+    for draw in [0., 0.25, 0.999] {
+        assert_eq!(third(&g, false, true, draw), "2>3");
+    }
+}
+
 #[derive(Deserialize)]
 struct Fixture {
     datasets: Vec<Dataset>,

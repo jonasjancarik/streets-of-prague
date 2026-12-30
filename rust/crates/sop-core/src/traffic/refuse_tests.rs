@@ -1,4 +1,46 @@
 use super::*;
+
+#[test]
+fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
+    let edge = |u: i32, v: i32, end: [f64; 2], width: f64, hw: &str| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{u}>{v}"), "u":u.to_string(), "v":v.to_string(),
+            "name": if v == 5 { "Side" } else { "Main" },
+            "hw":hw, "lanes":1, "oneway":true, "width":width,
+            "pts":[[u * 30, 0], end]
+        })).unwrap()
+    };
+    let right = [120., -8.];
+    let back = [112., -5.7]; // Táboritská at the end of the divided road
+    for (end, width, exit, expected) in [
+        (back, 10., Some("residential"), "4>6"),
+        (back, 10., None, "4>5"),
+        (right, 3.75, Some("residential"), "4>6"),
+        (right, 6., Some("residential"), "4>5"),
+        (right, 3.75, Some("busway"), "4>5"),
+        (right, 3.75, None, "4>5"),
+    ] {
+        let mut roads: Vec<_> = (0..4).map(|i| {
+            edge(i, i + 1, [((i + 1) * 30) as f64, 0.], 5., "residential")
+        }).collect();
+        roads.push(edge(4, 5, end, width, "residential"));
+        if let Some(hw) = exit {
+            roads.push(edge(4, 6, [150., 0.], 5., hw));
+        }
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(roads).unwrap();
+        // Exercise both initial choice and extending a round already in motion.
+        for start in [0, 3] {
+            let mut draws = 0;
+            let mut draw = || { draws += 1; 0.1 };
+            let mut route = refuse::new_route(&graph, graph.edges()[start].clone(), 0., &mut draw).unwrap();
+            refuse::advance(&mut route, &graph, 1_000., &mut draw).unwrap();
+            assert_eq!(route.head().raw().id, expected);
+            assert_eq!(draws, 4 - start);
+        }
+    }
+}
+
 fn actual() -> (DriveGraph, DriveBatch, CityIds, Traffic, RefuseCart) {
     let f: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();

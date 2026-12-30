@@ -4,6 +4,61 @@ use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[test]
+fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
+    let street: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",
+        "width":13.5, "lanes":4, "park":["no","no"], "kerb":[11.4,6.75],
+        "pts":[[-465.57,2549.61],[-469.17,2555.72],[-471.01,2558.83],[-474.51,2564.71]],
+        "sourceLane":{
+            "path":[[-456.98,2554.67],[-458.78,2557.72],[-460.59,2560.79],
+                [-462.44,2563.92],[-464.20,2566.87],[-465.95,2569.81]],
+            "middle":4.90203,"offset":9.96453,"width":13.5,"speed":12
+        }
+    })).unwrap();
+    let mut return_way = street.clone();
+    std::mem::swap(&mut return_way.u, &mut return_way.v);
+    return_way.id = "29403188>29527227>0".into();
+    return_way.pts.reverse();
+    return_way.kerb = Some([Some(6.75), Some(11.53)]);
+    let reverse = return_way.source_lane.as_mut().unwrap();
+    reverse.middle *= -1.;
+    reverse.offset = 0.16047;
+    reverse.path = offset_line(&return_way.pts, reverse.offset);
+
+    let mut g = DriveGraph::default();
+    let _batch = g.add_batch(vec![street.clone(), return_way]).unwrap();
+    let bus = &g.edges()[0];
+    let other = &g.edges()[1];
+    assert_eq!(bus.middle(), -other.middle());
+    assert!((bus.lane_offset() + other.lane_offset() - 10.125).abs() < 1e-6);
+    // Keep room for the bus and both pedestrians waiting on the island.
+    let path = bus.path();
+    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49]] {
+        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+    }
+    // The following surveyed link starts on the far side of the junction.
+    let end = path.at(path.length());
+    assert!((end.x + 468.50).hypot(end.y - 2568.34) < 0.5);
+
+    let preserved = |change: fn(&mut RawStreetEdge)| {
+        let mut edge = street.clone();
+        change(&mut edge);
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(vec![edge.clone()]).unwrap();
+        assert_eq!(graph.edges()[0].path().pts(), edge.source_lane.unwrap().path);
+    };
+    preserved(|e| e.oneway = true);
+    preserved(|e| e.bridge = true);
+    preserved(|e| e.kerb = None);
+    preserved(|e| e.pts[0][1] -= 40.);
+    preserved(|e| e.source_lane.as_mut().unwrap().width = Some(12.));
+    preserved(|e| e.source_lane.as_mut().unwrap().kerbs = Some([6.75, 6.75]));
+    preserved(|e| e.source_lane.as_mut().unwrap().speed = 8.);
+    preserved(|e| e.source_lane.as_mut().unwrap().middle = 1.5);
+    preserved(|e| e.park = Some([Some(ParkingOrientation::Parallel), None]));
+}
+
+#[test]
 fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
     let mut g = DriveGraph::default();
     let roads = |v| serde_json::from_value(v).unwrap();

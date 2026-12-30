@@ -178,6 +178,57 @@ impl CityVehicleOwner {
         Ok(())
     }
 }
+// A 9.6 m rigid collection vehicle cannot straighten in a short, single-lane
+// entrance after a square turn (Vodičkova into Palackého) or turn around
+// across a median (Táboritská). Keep the original draw unless the same
+// street also continues straight through the junction.
+fn collection_turn(
+    from: &DriveEdge,
+    chosen: Arc<DriveEdge>,
+    options: &[Arc<DriveEdge>],
+) -> Arc<DriveEdge> {
+    let r = chosen.raw();
+    if !r.oneway || from.raw().name.is_none() {
+        return chosen;
+    }
+    let h = from.path().at(from.path().length()).ang;
+    let tight = r.width <= 4.25 && chosen.path().length() < 9.6
+        && turn_of(h, chosen.path().at(0.).ang).abs() >= 1.1;
+    if !tight && !(from.raw().oneway && turning_loop(from, &chosen)) {
+        return chosen;
+    }
+    options.iter().find(|f| {
+        let road = f.raw();
+        road.name == from.raw().name
+            && f.allows_ordinary(false)
+            && crate::refuse::street(&road.hw, road.bridge, road.tunnel)
+            && turn_of(h, f.path().at(0.).ang).abs() < 0.5
+    }).cloned().unwrap_or(chosen)
+}
+
+pub(super) fn new_route(
+    g: &DriveGraph,
+    edge: Arc<DriveEdge>,
+    station: f64,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Route, NetworkError> {
+    let cursor = std::cell::RefCell::new(random);
+    let mut draw = || (*cursor.borrow_mut())();
+    Route::new_with_checked_pick(
+        g, edge, station,
+        &mut RouteChoice { random: &mut draw, pick: None },
+        RouteOptions { main: false, lean: false },
+        SearchLimits::default(),
+        &mut |from, options| {
+            if options.len() < 2 {
+                return Ok(None);
+            }
+            let chosen = g.next_edge(from, sample(&mut **cursor.borrow_mut())?, false, false)?;
+            Ok(chosen.map(|e| collection_turn(from, e, options)))
+        },
+    )
+}
+
 pub(super) fn advance(
     route: &mut Route,
     g: &DriveGraph,
@@ -193,7 +244,7 @@ pub(super) fn advance(
             random: &mut draw,
             pick: None,
         },
-        &mut |_, options| {
+        &mut |from, options| {
             let street = |e: &&Arc<DriveEdge>| {
                 let r = e.raw();
                 crate::refuse::street(&r.hw, r.bridge, r.tunnel)
@@ -203,7 +254,8 @@ pub(super) fn advance(
                 return Ok(None);
             }
             let at = (sample(&mut **cursor.borrow_mut())? * n as f64).floor() as usize;
-            Ok(options.iter().filter(street).nth(at).cloned())
+            let chosen = options.iter().filter(street).nth(at).cloned();
+            Ok(chosen.map(|e| collection_turn(from, e, options)))
         },
     )
 }

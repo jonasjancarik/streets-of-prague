@@ -419,6 +419,14 @@ pub(crate) const JUNCTION_POINTS: usize = 29;
 const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
 
+// Use the headings of the actual junction connector. The untrimmed
+// ends of a divided road can make a turning loop look like a bend.
+pub(crate) fn turning_loop(from: &DriveEdge, to: &DriveEdge) -> bool {
+    let trim = junction_trim(from, to, false);
+    let incoming = from.path().at(from.path().length() - trim).ang;
+    turn_of(incoming, to.path().at(trim).ang).abs() > SHARP
+}
+
 fn s_bend(out: &mut [Point], p: Point, d: Point, q: Point) {
     let k = distance(q[0] - p[0], q[1] - p[1]) / 2.;
     let c1 = [p[0] + d[0] * k, p[1] + d[1] * k];

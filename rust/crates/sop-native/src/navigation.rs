@@ -604,6 +604,9 @@ impl Navigation {
         })();
         match result {
             Ok(()) => {
+                if let Some(tile) = self.tiles.get(&ticket.tile) {
+                    tile.batches.0.record_shared_lanes(world);
+                }
                 self.receipts.insert(ticket, ticket.tile);
                 self.metadata.clear_error(ticket.tile);
             }

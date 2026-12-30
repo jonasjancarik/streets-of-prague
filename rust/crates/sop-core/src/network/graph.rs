@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
 };
 #[derive(Clone, Copy, Debug)]
@@ -207,6 +207,7 @@ pub struct DriveEdge {
     speed: f64,
     n: EdgeSerial,
     refs: AtomicU32,
+    starts_on_rails: AtomicBool,
     twin: AtomicU64,
     twin_ref: Mutex<Weak<DriveEdge>>,
     owner: Arc<()>,
@@ -295,6 +296,28 @@ pub struct DriveBatch {
 impl DriveBatch {
     pub fn edges(&self) -> &[Arc<DriveEdge>] {
         &self.edges
+    }
+    // The road graph may come from navigation metadata before the actual
+    // tracks load. Remember only positive evidence from the matching map.
+    // Two samples along the lane exclude a single transverse crossing.
+    pub fn record_shared_lanes(&self, ground: &impl crate::play::Ground) {
+        for edge in &self.edges {
+            let r = edge.raw();
+            if r.oneway || r.bridge || r.tunnel || r.level.unwrap_or(0) != 0
+                || r.levels.is_some() || r.deck.is_some() || edge.path.length() < 6.
+                || edge.starts_on_rails.load(Relaxed)
+            {
+                continue;
+            }
+            if [1., 5.].into_iter().all(|d| {
+                let p = edge.path.at(d);
+                let (s, c) = p.ang.sin_cos();
+                ground.crossing_rail(p.x, p.y, 0, [-s, c])
+                    && !ground.crossing_rail(p.x, p.y, 0, [c, s])
+            }) {
+                edge.starts_on_rails.store(true, Relaxed);
+            }
+        }
     }
     /// Conservative owned receipt/edge charge, including repeated references.
     /// Edge leases remain charged until their actual final Arc is dropped.
@@ -515,8 +538,11 @@ impl DriveGraph {
     pub fn outgoing(&self, node: &str) -> &[Arc<DriveEdge>] {
         self.out.get(node).map_or(&[], Vec::as_slice)
     }
-    pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
+    pub fn add_batch(&mut self, mut list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
         validate(&list, self.budget.0.limits, false)?;
+        for e in &mut list {
+            lanes::check_junction_middle(e);
+        }
         let receipt = self.budget.acquire(
             0,
             0,
@@ -573,6 +599,7 @@ impl DriveGraph {
                     speed,
                     n,
                     refs: AtomicU32::new(0),
+                    starts_on_rails: AtomicBool::new(false),
                     twin: AtomicU64::new(0),
                     twin_ref: Mutex::new(Weak::new()),
                     owner: self.owner.clone(),
@@ -654,8 +681,27 @@ impl DriveGraph {
         self.edges.retain(|e| !removed.contains(&e.n));
         Ok(gone)
     }
+    // At Václavské náměstí cars reach a dead end but the tracks carry
+    // on. The connector to the reverse lane would loop through waiting
+    // passengers. Check the live exits as new tiles can add a way out.
+    pub(crate) fn turns_on_rails(&self, e: &DriveEdge) -> bool {
+        matches!(self.outgoing(&e.raw.v), [back]
+            if Some(back.n) == e.twin() && back.starts_on_rails.load(Relaxed))
+    }
+
     pub fn next_edge(
         &self,
+        e: &DriveEdge,
+        random: f64,
+        main: bool,
+        lean: bool,
+    ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
+        self.next_after(None, e, random, main, lean)
+    }
+
+    pub(crate) fn next_after(
+        &self,
+        previous: Option<&DriveEdge>,
         e: &DriveEdge,
         random: f64,
         main: bool,
@@ -680,7 +726,17 @@ impl DriveGraph {
         let onward = |f: &DriveEdge| Some(f.n) != twin && allowed(f);
         let forward = all.iter().filter(|f| onward(f)).take(2).count();
         let end = (forward > 1).then(|| e.path().at(e.path().length()).ang);
-        let wide = |f: &DriveEdge| end.is_some_and(|a| turn_of(a, f.path().at(0.).ang).abs() <= 2.6);
+        let wide = |f: &DriveEdge| end.is_some_and(|a| {
+            if turn_of(a, f.path().at(0.).ang).abs() > 2.6 {
+                return false;
+            }
+            if lean && !main && e.raw.oneway && f.raw.oneway
+                && e.raw.name.is_some() && e.raw.name == f.raw.name
+            {
+                return !turning_loop(e, f);
+            }
+            true
+        });
         let avoid = forward > 1 && all.iter().any(|f| onward(f) && wide(f));
         let candidate = |f: &DriveEdge| onward(f) && (!avoid || wide(f));
         let prefer = main && all.iter().any(|f| candidate(f) && main_road(&f.raw.hw));
@@ -695,14 +751,26 @@ impl DriveGraph {
                 .nth((random * count as f64).floor() as usize)
                 .cloned());
         }
+        // The three short arms of a single junction can form a loop.
+        // At Spojovací this sends ordinary cars back across the same
+        // double track into the path of the departing tram. Prefer an
+        // exit only among the choices already allowed above. Keep the
+        // same random draw and let a sole continuation close the loop.
+        let back = previous.filter(|p| !main && p.path.length() < 12. && e.path.length() < 12.);
+        let loop_back = |f: &DriveEdge| {
+            back.is_some_and(|p| f.raw.v == p.raw.u && f.path.length() < 12.)
+                || (!main && !f.raw.oneway && self.turns_on_rails(f))
+        };
+        let exit = !main && forward > 1 && all.iter().filter(eligible).any(|f| !loop_back(f));
+        let weighted = |f: &&Arc<DriveEdge>| eligible(f) && (!exit || !loop_back(f));
         let total: f64 = all
             .iter()
-            .filter(eligible)
+            .filter(weighted)
             .map(|f| road_weight(&f.raw.hw).sqrt())
             .sum();
         let mut x = random * total;
         let mut last = None;
-        for f in all.iter().filter(eligible) {
+        for f in all.iter().filter(weighted) {
             last = Some(f);
             x -= road_weight(&f.raw.hw).sqrt();
             if x < 0. {

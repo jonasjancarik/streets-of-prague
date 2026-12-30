@@ -777,7 +777,7 @@ impl Traffic {
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
-            if ordinary && !edge.allows_ordinary(bus) {
+            if ordinary && (!edge.allows_ordinary(bus) || (!bus && g.turns_on_rails(&edge))) {
                 continue;
             }
             let lorry = matches!(kind,"truck"|"artic");
@@ -805,6 +805,8 @@ impl Traffic {
             if edge.meets() && station<edge.path().length(){continue;}
             let route=if lorry {
                 lorry::new_route(g,edge.clone(),station,r)?
+            } else if kind == "garbage" && !ordinary {
+                refuse::new_route(g, edge.clone(), station, r)?
             } else {
                 Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
                     RouteOptions{main:bus,lean:ordinary},SearchLimits::default())?

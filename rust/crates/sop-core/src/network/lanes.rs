@@ -75,6 +75,47 @@ impl SurveyLane {
             })
     }
 }
+
+/// At some short junction links the survey has no fitted kerbs and
+/// borrows a centre from a different arm of the junction. At Olšanské
+/// náměstí this shifted both directions by 4.9 m, aiming buses at the
+/// pedestrian island. For a shift larger than a full traffic lane, use
+/// the same paired kerb calculation as an unsurveyed road. Never discard
+/// a measured section, a level transition or a distinct speed limit.
+pub(super) fn check_junction_middle(e: &mut RawStreetEdge) {
+    let Some(lane) = &e.source_lane else { return };
+    if lane.middle.abs() <= 3.5
+        || lane.kerbs.is_some()
+        || lane.rel.is_some()
+        || lane.stretches.is_some()
+        || lane.levels.is_some()
+        || lane.width != Some(e.width)
+        || e.oneway
+        || e.bridge
+        || e.tunnel
+        || e.level.unwrap_or(0) != 0
+        || e.levels.is_some()
+        || e.deck.is_some()
+        || !matches!(e.kerb, Some([Some(_), Some(_)]))
+        || e.park
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|p| p != ParkingOrientation::No)
+        || e.pts
+            .windows(2)
+            .map(|w| distance(w[1][0] - w[0][0], w[1][1] - w[0][1]))
+            .sum::<f64>() > 30.
+    {
+        return;
+    }
+    if let Some(lane) = e.source_lane.take()
+        && lane.speed != drive_speed(e)
+    {
+        e.source_lane = Some(lane);
+    }
+}
+
 pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
     if let Some(lane) = &e.source_lane {
         return lane.middle;
