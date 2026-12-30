@@ -1,0 +1,277 @@
+//! Stream the same surveyed line used by the cab. The driving centre,
+//! bogies, posts and visible steel are four independent producers.
+use super::{AssetSource, Files, MapIndex, PreparedTile, TileBytes, TileId, home, ready};
+use sop_core::{
+    network::{Polyline, project},
+    play::Ground,
+    support::Support,
+    trams::SECTION,
+};
+use sop_world::{
+    render_roles::Role,
+    static_tram::{Kind, Request},
+    tile_job::physics_budget::WorkerBudget,
+};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+type Point = [f64; 2];
+type Triangle = [[f32; 3]; 3];
+type Cell = (i32, i32);
+#[derive(Default)]
+struct Rails {
+    steel: BTreeMap<Cell, Vec<(Triangle, bool)>>,
+    surface: BTreeMap<Cell, Vec<Triangle>>,
+}
+
+fn bin(x: f64) -> i32 {
+    (x / 4.).floor() as i32
+}
+
+fn cells(t: &Triangle, margin: f64, mut add: impl FnMut(Cell)) {
+    let range = |k: usize, sign: f64| {
+        let v = t.map(|p| f64::from(p[k]) * sign);
+        let a = v.into_iter().reduce(f64::min).unwrap();
+        let b = v.into_iter().reduce(f64::max).unwrap();
+        bin(a - margin)..=bin(b + margin)
+    };
+    for i in range(0, 1.) {
+        for j in range(2, -1.) {
+            add((i, j));
+        }
+    }
+}
+
+// A transverse section can intersect steel owned by the adjoining
+// tile. Keep a shoulder on the index to include those triangles.
+fn index_rails(tile: &PreparedTile) -> Rails {
+    let mut rails = Rails::default();
+    let overlay = tile.static_tram.as_ref().unwrap().as_ref().unwrap();
+    for part in &overlay.parts {
+        if !matches!(part.kind, Kind::Rail | Kind::RailHead | Kind::SurveyRail) {
+            continue;
+        }
+        for face in part.indices.as_chunks::<3>().0 {
+            let t = face.map(|i| part.vertices[i as usize].position);
+            let projected = part.kind == Kind::Rail && part.level == 0;
+            cells(&t, 1.25, |cell| {
+                rails.steel.entry(cell).or_default().push((t, projected))
+            });
+        }
+    }
+    for part in tile.chunks.iter() {
+        if !matches!(
+            part.role,
+            Role::GroundBase | Role::GroundOverlay | Role::GroundTread
+        ) {
+            continue;
+        }
+        for face in part.indices.as_chunks::<3>().0 {
+            let t = face.map(|i| part.vertices[i as usize].position);
+            cells(&t, 0., |cell| {
+                rails.surface.entry(cell).or_default().push(t)
+            });
+        }
+    }
+    rails
+}
+
+// Level-zero grooves are projected onto the finished road. Their
+// source vertices can use a coarse off-tile sample at a seam. The
+// receiver triangle supplies the actual height in the native shader.
+fn receiver(rails: &Rails, x: f64, y: f64, h: f64) -> bool {
+    rails
+        .surface
+        .get(&(bin(x), bin(y)))
+        .into_iter()
+        .flatten()
+        .any(|tri| {
+            let [[a, z, b], [c, v, d], [e, w, f]] = tri.map(|p| p.map(f64::from));
+            let (dx, dy) = (x - a, -y - b);
+            let det = (c - a) * (f - b) - (e - a) * (d - b);
+            if det.abs() < 1e-10 {
+                return false;
+            }
+            let l = (dx * (f - b) - dy * (e - a)) / det;
+            let r = (dy * (c - a) - dx * (d - b)) / det;
+            l >= -1e-5
+                && r >= -1e-5
+                && l + r <= 1.00001
+                && (z + l * (v - z) + r * (w - z) - h).abs() < 0.45
+        })
+}
+
+// Intersect the actual triangle edges with a vertical plane across
+// the line. Allow for the surveyed vehicle path cutting inside bends.
+fn check_rails(
+    tiles: &BTreeMap<Cell, (PreparedTile, Rails)>,
+    [x, y]: Point,
+    [u, v]: Point,
+    h: f64,
+    station: f64,
+) {
+    let mut sides = [false; 2];
+    let cell = (bin(x), bin(y));
+    for (_, rails) in tiles.values() {
+        for (t, projected) in rails.steel.get(&cell).into_iter().flatten() {
+            let p = t.map(|[a, z, b]| {
+                let (dx, dy) = (f64::from(a) - x, -f64::from(b) - y);
+                [u * dx + v * dy, v * dx - u * dy, f64::from(z) - h]
+            });
+            for [i, j] in [[0, 1], [1, 2], [2, 0]] {
+                let ([a, l, z], [b, r, w]) = (p[i], p[j]);
+                if a.min(b) > 0.0005 || a.max(b) < -0.0005 || a == b {
+                    continue;
+                }
+                let f = (a / (a - b)).clamp(0., 1.);
+                let d = l + (r - l) * f;
+                if !(0.25..1.25).contains(&d.abs()) || sides[usize::from(d > 0.)] {
+                    continue;
+                }
+                let present = if *projected {
+                    tiles
+                        .values()
+                        .any(|(_, t)| receiver(t, x + v * d, y - u * d, h))
+                } else {
+                    (z + (w - z) * f).abs() < 0.45
+                };
+                if present {
+                    sides[usize::from(d > 0.)] = true;
+                    if sides == [true, true] {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    panic!("missing rail at {station} m ({x},{y}), left/right present {sides:?}");
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let bins = Arc::new(sop_world::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(files.read("street-furniture.json"))?,
+        &ready(files.read("lamps.bin.gz"))?,
+    )?);
+    let routes: serde_json::Value = serde_json::from_slice(&ready(files.read("lines.json"))?)?;
+    let line = routes["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["ref"] == "9")
+        .unwrap();
+    let path = Polyline::new(serde_json::from_value(line["pts"].clone())?).unwrap();
+    let stops = line["stops"].as_array().unwrap();
+    let departure = stops[38][0].as_f64().unwrap();
+    assert_eq!(stops[38][1], "Spojovací");
+    let end = stops.last().unwrap()[0].as_f64().unwrap();
+    let position = |s| {
+        let p = path.at(s);
+        [p.x, p.y]
+    };
+    let load = |(i, j)| -> anyhow::Result<_> {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, TileId(i, j)))?
+            .with_source_ground()
+            .with_ground_spacing(Default::default())?
+            .with_worker_budget(WorkerBudget::Generated)
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_roof_clutter(false)
+            .with_static_tram_request(Request::Requested);
+        ready(bytes.fetch_shell(
+            &files,
+            &index,
+            sop_world::building_shell::Request::Requested,
+        ));
+        ready(bytes.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
+        let tile = bytes.build_r1(
+            index.clone(),
+            Some(sources.clone()),
+            Some(bins.clone()),
+            || false,
+        )?;
+        let w = &tile.world;
+        for post in &w.traffic_signs.get().expect("traffic signs").worker().posts {
+            let p = project(&path, post.x, post.y, 0., end);
+            if p.d >= 1.8 {
+                continue;
+            }
+            let [x, y] = position(p.s);
+            let level = w.tram_level(x, y).unwrap_or(0);
+            let h = w.raw_level_height(x, y, level);
+            assert!(
+                (h - post.z).abs() > 3.5,
+                "post on track in {i}_{j} at {} m, offset {}",
+                p.s,
+                p.d
+            );
+        }
+        let rails = index_rails(&tile);
+        Ok((tile, rails))
+    };
+    let mut tiles = BTreeMap::new();
+    let mut support = Support::default();
+    let mut last: Option<(f64, f64)> = None;
+    let pivot = SECTION / 2. - 1.6;
+    let mut peaks = [[0_f64; 2]; 2];
+    for k in 0..=(end * 4.) as usize {
+        let s = k as f64 / 4.;
+        let [x, y] = position(s);
+        let (a, b) = (position(s + pivot), position(s - pivot));
+        let c = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        let len = dx.hypot(dy);
+        let (u, v) = (dx / len, dy / len);
+        let (i, j) = home(&index, [x, y]);
+        for p in [
+            a,
+            b,
+            c,
+            [x, y],
+            [x + 1.25 * v, y - 1.25 * u],
+            [x - 1.25 * v, y + 1.25 * u],
+        ] {
+            let id = home(&index, p);
+            if !tiles.contains_key(&id) {
+                tiles.retain(|&(m, n): &Cell, _| (m - i).abs() <= 1 && (n - j).abs() <= 1);
+                tiles.insert(id, load(id)?);
+            }
+        }
+        let world = |p| tiles[&home(&index, p)].0.world.as_ref();
+        let level = support.track_tram(world(c), c[0], c[1]);
+        let bogie = |p: Point| support.sample_bogie(world(p), p[0], p[1]);
+        let pitch = (bogie(a) - bogie(b)).atan2(2. * pivot).to_degrees();
+        let w = world([x, y]);
+        let z = w.level_height(x, y, level);
+        let h = if z.is_finite() { z } else { w.ground(x, y) };
+        assert!(
+            pitch.is_finite() && h.is_finite(),
+            "missing support at {s} m"
+        );
+        if let Some((height, angle)) = last {
+            let step = (h - height).abs();
+            let kink = (pitch - angle).abs();
+            assert!(
+                step < 0.06 && kink < 0.5,
+                "step {step} m or pitch change {kink}° at {s} m"
+            );
+            let peak = &mut peaks[usize::from(s >= departure)];
+            *peak = [peak[0].max(step), peak[1].max(kink)];
+        }
+        last = Some((h, pitch));
+        check_rails(&tiles, [x, y], [u, v], h, s);
+    }
+    for (name, length, peak) in [
+        ("Řepy", departure, peaks[0]),
+        ("Spojovací", end - departure, peaks[1]),
+    ] {
+        eprintln!(
+            "Line 9 from {name} for {length:.1} m, max step {:.4} m per 25 cm, max pitch change {:.3}°",
+            peak[0], peak[1]
+        );
+    }
+    Ok(())
+}

@@ -1,4 +1,4 @@
-//! Line 9 streaming regressions at Wilsonova and the Žižkov garden in Ambrožova.
+//! Line 9 track, streaming and scenery regressions.
 //! Uses the same streamed worlds, cooked ground triangles and route as native.
 use sop_world::{
     AssetSource, MapIndex,
@@ -12,6 +12,10 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
+
+#[cfg(feature = "landmark-assets")]
+#[path = "tram_line9_ground/spojovaci.rs"]
+mod spojovaci;
 
 struct Files(PathBuf);
 impl AssetSource for Files {

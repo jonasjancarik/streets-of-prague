@@ -13,7 +13,18 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // Optional moving frames on the same live service. Keep the camera and
  // timing of the normal run unchanged when no moving views were requested.
  const portals=working&&retain?[
-   ...(working.first?[]:[
+   ...(working.first?[
+     ['spojovaci-exit',17565],
+     ['luka-in',17928],
+     ['luka-sign',18062],
+     ['strazni-in',18689],
+     ['strazni-sign',18782],
+     ['ohrada-in',19451],
+     ['olsanska-in',20869],
+     ['bulhar-approach',22839],
+     ['bulhar-viaduct',22870],
+     ['bulhar-exit',22905],
+   ]:[
      ['slanska-west',478],['slanska-hill',573,'overhead'],['slanska-platform',665,'overhead'],['slanska-cab',685],
      ['spalena-in',10297],['spalena-crossing',10318,'overhead'],
    ]),
@@ -25,6 +36,20 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    ['wilsonova-overhead',working.first?23084:11890,'overhead'],
    ...(working.first?[
      ['spalena-in',24538],['spalena-crossing',24561,'overhead'],
+     ['legii-in',25406],
+     ['legii-east',25419],
+     ['legii-west',25750],
+     ['legii-out',25762],
+     ['andel-in',26479],
+     ['klamovka-in',28166],
+     ['kavalirka-in',29998],
+     ['postovka-in',30811],
+     ['golf-in',31460],
+     ['motol-in',32434],
+     ['motol-bend',32582],
+     ['hlusickova-in',33674],
+     ['hlusickova-sign',33788],
+     ['slanska-bend',34599],
    ]:[]),
  ].filter(([name])=>retain.has(name)):[];
  const scan=lookout(track,working?.clearance);
