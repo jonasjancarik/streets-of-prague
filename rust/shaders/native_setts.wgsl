@@ -82,15 +82,34 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
   let split=grazing*smoothstep(.004,.012,span);
   let offset=select(dy,dx,one>two)*(.27*split);
   let dq=rotation*offset;
-  bed=setts_bed(c,setts_laid(q-dq,input.lay),p-offset,trodden,foot);
+  let cut=input.paint_hold;
+  bed=setts_bed(c,setts_at_cut(q-dq,input.lay,cut,-offset,rotation),p-offset,trodden,foot);
   if(split>0.){
-   let b=setts_bed(c,setts_laid(q+dq,input.lay),p+offset,trodden,foot);
+   let b=setts_bed(c,setts_at_cut(q+dq,input.lay,cut,offset,rotation),p+offset,trodden,foot);
    bed=Bed((bed.colour+b.colour)*.5,(bed.slope+b.slope)*.5,(bed.rough+b.rough)*.5,
            (bed.joint+b.joint)*.5,(bed.high+b.high)*.5,(bed.hidden+b.hidden)*.5);
   }
   let lost=grazing*smoothstep(.035,.125,span);
   bed=Bed(mix(bed.colour,c*.76,lost),bed.slope*(1.-lost),mix(bed.rough,.82,lost),
           bed.joint*(1.-lost),mix(bed.high,.5,lost),mix(bed.hidden,1.,lost));
+  // About 18 mm of dark seal against the asphalt, a few millimetres
+  // chipped off the lip and a recessed bedding joint behind the headers.
+  // Integrate over the pixel width across the cut and fade at street zoom.
+  if(cut.w<.24){
+   let normal=vec2(-cut.y,cut.x);
+   let width=max(.002,abs(dot(dx,normal))+abs(dot(dy,normal)));
+   let seen=1.-smoothstep(.018,.075,width);
+   let grit=road_noise(p*84.);
+   let chip=(grit-.5)*.006+(road_noise(p*22.)-.5)*.009;
+   let seal=clamp(.5+(.018+chip-cut.w)/width,0.,1.)*seen;
+   let sand=clamp(.5+(.007-abs(cut.w-.19+chip*.35))/width,0.,1.)*seen;
+   let joint=max(seal,sand);
+   bed.colour=mix(bed.colour,mix(vec3(.092,.077,.061),vec3(.039,.036,.034),seal)*(.8+.4*grit),joint);
+   bed.slope*=1.-joint;
+   bed.high=mix(bed.high,.045,joint);
+   bed.rough=mix(bed.rough,.82-.22*seal,joint);
+   bed.joint=max(joint,bed.joint);
+  }
   c=bed.colour;
  }else{c*=.76;}
  // Sun on the tops outshines the joints from afar; the paving keeps the tone it always had from above.

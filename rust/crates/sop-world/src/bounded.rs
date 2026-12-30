@@ -1243,8 +1243,9 @@ impl World {
                     "pavement_asphalt" => ([146,144,140].map(crate::linear),0.065),
                     _ => (crate::land_use::road_finish(name).map_or([0.30, 0.29, 0.26],|(_,color)|color), 0.045),
                 };
-                for p in ps {
-                    surfaces.push((p, color, lift, name.as_str()));
+                for (i, p) in ps.iter().enumerate() {
+                    let lay = if name == "sett" {tile.metadata.sett_lay(i)} else {None};
+                    surfaces.push((p, color, lift, name.as_str(), lay));
                 }
             }
         }
@@ -1254,7 +1255,7 @@ impl World {
         let mut mesh = captured_ground
             .as_mut()
             .map_or_else(Mesh::default, |g| std::mem::take(&mut g.road));
-        for (p, color, lift, style) in surfaces {
+        for (p, color, lift, style, lay) in surfaces {
             let first = mesh.vertices.len();
             let mut coords = Vec::new();
             let mut holes = Vec::new();
@@ -1283,6 +1284,7 @@ impl World {
                     world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
             }
+            crate::pavement_laying::stamp(&mut mesh.vertices[first..], lay);
             if (crate::land_use::road_finish(style).is_some()||matches!(style,"road"|"pavement"|"pavement_asphalt"|"sett")) && mesh.vertices.len() > first {
                 mesh.materials.try_reserve(1)?;
                 mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:crate::land_use::road_finish(style).map_or(match style {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family) });

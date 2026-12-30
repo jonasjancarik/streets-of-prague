@@ -1844,24 +1844,20 @@ record the measurements, merge decisions and pending landmark asset activation.
   on the pavement stay unlit. (`streetGlassLight` in `src/webgpu/buildings.ts`; the trades
   and colours are `NEON_WORDS` and `SIGN_COLOURS`. The street facade's fragment stage is at
   WebGPU's limit of 12 uniform buffers, so the styles are shader constants.)
-  Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
-  the map's north (`src/laying.ts`). On mosaic paths and pavements, rows follow nearby
-  straight edges at least five metres long, preferring a kerb running alongside.
-  Setts on the carriageway and in tram beds are laid square to the street
-  (`layAlongStreets`), as in Prague: the rows, the unbroken joints, run across the
-  carriageway and the stones are staggered along it. Each triangle takes the direction of the nearest street or tram
-  centre line within 18 m, a curve taken in straight runs that stay within 35 cm of it,
-  so the rows turn at a few seams and meet at a seam where streets join. A carriageway
-  joined to its side streets is one piece, and one direction for all of it came out
-  skewed to every street in it.
-  At bends, adjacent triangles can have different directions with separate texture
-  coordinates so the stones keep their shape. Elsewhere each joined piece takes one direction from
-  its outline (its long sides weigh most; a square grid fits both arms of an L round a block
-  corner), leaving out where the tile's edge cut it. Where pieces meet at an angle their
-  joints meet at a seam. A surface merged across a junction of streets at other than right
-  angles takes a direction between theirs. `node scripts/check-laying.mjs` checks it. Walking
-  routes add no ribbon over a square of the same material; cobbled
-  footways use setts, and island/link routes leave the pavement clear while keeping
+  Rows of granite setts run across the street. All triangles cut from one paving
+  polygon share its direction and pattern, including those split to fit the terrain.
+  Courses can turn at a side street's mouth or across a bend. Adjacent map tiles share
+  a laying direction where the same strip continues. Tram crossings use straight rows.
+  On unlabelled pieces the longer edges of the outline set the direction, ignoring
+  tile boundaries (`sop-world/src/pavement_laying.rs`). At a real asphalt join the
+  stone shader adds a single row of longer stones along the cut and a worn seal about
+  18 mm wide. The detail fades as it becomes smaller than a pixel. When a
+  short painted stripe crosses one of those joins, the full native renderer
+  checks the ground under its vertices. The stripe follows the border stones
+  up to the joint and wears like ordinary road paint on the asphalt side.
+  Generated asphalt repairs stay clear of this row, including where a trench
+  bends or branches. Walking routes add no ribbon over a square of the same
+  material. Cobbled footways use setts, and island/link routes leave the pavement clear while keeping
   real path sections through lawns. A named
   square's outline keeps its mapped lawns and ponds, with real paths through them.
   Surveyed and inferred lawns receive the same treatment; a link paved differently
@@ -3367,14 +3363,43 @@ record the measurements, merge decisions and pending landmark asset activation.
   under such a deck is left out. A street crossing under the deck doesn't count, and
   where OSM has the deck as a bridge only the metres the street on the ground runs along
   it are taken (the streets in the valley under Nuselský most had brought its whole deck
-  down onto the ground). OSM only says what a street is
-  paved with: each part of the surveyed surface takes the paving of the nearest street,
-  and cobbles reach at most 4 m past a cobbled street's kerb (a car park beside it is
-  asphalt). Where a cobbled street meets an asphalt one, the more important street
-  (by OSM's class, asphalt between equals) keeps its paving across the junction, out
-  to the surveyed surface's edge, so the other street's paving ends in a straight line
-  along it instead of in wedges along the halfway lines (`_paving_owners` in
-  `pipeline/osm_area.py`, within 20 m of where the two meet). Each side's kerb, for the parked cars, is measured straight across from
+  down onto the ground). The initial asphalt and sett polygons follow the surveyed
+  carriageway and OSM surface tags (`_paving_owners` in `pipeline/osm_area.py`).
+  At assembly, `pipeline/street_paving.py` fits junctions across tile boundaries.
+  For missing or generic paving tags, `pipeline/di_surfaces.py` consults the cached
+  IPR DI road axes. Four of five samples must agree in position, direction and
+  [predominant material](https://dtmwiki.cuzk.gov.cz/03_di_metodika/07_prilohy/03_atributy_di).
+  The asphalt code can include unidentified hard surfaces. Explicit surfaces take
+  priority. Among streets of equal rank a through route generally keeps its paving
+  across the junction. Cuts span the actual opening between kerbs. Where a seam
+  doubles back, the generator trims narrow tips and checks the new edge for a
+  second point. It also removes small pointed patches completely surrounded by
+  the other material. Each cut must lie within a single paved surface. Traffic
+  islands, rectangular insets and patches of 18 m² or more keep their outlines.
+
+  The `REPAIRS` table holds local corrections in metres from a geographic anchor.
+  Specify a `track` material where the inset follows the surveyed rails, as at
+  Olšanské náměstí. On Nádražní the inverse applies, with asphalt between the
+  rails and granite on the two sides. Set `fan=True` for arc paving or `fan=False` for straight
+  courses where the stone pattern is known. Leaving it out keeps the automatic
+  choice. On Revoluční only the lane east of the tracks is cobbled.
+  At Újezd × Vítězná the granite extends farther south along the tracks than in the
+  car lanes. Its limits are estimates from street imagery. The southern parking
+  lane on Vítězná uses the technical bay outline for section `P5-1418` and a
+  material from `BAY_MATERIAL`. A diagonal end to the marked spaces alone
+  does not indicate a surface change. At Zborovská the join runs straight
+  across both rows of parked cars and the driving lane.
+  To pick up changed bay outlines, refresh the parking layer before assembly.
+  A parking-only update leaves existing paving in place.
+
+  New tiles store laying angles and shared asphalt edges in `streetPaving`. For the
+  earlier prepared maps, `pipeline/pack_street_paving.py` writes the equivalent
+  changes to `rust/assets/street-paving-v1.bin`. The loader checks the source
+  road geometry before applying a correction. Regenerate the file with the command
+  in that script when changing the fit for those maps. If two editions have
+  identical source rings but different neighbours, the first edition wins.
+
+  Each side's kerb, for the parked cars, is measured straight across from
   the street's centre line to where the surveyed surface ends (`pipeline/kerbs.py`).
   Past the city limits, and on the few streets the map doesn't have (about 2 %, mostly
   new ones), the asphalt reaches out to each kerb as OSM suggests: past the lanes to

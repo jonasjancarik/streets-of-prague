@@ -25,6 +25,7 @@ struct Sample {
     p: [f64; 3],
     near: f64,
     lay: f32,
+    cut: [f32; 2],
 }
 impl Sample {
     fn visit(&mut self, tri: [&Vertex; 3]) {
@@ -86,6 +87,7 @@ fn add_part<I: Copy + Into<u32>>(
             p,
             near: 0.49,
             lay: 0.,
+            cut: [0.; 2],
         });
     }
     let part = &mut rows[base..];
@@ -131,6 +133,7 @@ fn add_part<I: Copy + Into<u32>>(
                     p,
                     near: 0.,
                     lay: 0.,
+                    cut: [0.; 2],
                 });
             }
         }
@@ -139,7 +142,55 @@ fn add_part<I: Copy + Into<u32>>(
     Ok(())
 }
 
-fn unify(rows: &mut [Sample]) {
+// A zebra stripe can span a paving joint. The usual single vote would stamp
+// the granite pattern onto the asphalt end. Accept a cut only where its
+// finite segment spans the stripe and separates the actual triangle hits.
+// The signed distance interpolates across the painted triangles, while the
+// stone angle and the edge direction stay constant over the entire stripe.
+fn across_joint(corners: &mut [Sample], joints: &[[f64; 4]]) -> bool {
+    let Some(stone) = corners.iter().find(|s| s.near < 0.) else { return false };
+    let lay = stone.lay;
+    'joint: for &[x, y, a, b] in joints {
+        let length = (a - x).hypot(b - y);
+        let (u, v) = ((a - x) / length, (b - y) / length);
+        let signed = |s: &Sample| u * (-s.p[2] - y) - v * (s.p[0] - x);
+        let mut sign = 0_f64;
+        let mut closest = f64::INFINITY;
+        for s in &*corners {
+            let along = u * (s.p[0] - x) + v * (-s.p[2] - y);
+            if !(-0.02..=length + 0.02).contains(&along) {
+                continue 'joint;
+            }
+            let d = signed(s);
+            if s.near < 0. && s.lay != lay {
+                continue 'joint;
+            }
+            // Either winding of the survey is possible. Ignore a vertex
+            // right on the line for the purpose of choosing the stone side.
+            if d.abs() > 0.003 {
+                let expected = if s.near < 0. { d.signum() } else { -d.signum() };
+                if sign != 0. && expected != sign {
+                    continue 'joint;
+                }
+                sign = expected;
+            }
+            closest = closest.min(d.abs());
+        }
+        if sign == 0. || (closest > 0.2 && corners.iter().all(|s| s.near < 0.)) {
+            continue;
+        }
+        let angle = (v * sign).atan2(u * sign).to_degrees().round().rem_euclid(360.);
+        for s in corners {
+            s.lay = lay;
+            s.cut = [(signed(s) * sign) as f32, angle as f32 + 1.];
+        }
+        return true;
+    }
+    false
+}
+
+fn unify(rows: &mut [Sample], joints: &[[f64; 4]]) {
+    let joints = if rows.len().saturating_mul(joints.len()) <= 10_000_000 { joints } else { &[] };
     // Equal vote counts use the first vertex, as in the JS insertion-order map.
     rows.sort_unstable_by_key(|s| {
         (
@@ -154,7 +205,7 @@ fn unify(rows: &mut [Sample]) {
         let Some((middle, corners)) = part.split_last_mut() else {
             continue;
         };
-        if middle.vertex != MIDDLE {
+        if middle.vertex != MIDDLE || (!joints.is_empty() && across_joint(corners, joints)) {
             continue;
         }
         let mut best = (0, std::cmp::Reverse(usize::MAX));
@@ -275,7 +326,7 @@ pub(crate) fn deck_paint(
         )?;
     }
     let work = lookup(chunks, &mut samples, Some(cancel))?;
-    unify(&mut samples);
+    unify(&mut samples, &[]);
     for s in samples.into_iter().filter(|s| s.vertex != MIDDLE) {
         bank.parts[s.chunk].vertices[s.vertex].coordinate = s.lay;
     }
@@ -284,6 +335,7 @@ pub(crate) fn deck_paint(
 pub(super) fn apply(
     chunks: &mut [Chunk],
     available: usize,
+    joints: &[[f64; 4]],
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Result<()> {
     let stone = |c: &Chunk| matches!(c.material, Family::Setts | Family::AreaSetts);
@@ -309,20 +361,20 @@ pub(super) fn apply(
         )?;
     }
     lookup(chunks, &mut samples, cancel)?;
-    unify(&mut samples);
+    unify(&mut samples, joints);
     for s in samples
         .into_iter()
         .filter(|s| s.vertex != MIDDLE && s.lay != 0.)
     {
-        // Paint has a constant up normal from sports_ground::finish. Carry
-        // the angle in its magnitude only after all contact and clipping
-        // work. The paint vertex shader restores the unit axis before interpolation.
+        // Paint has a constant up normal from sports_ground::finish. Only
+        // after contact and clipping can we reuse it for the laying frame.
+        // The paint shader restores the unit axis for lighting.
         let v = &mut chunks[s.chunk].vertices[s.vertex];
         ensure!(
             v.normal == [0., 1., 0.] && s.lay.is_finite(),
             "paint vertex basis"
         );
-        v.normal[1] = s.lay;
+        v.normal = [s.cut[0], s.lay, s.cut[1]];
     }
     Ok(())
 }
@@ -389,10 +441,10 @@ mod tests {
             );
         }
         let mut chunks = [stone, paint];
-        assert!(apply(&mut chunks, 8, None).is_err());
-        assert!(apply(&mut chunks, 1 << 20, Some(&|| true)).is_err());
+        assert!(apply(&mut chunks, 8, &[], None).is_err());
+        assert!(apply(&mut chunks, 1 << 20, &[], Some(&|| true)).is_err());
         let start = std::time::Instant::now();
-        apply(&mut chunks, 1 << 20, None)?;
+        apply(&mut chunks, 1 << 20, &[], None)?;
         eprintln!("paint laying, 605 pieces: {:?}", start.elapsed());
         let v = &chunks[1].vertices;
         for (i, expected) in [10.3, 10.9, 1., 10.9].into_iter().enumerate() {
@@ -404,6 +456,33 @@ mod tests {
             s.iter()
                 .all(|v| v.normal[1] > 10. && v.normal[1] == s[0].normal[1])
         }));
+        Ok(())
+    }
+
+    #[test]
+    fn stripe_over_a_joint_keeps_stones_off_the_asphalt() -> Result<()> {
+        // The two vertices on asphalt lie inside the old 70 cm search
+        // radius. A strict hit on the actual triangle still wins.
+        for joint in [[-2., 0., 2., 0.], [2., 0., -2., 0.]] {
+            let mut stone = chunk(Family::Setts);
+            stone.vertices = vec![
+                vertex(-0.25, 0., 3.5), vertex(0.25, 0., 3.5),
+                vertex(-0.25, -3., 3.5), vertex(0.25, -3., 3.5),
+            ];
+            stone.indices = vec![0, 1, 2, 1, 2, 3];
+            let mut stripe = chunk(Family::ZebraPaint);
+            stripe.vertices = vec![
+                vertex(-0.25, 0.5, 0.), vertex(0.25, 0.5, 0.),
+                vertex(-0.25, -2., 0.), vertex(0.25, -2., 0.),
+            ];
+            stripe.indices = vec![0, 1, 2, 1, 2, 3];
+            let mut chunks = [stone, stripe];
+            // The first, parallel joint ends short of this stripe.
+            apply(&mut chunks, 4096, &[[1., 0.25, 4., 0.25], joint], None)?;
+            let vertices = &chunks[1].vertices;
+            assert_eq!(vertices[0].normal, [-0.5, 13.5, 1.]);
+            assert_eq!(vertices[3].normal, [2., 13.5, 1.]);
+        }
         Ok(())
     }
 
@@ -427,7 +506,7 @@ mod tests {
                 _ => 10.3,
             };
         }
-        unify(&mut rows);
+        unify(&mut rows, &[]);
         for r in rows.iter().filter(|s| s.vertex != MIDDLE) {
             assert_eq!(r.lay, if r.chunk == 0 { 10.7 } else { 0. });
         }
@@ -450,6 +529,7 @@ mod tests {
             p: [0.1, 0., 0.1],
             near: 0.49,
             lay: 0.,
+            cut: [0.; 2],
         };
         let mut visit = |x, y, a| {
             s.visit([

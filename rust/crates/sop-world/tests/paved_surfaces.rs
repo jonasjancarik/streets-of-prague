@@ -25,6 +25,67 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 #[test]
+fn street_paving_on_the_ujezd_map_keeps_the_switch_bays_and_kampa_fans() -> Result<()> {
+    use sop_world::{TileMetadata, bounded::in_polygon};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+    let map = MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
+    let projection = map.projection()?;
+    let switch = projection.to_local(14.4045088, 50.0811657)?;
+    let zborovska = projection.to_local(14.40694885, 50.0809931)?;
+    let check = |[east, north]: [f64; 2], dx: f64, dy: f64, stone: bool| -> Result<Option<i16>> {
+        let (x, y) = (east + dx, north + dy);
+        let i = ((x + map.origin[0]) / map.tile).floor() as i32;
+        let j = ((y + map.origin[1]) / map.tile).floor() as i32;
+        let raw = std::fs::read(root.join(format!("tiles/{i}_{j}.json")))?;
+        let tile = TileMetadata::decode(&raw, &map, i, j)?;
+        let hit = |name: &str| tile.roads.get(name).and_then(|polys| {
+            polys.iter().position(|p| in_polygon(p, x, y))
+        });
+        let sett = hit("sett");
+        assert_eq!((sett.is_some(), hit("road").is_some()), (stone, !stone), "{x}, {y}");
+        Ok(sett.map(|k| tile.street_paving.as_ref().unwrap().lay[k]))
+    };
+    let frame = check(switch, 0., 0., true)?;
+    assert!(matches!(frame, Some(0..=179)));
+    assert_eq!(frame, check(switch, 4., -34., true)?);
+    check(switch, -3., -34., false)?;
+    check(switch, 35., -3., false)?;
+    check(switch, 35., 0., true)?;
+    for dx in [-5.9, 0.1, 4.] {
+        assert!(matches!(check(zborovska, dx, -2., true)?, Some(0..=179)));
+        check(zborovska, dx, -6., false)?;
+    }
+    // The thin asphalt wedge through the manhole on Na Kampě used to
+    // survive even after the first cut trimmed off its sharpest corner.
+    let kampa = projection.to_local(14.40850782, 50.08565851)?;
+    let fan = check(kampa, -6., 2., true)?;
+    assert!(matches!(fan, Some(180..=359)));
+    assert_eq!(fan, check(kampa, -8.5, 3.2, true)?);
+    Ok(())
+}
+
+#[test]
+fn street_paving_embedded_in_a_tile_takes_priority_over_the_legacy_fit() -> Result<()> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+    let map = MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
+    let raw = std::fs::read(root.join("tiles/2_4.json"))?;
+    let mut tile: serde_json::Value = serde_json::from_slice(&raw)?;
+    let count = tile["roads"]["sett"].as_array().unwrap().len();
+    assert!(count > 0);
+    // A later assembly chose its own laying direction on the same road survey.
+    tile["streetPaving"] = serde_json::json!({"lay": vec![65; count], "joints": []});
+    let decode = |t: &serde_json::Value| {
+        sop_world::TileMetadata::decode(&serde_json::to_vec(t)?, &map, 2, 4)
+    };
+    let paving = decode(&tile)?.street_paving.unwrap();
+    assert_eq!(paving.lay, vec![65; count]);
+    assert!(paving.joints.is_empty());
+    tile["streetPaving"]["lay"] = serde_json::json!([]);
+    assert!(decode(&tile).is_err());
+    Ok(())
+}
+
+#[test]
 fn actual_paved_bundle_representative_source_tiles() -> Result<()> {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));

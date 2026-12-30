@@ -455,58 +455,138 @@ pub(crate) fn across_pieces(mesh:&mut Mesh) {
     }
 }
 
-// src/laying.ts layAlongStreets. Native road meshes have private triangle
-// corners, so adjacent runs can change angle without copying shared vertices.
-pub(crate) fn across_streets(mesh:&mut Mesh, tile:&crate::TileMetadata, cancel:&dyn Fn()->bool) -> anyhow::Result<()> {
-    let segments=tile.drive.iter().filter(|s|!s.bridge&&!s.tunnel).map(|s|s.pts.as_slice())
-        .chain(tile.rails.iter().flatten().filter(|s|s.kind=="tram").map(|s|s.pts.as_slice()));
-    let mut runs=Vec::new();
-    runs.try_reserve_exact(4096)?;
-    let mut work=0;
-    for line in segments {
-        let mut i=0;
-        while i+1<line.len() {
-            if cancel(){anyhow::bail!("street laying cancelled");}
-            let [x,y]=line[i];
-            let mut j=i+1;
-            while j+1<line.len() {
-                let [a,b]=line[j+1];
-                let len=(a-x).hypot(b-y);
-                work+=j-i;
-                if work>100_000 || len<1e-6 || line[i+1..=j].iter().any(|[u,v]|((u-x)*(b-y)-(v-y)*(a-x)).abs()>0.35*len){break;}
-                j+=1;
-            }
-            i=j;
-            let [a,b]=line[j];
-            let len=(a-x).hypot(b-y);
-            if len<0.5 {continue;}
-            let angle=(((b-y).atan2(a-x).to_degrees().rem_euclid(180.).round()+90.)%180.).to_radians() as f32;
-            runs.push((x,y,(a-x)/len,(b-y)/len,len,angle));
-            if runs.len()==4096 {break;}
+// The road draper can subdivide a polygon many times. Carry the original
+// laying frame on all its children in the spare coordinate while apply_family
+// computes a fallback for older maps, tram beds and unlabelled islands.
+pub(crate) fn stamp(vertices: &mut [crate::Vertex], lay: Option<i16>) {
+    if let Some(angle) = lay {
+        for v in vertices {
+            v.uv[1] = -1. - f32::from(angle);
         }
-        if runs.len()==4096 {break;}
+    }
+}
+
+struct Contact {
+    start: [f64; 2],
+    axis: [f64; 2],
+    length: f64,
+    bounds: [f64; 4],
+}
+
+impl Contact {
+    fn new([x, y, a, b]: [f64; 4]) -> Self {
+        let length = (a - x).hypot(b - y);
+        Self {
+            start: [x, y],
+            axis: [(a - x) / length, (b - y) / length],
+            length,
+            bounds: [x.min(a) - 0.25, y.min(b) - 0.25, x.max(a) + 0.25, y.max(b) + 0.25],
+        }
+    }
+
+    fn distance(&self, [x, y]: [f64; 2]) -> (f64, f64) {
+        let x = x - self.start[0];
+        let y = y - self.start[1];
+        let [u, v] = self.axis;
+        let along = x * u + y * v;
+        let side = y * u - x * v;
+        let end = along - along.clamp(0., self.length);
+        (side * side + end * end, side)
+    }
+}
+
+// One heading per face, interpolated distance to the finite joint. Choosing the
+// two closest corners favours an edge over a lone vertex at the next turn.
+// The high part is an integer degree + 1 (zero means no edging); in the low
+// part, 32 metres leaves sub-millimetre precision even at 359 degrees.
+fn edging(tri: &[crate::Vertex; 3], contacts: &[Contact]) -> [f32; 3] {
+    if contacts.is_empty() {
+        return [0.; 3];
+    }
+    let pts = tri.each_ref().map(|v| [f64::from(v.position[0]), -f64::from(v.position[2])]);
+    let mut best = f64::INFINITY;
+    let mut packed = [0.; 3];
+    for contact in contacts {
+        let [w, s, e, n] = contact.bounds;
+        if !pts.iter().any(|&[x, y]| x >= w && x <= e && y >= s && y <= n) {
+            continue;
+        }
+        let d = pts.map(|p| contact.distance(p));
+        let [a, b, c] = d.map(|p| p.0);
+        if a.min(b).min(c) > 0.25 * 0.25 {
+            continue;
+        }
+        let score = a + b + c - a.max(b).max(c);
+        if score < best {
+            best = score;
+            let [u, v] = contact.axis;
+            let side = if d.iter().map(|p| p.1).sum::<f64>() < 0. { 180. } else { 0. };
+            let degrees = (v.atan2(u).to_degrees().round() + side).rem_euclid(360.);
+            packed = d.map(|p| ((degrees + 1.) * 32. + p.0.sqrt().min(31.99)) as f32);
+        }
+    }
+    packed
+}
+
+pub(crate) fn across_streets(mesh: &mut Mesh, tile: &crate::TileMetadata, cancel: &dyn Fn() -> bool) -> anyhow::Result<()> {
+    let joints = tile.paving_joints();
+    let mut contacts = Vec::new();
+    let corners: usize = mesh.materials.iter().filter(|r| r.family == MaterialFamily::Setts)
+        .map(|r| r.vertices.len()).sum();
+    // Bound optional contact work as a whole; never stop partway down a seam.
+    if joints.len() <= 512 && (corners / 3).saturating_mul(joints.len()) <= 10_000_000 {
+        contacts.try_reserve_exact(joints.len())?;
+        contacts.extend(joints.iter().copied().map(Contact::new));
     }
     for range in &mesh.materials {
-        if range.family!=MaterialFamily::Setts {continue;}
-        for tri in mesh.vertices[range.vertices.clone()].chunks_exact_mut(3) {
-            if cancel(){anyhow::bail!("street laying cancelled");}
-            let x=tri.iter().map(|v|v.position[0] as f64).sum::<f64>()/3.;
-            let y=tri.iter().map(|v|-v.position[2] as f64).sum::<f64>()/3.;
-            let mut angle=tri[0].uv[0]+std::f32::consts::FRAC_PI_2;
-            let mut best=18.*18.;
-            work+=runs.len();
-            if work<=10_000_000 {
-                for &(a,b,u,v,len,turn) in &runs {
-                    let s=((x-a)*u+(y-b)*v).clamp(0.,len);
-                    let d=(x-a-u*s).powi(2)+(y-b-v*s).powi(2);
-                    if d<best {best=d; angle=turn;}
-                }
+        if range.family != MaterialFamily::Setts {
+            continue;
+        }
+        for tri in mesh.vertices[range.vertices.clone()].as_chunks_mut::<3>().0 {
+            if cancel() {
+                anyhow::bail!("street laying cancelled");
             }
-            let angle=bond(tri[0].uv[0],angle);
-            for p in tri {p.uv[0]=angle;}
+            let [fallback, stamp] = tri[0].uv;
+            let angle = if stamp < 0. {
+                (-stamp - 1.).to_radians()
+            } else {
+                bond(fallback, fallback + std::f32::consts::FRAC_PI_2)
+            };
+            let edge = edging(tri, &contacts);
+            for (p, value) in tri.iter_mut().zip(edge) {
+                p.uv = [angle, value];
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn street_paving_frame_survives_triangle_cuts_and_edging_stops_at_the_end() {
+    let tile: crate::TileMetadata = serde_json::from_value(serde_json::json!({
+        "i": 0, "j": 0, "box": [0,0,20,20],
+        "streetPaving":{"lay":[202],"joints":[[0,0,3,0]]},
+        "roads":{"sett":[[[[0,0],[0,9],[9,9],[9,0]]]]}
+    })).unwrap();
+    let mut mesh = Mesh::default();
+    for tri in [
+        [[0.,0.,0.], [3.,0.,0.], [0.,0.,-1.]],
+        [[0.,0.,-1.], [3.,0.,0.], [3.,0.,-1.]],
+        [[7.,0.,0.], [8.,0.,0.], [8.,0.,-1.]],
+    ] {
+        mesh.triangle(tri,[1.;3]);
+    }
+    mesh.materials.push(crate::MaterialRange { vertices: 0..9, family: MaterialFamily::Setts });
+    stamp(&mut mesh.vertices, tile.sett_lay(0));
+    apply_family(&mut mesh, tile.r#box, Limits::default(), &||false, MaterialFamily::Setts).unwrap();
+    across_streets(&mut mesh, &tile, &||false).unwrap();
+    assert!(mesh.vertices.iter().all(|v| v.uv[0] == 202f32.to_radians()));
+    assert_eq!(mesh.vertices[0].uv[1], 32.);
+    assert_eq!(mesh.vertices[2].uv[1], 33.);
+    assert_eq!(mesh.vertices[2].uv, mesh.vertices[3].uv);
+    assert!(mesh.vertices[6..].iter().all(|v| v.uv[1] == 0.));
+    assert!(across_streets(&mut mesh,&tile,&||true).is_err());
 }
 
 #[cfg(test)]

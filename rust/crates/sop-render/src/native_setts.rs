@@ -31,7 +31,18 @@ pub fn shader() -> Result<String> {
     );
     s = s.replace(
         "out.view_depth=out.clip.w;return out;",
-        "out.lay=lay.x;out.view_depth=out.clip.w;return out;",
+        // The spare road UV carries whole degrees and distance. Unpack
+        // before interpolation; all three corners agree on the heading.
+        // paint_hold is available on the stone pass (paint has its own).
+        r#"out.lay=lay.x;
+        out.paint_hold=vec4(0.,0.,0.,64.);
+        if(lay.y>=32.){
+            let tag=floor(lay.y/32.);
+            let azimuth=radians(tag-1.);
+            let along=vec2(cos(azimuth),sin(azimuth));
+            out.paint_hold=vec4(along,dot(vec2(out.world.x,-out.world.z),along),lay.y-tag*32.);
+        }
+        out.view_depth=out.clip.w;return out;"#,
     );
     Ok(format!(
         "{}\n{}",

@@ -287,8 +287,28 @@ fn cuts(mut at: Vec<f64>) -> Vec<f64> {
     at.dedup_by(|b, a| *b - *a < 1e-3);
     at
 }
+// A generated repair can reach into an intersection even if the street
+// centreline is labelled asphalt. Keep the seal and the full header course
+// visible. Check the bent sheet, including any branch, in each joint's frame.
+fn covers_joint(points: &[[f64; 3]], [x, y, a, b]: [f64; 4]) -> bool {
+    let (u, v) = (a - x, b - y);
+    let length = u.hypot(v);
+    let margin = 0.21 * length;
+    let (mut before, mut after, mut left, mut right) = (true, true, true, true);
+    for &[px, _, pz] in points {
+        let (dx, dy) = (px - x, -pz - y);
+        let along = u * dx + v * dy;
+        let across = u * dy - v * dx;
+        before &= along < -margin;
+        after &= along > length * length + margin;
+        left &= across > margin;
+        right &= across < -margin;
+    }
+    !(before || after || left || right)
+}
+
 /// A net of points over the sheet, cut at every side and at the rim inside it.
-pub(super) fn lay(mesh: &mut g::Geometry, pts: &[Point], mend: Mend, m: &mut Meter<'_>, prior: usize) -> Result<()> {
+pub(super) fn lay(mesh: &mut g::Geometry, pts: &[Point], mend: Mend, joints: &[[f64; 4]], m: &mut Meter<'_>, prior: usize) -> Result<()> {
     let pieces = (mend.long / 4.).ceil().max(1.) as usize;
     ensure!(pieces <= 64 && mend.wide > 2. * RIM && mend.long > 2. * RIM, "road mend size");
     // Room for the sheet with its arm: at most four cuts more each way.
@@ -336,6 +356,13 @@ pub(super) fn lay(mesh: &mut g::Geometry, pts: &[Point], mend: Mend, m: &mut Met
             extra.truncate(base);
             return Ok(());
         }
+    }
+    let points = &mesh.positions[base..];
+    m.work((joints.len() * points.len()) as u64)?;
+    if joints.iter().any(|&joint| covers_joint(points, joint)) {
+        mesh.positions.truncate(base);
+        extra.truncate(base);
+        return Ok(());
     }
     let w = columns.len();
     for j in 0..rows.len() - 1 {
@@ -390,6 +417,28 @@ mod tests {
         assert!(setts > 0 && setts < seen, "{setts} against {seen}");
     }
     #[test]
+    fn a_relaid_lane_cannot_bury_the_paving_under_a_zebra() -> Result<()> {
+        // Nitranská approaching Slezská. The old 7 m setback from the
+        // centreline node still leaves this lane resurfaced over the joint.
+        let pts = [[-1095.785, 1930.67], [-1091.33, 1857.29], [-1090.93, 1851.1]];
+        let mend = Mend { from: 69.87, long: 2.85, side: 0., wide: 7.7, tone: 1., skew: 0., arm: None };
+        let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
+        let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1 << 20, retained: 0, stats: Default::default(), cancel: &|| false };
+        // The same line farther along the street must leave a repair intact.
+        lay(&mut mesh, &pts, mend, &[[-1086., 1859.42, -1083., 1859.60]], &mut m, 0)?;
+        let retained = (mesh.positions.len(), mesh.indices.len());
+        assert!(retained.1 > 0);
+        for joint in [
+            [-1087.188, 1859.343, -1095.234, 1858.853],
+            [-1095.234, 1858.853, -1087.188, 1859.343],
+        ] {
+            lay(&mut mesh, &pts, mend, &[joint], &mut m, 0)?;
+            assert_eq!((mesh.positions.len(), mesh.indices.len()), retained);
+            assert_eq!(mesh.extra.as_ref().unwrap().len(), retained.0);
+        }
+        Ok(())
+    }
+    #[test]
     fn a_reset_cover_sits_in_its_own_square() -> Result<()> {
         let pts = [[0., 0.], [60., 0.], [60., 60.]];
         let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1 << 20, retained: 0, stats: Default::default(), cancel: &|| false };
@@ -399,7 +448,7 @@ mod tests {
             assert!(round_cover([64., cover[1]], &pts, 120., 7., false).is_none(), "off the street");
             let Some(mend) = round_cover(cover, &pts, 120., 7., false) else { continue };
             let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
-            lay(&mut mesh, &pts, mend, &mut m, 0)?;
+            lay(&mut mesh, &pts, mend, &[], &mut m, 0)?;
             if mesh.positions.is_empty() {
                 continue; // It would fold round the corner.
             }
@@ -452,7 +501,7 @@ mod tests {
         for skew in [0., 0.2] {
             let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
             let mend = Mend { from: 10., long: 6., side: 0., wide: 1., tone: 1., skew, arm: Some([1., 2., 0., 2.]) };
-            lay(&mut mesh, &[[0., 0.], [40., 0.]], mend, &mut m, 0)?;
+            lay(&mut mesh, &[[0., 0.], [40., 0.]], mend, &[], &mut m, 0)?;
             let extra = mesh.extra.unwrap();
             let mut area = 0.;
             for t in mesh.indices.chunks_exact(3) {
@@ -475,7 +524,7 @@ mod tests {
         let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
         let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1 << 20, retained: 0, stats: Default::default(), cancel: &|| false };
         let mend = Mend { from: 6., long: 8., side: 1., wide: 1.2, tone: 5., skew: 0., arm: None };
-        lay(&mut mesh, &[[0., 0.], [10., 0.], [18., 6.]], mend, &mut m, 0)?;
+        lay(&mut mesh, &[[0., 0.], [10., 0.], [18., 6.]], mend, &[], &mut m, 0)?;
         let extra = mesh.extra.unwrap();
         assert_eq!((mesh.positions.len(), extra.len(), mesh.indices.len()), (20, 20, 4 * 18));
         assert!(extra.iter().all(|v| (v / STEP).floor() == 5. && v % STEP <= RIM + 1e-9));
@@ -494,7 +543,7 @@ mod tests {
         // Round a hairpin it would fold, so there is none.
         let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
         let wide = Mend { side: 0., wide: 6.8, ..mend };
-        lay(&mut mesh, &[[0., 0.], [10., 0.], [10., 1.], [0., 1.]], wide, &mut m, 0)?;
+        lay(&mut mesh, &[[0., 0.], [10., 0.], [10., 1.], [0., 1.]], wide, &[], &mut m, 0)?;
         assert!(mesh.positions.is_empty() && mesh.indices.is_empty() && mesh.extra.unwrap().is_empty());
         Ok(())
     }

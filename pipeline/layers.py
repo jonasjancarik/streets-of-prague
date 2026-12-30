@@ -847,17 +847,25 @@ def _put_together(area, strict, project_parking):
     deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
     bridged = []  # (the railway OSM tags as on a bridge: structures.OnLevels.rails)
+    from street_paving import Paving
+    paving = Paving()
     for ci, cj in chunks(meta):
-        chunk_rails = read_chunk(area, "ground", ci, cj)["rails"]
+        ground_chunk = read_chunk(area, "ground", ci, cj)
+        chunk_rails = ground_chunk["rails"]
         rails += [{x: v for x, v in r.items() if x != "bridge"} for r in chunk_rails]
         bridged += [r["pts"] for r in chunk_rails if r.get("kind") == "rail" and r.get("bridge") and len(r["pts"]) > 1]
         streets_chunk = read_chunk(area, "streets", ci, cj)
+        parking_tiles = read_chunk(area, "parking", ci, cj)["tiles"]
+        for key in sorted(ground_chunk["tiles"].keys() | streets_chunk["tiles"].keys()):
+            paving.collect(key, ground_chunk["tiles"].get(key, {}), streets_chunk["tiles"].get(key, {}),
+                           parking_tiles.get(key, {}).get("sections", []))
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
             deck_roads.collect(streets_chunk)
         for name, (length, x, y) in streets_chunk["names"].items():
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
+    paving.prepare(meta)
     # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
     # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
     reach = None
@@ -905,6 +913,9 @@ def _put_together(area, strict, project_parking):
                 merge_cover(t, own)
         if greenery and k in greenery["tiles"] and not merged_green:
             merge_greenery(t, greenery["tiles"][k], None)
+        # Cover and young woodland depend on the input road footprints. Fit
+        # the material joins after their signatures, before cutting out decks.
+        paving.apply(k, t)
         # How tall its trees are and how wide their crowns (tree_sizes.py), by where they stand:
         # [x, y, kind, top, radius].
         # What grows where, and how high (tree_sizes.py, canopy_cells): the game makes trees
@@ -988,7 +999,9 @@ def _put_together(area, strict, project_parking):
                     def over(level, x, y, k=k):
                         h = reach.level_height(reach.key(x, y), level, x, y)
                         return math.nan if h is None else h - reach.ground(x, y)
+                previous = t["roads"]
                 structures.ipr_clear_under(t, under_ipr, over)
+                paving.after_decks(previous, t)
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
