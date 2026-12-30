@@ -15,6 +15,10 @@ pub trait Environment {
     fn on_road(&mut self, x: f64, y: f64) -> Result<bool, ProviderError>;
     fn inside(&mut self, x: f64, y: f64) -> Result<bool, ProviderError>;
     fn height(&mut self, x: f64, y: f64) -> Result<f64, ProviderError>;
+    /// Street-level clearance, for providers that have tram tracks.
+    fn on_tracks(&mut self, _x: f64, _y: f64) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub struct Standing {
@@ -101,6 +105,51 @@ pub(super) fn height(
     query(b)?;
     e.height(x, y).map_err(Error::Provider)
 }
+pub(super) fn on_tracks(
+    e: &mut impl Environment,
+    x: f64,
+    y: f64,
+    b: &mut Budget,
+) -> Result<bool, Error> {
+    query(b)?;
+    e.on_tracks(x, y).map_err(Error::Provider)
+}
+
+// A reserved track can look like a perfectly good verge to the road
+// polygon search. Try the approach side of the junction first, then
+// further out to the right. Keep the sign facing the original traffic.
+fn clear_tracks(
+    at: Standing,
+    angle: f64,
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<Option<Standing>, Error> {
+    if !on_tracks(e, at.x, at.y, b)? {
+        return Ok(Some(at));
+    }
+    let z = height(e, at.x, at.y, b)?;
+    let (dy, dx) = angle.sin_cos();
+    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+    for step in 1..=16 {
+        let d = step as f64 * 0.5;
+        for (u, v) in [
+            (dy, -dx),
+            (dx, dy),
+            ((dx + dy) * diagonal, (dy - dx) * diagonal),
+        ] {
+            let (x, y) = (at.x + d * u, at.y + d * v);
+            if !on_tracks(e, x, y, b)?
+                && !road(e, x, y, b)?
+                && !inside(e, x, y, b)?
+                && (height(e, x, y, b)? - z).abs() <= 0.4 + 0.12 * d
+            {
+                return Ok(Some(Standing { x, y, wall: false }));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn standing(
     mut x: f64,
     mut y: f64,
@@ -158,7 +207,7 @@ pub(super) fn standing(
         y += dy * lo;
         wall = true;
     }
-    Ok(Some(Standing { x, y, wall }))
+    clear_tracks(Standing { x, y, wall }, angle, e, b)
 }
 pub fn stand(
     x: f64,
@@ -334,7 +383,12 @@ pub(super) fn prepare_ready(
         // Z 4a is anchored at the island nose. Keep its finite source coordinates
         // and explicitly exclude this post from every merge, including plates.
         let alone=catalogue.names()[sign as usize]=="keep right board";
-        let at=if alone{Standing{x:p[1] as f64,y:p[2] as f64,wall:false}}
+        let at=if alone{
+            let (x, y) = (p[1] as f64, p[2] as f64);
+            // An island marker can't be moved off its traffic island.
+            if on_tracks(e, x, y, b)? { continue; }
+            Standing{x,y,wall:false}
+        }
             else if let Some(at)=standing(p[1] as f64,p[2] as f64,angle,e,b)?{at}
             else{continue};
         let z = height(e, at.x, at.y, b)?;
@@ -452,4 +506,44 @@ pub(super) fn prepare_ready(
         work: b.work,
         queries: b.queries,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Crossing {
+        closed: bool,
+        ready: bool,
+    }
+    impl Environment for Crossing {
+        fn on_road(&mut self, x: f64, _: f64) -> Result<bool, ProviderError> {
+            Ok(x < 0.)
+        }
+        fn inside(&mut self, x: f64, _: f64) -> Result<bool, ProviderError> {
+            Ok(self.closed || x > 2.)
+        }
+        fn height(&mut self, _: f64, _: f64) -> Result<f64, ProviderError> {
+            Ok(0.)
+        }
+        fn on_tracks(&mut self, _: f64, y: f64) -> Result<bool, ProviderError> {
+            self.ready.then_some(y.abs() < 2.).ok_or(ProviderError::Unready)
+        }
+    }
+
+    #[test]
+    fn roadside_post_moves_back_from_a_crossing() {
+        let mut env = Crossing { closed: false, ready: true };
+        let post = stand(-1., 0., 0., &mut env, Limits::default()).unwrap().unwrap();
+        assert_eq!(post, Standing { x: 0.5, y: -2., wall: false });
+        // A clear post keeps the usual half-metre setback.
+        let post = stand(-1., 3., 0., &mut env, Limits::default()).unwrap().unwrap();
+        assert_eq!(post, Standing { x: 0.5, y: 3., wall: false });
+        env.closed = true;
+        assert!(stand(-1., 0., 0., &mut env, Limits::default()).unwrap().is_none());
+        env.closed = false;
+        env.ready = false;
+        assert!(matches!(stand(-1., 0., 0., &mut env, Limits::default()),
+            Err(Error::Provider(ProviderError::Unready))));
+    }
 }

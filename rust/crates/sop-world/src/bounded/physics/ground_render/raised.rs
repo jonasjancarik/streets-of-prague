@@ -67,6 +67,7 @@ fn stones(
     let tile = &world.tiles[0].metadata;
     let mut source = Source {
         world,
+        gaps: None,
         sides: crate::steps::Sides::new(
             world
                 .water_has_labels()

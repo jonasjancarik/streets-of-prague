@@ -380,6 +380,10 @@ pub struct TileMetadata {
     pub native_paint:Option<Box<road_markings::StreetPaint>>,
     #[serde(default)]
     pub rails: Option<Vec<static_tram::Rail>>,
+    // Ten metres beyond the tile edge. A sign belongs to its source tile
+    // even when moving it to the kerb takes it into the next tile.
+    #[serde(default, rename = "nativeNearbyTrams")]
+    pub(crate) nearby_trams: Vec<Vec<[f64; 2]>>,
     #[serde(default, rename="railReach")]
     pub rail_reach:Vec<static_tram::Reach>,
     #[serde(default, rename="deckRails")]
@@ -508,6 +512,7 @@ impl TileMetadata {
         street_paving::fit(&mut t)?;
         rokytka::fit(&mut t);
         bulhar::fit(&mut t,index);
+        utility_covers::fit(&mut t)?;
         Ok(t)
     }
 }

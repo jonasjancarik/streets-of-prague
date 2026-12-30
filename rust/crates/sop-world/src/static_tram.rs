@@ -5,6 +5,7 @@ mod decks;
 mod border;
 pub(crate) mod streets;
 mod formed;
+mod joints;
 mod survey;
 mod finish;
 mod geometry;
@@ -17,7 +18,7 @@ pub use rail_profile::Reach;
 mod station;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) use station::station_ground;
-use crate::{bounded::World, streaming::TileId};
+use crate::{bounded::{Polygon, World}, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 use std::{
     mem::size_of,
@@ -27,6 +28,10 @@ use std::{
 pub struct Rail {
     pub kind: String,
     pub pts: Vec<[f64; 2]>,
+}
+pub(crate) fn gravel(roads: &std::collections::BTreeMap<String, Vec<Polygon>>) -> (&[Polygon], &[Polygon]) {
+    let bed = roads.get("bed_gravel").or_else(|| roads.get("trambed"));
+    (bed.map_or(&[], Vec::as_slice), roads.get("raised_gravel").map_or(&[], Vec::as_slice))
 }
 const CROSSING_RADIUS: f64 = 1.65;
 
@@ -466,19 +471,19 @@ pub(crate) fn prepare_with_profile(
         parts: Vec::new(),
         stats: Stats::default(),
     };
-    let gravel=t.roads.get("bed_gravel").or_else(||t.roads.get("trambed")).map_or(&[][..],Vec::as_slice);
-    let raised=t.roads.get("raised_gravel").map_or(&[][..],Vec::as_slice);
+    let (gravel, raised) = gravel(&t.roads);
     let [ballasted,inset]=formed::split(&world.tram_parts.down,gravel,raised,&mut m)?;
     m.external_bytes=[&ballasted,&inset].iter().map(|lines|lines.capacity()*size_of::<Vec<[f64;2]>>()+lines.iter().map(|l|l.capacity()*16).sum::<usize>()).sum();
     m.phase(out.retained_bytes())?;
+    let joints = joints::Joints::new(&ballasted, &inset, &t.nearby_trams, &world.tram_parts.decks, &mut m)?;
     if !inset.is_empty() {
         let ground=inset.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let g = geometry::ribbons(&ground, &[[-0.648, -0.792], [0.648, 0.792]], true, &mut m)?;
+        let g = geometry::joined_ribbons(&ground, &[[-0.648, -0.792], [0.648, 0.792]], true, Some(&joints), &mut m)?;
         finish::append(&mut out, world, g, Kind::Rail, None, -919, &mut m)?;
     }
-    formed::append(&ballasted,world,&mut out,&mut m,false,-917)?;
+    formed::append(&ballasted,world,&mut out,&mut m,Some(&joints),-917)?;
     drop((ballasted,inset));
-    m.external_bytes=0;
+    m.external_bytes=joints.bytes();
     // The classified street layers already emit bed_gravel in the
     // ordered road mesh, clipped against the same cuts as the R1 face.
     // Reprojecting it on top would add a second, uncut ballast surface.
@@ -492,10 +497,12 @@ pub(crate) fn prepare_with_profile(
     formed::kerbs(gravel,green,world,&mut out,&mut m)?;
     border::append(world,&mut out,&mut m)?;
     let runs=rail_runs::runs(world,&mut m)?;
-    m.external_bytes=runs.bytes();
+    m.external_bytes+=runs.bytes();
     m.phase(out.retained_bytes())?;
     rail_runs::prepare(world,&runs,&mut out,&mut m)?;
-    decks::prepare(&mut out, world, &runs.spans,&mut m)?;
+    decks::prepare(&mut out, world, &runs.spans,&joints,&mut m)?;
+    drop(joints);
+    m.external_bytes=runs.bytes();
     out.parts.sort_by_key(|p| p.order);
     let mut mask_levels = Vec::new();
     for p in &out.parts {

@@ -14,6 +14,15 @@ pub(super) fn ribbons(
     across: bool,
     m: &mut Meter<'_>,
 ) -> Result<Geometry> {
+    joined_ribbons(lines, bands, across, None, m)
+}
+pub(super) fn joined_ribbons(
+    lines: &[&[[f64; 2]]],
+    bands: &[[f64; 2]],
+    across: bool,
+    joints: Option<&joints::Joints>,
+    m: &mut Meter<'_>,
+) -> Result<Geometry> {
     let n = lines
         .iter()
         .filter(|l| l.len() >= 2)
@@ -30,8 +39,17 @@ pub(super) fn ribbons(
     g.indices.try_reserve_exact(n * 3)?;
     for &pts in lines.iter().filter(|l| l.len() >= 2) {
         for &[from, to] in bands {
-            let inside = sop_core::network::offset_line(pts, from);
-            let outside = sop_core::network::offset_line(pts, to);
+            let mut inside = sop_core::network::offset_line(pts, from);
+            let mut outside = sop_core::network::offset_line(pts, to);
+            if let Some(joints) = joints {
+                for j in [0, pts.len() - 1] {
+                    let p = pts[j];
+                    let normal = sop_core::network::offset_point(pts, j, 1.);
+                    let (axis, _) = joints.at(p, [normal[0] - p[0], normal[1] - p[1]], m)?;
+                    inside[j] = [p[0] + from * axis[0], p[1] + from * axis[1]];
+                    outside[j] = [p[0] + to * axis[0], p[1] + to * axis[1]];
+                }
+            }
             let dx = pts[1][0] - pts[0][0];
             let dy = pts[1][1] - pts[0][1];
             let d = dx.hypot(dy);

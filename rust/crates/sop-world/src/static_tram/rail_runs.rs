@@ -483,7 +483,7 @@ pub(super) fn prepare(w: &World, r: &Runs, out: &mut Prepared, m: &mut Meter<'_>
                 finish::append(out, w, g, kind, None, order, m)?;
             }
         }
-        formed::append(&ground, w, out, m, true, -929)?;
+        formed::append(&ground, w, out, m, None, -929)?;
     } else {
         for line in &ground {
             let mut order = -931;

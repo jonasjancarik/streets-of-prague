@@ -125,6 +125,38 @@ impl sign::Environment for Environment<'_> {
         blocked(&self.outlines, [x, y], |n| Self::charge(&mut self.work, n))
             .map_err(|_| sign::ProviderError::Limit)
     }
+    fn on_tracks(&mut self, x: f64, y: f64) -> std::result::Result<bool, sign::ProviderError> {
+        // Half a car, the edge of a sign and clearance for the swept
+        // corners on curves. Test the final post, before grouping and
+        // building its visible mesh, occupancy and collision shape.
+        const CLEARANCE: f64 = 2.;
+        let tracks = &self.world.tram_parts;
+        let t = &self.world.tiles[0].metadata;
+        let mut near = |line: &Vec<[f64; 2]>| {
+            Self::charge(&mut self.work, 1 + line.len()).map_err(|_| sign::ProviderError::Limit)?;
+            Ok(line.windows(2).any(|p| {
+                sop_core::network::seg_dist(x, y, p[0], p[1]) < CLEARANCE
+            }))
+        };
+        for line in tracks.down.iter().chain(&t.nearby_trams) {
+            if near(line)? {
+                return Ok(true);
+            }
+        }
+        // A post beside a bridge approach can still extend into the car.
+        // Keep signs on streets passing well below or above the tram.
+        for (i, deck) in tracks.decks.iter().enumerate() {
+            for line in deck {
+                if near(line)?
+                    && let Some(h) = self.world.declared_level_sample(i, x, y)
+                    && (h - self.world.capture_height(x, y)).abs() < 3.5
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
     fn height(&mut self, x: f64, y: f64) -> std::result::Result<f64, sign::ProviderError> {
         let h = self.world.capture_height(x, y);
         if h.is_finite() {

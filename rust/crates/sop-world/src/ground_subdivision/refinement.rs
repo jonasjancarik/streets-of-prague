@@ -22,6 +22,8 @@ pub struct RefinementSettings<'a> {
     pub raster: Option<Raster<'a>>,
 }
 pub trait RefinementSource: BendSource {
+    /// Only the final drape of a surface interrupted by an at-grade track.
+    fn crosses_track_edge(&self, _a: [f64; 2], _b: [f64; 2]) -> bool { false }
     /// Fitted terminal, abutment and steep-cell class at the edge midpoint.
     fn terrain_detail(&self, _x: f64, _y: f64) -> Option<(bool, bool, u8)> {
         None
@@ -239,6 +241,10 @@ impl<P: RefinementSource> Refinement<'_, P> {
             && d2 > 4.
             && self.side(p, a, true, b)? != self.side(p, z, true, b)?
         {
+            return Ok(true);
+        }
+        if d2 > 0.25 && !self.settings.afloat && self.bend.source.crosses_track_edge(
+            [p[a][0], -p[a][2]], [p[z][0], -p[z][2]]) {
             return Ok(true);
         }
         use super::bending::Probe;

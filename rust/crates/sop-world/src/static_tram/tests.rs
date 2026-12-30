@@ -173,6 +173,30 @@ fn actual_general_deck_packets() {
     }
 }
 #[test]
+fn rail_ends_share_an_axis_through_a_switch_and_material_change() {
+    let mut m = Meter {
+        profile: crate::ground_work::Profile::Shared,
+        budget: Budget { preparation_bytes: PREPARATION_BYTES, retained_bytes: OUTPUT_BYTES },
+        stats: Stats::default(), cancel: &|| false, external_bytes: 0,
+    };
+    let p = [4., 1.];
+    let embedded = [vec![[0., 0.], p], vec![p, [8., 1.]]];
+    let formed = [vec![[8., 0.3], p], vec![p, [4., -3.]]];
+    let joins = joints::Joints::new(&formed, &embedded, &[], &[], &mut m).unwrap();
+    let lines = embedded.each_ref().map(Vec::as_slice);
+    let g = geometry::joined_ribbons(&lines, &[[-0.648,-0.792],[0.648,0.792]], true, Some(&joins), &mut m).unwrap();
+    assert_eq!(g.positions[2..4], g.positions[8..10]);
+    assert_eq!(g.positions[6..8], g.positions[12..14]);
+    let (a, step) = joins.at(p, [0.,1.], &mut m).unwrap();
+    let (b, _) = joins.at(p, [0.,-1.], &mut m).unwrap();
+    assert!(step);
+    assert_eq!(a, [-b[0], -b[1]]);
+    assert!((a[0].hypot(a[1]) - 1.).abs() < 1e-12);
+    assert!(!joins.at(p, [1.,0.], &mut m).unwrap().1);
+    assert!(!joins.at([4.,1.1], [0.,1.], &mut m).unwrap().1);
+}
+
+#[test]
 fn source_gauge_and_direction_keep_track_coordinate() {
     let cancel = || false;
     let mut m = Meter {

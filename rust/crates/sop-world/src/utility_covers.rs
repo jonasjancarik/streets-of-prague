@@ -17,6 +17,26 @@ pub(crate) fn plan(marks:&[Mark])->Result<Stats>{
  s.triangles=s.manholes*24+s.drains*10+s.hydrant_covers*6;s.vertices=s.triangles*3;ensure!(s.vertices<=(OUTPUT-size_of::<Mesh>()-size_of::<MaterialRange>()-size_of::<crate::render_roles::Range>()-size_of::<std::ops::Range<usize>>())/size_of::<Vertex>(),"utility complete output bound");Ok(s)
 }
 pub(crate) mod geometry;
+// The street survey includes drains even where sleepers now occupy
+// the surface. Both the flat marks and the close castings read this
+// list. Keep standing furniture and covers in paved crossings intact.
+pub(crate) fn fit(tile: &mut TileMetadata) -> Result<()> {
+    if tile.utility.is_empty() {
+        return Ok(());
+    }
+    let (bed, raised) = crate::static_tram::gravel(&tile.roads);
+    if bed.is_empty() && raised.is_empty() {
+        return Ok(());
+    }
+    let edges: usize = bed.iter().chain(raised).flatten().map(Vec::len).sum();
+    ensure!(tile.utility.len() <= 16384 && edges.saturating_mul(tile.utility.len()) <= WORK as usize,
+        "utility track coverage bound");
+    tile.utility.retain(|&[x, y, kind]| {
+        !matches!(kind, 0. | 1. | 4.)
+            || !bed.iter().chain(raised).any(|p| crate::bounded::in_polygon(p, x, y))
+    });
+    Ok(())
+}
 /// `available` is actual remaining caller worker credit, after all live World,
 /// capture, raw/model, retained component and metadata owners. Refusal happens
 /// before clipping arrays or output allocation. Cancellation drops both cohorts.
@@ -60,6 +80,16 @@ pub(crate) fn append_prepaid(target:&mut Mesh,source:Mesh,available:usize)->Resu
 
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]
+ fn ballast_filters_flat_and_close_covers_but_keeps_holes_and_furniture() {
+    let mut t = tile();
+    t.roads.insert("bed_gravel".into(), vec![vec![
+        vec![[0.,0.],[10.,0.],[10.,10.],[0.,10.]],
+        vec![[3.,3.],[5.,3.],[5.,5.],[3.,5.]],
+    ]]);
+    fit(&mut t).unwrap();
+    assert_eq!(t.utility, [[4.,4.,1.],[8.,8.,2.],[9.,9.,3.]]);
+ }
  fn tile()->TileMetadata{serde_json::from_value(serde_json::json!({"i":0,"j":0,"box":[0,0,10,10],"utility":[[2,2,0],[4,4,1],[6,6,4],[8,8,2],[9,9,3]],"drive":[{"pts":[[0,0],[10,0]],"level":0}]})).unwrap()}
  #[test]fn complete_templates_refund_failure_and_ignore_unrendered_source_kinds()->Result<()>{
   let t=tile();let mut called=0;assert!(prepare(&t,0,WORK,|_,_|{called+=1;Ok(0.)},&||false).is_err());assert_eq!(called,0);

@@ -9,6 +9,35 @@ type P = [f64; 2];
 type Line = Vec<P>;
 const HALF_GAUGE: f64 = (1.435 + 0.072) / 2.;
 const SPACING: f64 = 0.6;
+
+// Shared mitres for the rail top, sides and foot. Two separate tangent
+// offsets leave a daylight gap on the outside of every bend.
+fn across(line: &[P], i: usize, fallback: P) -> P {
+    let left = |a: P, b: P| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let d = hypot2(x, y);
+        if d < 0.001 { fallback } else { [-y / d, x / d] }
+    };
+    if i == 0 || i + 1 == line.len() {
+        return fallback;
+    }
+    let a = left(line[i - 1], line[i]);
+    let b = left(line[i], line[i + 1]);
+    let scale = 1. + a[0] * b[0] + a[1] * b[1];
+    if scale < 1. {
+        return fallback;
+    }
+    [(a[0] + b[0]) / scale, (a[1] + b[1]) / scale]
+}
+
+// Exposed steel rises only above the finished ballast. At a transition
+// the head meets the embedded groove. Tile cuts are not transitions.
+fn recess(s: f64, length: f64, ends: [bool; 2]) -> f64 {
+    let a = if ends[0] { s } else { length + 4. };
+    let b = if ends[1] { length - s } else { length + 4. };
+    let t = (a.min(b) / 2.4).clamp(0., 1.);
+    0.068 * (1. - t * t * (3. - 2. * t))
+}
 pub(super) fn split(
     lines: &[Line],
     gravel: &[Polygon],
@@ -87,7 +116,7 @@ pub(super) fn append(
     world: &World,
     out: &mut Prepared,
     m: &mut Meter<'_>,
-    roads: bool,
+    joints: Option<&joints::Joints>,
     order: i32,
 ) -> Result<()> {
     if lines.is_empty() {
@@ -102,9 +131,41 @@ pub(super) fn append(
     .map(|kind| begin(kind, order + kind as i32 - Kind::Tie as i32));
     let height = crate::stations::grade(world);
     let streets = &world.tiles[0].metadata.drive;
+    let railway = joints.is_none();
+    let top = if railway { 0.125 } else { 0.072 };
+    let sleeper = if railway { 0.04 } else { 0.023 };
+    let shoe = if railway { 0.055 } else { 0.035 };
+    let foot = if railway { 0.047 } else { 0.029 };
+    let over = if railway { 0.01 } else { 0. };
+    let surface = |x, y| {
+        if railway {
+            height(x, y)
+        } else {
+            world.capture_height(x, y)
+        }
+    };
     for line in lines {
-        let mut next = SPACING / 2.;
-        for p in line.windows(2) {
+        let length: f64 = line
+            .windows(2)
+            .map(|p| hypot2(p[1][0] - p[0][0], p[1][1] - p[0][1]))
+            .sum();
+        let mut ends = [false; 2];
+        let mut end_axes = [[0.; 2]; 2];
+        if let Some(joints) = joints {
+            for (i, j) in [0, line.len() - 1].into_iter().enumerate() {
+                let p = line[j];
+                let n = sop_core::network::offset_point(line, j, -1.);
+                (end_axes[i], ends[i]) = joints.at(p, [n[0] - p[0], n[1] - p[1]], m)?;
+            }
+        }
+        let spacing = if railway {
+            SPACING
+        } else {
+            length / (length / SPACING).round().max(1.)
+        };
+        let mut next = spacing / 2.;
+        let mut along = 0.;
+        for (i, p) in line.windows(2).enumerate() {
             let [x, y] = p[0];
             let [u, v] = p[1];
             let len = hypot2(u - x, v - y);
@@ -112,17 +173,49 @@ pub(super) fn append(
                 continue;
             }
             let (dx, dy) = ((u - x) / len, (v - y) / len);
-            let h = height(x,y);
-            let grade = (height(u,v) - h) / len;
+            let h = surface(x, y) - recess(along, length, ends);
+            let grade = (surface(u, v) - recess(along + len, length, ends) - h) / len;
             ensure!((h + grade).is_finite(), "formed rail height");
+            let lateral = [-dy, dx];
+            let axes = if railway {
+                [lateral; 2]
+            } else {
+                [
+                    if i == 0 {
+                        end_axes[0]
+                    } else {
+                        across(line, i, lateral)
+                    },
+                    if i + 2 == line.len() {
+                        end_axes[1]
+                    } else {
+                        across(line, i + 1, lateral)
+                    },
+                ]
+            };
+            let bank = |[x, y]: P, [a, b]: P| {
+                if railway {
+                    return 0.;
+                }
+                let d = 0.75;
+                let slope =
+                    (surface(x + a * d, y + b * d) - surface(x - a * d, y - b * d)) / (2. * d);
+                slope.clamp(-0.035, 0.035)
+            };
+            let cant = [bank(p[0], axes[0]), bank(p[1], axes[1])];
             let at = |s: f64, t: f64, z: f64| {
-                [x + dx * s - dy * t, h + grade * s + z, -y - dy * s - dx * t]
+                let mix = |l: f64, r: f64| l + (r - l) * (s / len);
+                [
+                    x + dx * s + mix(axes[0][0], axes[1][0]) * t,
+                    h + grade * s + mix(cant[0], cant[1]) * t + z,
+                    -y - dy * s - mix(axes[0][1], axes[1][1]) * t,
+                ]
             };
             let strip = |a, b, l, r, z| [at(a, l, z), at(a, r, z), at(b, r, z), at(b, l, z)];
             let mut quad = |i, ps, normal| write(&mut parts, i, ps, normal, out, m);
             let up = [0., 1., 0.];
             for t in [-HALF_GAUGE, HALF_GAUGE] {
-                quad(1, strip(-0.01, len + 0.01, t - 0.08, t + 0.08, 0.047), up)?;
+                quad(1, strip(-over, len + over, t - 0.08, t + 0.08, foot), up)?;
                 for side in [-1., 1.] {
                     let o = t + side * 0.036;
                     quad(
@@ -130,17 +223,17 @@ pub(super) fn append(
                         [
                             at(0., o, 0.),
                             at(len, o, 0.),
-                            at(len, o, 0.125),
-                            at(0., o, 0.125),
+                            at(len, o, top),
+                            at(0., o, top),
                         ],
                         [-dy * side, 0., -dx * side],
                     )?;
                 }
-                quad(3, strip(-0.01, len + 0.01, t - 0.036, t + 0.036, 0.125), up)?;
+                quad(3, strip(-over, len + over, t - 0.036, t + 0.036, top), up)?;
             }
             while next < len {
                 let (a, b) = (next - 0.13, next + 0.13);
-                let crossing = roads
+                let crossing = railway
                     && streets.iter().any(|e| {
                         !e.bridge
                             && !e.tunnel
@@ -162,7 +255,7 @@ pub(super) fn append(
                         )?
                     }
                 } else {
-                    quad(0, strip(a, b, -1.25, 1.25, 0.04), up)?;
+                    quad(0, strip(a, b, -1.25, 1.25, sleeper), up)?;
                     for side in [-1., 1.] {
                         let s = if side < 0. { a } else { b };
                         quad(
@@ -170,11 +263,24 @@ pub(super) fn append(
                             [
                                 at(s, -1.25, -0.035),
                                 at(s, 1.25, -0.035),
-                                at(s, 1.25, 0.04),
-                                at(s, -1.25, 0.04),
+                                at(s, 1.25, sleeper),
+                                at(s, -1.25, sleeper),
                             ],
                             [dx * side, 0., -dy * side],
                         )?;
+                        if !railway {
+                            let t = side * 1.25;
+                            quad(
+                                0,
+                                [
+                                    at(a, t, -0.05),
+                                    at(b, t, -0.05),
+                                    at(b, t, sleeper),
+                                    at(a, t, sleeper),
+                                ],
+                                [-dy * side, 0., -dx * side],
+                            )?;
+                        }
                         quad(
                             1,
                             strip(
@@ -182,15 +288,16 @@ pub(super) fn append(
                                 b - 0.02,
                                 side * HALF_GAUGE - 0.16,
                                 side * HALF_GAUGE + 0.16,
-                                0.055,
+                                shoe,
                             ),
                             up,
                         )?;
                     }
                 }
-                next += SPACING;
+                next += spacing;
             }
             next -= len;
+            along += len;
         }
     }
     for p in &mut parts {
@@ -226,7 +333,21 @@ fn write(
     let [d, e, f] = sub(ps[2]);
     let facing =
         (b * f - c * e) * normal[0] + (c * d - a * f) * normal[1] + (a * e - b * d) * normal[2];
-    for p in ps {
+    // vs_tram_formed reconstructs UVs from the four corners, keeping
+    // the same 16-byte vertex. Vertical sides need an explicit normal:
+    // their screen-derived cross product can flip with subpixel motion.
+    let solid = matches!(
+        part.kind,
+        Kind::Tie | Kind::RailFoot | Kind::CrossingPanel | Kind::RailHead
+    );
+    let side = solid && normal[1] == 0.;
+    let bearing = if side {
+        12. + normal[2].atan2(normal[0]) as f32
+    } else {
+        0.
+    };
+    let plate = part.kind == Kind::RailFoot && a * a + c * c > 0.24 * 0.24;
+    for (corner, p) in ps.into_iter().enumerate() {
         let position = p.map(|v| v as f32);
         for (j, &z) in position.iter().enumerate() {
             part.bounds[0][j] = part.bounds[0][j].min(z);
@@ -234,7 +355,11 @@ fn write(
         }
         part.vertices.push(Vertex {
             position,
-            coordinate: 0.,
+            coordinate: if side || !solid {
+                bearing
+            } else {
+                corner as f32 + if plate { 4. } else { 0. }
+            },
         });
     }
     let idx = if facing < 0. {

@@ -736,7 +736,7 @@ impl World {
                 let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
                 let extra=physics::ground_attribute_bytes()+physics::ground_bounds_bytes();
                 if !budget.actual_phases{ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");}
-                let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                let kerb_scratch=k.owned_bytes();
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
                 let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
@@ -1897,6 +1897,9 @@ impl World {
     // both as a collision witness and as the default terrain picture.
     fn after_grade(&self,point:[f64;2],side:Option<u8>,h:f64)->f64{
         let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),point,side,self.index.reference(),h);
+        let h = if side.unwrap_or_default() == 0 {
+            self.tram_parts.grade(point[0], point[1], h)
+        } else { h };
         if self.tiles[0].metadata.bulhar && side.unwrap_or_default()==0 {
             let [x,y]=point;
             crate::bulhar::approach(x,y,h,||self.tram_depth(x,y,false))
@@ -1925,7 +1928,7 @@ impl World {
         let level=self.tiles[0].metadata.structures[d].level;
         let divided=self.tiles[0].metadata.native_paint.as_ref().is_some_and(|p|p.decks.iter().any(|r|r.level==level&&r.divided));
         let approach=if divided{0.012}else{self.deck_fit().map_or(0.12,|fit|fit.approach_lift(level,x,y))};
-        h+off+approach*lift
+        h + off + approach * lift * self.tram_parts.deck_lift(x, y, level)
     }
     pub(crate) fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{
         self.tin.as_ref()?.fit.as_ref()?.detail(x,y)
@@ -2283,7 +2286,7 @@ impl World {
         {
             return h;
         }
-        self.grades.sample(
+        let h = self.grades.sample(
             &self.tiles[0].metadata.magistrala,
             || {
                 l.ramps.sample(
@@ -2298,7 +2301,8 @@ impl World {
             s.level,
             None,
             self.index.reference(),
-        )
+        );
+        self.tram_parts.deck_height(x, y, s.level, h)
     }
     /// Actual declared native geometry/support inputs, without level-number
     /// aliasing or inventing a terrain fallback for a missing deck.

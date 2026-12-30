@@ -2458,7 +2458,6 @@ impl Renderer {
                             #[cfg(not(target_arch="wasm32"))]
                             3=>{
                                 kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Stage::Late(ground,mirror.is_some(),Phase::Station));
-                                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                                 kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Stage::Late(ground,mirror.is_some(),Phase::Funicular));
                             }
                             _=>unreachable!(),
@@ -2718,7 +2717,8 @@ impl Renderer {
 
 
                 if land_use.is_none() && let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
-                if !split && let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
+                // Continue the rail head and flangeway through zebra and lane paint.
+                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
                     kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Finish));

@@ -188,27 +188,28 @@ impl GroundPicture {
 
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,None,None,None,cancel,limit,work,&mut|t,_,held|emit(t,held))
+    pub(super) fn finish(self,world:&World,gaps:Option<&kerbs::Prepared>,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,None,None,None,gaps,cancel,limit,work,&mut|t,_,held|emit(t,held))
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,Some(extra),None,None,cancel,limit,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
+        self.finish_attributed(world,input,cache,Some(extra),None,None,None,cancel,limit,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
+    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,gaps:Option<&kerbs::Prepared>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=limit.checked_sub(*work).context("ground render remaining work")?;
-        let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,base,cancel,emit)?;
+        let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,base,gaps,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
 
 }
-struct Source<'a> { world:&'a World, sides:Option<crate::steps::Sides<'a>>, cancel:Option<&'a dyn Fn()->bool> }
+struct Source<'a> { world:&'a World, gaps:Option<&'a kerbs::Prepared>, sides:Option<crate::steps::Sides<'a>>, cancel:Option<&'a dyn Fn()->bool> }
 impl Source<'_>{fn h(&self,x:f64,y:f64,side:Side)->Result<f64>{ensure!(!self.cancel.is_some_and(|f|f()),"ground render cancelled");let h=self.world.tram_ground(x,y,match side{Side::Label(n)=>Some(n),_=>None});ensure!(h.is_finite(),"ground render authenticated height absent");Ok(h)}}
 impl g::BendSource for Source<'_>{type Error=anyhow::Error;fn side(&mut self,x:f64,y:f64)->Result<u8>{Ok(self.sides.as_ref().map_or(0,|s|s.at(x,y)))}fn heights(&mut self,x:f64,y:f64,s:Side)->Result<[f64;3]>{let v=[self.h(x,y,s)?,self.world.tram_depth(x,y,true),self.world.tram_depth(x,y,false)];ensure!(v.iter().all(|v|v.is_finite()),"ground render authenticated kerb absent");Ok(v)}}
 impl g::RefinementSource for Source<'_>{
+    fn crosses_track_edge(&self,a:[f64;2],b:[f64;2])->bool{self.gaps.is_some_and(|k|k.crosses_track_edge(a,b))}
     fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{self.world.terrain_detail(x,y)}
     fn height(&mut self,x:f64,y:f64,s:Option<Side>)->Result<f64>{self.h(x,y,s.unwrap_or(Side::False))}}
 impl g::CutSource for Source<'_>{type Error=anyhow::Error;fn label(&mut self,x:f64,y:f64)->Result<u8>{g::BendSource::side(self,x,y)}}
@@ -253,21 +254,21 @@ fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Op
     if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
     let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(3)?;geometry.indices.try_reserve_exact(3)?;
     geometry.positions.extend(p.map(|[x,y]|[x,0.,-y]));geometry.indices.extend([0,1,2]);
-    let mut source=Source{world,sides:None,cancel};let coarse=Spacing::default().flat;
+    let mut source=Source{world,sides:None,gaps:None,cancel};let coarse=Spacing::default().flat;
     let limits=g::Limits{vertices:131_072,indices:786_432,bytes:available.min(g::Limits::default().bytes),work:work_budget.min(g::Limits::default().work)};
     let prepared=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine:coarse,flat:coarse,road_boxes:None,has_sides:false},afloat:false,raster:None},&mut source,limits))?;
     let work=prepared.work.checked_add(prepared.geometry.indices.len() as u64).context("ground coarse seed emitted work")?;ensure!(work<=work_budget,"ground coarse seed aggregate work");
     let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,gaps:Option<&kerbs::Prepared>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
     let available=available.min(g::Limits::default().bytes);let tile=&world.tiles[0].metadata;
     let grade_work=if cache.is_none(){let (boxes,work)=grade_boxes(world,available)?;*cache=Some(boxes);work}else{0};
     let boxes=cache.as_ref().context("ground page grade context absent")?;
-    let mut source=Source{world,sides:crate::steps::Sides::new(world.water_has_labels().then(||tile.terraces.as_deref().unwrap_or(&[])),tile.areas.get("water").map_or(&[],Vec::as_slice)),cancel};
+    let mut source=Source{world,gaps,sides:crate::steps::Sides::new(world.water_has_labels().then(||tile.terraces.as_deref().unwrap_or(&[])),tile.areas.get("water").map_or(&[],Vec::as_slice)),cancel};
     let outlines=source.sides.as_ref().map_or(0,|s|s.outlines().count());
     let outline_bytes=source.sides.as_ref().map_or(0,|s|s.outlines().map(|(_,p)|std::mem::size_of::<Polygon>()+p.len()*std::mem::size_of::<Vec<[f64;2]>>()+p.iter().map(|r|r.len()*16).sum::<usize>()).sum());
     let held=std::mem::size_of::<Source<'_>>()+boxes.capacity()*32+outline_bytes+outlines*std::mem::size_of::<Polygon>();

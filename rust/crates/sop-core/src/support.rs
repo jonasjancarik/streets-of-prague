@@ -51,6 +51,33 @@ mod cold_cell_tests{
         assert_eq!(s.sample_bogie(&Portal, -3.5, 0.), 18.);
     }
     #[test]
+    fn leading_bogie_takes_the_deck_before_the_body_leaves_the_bank() {
+        struct Bank;
+        impl Ground for Bank {
+            fn ready(&self, _: f64, _: f64) -> bool { true }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, x: f64, _: f64) -> f64 { if x > 0. { 13.2 } else { 13.6 } }
+            fn tram_level(&self, x: f64, _: f64) -> Option<i32> {
+                Some(i32::from(x > 0.))
+            }
+            fn level_height(&self, x: f64, y: f64, l: i32) -> f64 {
+                match l {
+                    1 if y == 0. => 13.75,
+                    1 if y == 1. => 18.,
+                    0 => self.height(x, y),
+                    _ => f64::NAN,
+                }
+            }
+        }
+        let mut s = Support::default();
+        assert_eq!(s.track_tram(&Bank, 0., 0.), 0);
+        assert_eq!(s.sample(&Bank, 3.5, 0.), 13.2);
+        assert_eq!(s.sample_bogie(&Bank, 3.5, 0.), 13.75);
+        assert_eq!(s.sample_bogie(&Bank, 3.5, 1.), 13.2);
+        assert_eq!(s.sample_bogie(&Bank, 3.5, 2.), 13.2);
+        assert_eq!(s.sample_bogie(&Bank, -3.5, 0.), 13.6);
+    }
+    #[test]
     fn tram_retries_until_surveyed_then_reacquires_after_jump() {
         struct Deck(std::cell::Cell<u32>);
         impl Ground for Deck {
@@ -320,16 +347,14 @@ impl Support {
     pub fn sample(&self,world:&impl Ground,x:f64,y:f64)->f64 {
         surface_near(world,x,y,self.level.unwrap_or(0),self.height.filter(|_|!self.grounded))
     }
-    /// One end of a car can already be through a tunnel mouth while its
-    /// centre is still on the open track. The bank over the portal can
-    /// be within CLIMB of the centre height, so a generic offset sample
-    /// would climb that bank. Prefer a surveyed, reachable rail floor
-    /// here only. A road over a deep bore still stays on its own level.
+    /// One end of a car can already be on a bridge or in a tunnel while
+    /// its centre is still on open track. The bank can be within CLIMB
+    /// too. Prefer the surveyed rail floor if the bogie can reach it.
     pub fn sample_bogie(&self, world: &impl Ground, x: f64, y: f64) -> f64 {
         if self.on_rails && self.level == Some(0)
             && let Some(z) = self.height
             && let Some(l) = world.tram_level(x, y)
-            && l < 0
+            && l != 0
         {
             let h = world.level_height(x, y, l);
             if (h - z).abs() < CLIMB {

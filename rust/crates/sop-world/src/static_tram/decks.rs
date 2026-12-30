@@ -187,6 +187,7 @@ pub(super) fn prepare(
     out: &mut Prepared,
     world: &Arc<World>,
     railway:&[DeckRail],
+    joints:&joints::Joints,
     m: &mut Meter<'_>,
 ) -> Result<()> {
     let t = &world.tiles[0].metadata;
@@ -203,7 +204,7 @@ pub(super) fn prepare(
         let extra = lines.capacity()*size_of::<&[Point]>();
         m.external_bytes = m.external_bytes.checked_add(extra).context("tunnel rail spans")?;
         m.phase(out.retained_bytes())?;
-        let rails=geometry::ribbons(&lines, &[[-0.648,-0.792],[0.648,0.792]], true, m)?;
+        let rails=geometry::joined_ribbons(&lines, &[[-0.648,-0.792],[0.648,0.792]], true, Some(joints), m)?;
         finish::append(out,world,rails,Kind::Rail,Some(i),-695,m)?;
         m.external_bytes -= extra;
     }
@@ -339,7 +340,7 @@ pub(super) fn prepare(
                 order += 1;
             }
         }
-        let g = geometry::ribbons(&trams, &[[-0.648, -0.792], [0.648, 0.792]], true, m)?;
+        let g = geometry::joined_ribbons(&trams, &[[-0.648, -0.792], [0.648, 0.792]], true, Some(joints), m)?;
         let rail=if structure.deck_surface.as_ref().is_some_and(|s|!s.ballast.is_empty()){Kind::SurveyRail}else{Kind::Rail};
         finish::append(out, world, g, rail, Some(i), order, m)?;
         order += 1;

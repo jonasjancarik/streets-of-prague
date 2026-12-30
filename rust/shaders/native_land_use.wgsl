@@ -147,7 +147,28 @@ fn land_green(id:u32,c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{
 }
 fn land_dirt(c0:vec3<f32>,p:vec2<f32>)->vec3<f32>{var c=c0*(.85+.25*road_fbm(p*.5));let d=land_detail(p,.08);if(d>0.){c+=vec3((road_noise(p*12.)-.5)*.08*d);}return c;}
 fn land_flower(c:vec3<f32>,p:vec2<f32>)->vec3<f32>{let soil=land_dirt(c,p);if(land_season.bed.x<=.01){return soil;}let pick=road_hash(floor(p/40.+vec2(road_noise(p*.2),road_noise(p*.2+vec2(9.)))*.5)+vec2(land_season.bed.z*17.));var bloom=vec3(.88,.72,.08);if(pick<.25){bloom=vec3(.62,.05,.05);}else if(pick<.42){bloom=vec3(.82,.3,.45);}else if(pick<.58){bloom=vec3(.86,.85,.8);}else if(pick<.72){bloom=vec3(.36,.12,.5);}else if(pick<.86){bloom=vec3(.88,.4,.04);}let cover=smoothstep(.3,.55,road_fbm(p*3.1)*.55+road_noise(p*9.)*.45);let d=land_detail(p,.15);let leaf=vec3(.09,.18,.055)*(.75+.5*road_noise(p*5.3+vec2(3.)));var fl=0.;if(d>0.){fl=smoothstep(.55,.72,road_noise(p*31.)*.7+road_noise(p*67.+vec2(4.))*.3)*cover*d;}let near=mix(soil,mix(leaf,bloom*(.8+.4*road_noise(p*13.)),fl*land_season.bed.y),cover);let far=mix(soil,mix(leaf*1.1,bloom,.45*land_season.bed.y),.85);return mix(soil,mix(far,near,d),land_season.bed.x);}
-fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==6u||id==7u||id==13u||id==14u||id==15u||id==31u){c=land_green(id,c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
+// Crushed stone, close enough to read individual facets between sleepers.
+// Fade the individual faces before their footprint is smaller than a pixel.
+fn land_ballast(base:vec3<f32>,p:vec2<f32>)->vec3<f32>{
+ let dust=road_fbm(p*.6);
+ let c=base*mix(vec3(.71,.81,.94),vec3(.99,.97,.94),dust);
+ let foot=length(fwidth(p));
+ let detail=1.-smoothstep(.009,.051,foot);
+ var gravel=c*(.83+.28*road_noise(p*3.2));
+ if(detail>0.){
+    // Break the regular joints between neighbouring stones. Keep the
+    // smallest chips below the antialiasing cutoff in a moving cab.
+    let jitter=vec2(road_noise(p*34.),road_noise(p*37.+vec2(7.4)))-.5;
+    let s=land_stones(vec2(dot(p,vec2(20.,12.)),dot(p,vec2(-13.,23.)))+.49*jitter);
+    let chip=(road_noise(p*93.)-.5)*(1.-smoothstep(.004,.019,foot));
+    let face=smoothstep(.005,.23,s.x+.17*chip);
+    let stone=mix(vec3(.49,.46,.43),vec3(1.55,1.6,1.66),s.y);
+    let facet=mix(.38,1.15,face)*(1.+.63*chip+.47*jitter.y);
+    gravel=mix(gravel,c*stone*facet,detail);
+ }
+ return gravel*(.82+.29*dust+.12*road_noise(p*1.6));
+}
+fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==6u||id==7u||id==13u||id==14u||id==15u||id==31u){c=land_green(id,c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==25u){return land_flower(c,p);}if(id==11u){return land_ballast(c,p);}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
 // The entries below are compiled one by one. Direct3D's compiler takes far longer over
 // one entry with two of these surfaces than over two entries with one each, so an entry
 // holds only what its layers show; land_use.rs chooses between them.
