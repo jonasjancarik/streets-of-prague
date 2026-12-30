@@ -171,6 +171,14 @@ may persist between launches, so record the first run separately.
 The shared queue prioritizes benchmarks. There is no fixed delay between runs.
 Memory checks, reserved quiet periods and the four-load limit still apply.
 
+Advanced graphics in the native game enables temporal anti-aliasing on
+street-level ground. It reprojects the previous HDR image using camera motion
+and depth to reduce shimmer on paving. The HUD, overhead view and metro rides
+skip the filter. Classic graphics leaves it off. Set `SOP_STREET_TAA=0` or
+`SOP_STREET_TAA=1` before launch to override the default. The filter uses two
+passes and reserves 16 bytes per render pixel for history (about 22 MiB at
+1600 × 900). Neural rendering always uses its own history instead.
+
 On Windows x64, `--dlss-nr` enables the optional Vulkan pass before the HUD.
 With the optional `nr-direct` build and [local SDK setup](dlss5-signed-vulkan.md),
 add `--dlss-nr-preset full` or `--dlss-nr-preset lite` to run the signed 310.9.16

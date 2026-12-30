@@ -551,6 +551,8 @@ impl TargetQuote{
  pub fn new(extent:SourceExtent,samples:u32,post:bool,ambient:bool,mirror:bool)->Result<Self>{
   validate_samples(samples)?;ensure!(!ambient||post,"AO target needs post owner");
   let mut gpu=hdr_target_bytes(extent,samples)?;
+  #[cfg(not(target_arch="wasm32"))]
+  { gpu+=crate::street_taa::bytes([extent.width,extent.height]); }
   if extent.scaled(){gpu+=u64::from(extent.width)*u64::from(extent.height)*4;}
   if post{gpu+=crate::source_post::post_target_bytes([extent.width,extent.height],ambient)?+crate::source_post::BLUR_BUFFER_BYTES;}
   if mirror{gpu+=crate::source_mirror::target_bytes([extent.width,extent.height],samples)?;}
@@ -705,6 +707,8 @@ impl ReadySourceScene {
     }
 }
 pub struct ReadySourceTarget {
+    #[cfg(not(target_arch="wasm32"))]
+    temporal: Option<crate::street_taa::Temporal>,
     #[cfg(not(target_arch="wasm32"))]
     solstice: Option<crate::solstice::Gi>,
     #[cfg(not(target_arch="wasm32"))]
@@ -1512,6 +1516,8 @@ impl TargetPreparation {
     pub(crate) fn borrowed_gpu_bytes(&self)->u64{self.grade.size()}
     pub(crate) async fn prepare(&self,extent:SourceExtent,samples:u32,post:Option<&crate::source_post::ReadyPost>,volume_layout:Option<&wgpu::BindGroupLayout>)->Result<PreparedTarget>{
         let bytes = validate_target_with_samples(extent, &self.device.limits(), samples)?;
+        #[cfg(not(target_arch="wasm32"))]
+        let bytes = bytes + crate::street_taa::bytes([extent.width, extent.height]);
         validate_multisample_formats(
             self.adapter.get_texture_format_features(SCENE_FORMAT),
             self.adapter
@@ -1594,6 +1600,10 @@ impl TargetPreparation {
             None => None,
         };
         #[cfg(not(target_arch="wasm32"))]
+        let temporal = crate::graphics_mode::street_taa().then(|| crate::street_taa::Temporal::new(
+            &self.device, [extent.width, extent.height], samples, &color_view, &depth_view,
+        ));
+        #[cfg(not(target_arch="wasm32"))]
         let solstice = (std::env::var("SOP_SOLSTICE_GI").as_deref() == Ok("1")
             && depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
             && self.device.limits().max_compute_invocations_per_workgroup >= 64)
@@ -1608,6 +1618,8 @@ impl TargetPreparation {
             "source target preparation failed: {validation:?} {oom:?}"
         );
         Ok(PreparedTarget{target:ReadySourceTarget {
+            #[cfg(not(target_arch="wasm32"))]
+            temporal,
             #[cfg(not(target_arch="wasm32"))]
             solstice,
             #[cfg(not(target_arch="wasm32"))]
@@ -3059,6 +3071,12 @@ impl Renderer {
         if let Some(gi) = &target.solstice {
             gi.draw(&mut encoder, &self.queue, world_camera, target.extent.aspect(),
                 target.resolve.as_ref().unwrap_or(&target.color));
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(temporal) = &target.temporal {
+            let street = self.ground_picture_street && !packet.metro_ride && !target.neural;
+            temporal.draw(&mut encoder, &self.queue, street.then_some(world_camera),
+                target.extent.aspect(), target.resolve.as_ref().unwrap_or(&target.color), &mut stats);
         }
         // Source post reads the finished linear HDR scene (after weather/volumes)
         // and its stored depth; the GTAO (Custom ambient shading) reads that

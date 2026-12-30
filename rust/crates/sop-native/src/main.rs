@@ -15801,7 +15801,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         },
     );
     let enhanced = options.stream && options.source_atmosphere && audio_preferences.enhanced_graphics();
-    sop_render::graphics_mode::initialize(enhanced);
+    sop_render::graphics_mode::initialize(enhanced, options.dlss_nr);
     let armed=options.developer_pistol&&audio_preferences.developer_pistol();
     audio_preferences.launch_graphics(options.graphics,options.water);
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
