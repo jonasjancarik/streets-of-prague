@@ -7,7 +7,7 @@ use sop_core::{
     network::NetworkError,
     play::Ground,
     routing::Route,
-    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead},
+    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead, rail_crossing::entry},
 };
 
 /// Paired one-way busways sometimes inherit the same surveyed centre
@@ -180,26 +180,32 @@ impl Crossing {
         if !outside {
             return None;
         }
-        let exit = last + 0.5 + length + 1.5;
+        // A refuge between bands must fit this vehicle plus 1.5 m.
+        // Check the corners as well as the centre on skew crossings.
+        // A short refuge can still be blocked by the back of a queue
+        // just entering the next band. Check one vehicle into that
+        // entrance, but leave its far exit to the next approach.
+        let mut far = last + 0.5;
+        let mut probe = far + 0.5;
+        while probe <= far + length + 3.5 && probe <= last + MAX_SPAN {
+            let Some(p) = at(probe) else { break };
+            let [fx, fy] = p.tangent;
+            if [0., -width * 0.5, width * 0.5].into_iter().any(|side| {
+                world.crossing_rail(p.at[0] - side * fy, p.at[1] + side * fx, level, p.tangent)
+            }) {
+                if probe - 0.25 - far >= length + 1.5 {
+                    far = probe;
+                    break;
+                }
+                far = probe + 0.25;
+            }
+            probe += 0.5;
+        }
+        let exit = far + length + 1.5;
         let [fx, fy] = at(0.)?.tangent;
         let left_turn = at(exit).and_then(|p| {
             (fx * p.tangent[1] - fy * p.tangent[0] > 0.5).then_some([fx, fy])
         });
-        // Where a turn goes straight into another set of points, two
-        // narrow gaps can look like a place to queue. Leave a full car
-        // length after the next rail entry as well. Limit this to one
-        // extra entry so distant crossings keep independent queues.
-        let mut exit = exit;
-        if left_turn.is_some() {
-            for step in 1..=4 {
-                let entry = exit + f64::from(step) * 0.5;
-                let Some(p) = at(entry) else { break };
-                if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
-                    exit = entry + length + 1.5;
-                    break;
-                }
-            }
-        }
         Some(Self {
             first: start - 0.5,
             exit,
@@ -305,7 +311,7 @@ pub(super) fn wait_at(
     world: &impl Ground,
     snapshot: &Snapshot,
     parked: &parked_queries::Frozen,
-) -> Result<Option<f64>, NetworkError> {
+) -> Result<Option<entry::Entry>, NetworkError> {
     let v = agent.vehicle();
     let c = &v.car;
     let shape = c.dimensions();
@@ -329,7 +335,7 @@ pub(super) fn wait_at(
         return Ok(None);
     };
     if gate.red_within(light) {
-        return Ok(Some(gate.stop_before(&at, world, level)));
+        return Ok(Some(entry::Entry::Occupied(gate.stop_before(&at, world, level))));
     }
     let Some(centre) = at((gate.first + gate.exit) * 0.5) else {
         return Ok(None);
@@ -341,7 +347,18 @@ pub(super) fn wait_at(
         blocked = blocked || gate.contains(&at, CarKey(v.id().encoded()), world, level, row.value);
         Ok(())
     })?;
-    Ok(blocked.then(|| gate.stop_before(&at, world, level)))
+    let line = gate.stop_before(&at, world, level);
+    if blocked {
+        return Ok(Some(entry::Entry::Occupied(line)));
+    }
+    let mut path = entry::Path::default();
+    let step = (gate.exit - gate.first) / (path.len() - 1) as f64;
+    for (i, point) in path.iter_mut().enumerate() {
+        // An incomplete route is not a request for priority.
+        let Some(p) = at(gate.first + step * i as f64) else { return Ok(None) };
+        *point = p.at;
+    }
+    Ok(Some(entry::Entry::Open { line, level, path }))
 }
 
 #[cfg(test)]
@@ -713,6 +730,28 @@ mod tests {
         assert!(hatch.red_within(stop(14.)));
         assert!(!hatch.red_within(stop(30.)));
         assert!(!hatch.red_within(stop(f64::INFINITY)));
+    }
+
+    #[test]
+    fn a_gap_between_two_crossings_can_fit_a_car_but_not_a_bus() {
+        let rail = |x| Rail { kind: "tram".into(), pts: vec![[x, -10.], [x, 10.]] };
+        let street = Street(vec![rail(10.), rail(24.)]);
+        let at = |d| Some(Lane { at: [d, 0.], tangent: [1., 0.] });
+        let gate = |length, width| {
+            Crossing::locate(&at, &street, 0, length * 0.5, 6., length, width).unwrap()
+        };
+        let car = gate(4.5, 1.8);
+        let truck = gate(9.6, 2.54);
+        let bus = gate(12., 2.6);
+        let bike = gate(2., 0.8);
+        let queue = Obstacle { x: 32., y: 0., z: None, ..obstruction() };
+        let waits = |q: Crossing| q.contains(&at, CarKey(11), &street, 0, queue);
+        assert!(waits(bus) && waits(truck));
+        assert!(!waits(car) && !waits(bike));
+        assert!(bus.exit > 38. && car.exit < 19.);
+        let separate = Street(vec![rail(10.), rail(31.)]);
+        let q = Crossing::locate(&at, &separate, 0, 6., 6., 12., 2.6).unwrap();
+        assert!(q.exit < 27.);
     }
 
     #[test]

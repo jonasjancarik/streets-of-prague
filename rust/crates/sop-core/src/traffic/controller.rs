@@ -1,5 +1,6 @@
 //! Ordinary source Traffic.update. Host providers preserve snapshot/live ordering.
 use super::*;
+use super::rail_crossing::entry;
 use std::collections::{HashMap, HashSet};
 #[path="controller/external_motion.rs"]
 mod external_motion;
@@ -144,7 +145,7 @@ pub struct SignalAhead {
 }
 type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
 type DriverSignalFn<'a> = dyn FnMut(&Route, f64, f64, bool) -> Result<SignalAhead, NetworkError> + 'a;
-type RailQueueFn<'a> = dyn FnMut(&Agent, Option<SignalAhead>) -> Result<Option<f64>, NetworkError> + 'a;
+type RailQueueFn<'a> = dyn FnMut(&Agent, Option<SignalAhead>) -> Result<Option<entry::Entry>, NetworkError> + 'a;
 type RailAimFn<'a> = dyn Fn(&Agent, Point, Point, f64) -> Option<f64> + 'a;
 pub enum SignalProvider<'a> {
     Absent,
@@ -204,6 +205,7 @@ enum PassKey {
 #[derive(Debug, Default)]
 pub(super) struct AgentController {
     turns:narrow::State,
+    crossing:entry::State,
     pub(super) taxi: Option<super::taxi::Order>,
     sides: HashMap<PassKey, bool>,
     heard: Option<f64>,
@@ -472,6 +474,7 @@ impl Traffic {
             for (i, a) in self.agents.iter_mut().enumerate() {
                 let allowed = can_advance(a);
                 a.controller.turns.begin(&a.route,a.vehicle.car.dimensions().length,allowed);
+                a.controller.crossing.begin(allowed);
                 let migrated=external(a);
                 if migrated != a.vehicle.car.external_motion.is_some(){return Err(NetworkError::Invalid("traffic external mover ownership"));}
                 work.migrated.push(migrated);
@@ -1492,7 +1495,7 @@ fn step(
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
     let after_passing = target;
-    let mut rail_queue=None;
+    let mut rail_entry=None;
     let light = match &mut inputs.signals {
         SignalProvider::Absent => None,
         SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
@@ -1504,7 +1507,7 @@ fn step(
                 None=>None,
             };
             if a.kerb.is_none() {
-                rail_queue=check(a,light)?;
+                rail_entry=check(a,light)?;
             }
             light
         }
@@ -1529,6 +1532,19 @@ fn step(
         target = target.min((5. * room).sqrt()).min(room);
         held = true;
     }
+    let narrow_limit=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?;
+    if let Some(max)=narrow_limit {
+        held=true;target=target.min(max);
+    }
+    let rail_queue = rail_entry.and_then(|gate| {
+        // A red light, a tram or an obstruction keeps its priority.
+        // A driver who cannot proceed should not tie up another approach.
+        if matches!(gate, entry::Entry::Open { .. }) && (held || crossing_brake || target < 0.3) {
+            return None;
+        }
+        a.controller.crossing.wait(gate, key, work.tick, a.speed, width,
+            other.before.iter().chain(other.after).map(|o| &o.controller.crossing))
+    });
     if let Some(line)=rail_queue {
         if !line.is_finite() || line<0. {
             return Err(NetworkError::Invalid("traffic rail queue distance"));
@@ -1538,10 +1554,6 @@ fn step(
         let room=(line-0.8).max(0.);
         target=target.min((5.*room).sqrt()).min(room*1.1);
         held=true;
-    }
-    let narrow_limit=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?;
-    if let Some(max)=narrow_limit {
-        held=true;target=target.min(max);
     }
     if meet_slow {target=target.min(3.25);}
     if let Some(order) = &a.controller.taxi {

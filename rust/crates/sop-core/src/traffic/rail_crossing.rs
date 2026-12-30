@@ -1,9 +1,10 @@
-//! Short exits for a road user stranded across the tracks.
+//! Entry order and short exits for a road user crossing the tracks.
 //! Geometry and driver intent only. Occupancy, authority to drive and
 //! the actual pedal and tyre response stay with the runtime.
 use super::MotionIntent;
 use crate::{driving::Car, play::Ground};
 
+pub mod entry;
 pub mod reposition;
 
 const MAX_TRAVEL: f64 = 18.;
