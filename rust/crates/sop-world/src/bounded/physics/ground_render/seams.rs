@@ -226,6 +226,8 @@ pub(in super::super) struct Street {
     geometry: g::Geometry,
     sides: Vec<u8>,
     sett_end: usize,
+    pub(in super::super) lay: Option<i16>,
+    pieces: Vec<(usize, Option<i16>)>,
 }
 
 fn grow<T>(v: &mut Vec<T>, count: usize, free: &mut usize) -> Result<()> {
@@ -246,6 +248,7 @@ fn grow<T>(v: &mut Vec<T>, count: usize, free: &mut usize) -> Result<()> {
 impl Street {
     pub(in super::super) fn bytes(&self) -> usize {
         self.geometry.retained_bytes() + self.sides.capacity()
+            + self.pieces.capacity() * size_of::<(usize, Option<i16>)>()
     }
     pub(super) fn append(
         &mut self,
@@ -258,6 +261,12 @@ impl Street {
         grow(&mut self.geometry.positions, g.positions.len(), &mut free)?;
         grow(&mut self.sides, g.positions.len(), &mut free)?;
         grow(&mut self.geometry.indices, g.indices.len(), &mut free)?;
+        // Retain the source polygon's frame through conforming and seam
+        // splitting. emit() gives every child its original triangle number.
+        if sett && !g.indices.is_empty() && self.pieces.last().and_then(|p| p.1) != self.lay {
+            grow(&mut self.pieces, 1, &mut free)?;
+            self.pieces.push((self.geometry.indices.len() / 3, self.lay));
+        }
         self.geometry.positions.extend_from_slice(&g.positions);
         self.geometry
             .indices
@@ -278,11 +287,13 @@ impl Street {
         limit: u64,
         work: &mut u64,
         cancel: Option<&dyn Fn() -> bool>,
-        mut out: impl FnMut(bool, [[f64; 3]; 3], usize) -> Result<()>,
+        mut out: impl FnMut(bool, Option<i16>, [[f64; 3]; 3], usize) -> Result<()>,
     ) -> Result<()> {
         let limit = limit
             .checked_sub(*work)
             .context("street batch work")?;
+        let mut pieces = self.pieces.iter().peekable();
+        let mut frame = None;
         *work += emit(
             &self.geometry,
             Some(&self.sides),
@@ -290,8 +301,13 @@ impl Street {
             limit,
             cancel,
             |i, t, bytes| {
+                while let Some(&(_, lay)) = pieces.next_if(|p| p.0 <= i) {
+                    frame = lay;
+                }
+                let sett = i * 3 < self.sett_end;
                 out(
-                    i * 3 < self.sett_end,
+                    sett,
+                    if sett { frame } else { None },
                     t.map(|v| {
                         let [x, h, z] = self.geometry.positions[v];
                         [x, -z, h]
@@ -355,7 +371,7 @@ mod tests {
         let a = [-4131.069898501615, 13.162088780299712, -2377.84746498032];
         let b = [-4128.83, 13.286685025893462, -2383.85];
         let c = [-4130.830086464915, 13.17614618975847, -2378.4901191663866];
-        let mut street = Street::default();
+        let mut street = Street { lay: Some(32), ..Street::default() };
         street.append(
             true,
             &mesh(vec![a, b, [-4132., 13., -2382.]], vec![0, 1, 2]),
@@ -369,8 +385,9 @@ mod tests {
             4096,
         )?;
         let mut out = Vec::new();
-        street.finish(4096, super::super::SOURCE_GROUND_WORK, &mut 0, None, |sett, t, held| {
+        street.finish(4096, super::super::SOURCE_GROUND_WORK, &mut 0, None, |sett, lay, t, held| {
             assert!(held > 0);
+            assert_eq!(lay, sett.then_some(32));
             out.push((sett, t));
             Ok(())
         })?;

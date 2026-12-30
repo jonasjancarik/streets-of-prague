@@ -247,6 +247,7 @@ impl RenderParts {
         budget: usize,
         fine: bool,
         profile:crate::ground_work::Profile,
+        _joints: &[[f64; 4]],
         cancel:Option<&dyn Fn()->bool>,
     ) -> Result<Vec<crate::chunks::Chunk>> {
         // SupportWorld has no render consumer. Its already constructed raw
@@ -284,7 +285,7 @@ impl RenderParts {
         #[cfg(not(target_arch="wasm32"))]
         if profile == crate::ground_work::Profile::NativeFullCityCache49 {
             let scratch = budget.checked_sub(self.retained_bytes()).context("paint laying worker credit")?;
-            paint_laying::apply(&mut self.chunks, scratch, cancel)?;
+            paint_laying::apply(&mut self.chunks, scratch, _joints, cancel)?;
         }
         Ok(self.chunks)
     }
@@ -396,7 +397,7 @@ mod admission_tests{
         let expected=mesh(600_000);let mut actual=Mesh::default();append(&mut actual,mesh(600_000),true,Profile::NativeFullCityCache49)?;
         assert_eq!(bytemuck::cast_slice::<_,u8>(&actual.vertices),bytemuck::cast_slice::<_,u8>(&expected.vertices));
         let before=crate::chunks::partition_exact(&expected,64.)?;
-        let after=RenderParts::default().finish(actual,crate::tile_job::physics_budget::WORKER_BYTES,false,Profile::NativeFullCityCache49,None)?;
+        let after=RenderParts::default().finish(actual,crate::tile_job::physics_budget::WORKER_BYTES,false,Profile::NativeFullCityCache49,&[],None)?;
         same_chunks(&before,&after);
         let mut shared=RenderParts::default();
         assert!(shared.stage_visible(mesh(600_000),None,scope(crate::tile_job::physics_budget::WORKER_BYTES),Profile::Shared,None).is_err());
@@ -485,7 +486,7 @@ mod admission_tests{
         assert_eq!(before,bytemuck::cast_slice::<_,u8>(&m.vertices));
         let q=crate::chunks::preparation_bound(&m,64.,None)?;
         let required=q.bytes+crate::pavement_laying::mesh_bytes(&m);
-        assert!(RenderParts::default().finish(m,required-1,false,crate::ground_work::Profile::NativeFullCityCache49,None).is_err());
+        assert!(RenderParts::default().finish(m,required-1,false,crate::ground_work::Profile::NativeFullCityCache49,&[],None).is_err());
         let mut staged=RenderParts::default();
         assert!(staged.stage(mesh(60_000),scope(required-1),crate::ground_work::Profile::NativeFullCityCache49,None).is_err());
         assert_eq!(staged.processed_corners,0);assert!(staged.chunks.is_empty());assert!(staged.reference.vertices.is_empty());

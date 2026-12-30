@@ -25,7 +25,16 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
  // Surveyed paint carries 10 + angle along its up axis.
  if(n.y>2.){
    o.normal=vec3(0.,1.,0.);
-   if(kind<8u){o.paint_hold.w=n.y;}
+   if(kind<8u){
+     o.paint_hold.w=n.y;
+     // A stripe spanning an asphalt cut carries the direction of the
+     // border course and the signed distance to it in its spare up normal.
+     if(n.z>=1.){
+       let heading=radians(n.z-1.);
+       o.normal=vec3(cos(heading),sin(heading),n.x);
+       o.paint_hold.w+=10.;
+     }
+   }
  }
  return o;
 }
@@ -61,8 +70,9 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
  let sheet=mix(i.color,sheet0,age);
  let bare=vec3(.216,.198,.181);
  let gone=age*.7+.1;
- let laid=step(9.,i.paint_hold.w);
- let turn=i.paint_hold.w-10.;
+ let cut=i.paint_hold.w>=19.;
+ let laid=select(step(9.,i.paint_hold.w),step(0.,i.normal.z),cut);
+ let turn=i.paint_hold.w-select(10.,20.,cut);
  let axes=vec2(cos(turn),-sin(turn));
  let stones_uv=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  let joints=vec3(.11,.105,.1);
@@ -75,12 +85,15 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
    let seen=(1.-smoothstep(.012,.03,min(one,two)))*(1.-smoothstep(.06,.25,max(one,two)));
    c=mix(bare*.76,sheet,clamp(1.11-gone,0.,1.)*.88);
    if(seen>0.){
-    let bed=setts_laid(stones_uv,turn);let stone=bed.stone;
+    let edge=select(vec4(0.,0.,0.,64.),vec4(i.normal.xy,dot(p,i.normal.xy),i.normal.z),cut);
+    let bed=setts_at_cut(stones_uv,turn,edge,vec2(0.),mat2x2<f32>(axes,vec2(-axes.y,axes.x)));
+    let stone=bed.stone;
     let keep=smoothstep(gone-.45,gone+.45,fract(stone.own.x*17.3+stone.own.z));
     let flakes=road_noise(stones_uv*17.)*.6+road_noise(stones_uv*48.+vec2(3.))*.3+road_noise(stones_uv*130.+vec2(9.))*.1;
     let shoulder=1.-smoothstep(.002,.021,stone.inside);
     let fine=clamp(pixel*18.,.03,.3);let whole=clamp(stone.inside/max(pixel*.7,.0005)+.5,0.,1.);
     coverage=mix(1.,smoothstep(-fine,fine,keep*1.25+shoulder*.2+.05-flakes)*whole,smoothstep(.3,.7,seen));
+    if(cut){coverage*=mix(1.,smoothstep(.012,.023,edge.w),seen);}
     c=mix(c,sheet*(.9+.16*stone.own.x)*mix(1.,.8,shoulder),smoothstep(0.,.5,seen));
     let level=1.-smoothstep(.03,.12,max(one,two));
     var slope=((vec2(stone.own.y,stone.own.z)-vec2(.5))*.13-stone.at*1.1)*level-stone.out*(shoulder*shoulder*.9+.05);
@@ -170,7 +183,14 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  normal=ground_tilt(normal,paint_slope);
  normal=ground_tilt(normal,grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,face,i.world,mix(.6,.26,wet),shine);lit=wet_light(lit,normal,i.world);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
-@fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.004){discard;}return vec4(lit.rgb,coat.a);}
+@fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+ let coat=paint_colour(i);
+ var ground=i;
+ if(i.paint_hold.w>=19.){ground.normal=vec3(0.,1.,0.);}
+ let lit=decorated_ground(ground,coat.rgb,front);
+ if(coat.a<.004){discard;}
+ return vec4(lit.rgb,coat.a);
+}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated
 // varying, never a fake normal or another vertex/storage/bind layout.
 struct TactileOutput{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) colour:vec3<f32>,@location(2) lay:f32,@location(3) view_depth:f32};

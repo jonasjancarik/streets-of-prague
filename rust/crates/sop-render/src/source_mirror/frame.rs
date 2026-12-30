@@ -291,6 +291,7 @@ impl GroundMirrorUniform {
 
 /// The ground hook every Source ground shader carries (webgpu.ts keeps
 /// mirrorOf in every ground graph too). Default: the sky only.
+pub(crate) const PLAIN_HIGHLIGHTS: &str = "fn wet_lamp_list()->bool{return false;}\nfn wet_highlights(w:vec3f,n:vec3f,view:vec3f)->vec3f{return vec3f(0.);}\n";
 pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32,n:vec3<f32>)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
 /// mirrorOf: the sky under what the mirror drew, wavering with the ripples.
 /// Needs road_noise and asphalt_frame (time .control.x, rain .weather.w).
@@ -352,18 +353,27 @@ pub fn ground_shader(code: &str) -> Result<String> {
     ground_shader_variant(code, wet_gloss())
 }
 
+/// Tram decks use their own level mask in place of the planar mirror.
+/// The material highlights still use the same lights on both sides of it.
+pub(crate) fn with_highlights(code: &str) -> Result<String> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(code.to_owned());
+    }
+    ensure!(code.matches(PLAIN_HIGHLIGHTS).count() == 1, "street highlight hook moved");
+    Ok(code.replacen(PLAIN_HIGHLIGHTS, crate::source_streaks::street::WGSL, 1))
+}
+
 pub(crate) fn ground_shader_variant(code: &str, gloss: bool) -> Result<String> {
     ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
     ensure!(!code.contains("@group(2) @binding(0)"), "ground shader group 2 already used");
+    let code = with_highlights(code)?;
     if !gloss {
         return Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1));
     }
-    let mirror = GROUND_MIRROR.replace(
-        "textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.)",
-        "wet_reflection(q,film,n)",
-    );
-    ensure!(mirror != GROUND_MIRROR, "wet reflection lookup moved");
-    Ok(code.replacen(GROUND_PLAIN, &(mirror + include_str!("wet_gloss.wgsl")), 1))
+    let (bindings, _) = GROUND_MIRROR.split_once("fn source_wet_image")
+        .ok_or_else(|| anyhow::anyhow!("wet reflection lookup moved"))?;
+    let mirror = format!("{bindings}{}", include_str!("wet_gloss.wgsl"));
+    Ok(code.replacen(GROUND_PLAIN, &mirror, 1))
 }
 
 #[test]

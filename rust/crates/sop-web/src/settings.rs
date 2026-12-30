@@ -822,6 +822,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Quality=>"Quality",
                 sop_app::settings::Page::GraphicsMode=>"GraphicsMode",
                 sop_app::settings::Page::Image=>"Image",
+                sop_app::settings::Page::Neural=>"Neural",
                 sop_app::settings::Page::Effects=>"Effects",
             } },
             "graphics": self.graphics(),"shadow_pending":self.shadow_pending.is_some(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,

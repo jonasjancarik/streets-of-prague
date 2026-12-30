@@ -1,9 +1,6 @@
-//! Source "Lights reflect" (src/streaks.ts, the default wet-street
-//! reflection; material webgpu/glows.ts setStreakShade): each lit lamp head,
-//! car or tram light and traffic light drawn gets a soft streak on the wet
-//! ground where its mirror image falls, smeared towards the camera, brightest
-//! in the puddles and flickering in the rain. Additive, no depth write, after
-//! the opaque scene (renderOrder 3); no second render of the scene.
+//! Wet light reflections. At pedestrian height each wet material shades its
+//! own highlights from a shared angular light list. Overhead and portable
+//! views keep the additive Source strips (src/streaks.ts).
 //!
 //! Ownership: the renderer owns one retained instance buffer sized for
 //! Source's MAX, its frame uniform and the CPU list it is built into. The
@@ -13,6 +10,11 @@
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod frame;
 pub use frame::*;
+mod receivers;
+pub(crate) use receivers::Receivers;
+pub(crate) mod street;
+pub(crate) mod rays;
+pub use street::{Census, Street};
 
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
@@ -28,6 +30,7 @@ struct Staged {
     camera: Option<CameraUniform>,
     /// Bytes last written (count) and whether this staging was written.
     written: Option<usize>,
+    surface_live: bool,
     stale: u64,
 }
 pub struct Ready {
@@ -46,6 +49,7 @@ pub struct Status {
     pub samples: u32,
     pub staged: usize,
     pub gather: Gather,
+    pub surface: Option<Census>,
     pub eye: [f64; 3],
     pub written: Option<usize>,
     /// Draws whose camera was not the staged one (nothing drawn then).
@@ -75,7 +79,10 @@ impl Renderer {
             l.max_storage_buffer_binding_size >= BUFFER_BYTES && l.max_buffer_size >= BUFFER_BYTES,
             "streak hardware buffer limits"
         );
-        let builder = Builder::new()?;
+        let mut builder = Builder::new()?;
+        if let Some(g) = &self.ground_mirror && g.lights.buffer.is_some() {
+            builder.surface = Some(Street::new(g.lights.rays.is_some())?);
+        }
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let storage = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -191,7 +198,7 @@ impl Renderer {
             uniform,
             bind,
             pipeline,
-            staged: Mutex::new(Staged { builder, frame: StreakFrame::default(), camera: None, written: None, stale: 0 }),
+            staged: Mutex::new(Staged { builder, frame: StreakFrame::default(), camera: None, written: None, surface_live: false, stale: 0 }),
         });
         Ok(())
     }
@@ -240,18 +247,18 @@ impl Renderer {
         Ok(staged.builder.gather())
     }
     /// The lit shop windows and street furniture whose light lies on this frame's streets.
-    pub fn window_lights(&self) -> impl Iterator<Item = Light> + '_ {
+    pub fn window_lights(&self) -> impl Iterator<Item = (Light, [f32; 2])> + '_ {
         let shop = sop_world::native_bins::street_props::ShopLight::REACH;
         self.furniture_bins.as_ref().map_or(&[][..], |b| b.prop_lights()).iter().map(move |p| {
             // A shop's pool of light lies in front of its window, a poster's under it.
             let window = p.shape[2..] == shop;
             let [back, up, wide, gain] = if window { [1.1, 1.7, 1.1, 2.6] } else { [0., 1.3, 0.5, 1.6] };
-            Light {
+            (Light {
                 at: [f64::from(p.at[0] - p.shape[0] * back), f64::from(p.at[2] + up), f64::from(p.at[1] - p.shape[1] * back)],
                 size: f64::from(p.colour[..3].iter().fold(0., |m: f32, c| m.max(*c)) > 0.01),
                 colour: [p.colour[0] * gain, p.colour[1] * gain, p.colour[2] * gain],
                 wide: f64::from(wide),
-            }
+            }, if window { [p.shape[0], p.shape[1]] } else { [0.; 2] })
         })
     }
     /// Nothing staged (e.g. the frame chain failed or the profile went away).
@@ -265,20 +272,45 @@ impl Renderer {
     }
     /// Before the passes: the staged list for exactly this draw's camera, or
     /// none. Returns the count to draw and the bytes/calls written.
-    pub(crate) fn flush_source_streaks(&self, camera: &CameraUniform, lamps: bool) -> Result<(u32, u64, u64)> {
+    pub(crate) fn flush_source_streaks(&self, encoder: &mut wgpu::CommandEncoder, camera: &CameraUniform, lamps: bool) -> Result<(u32, u64, u64)> {
         let Some(s) = &self.source_streaks else {
             return Ok((0, 0, 0));
         };
         self.streak_owner(s)?;
         let mut staged = s.staged.lock().unwrap();
-        let n = staged.builder.streaks().len();
-        if n == 0 || !lamps {
-            return Ok((0, 0, 0));
-        }
+        let n = staged.builder.gather().drawn;
         let same = staged.camera.is_some_and(|c| c.view_projection == camera.view_projection && c.eye == camera.eye);
-        if !same {
+        if !same && n > 0 && lamps {
             staged.stale = staged.stale.saturating_add(1);
-            return Ok((0, 0, 0));
+        }
+        let mut cleared = 0;
+        if let Some(ground) = &self.ground_mirror && let Some(buffer) = &ground.lights.buffer {
+            // An empty street list can mean every light is hidden. Keep the
+            // material path active then, so legacy glints cannot shine through.
+            if same && lamps && let Some(surface) = staged.builder.active_surface() {
+                if staged.written == Some(n) && staged.surface_live {
+                    return Ok((0, 0, 0));
+                }
+                if n > 0 && let Some(scene) = &ground.lights.rays {
+                    scene.lock().unwrap().rebuild(encoder, surface);
+                }
+                let bytes = surface.bytes();
+                self.queue.write_buffer(buffer, 0, bytes);
+                let size = bytes.len() as u64;
+                staged.written = Some(n);
+                staged.surface_live = true;
+                return Ok((0, size, 1));
+            }
+            // Both the mirror and sky-only bindings see this buffer. Never
+            // carry a light list across a camera change, dry frame or failure.
+            if staged.surface_live {
+                self.queue.write_buffer(buffer, 0, &[0; 16]);
+                staged.surface_live = false;
+                cleared = 1;
+            }
+        }
+        if !same || n == 0 || !lamps {
+            return Ok((0, 16 * cleared, cleared));
         }
         if staged.written == Some(n) {
             return Ok((n as u32, 0, 0));
@@ -286,15 +318,16 @@ impl Renderer {
         self.queue.write_buffer(&s.storage, 0, bytemuck::cast_slice(staged.builder.streaks()));
         self.queue.write_buffer(&s.uniform, 0, bytemuck::bytes_of(&staged.frame));
         staged.written = Some(n);
-        Ok((n as u32, n as u64 * STREAK_BYTES + FRAME_BYTES, 2))
+        Ok((n as u32, n as u64 * STREAK_BYTES + FRAME_BYTES + 16 * cleared, 2 + cleared))
     }
     pub fn source_streaks_status(&self) -> Option<Status> {
         self.source_streaks.as_ref().map(|s| {
             let staged = s.staged.lock().unwrap();
             Status {
                 samples: s.samples,
-                staged: staged.builder.streaks().len(),
+                staged: staged.builder.gather().drawn,
                 gather: staged.builder.gather(),
+                surface: staged.builder.active_surface().map(|s| s.census),
                 eye: staged.builder.eye(),
                 written: staged.written,
                 stale: staged.stale,

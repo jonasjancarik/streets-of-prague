@@ -510,6 +510,7 @@ impl Renderer {
             }
             anyhow::ensure!(descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU transport/binding limits unavailable");
         }
+        source_streaks::rays::configure(&adapter, profile, _neural, &mut descriptor);
         #[cfg(all(windows,feature="nr-direct"))]
         use dlss_wgpu::neural_rendering::open_nr_device as open_neural;
         #[cfg(all(windows,not(feature="nr-direct")))]

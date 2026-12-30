@@ -2,6 +2,7 @@
 //! replacement terrain or guessed rectangular buildings enter this producer.
 mod placement;
 mod frontage;
+mod neighbours;
 mod reuse;
 pub use reuse::Reuse;
 mod roof_clutter;
@@ -46,12 +47,26 @@ pub struct Shape {
     /// petrol stations' roofs, which stand in the air.
     #[serde(default, rename = "id", deserialize_with = "station_stairwell")]
     pub stairwell: bool,
+    /// Belongs to the tile whose file it's in, and doesn't just reach into it.
+    #[serde(default)]
+    own: bool,
+    /// Drawn from this outline, as the survey doesn't have it.
+    #[serde(default, rename = "noIpr")]
+    no_ipr: bool,
     #[serde(skip)]
     bounds: [f64; 4],
     #[serde(skip)]
     neighbor: bool,
 }
 impl Shape {
+    /// Whether this tile's survey has the house, if any does: not one that belongs to
+    /// another tile, may do so by lying on the edge, or is drawn from its outline.
+    fn surveyed_in(&self, area: [f64; 4]) -> bool {
+        self.own != self.neighbor && !self.no_ipr && (0..2).all(|k| self.bounds[k] >= area[k] && self.bounds[k + 2] <= area[k + 2])
+    }
+    fn holds(&self, p: [f64; 2]) -> bool {
+        (0..2).all(|k| p[k] >= self.bounds[k] && p[k] <= self.bounds[k + 2]) && placement::inside(p, &self.rings)
+    }
     /// Source tiles.shadowersFor. The full sets are still needed by the
     /// facade placement queries, so restrict only the sky field traversal.
     pub(crate) fn casts_into(&self, [x0,y0,x1,y1]: [f64;4]) -> bool {

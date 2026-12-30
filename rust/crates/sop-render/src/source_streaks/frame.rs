@@ -1,9 +1,6 @@
-//! CPU half of Source's "Lights reflect" (src/streaks.ts Streaks.update, the
-//! default wet-street reflection): one flat quad a light, where its mirror
-//! image falls on the wet ground, from the lights the game draws (lamps.glows:
-//! lamp heads, then the cars' and trams' lights; signals.flares; the
-//! crossings' signals.glows). Pure glam/bytemuck/anyhow, so native, the
-//! browser adapter and CPU checks share it.
+//! CPU staging shared by the native and browser views. Overhead and portable
+//! renderers use one quad per source, as in src/streaks.ts. Native street
+//! cameras can stage a light list for the wet materials instead.
 use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3, DVec4};
 
@@ -93,6 +90,8 @@ pub struct Gather {
 /// allocation), exactly as update() fills its instance arrays.
 pub struct Builder {
     list: Vec<Streak>,
+    pub(super) surface: Option<super::Street>,
+    on_surface: bool,
     eye: [f64; 3],
     radius: f64,
     gather: Gather,
@@ -101,7 +100,7 @@ impl Builder {
     pub fn new() -> Result<Self> {
         let mut list = Vec::new();
         list.try_reserve_exact(MAX)?;
-        Ok(Self { list, eye: [0.; 3], radius: 0., gather: Gather::default() })
+        Ok(Self { list, surface: None, on_surface: false, eye: [0.; 3], radius: 0., gather: Gather::default() })
     }
     /// `eye`: camera.getWorldPosition; `radius`: viewRadius() + 10.
     pub fn begin(&mut self, eye: [f64; 3], radius: f64) -> Result<()> {
@@ -109,14 +108,23 @@ impl Builder {
             eye.iter().all(|v| v.is_finite()) && radius.is_finite() && radius >= 0.,
             "streak camera/radius"
         );
-        self.list.clear();
+        self.clear();
         self.eye = eye;
         self.radius = radius;
-        self.gather = Gather::default();
         Ok(())
+    }
+    pub fn street(&mut self, frame: StreakFrame) -> Option<&mut super::Street> {
+        let surface = self.surface.as_mut()?;
+        self.on_surface = true;
+        surface.begin(self.eye, self.radius, frame);
+        Some(surface)
+    }
+    pub(super) fn active_surface(&self) -> Option<&super::Street> {
+        self.surface.as_ref().filter(|_| self.on_surface)
     }
     /// Stop with nothing drawn (update()'s gate).
     pub fn clear(&mut self) {
+        self.on_surface = false;
         self.list.clear();
         self.gather = Gather::default();
     }
@@ -173,14 +181,18 @@ impl Builder {
     pub fn streaks(&self) -> &[Streak] {
         &self.list
     }
-    pub const fn gather(&self) -> Gather {
+    pub fn gather(&self) -> Gather {
+        if let Some(s) = self.active_surface() {
+            let c = s.census;
+            return Gather { offered: c.offered, drawn: c.lit, far: c.distant, capped: c.capped, ..Gather::default() };
+        }
         self.gather
     }
     pub const fn eye(&self) -> [f64; 3] {
         self.eye
     }
     pub fn retained_bytes(&self) -> usize {
-        self.list.capacity() * std::mem::size_of::<Streak>()
+        self.list.capacity() * std::mem::size_of::<Streak>() + self.surface.as_ref().map_or(0, super::Street::cpu_bytes)
     }
 }
 

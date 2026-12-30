@@ -229,7 +229,7 @@ fn kerb_row(i:Output)->vec4<f32>{
     let p=vec2(i.world.x,-i.world.z);let code=i.lay-1024.;
     let way=floor(code*.5);let across=clamp(code-way*2.-.5,0.,.9999)*2.;let row=floor(across);
     let a=way*3.14159265/90.;let axes=vec2(cos(a),-sin(a));
-    let foot=mat2x2<f32>(dpdx(p),dpdy(p));
+    let foot=mat2x2<f32>(axes,vec2(-axes.y,axes.x))*mat2x2<f32>(dpdx(p),dpdy(p));
     // Grey 15/17 granite at road level, darkened by runoff against the kerb.
     let course=.16;
     let c=vec3(.108,.109,.111)*mix(.72,1.,smoothstep(0.,1.4,across));

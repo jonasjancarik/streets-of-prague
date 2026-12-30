@@ -445,7 +445,11 @@ fn coords(
             bay: 0.,
         });
     }
-    let party = parties(&walls, input, &mut stats.work,footprints)?;
+    let mut party = parties(&walls, input, &mut stats.work,footprints)?;
+    if footprints {
+        let free = super::neighbours::missing(world, input, v, &walls, &party, &mut stats.work)?;
+        party.retain(|i| !free.contains(i));
+    }
     for &i in &party {
         let by = if footprints && shows(world, input, &walls[i], &mut stats.work)? { BARE } else { 5. };
         for &t in &walls[i].tris {

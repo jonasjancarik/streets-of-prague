@@ -2142,7 +2142,12 @@ impl Renderer {
             stats.upload_calls += 1;
         }
         let(indicators_drawn,walker_ring,bytes,calls)=self.flush_navigation_indicators();stats.upload_bytes+=bytes;stats.upload_calls+=calls;
-        let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
+        let streak_count = if source.atmosphere_token.is_some() && self.shared_atmosphere.is_some() {
+            let (n,bytes,calls) = self.flush_source_streaks(&mut encoder, &camera, packet.street_lamps.is_some())?;
+            stats.upload_bytes += bytes;
+            stats.upload_calls += calls;
+            n
+        } else { 0 };
         #[cfg(not(target_arch="wasm32"))]
         {let(bytes,calls)=self.flush_birds();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         #[cfg(not(target_arch="wasm32"))]

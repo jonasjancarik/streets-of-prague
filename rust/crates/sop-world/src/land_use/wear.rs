@@ -129,7 +129,7 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
             flush(&mut mesh, w, out, m, scratch)?
         }
         street(e, &ways, t.r#box, &mut mesh, m, scratch + out.heap_bytes())?;
-        repairs(e, &t.utility, &mut mesh, m, scratch + out.heap_bytes())?;
+        repairs(e, &t.utility, t.paving_joints(), &mut mesh, m, scratch + out.heap_bytes())?;
     }
     flush(&mut mesh, w, out, m, scratch)
 }
@@ -295,7 +295,7 @@ fn street(
     Ok(())
 }
 /// Dug up and closed again. Setts are mended too, only less often.
-fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize) -> Result<()> {
+fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], joints: &[[f64; 4]], mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize) -> Result<()> {
     let r = e.road;
     if r.bridge || r.tunnel || matches!(r.hw.as_str(), "service" | "pedestrian" | "track" | "footway" | "path" | "cycleway" | "steps") {
         return Ok(());
@@ -316,12 +316,12 @@ fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], mesh: &mut g::G
         mends::ghosts(mesh, &e.pts, total, m, prior)?;
     }
     for mend in mends::choose(r, e.pts[0], total, width, &offsets[..num], crate::road_markings::paint::cobbled(r)) {
-        mends::lay(mesh, &e.pts, mend, m, prior)?;
+        mends::lay(mesh, &e.pts, mend, joints, m, prior)?;
     }
     m.work((covers.len() * e.pts.len()) as u64)?;
     for &[x, y, _] in covers.iter().filter(|c| c[2] == 0.) {
         if let Some(mend) = mends::round_cover([x, y], &e.pts, total, width, crate::road_markings::paint::cobbled(r)) {
-            mends::lay(mesh, &e.pts, mend, m, prior)?;
+            mends::lay(mesh, &e.pts, mend, joints, m, prior)?;
         }
     }
     mends::spray(mesh, &e.pts, total, width, m, prior)

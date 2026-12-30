@@ -16,15 +16,9 @@ fn probe_lamps(r:vec3<f32>,world:vec3<f32>,spread:f32)->vec3<f32>{
   let slope=1.-clamp(dot(r,ray*inv),0.,1.);
   let k=width*width;
   if slope>12.*k {continue;}
-  let clip=lamp.matrix*vec4(world+ray*(lamp.head.w+.04*inv),1.);
-  if clip.w<=0. {continue;}
-  let ndc=clip.xyz/clip.w;
-  if max(abs(ndc.x),abs(ndc.y))>=1. || ndc.z>=1. {continue;}
-  let uv=ndc.xy*vec2(.5,-.5)+vec2(.5);
-  let at=vec2<i32>(clamp(uv*2048.,vec2(0.),vec2(2047.)));
-  let depth=textureLoad(lamp_close,at+vec2(i32(i)*2048,0),0);
   let lobe=k/(k+slope);
-  sum+=lamp.colour.rgb*(lamp.dir.w*step(ndc.z,depth)*lobe*lobe/(1.+d2*.006));
+  let shown=source_lamp_gloss(i,world,ray,0.)*(1.-smoothstep(7.*k,12.*k,slope));
+  sum+=lamp.colour.rgb*(lamp.dir.w*shown*lobe*lobe/(1.+d2*.006));
  }
  return sum*(lamp_frame.control.y*9.);
 }

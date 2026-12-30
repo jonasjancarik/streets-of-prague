@@ -1465,7 +1465,8 @@ impl TileBytes {
                 .context("R1 final partition persistent budget")?;
             #[cfg(not(target_arch="wasm32"))]
             if self.support_world_only&&std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source support final tile={:?} raw={} raw_heap={} persistent={live} remaining={budget} worker={worker_bytes}",self.id,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&mesh)-std::mem::size_of::<Mesh>());}
-            parts.finish(mesh, budget, facades.is_some(),self.ground_work,Some(&cancelled))?
+            let joints = world.tiles[0].metadata.paving_joints();
+            parts.finish(mesh, budget, facades.is_some(), self.ground_work, joints, Some(&cancelled))?
         } else {
             crate::chunks::partition(&world.mesh, 64.)?
         };

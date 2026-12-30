@@ -746,7 +746,13 @@ impl World {
         // additional stations for the upper walk above the river wall.
         let bank = tile.terraces.as_ref().is_some_and(|sides|
             sides.iter().any(|side| side.label == 1 && !side.polys.is_empty()));
+        let mut sett_index = 0;
         for (i, (name, p)) in ordered.iter().enumerate() {
+            let lay = if *name == "sett" {
+                let frame = tile.sett_lay(sett_index);
+                sett_index += 1;
+                frame
+            } else { None };
             let joined=quality && matches!(*name,"sett"|"road");
             // Native keeps complete Source material families together. This
             // preserves one layingAngles topology across every pavement/sett
@@ -830,6 +836,7 @@ impl World {
             if work_diagnostics{eprintln!("Source ground work tile=({},{}),surface={name},ordinal={i},input={},scans={scans},prepare={prepare_work},query={},clip_other={},mask_peak={},prior={work}",self.tiles[0].metadata.i,self.tiles[0].metadata.j,input.len(),mask.source_query_work(),mask.work()-prepare_work-mask.source_query_work(),mask.peak_bytes());}
             let mask_work=mask.work();drop(mask);drop(input);
             if joined {
+                street.lay = lay;
                 road_phase.kernel_budget(profile,witness.bytes(),raw_road)?
                     .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,cancel,work_limit,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
                 work+=scans+mask_work;
@@ -839,7 +846,7 @@ impl World {
                 let mut phase=picture.remaining(fixed+raw+street.bytes())?;
                 let mut display = phase.component(profile, raw)?;
                 let free=phase.bytes().checked_sub(witness.bytes()+crate::pavement_laying::mesh_bytes(&out.road)).context("street seam workspace")?;
-                street.finish(free,work_limit,&mut render_work,cancel,|sett,mut t,scratch|{
+                street.finish(free,work_limit,&mut render_work,cancel,|sett,lay,mut t,scratch|{
                     if family!=Some(sett){
                         if native&&family.is_some(){
                             out.split_road(picture,fixed,witness.bytes()+street.bytes()+scratch)?;
@@ -854,7 +861,9 @@ impl World {
                     }
                     for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}
                     let color=if sett{[128,123,118]}else{[122,121,122]}.map(crate::linear);
+                    let start = out.road.vertices.len();
                     display.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
+                    crate::pavement_laying::stamp(&mut out.road.vertices[start..], lay);
                     out.road.materials.last_mut().context("street range")?.vertices.end=out.road.vertices.len();
                     Ok(())
                 })?;
@@ -865,6 +874,7 @@ impl World {
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}} else { lower(&mut t)?; }
                 road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;
+            crate::pavement_laying::stamp(&mut out.road.vertices[render_first..], lay);
             if (crate::land_use::road_finish(name).is_some()||matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"bed_sett"|"bed_asphalt"|"parking"|"bridge")) && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
                 out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::land_use::road_finish(name).map_or(match *name {"bridge"=>crate::MaterialFamily::LegacyBridge,"pavement"=>crate::MaterialFamily::Pavement,"sett"|"bed_sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family)});

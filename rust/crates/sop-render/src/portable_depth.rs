@@ -85,5 +85,11 @@ pub(crate) fn create(
             other=>other,
         };
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::source_streaks::rays::enabled(device)
+        && let wgpu::ShaderSource::Wgsl(source) = desc.source
+    {
+        desc.source = wgpu::ShaderSource::Wgsl(crate::source_streaks::rays::shader(source));
+    }
     device.create_shader_module(desc)
 }

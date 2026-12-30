@@ -10,8 +10,8 @@ fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:mat2x2<f32>)->Be
  let s=g.stone;let own=s.own;let seen=(1.-smoothstep(.025,.085,min(one,two)))*(1.-smoothstep(.1,.42,max(one,two)));let near=(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
  let more=fract(own*vec3(37.1,53.7,91.3));
  // The pixel's width across the nearest edge.
- let world_out=vec2(s.out.x*g.turn.x-s.out.y*g.turn.y,s.out.x*g.turn.y+s.out.y*g.turn.x);
- let across=max(abs(dot(foot[0],world_out))+abs(dot(foot[1],world_out)),.0024);let far=max(smoothstep(.035,.14,across),smoothstep(.028,.055,min(one,two)));
+ let edge=vec2(s.out.x*g.turn.x-s.out.y*g.turn.y,s.out.x*g.turn.y+s.out.y*g.turn.x);
+ let across=max(abs(dot(foot[0],edge))+abs(dot(foot[1],edge)),.0024);let far=max(smoothstep(.035,.14,across),smoothstep(.028,.055,min(one,two)));
  // A pixel across two stones takes the mean of both.
  let whole=smoothstep(-.004,max(across*.5,.004),s.inside)*(1.-far*.7);
  // Bluish and warm grey granite, now and then a rusty or a black one.
@@ -70,8 +70,48 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  var c=input.color*.85;var bed=Bed(c,vec2(0.),.8,0.,.5,1.);
  let street=street_at(p);let trodden=1.-smoothstep(.15,.6,abs(street.lane-.85));
  // From high above the stones run together and only their mean is left.
- let foot=mat2x2<f32>(dpdx(p),dpdy(p));let one=length(foot[0]);let two=length(foot[1]);
- if(max(one,two)<.42&&min(one,two)<.085){bed=setts_bed(c,setts_laid(q,input.lay),p,trodden,foot);c=bed.colour;}else{c*=.76;}
+ // Project the pixel into the same laying frame as the stone edges.
+ let rotation=mat2x2<f32>(axes,vec2(-axes.y,axes.x));
+ let dx=dpdx(p);let dy=dpdy(p);let foot=rotation*mat2x2<f32>(dx,dy);
+ let one=length(dx);let two=length(dy);let span=max(one,two);
+ if(span<.42&&min(one,two)<.085){
+  // At grazing angles a pixel straddles several faces along the line of sight.
+  // Average their material before lighting. Keep a single sample close up and
+  // overhead, and let unresolved joints converge to the distant granite tone.
+  let grazing=smoothstep(1.3,2.4,span/max(.001,min(one,two)));
+  let split=grazing*smoothstep(.004,.012,span);
+  let offset=select(dy,dx,one>two)*(.27*split);
+  let dq=rotation*offset;
+  let cut=input.paint_hold;
+  bed=setts_bed(c,setts_at_cut(q-dq,input.lay,cut,-offset,rotation),p-offset,trodden,foot);
+  if(split>0.){
+   let b=setts_bed(c,setts_at_cut(q+dq,input.lay,cut,offset,rotation),p+offset,trodden,foot);
+   bed=Bed((bed.colour+b.colour)*.5,(bed.slope+b.slope)*.5,(bed.rough+b.rough)*.5,
+           (bed.joint+b.joint)*.5,(bed.high+b.high)*.5,(bed.hidden+b.hidden)*.5);
+  }
+  let lost=grazing*smoothstep(.035,.125,span);
+  bed=Bed(mix(bed.colour,c*.76,lost),bed.slope*(1.-lost),mix(bed.rough,.82,lost),
+          bed.joint*(1.-lost),mix(bed.high,.5,lost),mix(bed.hidden,1.,lost));
+  // About 18 mm of dark seal against the asphalt, a few millimetres
+  // chipped off the lip and a recessed bedding joint behind the headers.
+  // Integrate over the pixel width across the cut and fade at street zoom.
+  if(cut.w<.24){
+   let normal=vec2(-cut.y,cut.x);
+   let width=max(.002,abs(dot(dx,normal))+abs(dot(dy,normal)));
+   let seen=1.-smoothstep(.018,.075,width);
+   let grit=road_noise(p*84.);
+   let chip=(grit-.5)*.006+(road_noise(p*22.)-.5)*.009;
+   let seal=clamp(.5+(.018+chip-cut.w)/width,0.,1.)*seen;
+   let sand=clamp(.5+(.007-abs(cut.w-.19+chip*.35))/width,0.,1.)*seen;
+   let joint=max(seal,sand);
+   bed.colour=mix(bed.colour,mix(vec3(.092,.077,.061),vec3(.039,.036,.034),seal)*(.8+.4*grit),joint);
+   bed.slope*=1.-joint;
+   bed.high=mix(bed.high,.045,joint);
+   bed.rough=mix(bed.rough,.82-.22*seal,joint);
+   bed.joint=max(joint,bed.joint);
+  }
+  c=bed.colour;
+ }else{c*=.76;}
  // Sun on the tops outshines the joints from afar; the paving keeps the tone it always had from above.
  c*=mix(1.,1.36,smoothstep(.012,.03,min(one,two)))*setts_far(q,input.lay,max(one,two));
  return setts_lit(input,n0,dig,p,axes,c,bed,street,trodden);
@@ -105,7 +145,9 @@ fn setts_lit(input:Output,n0:vec3<f32>,dig:bool,p:vec2<f32>,axes:vec2<f32>,c0:ve
   n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
  }
  c=source_dig_colour(c,input.world,dig);
- var lit=ground_finish(c,n,n0,input.world,rough,shine);
+ // Continue the road glint across the tram bed. Each stone's tilt breaks
+ // up the wet film, while water between stones stays level.
+ var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine*(1.-wet_pool),.014);
  lit=wet_light(lit,n,input.world);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }

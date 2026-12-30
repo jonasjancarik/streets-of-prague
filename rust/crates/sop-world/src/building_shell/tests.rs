@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
     task::{Context as TaskContext, Poll, Waker},
 };
-struct Files(PathBuf);
+pub(super) struct Files(pub(super) PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)
@@ -13,14 +13,14 @@ impl AssetSource for Files {
         if self.0.join(p).exists() { self.read(p).await.map(Some) } else { Ok(None) }
     }
 }
-fn ready<F: Future>(f: F) -> F::Output {
+pub(super) fn ready<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
     match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
         Poll::Ready(v) => v,
         Poll::Pending => panic!("fixture disk source is immediate"),
     }
 }
-fn area(v: [Vertex; 3]) -> f64 {
+pub(super) fn area(v: [Vertex; 3]) -> f64 {
     let p = v.map(|v| v.position.map(f64::from));
     let a = std::array::from_fn::<_, 3, _>(|i| p[1][i] - p[0][i]);
     let b = std::array::from_fn::<_, 3, _>(|i| p[2][i] - p[0][i]);

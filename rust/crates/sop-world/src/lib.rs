@@ -79,6 +79,7 @@ pub mod rims;
 pub mod road_height;
 pub mod road_order;
 pub mod road_surfaces;
+pub mod street_paving;
 pub mod bridge_preview;
 pub mod roads;
 mod rokytka;
@@ -393,6 +394,8 @@ pub struct TileMetadata {
     pub ipr: Option<IprCounts>,
     #[serde(default)]
     pub roads: std::collections::BTreeMap<String, Vec<bounded::Polygon>>,
+    #[serde(default, rename="streetPaving")]
+    pub street_paving: Option<Box<street_paving::Paving>>,
     #[serde(default)]
     pub areas: std::collections::BTreeMap<String, Vec<bounded::Polygon>>,
     #[serde(default)]
@@ -502,6 +505,7 @@ impl TileMetadata {
                 "tile box disagrees with map origin/scale"
             );
         }
+        street_paving::fit(&mut t)?;
         rokytka::fit(&mut t);
         bulhar::fit(&mut t,index);
         Ok(t)

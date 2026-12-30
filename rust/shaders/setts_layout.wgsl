@@ -51,3 +51,15 @@ fn setts_laid(q:vec2<f32>,lay:f32)->Laid{
  if(lay>3.141){return setts_arcs(q);}
  return setts_courses(q);
 }
+// A single course of longer headers on the stone side of an asphalt cut.
+// Paving and the paint above it use the same stones and the same tilt.
+fn setts_at_cut(q:vec2<f32>,lay:f32,cut:vec4<f32>,offset:vec2<f32>,rotation:mat2x2<f32>)->Laid{
+ if(cut.w<.4){
+  let d=cut.w+dot(offset,vec2(-cut.y,cut.x));
+  if(d<.19){
+   let stone=setts_stone(vec2(cut.z+dot(offset,cut.xy),d-.104),173.,.172,.235);
+   return Laid(stone,rotation*cut.xy);
+  }
+ }
+ return setts_laid(q,lay);
+}

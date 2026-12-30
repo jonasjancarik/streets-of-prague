@@ -32,6 +32,12 @@ const FAMILIES: [(Kind, &str); 10] = [
 ];
 
 pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
+// The projected rail and gravel entries precede the surface families.
+// Start the expensive wet mosaic and both gravel shaders together.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COMPILE_ORDER: [usize; 2 + FAMILIES.len()] = [
+    4, 1, 3, 7, 8, 5, 9, 6, 0, 2, 11, 10,
+];
 // The same gravel receiver can shade both ballast and unpatterned
 // railway strips. Pass a draw-constant material id without extra vertices.
 fn instance(kind:Kind,level:i32)->u32 {
@@ -131,7 +137,7 @@ pub fn shader(pavement: bool) -> Result<String> {
         let end = start + s[start..].find("};").context("tram output end")?;
         s.insert_str(end, "@location(6) lay:f32,");
     }
-    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);var rough=surface_roughness(id,p,i.lay,geometry);if(id==20u){rough=mix(1.,mix(surface_kerb_rough(p,i.lay,tram_kerb_at(i.world)),.18,wet*.8),asphalt_frame.control.y*asphalt_frame.control.w);}let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,geometry,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
+    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);var rough=surface_roughness(id,p,i.lay,geometry);if(id==20u){rough=mix(1.,mix(surface_kerb_rough(p,i.lay,tram_kerb_at(i.world)),.18,wet*.8),asphalt_frame.control.y*asphalt_frame.control.w);}let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,geometry,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
     s.push_str(if pavement {
         &fragment[..fragment
             .find("fn tram_profile")
@@ -152,7 +158,12 @@ pub fn shader(pavement: bool) -> Result<String> {
     }
     ground_flag(s)
 }
-fn ground_flag(mut source:String)->Result<String>{let at=source.find("struct Output").context("tram actual World output")?;let end=at+source[at..].find("};").context("tram output end")?;source.insert_str(end,"@location(7) @interpolate(flat) source_ground:u32,");Ok(source)}
+fn ground_flag(mut source: String) -> Result<String> {
+    let at = source.find("struct Output").context("tram actual World output")?;
+    let end = at + source[at..].find("};").context("tram output end")?;
+    source.insert_str(end, "@location(7) @interpolate(flat) source_ground:u32,");
+    crate::source_mirror::with_highlights(&source)
+}
 pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?.replace(crate::ground_relief::CUES,crate::ground_relief::PLAIN_CUES);let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(.966,.259)+3.14159265;let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
 pub(crate) struct View<'a>{pub main:crate::source_scene::MainView<'a>,pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
@@ -422,10 +433,11 @@ fn mask(
     )?;
     let view = texture.create_view(&Default::default());
     let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
-    let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Source tram mask/cut + ground relief/sky view"),
+    let bind = r.wet_receivers()?.bind(
+        &r.device,
         layout,
-        entries: &[
+        "Source tram mask/cut + ground relief/sky view",
+        &[
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: cut.as_entire_binding(),
@@ -442,7 +454,7 @@ fn mask(
             rb,
             rc,
         ],
-    });
+    );
     Ok(Mask {
         level,
         _texture: texture,
@@ -507,7 +519,8 @@ impl crate::Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result=(||->Result<_>{
-        let entries = layout_entries();
+        let mut entries = layout_entries().to_vec();
+        self.wet_receivers()?.extend_layout(&mut entries);
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -630,7 +643,7 @@ impl crate::Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let (projected, worker) = {
             let ([rail, gravel, banks @ ..], worker) =
-                street_variants::prepare::<{ 2 + FAMILIES.len() }, _, _>(self, |slot| {
+                street_variants::prepare_ordered(self, &COMPILE_ORDER, |slot| {
                     if slot < 2 {
                         project(slot)
                     } else {

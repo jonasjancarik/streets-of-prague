@@ -230,10 +230,11 @@ pub(super) fn upload(r: &crate::Renderer, geometry: &Geometry, plan: &Plan) -> R
     let ready = r.static_tram.as_ref().context("native tram kit absent")?;
     let view = ready.ground._texture.create_view(&Default::default());
     let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
-    let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("tram actual bounded clipping input"),
-        layout: &ready.projection.layout,
-        entries: &[
+    let bind = r.wet_receivers()?.bind(
+        &r.device,
+        &ready.projection.layout,
+        "tram actual bounded clipping input",
+        &[
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: ready.cut.as_entire_binding(),
@@ -258,7 +259,7 @@ pub(super) fn upload(r: &crate::Renderer, geometry: &Geometry, plan: &Plan) -> R
                 resource: header.as_entire_binding(),
             },
         ],
-    });
+    );
     Ok(Some(Gpu {
         data,
         header,
@@ -300,6 +301,7 @@ pub(super) fn variants(
         "native tram clipping varying capability"
     );
     let mut entries = super::layout_entries().to_vec();
+    r.wet_receivers()?.extend_layout(&mut entries);
     for (binding, ty, size) in [
         (6, wgpu::BufferBindingType::Storage { read_only: true }, 4),
         (7, wgpu::BufferBindingType::Uniform, 32),
