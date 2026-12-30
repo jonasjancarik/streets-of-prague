@@ -20,17 +20,41 @@ pub enum Action {
     Forward,
 }
 
-// Largest signed separating distance on the four rectangle axes.
-// A small negative result is possible for bodies already in contact.
-fn separation(a: Corridor, b: Corridor) -> f64 {
-    let axes = |p: Corridor, q: Corridor| {
-        let [u, v] = p.local(q.x, q.y);
-        let c = (p.c * q.c + p.s * q.s).abs();
-        let s = (p.c * q.s - p.s * q.c).abs();
-        (u.abs() - p.half - q.half * c - q.width * s)
-            .max(v.abs() - p.width - q.width * c - q.half * s)
+// Signed gap and normal pointing from b to a, on both axes of
+// both rectangles. Contact can leave a small negative gap.
+fn gaps(a: Corridor, b: Corridor) -> [(f64, f64, f64); 4] {
+    let axis = |x: f64, y: f64| {
+        let reach = |p: Corridor| {
+            p.half * (p.c * x + p.s * y).abs() + p.width * (p.c * y - p.s * x).abs()
+        };
+        let d = (a.x - b.x) * x + (a.y - b.y) * y;
+        (d.abs() - reach(a) - reach(b), x * d.signum(), y * d.signum())
     };
-    axes(a, b).max(axes(b, a))
+    [axis(a.c, a.s), axis(-a.s, a.c), axis(b.c, b.s), axis(-b.s, b.c)]
+}
+
+fn separation(a: Corridor, b: Corridor) -> f64 {
+    gaps(a, b).into_iter().map(|(gap, _, _)| gap).fold(f64::NEG_INFINITY, f64::max)
+}
+
+impl Corridor {
+    /// The stationary body touching the nose may cover a large part
+    /// of the reverse strip when projected on the driver's axes alone.
+    /// Require a separating axis on which reversing opens the gap by
+    /// at least half the distance travelled. Recheck the real pose on
+    /// every step. This applies only to a straight reverse.
+    pub fn backs_away_from(self, car: &Car, other: &Car) -> bool {
+        if !self.reversing() || !still(other) || car.w.abs() > 0.05 {
+            return false;
+        }
+        let now = Self::new(car);
+        let peer = Self::new(other);
+        now.c * self.c + now.s * self.s <= -0.98
+            && gaps(now, peer).into_iter().any(|(gap, x, y)| {
+                gap >= -0.025 && self.c * x + self.s * y >= 0.5
+                    && now.c * x + now.s * y <= -0.5
+            })
+    }
 }
 
 /// Two stopped cars can be abreast after a glancing impact. Their
@@ -358,6 +382,41 @@ impl PullAside {
 mod tests {
     use super::*;
     use crate::vehicle::{FourWheelClass, profile};
+
+    #[test]
+    fn straight_reverse_checks_both_axes_of_the_stationary_body() {
+        // Spojovací. The estate is touching the side of a bus.
+        let mut estate = Car::from_profile(
+            profile(FourWheelClass::Estate, None).unwrap(),
+            2334.68789377, 3585.51111011, 1.26805395142,
+        ).unwrap();
+        let mut bus = Car::from_profile(
+            profile(FourWheelClass::Bus, None).unwrap(),
+            2335.91918979, 3589.62747944, 2.35721145179,
+        ).unwrap();
+        let lane = Corridor::backing(&estate);
+        assert!(lane.car(0., &bus));
+        assert!(lane.backs_away_from(&estate, &bus));
+        assert!(!Corridor::new(&estate).backs_away_from(&estate, &bus));
+        bus.vx = 0.2;
+        assert!(!lane.backs_away_from(&estate, &bus));
+        bus.vx = 0.;
+        let (s, c) = estate.h.sin_cos();
+        // Reject overlap and a stationary obstruction behind the driver.
+        for d in [0.3, 8.6] {
+            [estate.x, estate.y] = lane.at(-d, 0.);
+            assert!(!lane.backs_away_from(&estate, &bus));
+        }
+        for i in 0..=30 {
+            let d = f64::from(i) * 0.1;
+            [estate.x, estate.y] = lane.at(d, 0.);
+            assert!(lane.backs_away_from(&estate, &bus));
+            let old = separation(Corridor::new(&estate), Corridor::new(&bus));
+            estate.x -= 0.1 * c;
+            estate.y -= 0.1 * s;
+            assert!(separation(Corridor::new(&estate), Corridor::new(&bus)) > old + 0.05);
+        }
+    }
 
     #[test]
     fn reverse_away_from_a_stopped_tram_needs_a_straight_and_clear_exit() {

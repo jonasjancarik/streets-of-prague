@@ -65,6 +65,24 @@ impl Neighbours<'_> {
         self.obstructed(id, lane, along, None)
     }
 
+    fn straight_blocked(&self, driver: &CityVehicle, lane: Corridor, along: f64) -> bool {
+        let id = driver.id();
+        if !lane.reversing() {
+            return self.blocked(id, lane, along);
+        }
+        // Only one other stopped, seated driver may have an existing
+        // contact. Check the actual separating axis before excluding
+        // that body's duplicate projections from the swept strip.
+        let opening = self.peers.iter().flatten().find_map(|p| {
+            let other = p.vehicle;
+            (other.id() != id && p.intent.is_none() && other.crashed_driver()
+                && lane.car(along, &other.car)
+                && lane.backs_away_from(&driver.car, &other.car))
+                .then_some(other.id())
+        });
+        self.obstructed(id, lane, along, opening)
+    }
+
     fn obstructed(
         &self,
         id: CityActorId,
@@ -401,7 +419,7 @@ impl State {
                             .map(|line| line.points.as_slice()),
                     )?
                     .paved_exit(world)?;
-                (!self.approaching(lane, height, delay) && !nearby.blocked(id, lane, 0.))
+                (!self.approaching(lane, height, delay) && !nearby.straight_blocked(vehicle, lane, 0.))
                     .then_some(lane)
             };
             if request.crossing.is_none() {
@@ -510,7 +528,7 @@ impl State {
             let [along, _] = lane.local(c.x, c.y);
             // Returning no intent lets the seated driver use the ordinary
             // all-wheel brake, including if somebody steps into the path.
-            let pedal = (lane.paved(world, along) && !nearby.blocked(id, lane, along))
+            let pedal = (lane.paved(world, along) && !nearby.straight_blocked(vehicle, lane, along))
                 .then_some((i, intent));
             next.next_scan = step + 1;
             next.request = Some(request);
