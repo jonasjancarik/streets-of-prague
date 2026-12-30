@@ -14,6 +14,7 @@ mod frame;
 pub use frame::*;
 
 use crate::Renderer;
+use crate::source_streaks::Receivers;
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -22,8 +23,10 @@ const HDR: wgpu::TextureFormat = crate::source_scene::SCENE_FORMAT;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The "off" binding's 1x1 transparent texel.
 pub const OFF_TEXTURE_BYTES: u64 = 8;
-/// Renderer-retained ground hook bytes: frame uniform + off uniform + off texel.
-pub const GROUND_RETAINED_BYTES: u64 = 2 * GROUND_UNIFORM_BYTES + OFF_TEXTURE_BYTES;
+/// Both bindings share the same street light list. The portable ground
+/// layout, like its dirt cues, can omit the light buffer.
+pub const GROUND_RETAINED_BYTES: u64 = 2 * GROUND_UNIFORM_BYTES + OFF_TEXTURE_BYTES
+    + if cfg!(target_arch = "wasm32") { 0 } else { crate::source_streaks::street::BYTES };
 
 /// Group 2 of the Source ground materials (asphalt, setts, pavement, land).
 pub(crate) struct GroundMirror {
@@ -33,8 +36,16 @@ pub(crate) struct GroundMirror {
     uniform: wgpu::Buffer,
     _off_uniform: wgpu::Buffer,
     _off_texture: wgpu::Texture,
+    pub(crate) lights: Receivers,
     /// Source MIRROR = 0: the ground keeps its mirror of the sky.
     pub(crate) off: wgpu::BindGroup,
+}
+
+impl GroundMirror {
+    fn buffer_bytes(&self) -> u64 {
+        self.uniform.size() + self._off_uniform.size()
+            + self.lights.buffer.as_ref().map_or(0, wgpu::Buffer::size)
+    }
 }
 
 pub struct ReadyMirror {
@@ -108,7 +119,7 @@ pub const OWNER_BUFFER_BYTES: u64 = CAMERA_BYTES + FACADE_TRANSFORM_BYTES + SIGN
 /// scalars. DrawStats and every retained profiling Frame stay unchanged.
 pub const DRIVER_HEADER_CPU_BYTES:usize=2*std::mem::size_of::<std::sync::atomic::AtomicU64>()+2*std::mem::size_of::<u64>();
 
-fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
+fn ground_layout(d: &wgpu::Device, lights: &Receivers) -> wgpu::BindGroupLayout {
     let [relief_uniform, relief_maps, relief_sampler] = crate::ground_relief::layout_entries();
     let mut entries = vec![
         wgpu::BindGroupLayoutEntry {
@@ -142,6 +153,7 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
             relief_sampler,
     ];
     entries.extend(crate::ground_relief::cue_layout_entry(d));
+    lights.extend_layout(&mut entries);
     d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Source ground wet mirror + relief/sky view (group 2)"),
         entries: &entries,
@@ -158,7 +170,7 @@ fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief
             c,
     ];
     entries.extend(relief.cue_entry());
-    d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout: &g.layout, entries: &entries })
+    g.lights.bind(d, &g.layout, label, &entries)
 }
 
 impl ReadyMirror {
@@ -281,7 +293,8 @@ impl Renderer {
         let d = &self.device;
         let oom = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let layout = ground_layout(d);
+        let lights = Receivers::new(d, &self.queue);
+        let layout = ground_layout(d, &lights);
         let sampler = d.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Source mirror linear clamp (LinearFilter, no mips)"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -328,17 +341,23 @@ impl Renderer {
                 rc,
         ];
         entries.extend(relief.cue_entry());
-        let off = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Source ground mirror off"), layout: &layout, entries: &entries });
+        let off = lights.bind(d, &layout, "Source ground mirror off", &entries);
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
         let oom = oom.await;
         ensure!(validation.is_none() && oom.is_none(), "ground mirror hook preparation failed: {validation:?} {oom:?}");
-        self.ground_mirror = Some(GroundMirror { layout, sampler, uniform, _off_uniform: off_uniform, _off_texture: off_texture, off });
+        self.ground_mirror = Some(GroundMirror {
+            layout, sampler, uniform, _off_uniform: off_uniform, _off_texture: off_texture,
+            off, lights,
+        });
         Ok(())
     }
     pub(crate) fn ground_mirror_layout(&self) -> Result<&wgpu::BindGroupLayout> {
         Ok(&self.ground_mirror.as_ref().context("ground mirror hook not prepared")?.layout)
+    }
+    pub(crate) fn wet_receivers(&self) -> Result<&Receivers> {
+        Ok(&self.ground_mirror.as_ref().context("wet ground hook not prepared")?.lights)
     }
     /// The mirror owner for this scene's sample count. Needs the Source ground
     /// hook (a prepared ground material): without ground nothing reads it.
@@ -429,7 +448,7 @@ impl Renderer {
             family_uniform_bytes: FACADE_TRANSFORM_BYTES + SIGNAL_VIEW_BYTES,
             family_binds_made: m.binds().made,
             driver_instances:m.driver_instances.load(std::sync::atomic::Ordering::Relaxed),
-            ground_retained_bytes: GROUND_RETAINED_BYTES,
+            ground_retained_bytes: self.ground_mirror.as_ref().map_or(0, |g| g.buffer_bytes() + OFF_TEXTURE_BYTES),
             layer: "Source MIRROR_LAYER: facades/walls, standing trees, lamp models/posts/panes/glows, signals, road vehicles incl. seated drivers, two-wheelers and cranks, trams",
         })
     }
@@ -502,7 +521,7 @@ impl Renderer {
         GROUND_UNIFORM_BYTES
     }
     pub(crate) fn retained_source_mirror_buffer_bytes(&self) -> u64 {
-        self.ground_mirror.as_ref().map_or(0, |_| 2 * GROUND_UNIFORM_BYTES)
+        self.ground_mirror.as_ref().map_or(0, GroundMirror::buffer_bytes)
             + self.source_mirror.as_ref().map_or(0, |_| OWNER_BUFFER_BYTES)
     }
     pub(crate) fn retained_source_mirror_texture_bytes(&self) -> u64 {

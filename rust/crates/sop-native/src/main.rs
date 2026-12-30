@@ -81,6 +81,7 @@ mod native_bridge_preview;
 mod native_urgent;
 mod native_physics_io;
 mod native_gpu_retirement;
+mod native_backend;
 mod native_surface;
 #[cfg(windows)]
 mod native_nr;
@@ -753,7 +754,7 @@ struct Options {
     benchmark: Option<String>,
     #[arg(long, default_value_t = 30.)]
     seconds: f64,
-    /// Explicit backend for matched presentation profiles. Auto keeps wgpu defaults.
+    /// Auto tries Vulkan then DX12 on Windows and uses wgpu defaults elsewhere.
     #[arg(long,default_value="auto",value_parser=["auto","vulkan","dx12"])]
     gpu_backend: String,
     /// Windows Vulkan Neural Rendering before HUD. Defaults to the legacy worker.
@@ -921,6 +922,7 @@ enum Event {
     MissionSightsReady(Result<Arc<sop_core::taxi_mission::Places>,String>),
     SharedBikesPrepared(Result<Option<Arc<native_shared_bikes_data::Catalogue>>,String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
+    Dx12Surface(u64, bool, native_backend::Reply),
     ColdAdapter(wgpu::Adapter),
     ColdPage(Box<native_loading::Page>),
     Ready(u64, Box<Gpu>),
@@ -7196,15 +7198,6 @@ impl App {
         } else {
             Profile::Portable
         };
-        // winit window handles must be accessed on the event-loop thread.
-        let mut descriptor =
-            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone()));
-        descriptor.flags = sop_render::native_device_flags(self.options.debug_shaders);
-        match self.options.gpu_backend.as_str() {
-            "dx12" => descriptor.backends = wgpu::Backends::DX12,
-            "vulkan" => descriptor.backends = wgpu::Backends::VULKAN,
-            _ => {}
-        }
         // Native FIFO overlaps the DXGI frame-latency wait with the
         // next redraw on its acquisition thread. Keep the explicit
         // driver comparison opt-out and the other presentation modes.
@@ -7212,11 +7205,6 @@ impl App {
             wgpu::Dx12UseFrameLatencyWaitableObject::from_env(),
             None | Some(wgpu::Dx12UseFrameLatencyWaitableObject::Wait)
         );
-        if !dx_wait {
-            descriptor.backend_options.dx12.latency_waitable_object =
-                wgpu::Dx12UseFrameLatencyWaitableObject::None;
-        }
-        let instance = wgpu::Instance::new(descriptor);
         #[cfg(windows)]
         let dlss_nr = self.options.dlss_nr;
         #[cfg(all(windows,feature="nr-direct"))]
@@ -7250,15 +7238,12 @@ impl App {
         // Source blinkers (Native only): funded in the same Cache BEFORE the
         // kit exists. Refusal prepares no kit; the rest of the GPU is unchanged.
         let indicator_credit=if source_lighting{self.streaming.as_ref().and_then(|s|match native_navigation_indicators::Credit::reserve(&s.cache){Ok(c)=>Some(c),Err(error)=>{tracing::warn!(%error,"Source indicators unfunded; no kit prepared");None}})}else{None};
-        let surface = match instance.create_surface(window) {
-            Ok(surface) => surface,
-            Err(error) => {
-                let _ = proxy.send_event(Event::Failed(
-                    Some(generation),
-                    format!("create window surface: {error}"),
-                ));
-                return;
-            }
+        let (backend, fallback) = native_backend::plan(&self.options.gpu_backend, cfg!(windows));
+        let candidate = self.gpu_surface(backend, dx_wait);
+        let setup = native_backend::Setup {
+            profile, size, immediate, mailbox, source_lighting, dx_wait,
+            #[cfg(windows)]
+            dlss_nr,
         };
         let startup = self.profiler.trace.clone();
         let preload = if prepare_stone && prepare_asphalt && cached_facade_atlas.is_none()
@@ -7310,8 +7295,8 @@ impl App {
                         || !mesh.visibility.is_empty());
                 let empty_mesh = sop_world::Mesh::default();
                 let base_mesh = if resident_pages { &empty_mesh } else { mesh };
-                #[cfg(windows)]
-                let mut renderer = Renderer::new_with_nr_device(&instance, Some(&surface), base_mesh, profile, dlss_nr).await?;
+                let (renderer, surface, config) = setup.open(candidate, fallback, &proxy, generation, base_mesh).await?;
+                let mut renderer = *renderer;
                 #[cfg(windows)]
                 if dlss_nr { renderer.enable_dlss_nr(Box::new(native_nr::Bridge::default())); }
                 #[cfg(all(windows,feature="nr-direct"))]
@@ -7319,8 +7304,6 @@ impl App {
                     renderer.use_direct_nr(n.preset.unwrap_or(2))?;
                     renderer.configure_direct_nr(n.preset, n.strengths)?;
                 }
-                #[cfg(not(windows))]
-                let mut renderer = Renderer::new(&instance, Some(&surface), base_mesh, profile).await?;
                 stage("gpu_device_base");
                 if generation==0 && streamed {
                     let _=proxy.send_event(Event::ColdAdapter(renderer.adapter.clone()));
@@ -7416,44 +7399,6 @@ impl App {
                 stage("gpu_player");
                 if prepare_city {
                     renderer.prepare_city_cars(mvp.as_ref().and_then(|m|m.traffic_bodies.as_deref()).context("ordinary traffic bodies absent")?).await?;
-                }
-                let mut config = surface
-                    .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
-                    .context("surface capabilities")?;
-                config.format = renderer.format;
-                if immediate {
-                    anyhow::ensure!(
-                        surface
-                            .get_capabilities(&renderer.adapter)
-                            .present_modes
-                            .contains(&wgpu::PresentMode::Immediate),
-                        "immediate presentation unsupported; no silent FIFO fallback"
-                    );
-                }
-                if mailbox {
-                    anyhow::ensure!(surface.get_capabilities(&renderer.adapter)
-                        .present_modes.contains(&wgpu::PresentMode::Mailbox),
-                        "mailbox presentation unsupported");
-                }
-                config.present_mode = if mailbox {
-                    wgpu::PresentMode::Mailbox
-                } else if immediate {
-                    wgpu::PresentMode::Immediate
-                } else {
-                    wgpu::PresentMode::Fifo
-                };
-                if source_lighting {
-                    let view_format = config.format.remove_srgb_suffix();
-                    anyhow::ensure!(
-                        matches!(
-                            view_format,
-                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-                        ),
-                        "source surface UNORM view unsupported"
-                    );
-                    if view_format != config.format && !config.view_formats.contains(&view_format) {
-                        config.view_formats.push(view_format);
-                    }
                 }
                 if show_loading {surface.configure(&renderer.device,&config);}
                 let mut surface = native_loading::Surface::Ready(surface);
@@ -13965,6 +13910,13 @@ impl ApplicationHandler<Event> for App {
                 self.initialize();
             }
             Event::ColdPage(page) => self.cold_page(*page),
+            Event::Dx12Surface(generation, dx_wait, reply) => {
+                if generation == self.generation && self.initializing && !self.exit_requested
+                    && !self.suspended && !reply.is_closed()
+                {
+                    let _ = reply.send(self.gpu_surface(Some(wgpu::Backends::DX12), dx_wait));
+                }
+            }
             Event::ColdAdapter(adapter) => {
                 if self.generation==0 && self.initializing && !self.exit_requested && !self.suspended
                     && self.options.rapier_r2 && !self.options.foundation && !self.menu_loading

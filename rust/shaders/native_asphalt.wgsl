@@ -13,7 +13,7 @@ fn road_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=vec3(dot(
 // Nearby lamp heads are already selected for the street shadow maps. Use their
 // reflected direction to place highlights between the viewer and each lamp.
 fn road_lamp_glints(world:vec3<f32>,normal:vec3<f32>,shine:f32,rough:f32)->vec3<f32>{
- if(shine<=.001 || lamp_frame.control.y<=.005 || asphalt_frame.control.y<.5){return vec3(0.);}
+ if(shine<=.001 || lamp_frame.control.y<=.005 || asphalt_frame.control.y<.5 || wet_lamp_list()){return vec3(0.);}
  let eye=asphalt_frame.eye.xyz-world;
  let view=eye/max(length(eye),.001);
  let n=normalize(mix(vec3(0.,1.,0.),normal,.46));
@@ -27,7 +27,10 @@ fn road_lamp_glints(world:vec3<f32>,normal:vec3<f32>,shine:f32,rough:f32)->vec3<
   let slope=1.-clamp(dot(n,half_dir),0.,1.);
   let lobe=rough/(rough+slope);
   let falloff=1./(1.+dot(ray,ray)*.006);
-  glints+=lamp.colour.rgb*(lamp.dir.w*falloff*lobe*lobe);
+  let energy=lamp.dir.w*falloff*lobe*lobe;
+  if energy>.0004 {
+   glints+=lamp.colour.rgb*(energy*source_lamp_gloss(i,world,ray,0.));
+  }
  }
  return glints*(lamp_frame.control.y*shine*9.*smoothstep(.2,.8,normal.y));
 }

@@ -8,6 +8,7 @@ var<private> wet_lean:vec2<f32>;
 var<private> wet_splash:f32;
 // How far the single stones can be told apart: there each has a shine of its own.
 var<private> wet_near:f32;
+var<private> wet_pixel:f32;
 // How low the ground lies, on a scale of its own: at nought the water of a long rain stands.
 fn wet_depth(p:vec2<f32>,s:Street,low:f32,pixel:f32)->f32{
  let gutter=s.road*(1.-smoothstep(.05,.7,s.kerb))*.14;
@@ -27,6 +28,7 @@ fn wet_rings(p:vec2<f32>,cell:f32,time:f32,share:f32)->vec3<f32>{
 // `keep` is how bright the soaked stone stays, `soak` how wet this grain of it is, `low`
 // lifts the water where the surface has a hollow of its own.
 fn wet_ground(c:vec3<f32>,p:vec2<f32>,s:Street,wet:f32,soak:f32,keep:f32,low:f32,pixel:f32)->vec3<f32>{
+ wet_pixel=pixel;
  // Drying, the high ground and the tops of the stones go pale first, hollows and joints last.
  let lie=wet_depth(p,s,low,pixel);let depth=lie-.375*(1.-smoothstep(.2,.95,wet));
  let damp=smoothstep(-.16,0.,depth);let wide=.022+min(pixel,.2)*.4;
@@ -49,9 +51,10 @@ fn wet_light(lit:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  let water=wet_pool+wet_film;if(water<=.002){return lit;}
  let to=asphalt_frame.eye.xyz-world;let v=to/max(length(to),.01);
  // Water lies level; the film follows the stones a little.
- let up=normalize(mix(mix(vec3(0.,1.,0.),n,mix(.3,.7,wet_near)*f32(n.y>.2)),vec3(-wet_lean.x,1.,wet_lean.y),wet_pool));
+ let up=normalize(mix(mix(vec3(0.,1.,0.),n,mix(.3,.7,wet_near)*smoothstep(.18,.4,n.y)),vec3(-wet_lean.x,1.,wet_lean.y),wet_pool));
  let e=1.-clamp(dot(up,v),0.,1.);let e2=e*e;let share=(.02+.98*e2*e2*e)*(wet_pool+wet_film*mix(.32,.85,wet_near));
- if(share<.004){return lit+source_atmosphere.horizon.rgb*wet_splash*.32;}
+ let highlights=wet_highlights(world,n,v);
+ if(share<.004){return lit+highlights+source_atmosphere.horizon.rgb*wet_splash*.32;}
  var r=reflect(-v,up);r.y=abs(r.y)+.1*(1.-wet_pool);r=normalize(r);
  var seen=mix(source_atmosphere.horizon.rgb,source_atmosphere.zenith.rgb,smoothstep(0.,.58,r.y)*.57);
  let image=source_wet_image(world,wet_lean,1.-wet_pool,n);
@@ -65,5 +68,5 @@ fn wet_light(lit:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
   let front=((light.sky.rgb+light.ground.rgb)*.5+light.radiance.rgb*(sunny*.75))*.12+vec3(.09,.06,.032)*light.control.z*light.control.w;
   seen=mix(seen,front,wall*.92);
  }
- return lit*(1.-share)+seen*share+source_atmosphere.horizon.rgb*wet_splash*.32;
+ return mix(lit,seen,min(share,1.))+highlights+source_atmosphere.horizon.rgb*wet_splash*.32;
 }

@@ -79,13 +79,15 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let street=street_at(p);
  // Every cube is cut from another piece of marble and set by hand.
  let one=length(foot[0]);let two=length(foot[1]);
- let fine=(1.-smoothstep(.015,.05,min(one,two)))*(1.-smoothstep(.07,.28,max(one,two)))*asphalt_frame.control.y;
+ // A long footprint crosses rows even if its narrow side still fits a cube.
+ // Keep the larger mosaic pattern, but average out individual face tilts.
+ let fine=(1.-smoothstep(.015,.05,min(one,two)))*(1.-smoothstep(.022,.082,max(one,two)))*asphalt_frame.control.y;
  let close=(1.-smoothstep(.0015,.008,pixel))*asphalt_frame.control.y;
  let joint=cube.joint*fine;
  if(mend.x<1.5){
   let own=cube.own;let vein=road_noise(q*47.+own.xy*31.);let grain=road_noise(vec2(q.x*.8-q.y*.6,q.x*.6+q.y*.8)*211.);
   let stone=mix(vec3(.99,.995,.99),mix(vec3(1.05,1.,.93),vec3(.93,.99,1.05),own.y)*(.88+.26*own.x-.16*step(.94,own.z)),cube.whole)*mix(1.,.74,cube.shoulder)*(1.+((vein-.5)*.24+(grain-.5)*.16)*close);
-  let sand=vec3(.2,.174,.135)*(.7+.6*grain)*mix(1.,.7,cube.shoulder*(1.-cube.joint));
+  let sand=vec3(.2,.174,.135)*(1.+.6*(grain-.5)*close)*mix(1.,.7,cube.shoulder*(1.-cube.joint));
   // One in a hundred was replaced with whatever stone was at hand.
   let other=mix(c,vec3(.36,.31,.265)*(.75+.5*own.x),step(.985,own.y)*cube.whole);
   c=mix(c*.9,mix(other*stone,sand,cube.joint),fine);
@@ -98,7 +100,7 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  // Sloping joints scatter light, polished faces carry the reflection.
  let face=1.-max(joint,cube.shoulder*.7);
  let polish=cube.own.z;
- let gloss=mix(1.,.32+face*(.52+1.12*polish),dr*asphalt_frame.control.y);
+ let gloss=mix(1.,.32+face*(.52+1.12*polish),dr*fine);
  shine=(wet_pool*.4+gloss*.1)*wet;wet_film*=gloss;}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
  var rough=mix(.72,mix(.48+.2*cube.own.z+.25*cube.shoulder,.96,joint),fine);if(wet>.01){rough=mix(rough,.26+.3*joint,ground_soak(wet,1.-joint,fine));}
@@ -137,7 +139,7 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  var light=wide;
  var coat=n;
  if wet_mosaic {
-  light=mosaic_shimmer(input.world,n,jitter,resolved,wide,film);
+  if !wet_lamp_list() { light=mosaic_shimmer(input.world,n,jitter,resolved,wide,film); }
   // The thin film reflects windows and traffic off the same facets.
   // Leave the diffuse normal, exposed stone and deeper water alone.
   if resolved>.001 && wet_film>.001 {

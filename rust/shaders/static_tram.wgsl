@@ -40,9 +40,23 @@ fn tram_detail(p:vec2<f32>,size:f32)->f32{return 1.-smoothstep(size*.2,size*.7,l
 fn tram_bumped(world:vec3<f32>,h:f32,front:bool)->vec3<f32>{let n=tram_normal(world,front);let dpx=dpdx(world);let dpy=dpdy(world);let r1=cross(dpy,n);let r2=cross(n,dpx);let det=dot(dpx,r1);let grad=(r1*dpdx(h)+r2*dpdy(h))*sign(det);return normalize(n*abs(det)-grad);}
 fn tram_kerb_height(i:Output,p:vec2<f32>)->f32{return surface_kerb_height(p,i.lay,tram_kerb_at(i.world),.06);}
 fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
- let p=vec2(i.world.x,-i.world.z);let w=asphalt_frame.weather;let paved=id==20u||id>=22u;
+ let p=vec2(i.world.x,-i.world.z);let w=asphalt_frame.weather;let paved=id==18u||id==20u||id>=22u;
  var c=c0*source_ground_relief(p);var wet=w.x;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}var shine=0.;
- if(wet>.01){if(!paved){c*=mix(1.,.78,wet);}else{c=wet_ground(c,p,street_at(p),wet,wet,.6,0.,length(fwidth(p)));var gloss=1.;if(id==18u){gloss=tram_band(i.lay,.483,.865,.01)*1.5+.8;}shine=(wet_pool*.4+gloss*.1)*wet;}}
+ if(wet>.01){if(!paved){c*=mix(1.,.78,wet);}else{
+  c=wet_ground(c,p,street_at(p),wet,wet,.6,0.,length(fwidth(p)));
+  var gloss=1.;
+  if id==18u {
+   let footprint=fwidth(i.lay);
+   let head=tram_band(i.lay,.483,.865,max(.006,footprint*.6));
+   gloss=head*1.5+.8;
+   // The running surface is polished. Integrate the narrow highlight
+   // across distant pixels and leave the groove dark.
+   if wet_lamp_list() {
+    wet_film*=mix(.32+1.18*head,.74,smoothstep(.15,.72,footprint));
+   }
+  }
+  shine=(wet_pool*.4+gloss*.1)*wet;
+ }}
  if(w.y>.01&&id!=17u){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
  var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==27u){n=tram_bumped(i.world,smoothstep(0.,.012,path_border_edge(p,i.lay,i.color.x))*.005*asphalt_frame.control.w,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
  c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);

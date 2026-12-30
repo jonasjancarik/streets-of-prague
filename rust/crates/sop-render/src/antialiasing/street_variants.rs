@@ -72,15 +72,24 @@ pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn lanes(adapter: &wgpu::Adapter) -> usize {
+    material_lanes(adapter, false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn material_lanes(adapter: &wgpu::Adapter, ordered_ground: bool) -> usize {
     let backend = adapter.get_info().backend;
-    compiler_lanes(backend, std::thread::available_parallelism().map_or(1, usize::from))
+    compiler_lanes(backend, std::thread::available_parallelism().map_or(1, usize::from), ordered_ground)
 }
 
 // Windows Auto can select Vulkan. Keep half of smaller CPUs free. On
 // larger machines leave room for both of the tile preparation workers.
+// The ordered ground banks run in isolation and put distinct stages first.
+// They can use the full prepaid pool on DX12 too. Paired banks, live edits
+// and queues that might recompile identical stages retain their old budget.
 #[cfg(not(target_arch = "wasm32"))]
-fn compiler_lanes(backend: wgpu::Backend, cpus: usize) -> usize {
-    if cfg!(windows) && backend == wgpu::Backend::Vulkan {
+fn compiler_lanes(backend: wgpu::Backend, cpus: usize, ordered_ground: bool) -> usize {
+    let wide = ordered_ground && backend == wgpu::Backend::Dx12 && cpus >= 10;
+    if cfg!(windows) && (backend == wgpu::Backend::Vulkan || wide) {
         let available = if cpus >= 10 { cpus - 2 } else { cpus / 2 };
         available.clamp(1, LANES)
     } else if backend == wgpu::Backend::Dx12 {
@@ -114,8 +123,9 @@ pub(crate) fn prepare_on<const N: usize, T: Send + Sync, E: Send>(
 }
 
 // On Windows Vulkan, requests for the same shader stages with different
-// raster/depth state can block each other inside the driver. Start distinct
-// stages first. Only the work queue changes, never the material slot IDs.
+// raster/depth state can block each other inside the driver. On DX12 two
+// simultaneous cache misses compile the same wet material twice. Start
+// distinct stages first, keeping the original material slot IDs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prepare_ordered<const N: usize, T: Send + Sync, E: Send>(
     renderer: &crate::Renderer,
@@ -123,7 +133,7 @@ pub(crate) fn prepare_ordered<const N: usize, T: Send + Sync, E: Send>(
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    let reorder = cfg!(windows) && renderer.adapter.get_info().backend == wgpu::Backend::Vulkan;
+    let reorder = cfg!(windows) && matches!(renderer.adapter.get_info().backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12);
     grouped_on(&renderer.adapter, &renderer.device, 1, reorder.then_some(order), build, pop)
 }
 
@@ -171,7 +181,7 @@ fn grouped_on<const N: usize, T: Send + Sync, E: Send>(
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    split(lanes(adapter), first_group, order, build, |run| {
+    split(material_lanes(adapter, order.is_some()), first_group, order, build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
         run();
@@ -222,9 +232,13 @@ mod tests {
         use super::compiler_lanes;
         use wgpu::Backend;
         for (cpus, dx12, vk) in [(1, 1, 1), (3, 1, 1), (4, 2, 2), (7, 3, 3), (8, 4, 4), (9, 4, 4), (10, 4, 8), (64, 4, 8)] {
-            assert_eq!(compiler_lanes(Backend::Dx12, cpus), dx12);
-            assert_eq!(compiler_lanes(Backend::Vulkan, cpus), if cfg!(windows) { vk } else { 1 });
-            assert_eq!(compiler_lanes(Backend::Metal, cpus), 1);
+            assert_eq!(compiler_lanes(Backend::Dx12, cpus, false), dx12);
+            let ground = if cfg!(windows) && cpus >= 10 { 8 } else { dx12 };
+            assert_eq!(compiler_lanes(Backend::Dx12, cpus, true), ground);
+            for ordered in [false, true] {
+                assert_eq!(compiler_lanes(Backend::Vulkan, cpus, ordered), if cfg!(windows) { vk } else { 1 });
+                assert_eq!(compiler_lanes(Backend::Metal, cpus, ordered), 1);
+            }
         }
     }
 
@@ -238,6 +252,7 @@ mod tests {
         }
         check(&crate::native_asphalt::COMPILE_ORDER);
         check(&crate::Renderer::LAND_COMPILE_ORDER);
+        check(&crate::static_tram::COMPILE_ORDER);
     }
 
     #[test]

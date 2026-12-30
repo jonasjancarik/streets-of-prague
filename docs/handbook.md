@@ -91,7 +91,10 @@ and graphics level. Level changes still apply during play.
 
 Enhanced adds local reflections where car probes are available, wet pavement
 highlights, district lamp colours, more detailed distant façades and indirect
-lighting. High and Ultra can use emissive shop windows and moving shadows
+lighting. In first and third person, **Lights** and Enhanced **Full mirror**
+place lamp, signal and headlight reflections on the wet paving. **Full mirror**
+also reflects the street scene. [Hardware ray queries for wet highlights](graphics-reflections.md)
+are an opt-in native experiment. High and Ultra can use emissive shop windows and moving shadows
 at street level. Medium keeps simpler bounce. Low and Lowest skip the extra
 bounce. Overhead skips street GI. **F9** toggles the extra bounce for the
 session. It does not change the stored mode or allocate an atlas in Classic.
@@ -155,9 +158,13 @@ models and maps untouched. The fixture names correspond to these loaders.
 
 `node scripts/rust-look.mjs --out docs/evidence/street --spots ujezd-vitezna@14 --views eye,overhead --quality high --life`
 takes both pictures in one load. Specify `--bin PATH` for a particular build.
-Pictures and comparisons use the game's `--gpu-backend auto` selection.
-Use `--gpu-backend dx12` to reproduce older Windows runs or
-`--gpu-backend vulkan` to pin Vulkan. The comparison report separates GPU
+Pictures and comparisons use the game's default `--gpu-backend auto`.
+On Windows this tries Vulkan first and logs a warning before retrying once
+with DX12 if surface, adapter, device or presentation setup fails. Other
+platforms keep wgpu's defaults. Use Vulkan for advanced graphics development
+and DX12 for Windows compatibility checks. Both `--gpu-backend dx12` and
+`--gpu-backend vulkan` pin the backend. `--dlss-nr` requires Vulkan.
+The comparison report separates GPU
 readiness, the first interactive frame and the first completed world step
 with all required tiles. Each run starts a new process. Driver shader caches
 may persist between launches, so record the first run separately.

@@ -210,6 +210,11 @@ pub(crate) fn adapt_source<'a>(
     } else {
         source
     };
+    let source = if source.contains(crate::source_streaks::street::WGSL) {
+        source.replace(crate::source_streaks::street::WGSL, crate::source_mirror::PLAIN_HIGHLIGHTS).into()
+    } else {
+        source
+    };
     if source.contains("source_sun_depth:texture_depth_2d")
         || source.contains("source_sun_raw_depth:texture_depth_2d")
     {

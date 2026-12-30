@@ -15,7 +15,7 @@ fn blocker(uv:vec2f, z:f32)->f32{
  if clip.w<=.08 {return vec4f(0.);}
  let q=clip.xyz/clip.w;
  let weight=(1.-smoothstep(.85,1.,max(abs(q.x),abs(q.y))))*
-   (1.-smoothstep(4.5,5.3,max(abs(offset.x),abs(offset.y))))*
+   (1.-smoothstep(4.,5.3,max(abs(offset.x),abs(offset.y))))*
    (1.-smoothstep(4.,6.,distance(p.xz,view.eye.xz)));
  if weight<=0. {return vec4f(0.);}
  let uv=(q.xy*vec2f(.5,-.5)+.5)*vec2f(1024.,512.);

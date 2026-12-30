@@ -343,6 +343,24 @@ impl State {
     pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<self.shade_next.capacity(),"complete Source under-car picture exceeds funded capacity");ensure!(sum.is_finite(),"Source under-car update sum");if self.shade_next.len()<sop_render::car_shade::MAX{self.shade_next_sum+=sum;}self.shade_next.push(Shade{key,picture});Ok(())}
     pub fn shade_sequence(&self)->u64{self.shade_sequence}
     pub fn shade_picture(&self)->&[Shade]{&self.shade_current[..self.shade_current.len().min(sop_render::car_shade::MAX)]}
+    /// The two intact headlights share a road beam. At low angles their
+    /// reflections separate at the actual lens spacing. Each tail light and
+    /// any surviving single headlight already have their own offset pool.
+    pub fn street_optics(&self) -> impl Iterator<Item = (&Pool, f32)> {
+        self.pools.iter().zip(&self.pool_owners).filter_map(|(pool, &owner)| {
+            if !matches!(pool.at[3] as u32, 1 | 3) {
+                return None;
+            }
+            let body = &self.bodies[usize::from(owner)];
+            let across = if pool.shape[2] > 6. && !body.two && body.broken & 3 == 0 {
+                body.mount().map_or(body.width * 0.5 - 0.3, |m| m.across)
+            } else {
+                0.
+            };
+            Some((pool, across as f32))
+        })
+    }
+
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
     /// Exact accepted Body order; encoded includes the real generation. No
     /// current actor/terrain lookup is permitted on this retained picture.
@@ -516,6 +534,12 @@ impl State {
                 self.status.clipped_pools = clipped_before;
                 self.status.active -= 1;
                 self.status.pending += 1;
+                continue;
+            }
+            // The broad horizontal discs are map markers. A cycle has no car
+            // mount, but its own mesh already shows the head and brake lamps.
+            // Keep both pools above, including the beam that lights the road.
+            if street && b.two {
                 continue;
             }
             for (along, c, size, left) in [
@@ -897,6 +921,10 @@ mod tests {
             }
             assert_eq!(origins, expected);
             assert_eq!(s.pools.len(), expected.len());
+            for (p, across) in s.street_optics() {
+                let pair = heads == 0 && p.shape[2] > 6.;
+                assert_eq!(across, if pair { optics.across as f32 } else { 0. });
+            }
             assert_eq!(s.status.high, expected.iter().filter(|p| p[1] > 20.).count());
             for (i, p) in expected.iter().enumerate() {
                 assert_eq!(s.pools[i].at[3], if p[1] > 20. { 3. } else { 1. });
@@ -1004,6 +1032,33 @@ mod tests {
         assert!(s.finish(1., false, 0, 0).is_err());
     }
     #[test]
+    fn street_cycles_keep_their_beams_and_brake_light_without_map_markers() {
+        use sop_core::two_wheel::Kind;
+        let mut lights = State::new(true).unwrap();
+        for kind in [Kind::Bike, Kind::Moto] {
+            let mut car = Car::from_two_wheel(kind, 10., 20., 0.).unwrap();
+            car.braking = true;
+            let body = Body::from_car(
+                Key::Original, &car, Mode::Driven, 12., 12.,
+                Transform { origin: car.origin, axes: car.axes }, None, false,
+            ).unwrap();
+            let mut pools = Vec::new();
+            for street in [false, true, false] {
+                lights.begin();
+                lights.push(body).unwrap();
+                lights.finish(1., street, 0, 0).unwrap();
+                assert_eq!(lights.glows.len(), if street { 0 } else { 2 });
+                assert_eq!(lights.status.clipped_glows, 0);
+                assert_eq!(lights.pools.len(), 2);
+                let current = bytemuck::cast_slice::<_, u8>(&lights.pools);
+                if pools.is_empty() {
+                    pools.extend_from_slice(current);
+                }
+                assert_eq!(current, pools);
+            }
+        }
+    }
+    #[test]
     fn source_two_wheel_and_combined_capacity_rules_do_not_relabel_bodies() {
         let budget = sop_core::network::GraphBudget::new(Default::default());
         let ids = sop_core::city_identity::CityIds::new(&budget, 1).unwrap();
@@ -1030,6 +1085,7 @@ mod tests {
         s.finish(1., false, 0, 0).unwrap();
         assert_eq!((s.pools.len(), s.glows.len()), (2, 2));
         assert_eq!(&s.pools[0].shape[2..], &[16., 3.]);
+        assert!(s.street_optics().all(|(_, across)| across == 0.));
         assert_eq!(s.pools[1].shape[2], 2.);
         s.begin();
         s.push(b).unwrap();

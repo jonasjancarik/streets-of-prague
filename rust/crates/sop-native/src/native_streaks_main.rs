@@ -1,10 +1,6 @@
-//! Source "Lights reflect" adapter (src/streaks.ts; main.ts calls
-//! `streaks.update(camera, [lamps.glows, signals.flares, signals.glows],
-//! world.heightAt, viewRadius() + 10, time.value)` once a frame). Reads only
-//! what this frame already drew: the lamp bank's glows (lamp heads, then the
-//! cars' and the trams' lights, as appended), the signal heads placed for the
-//! view, the lit shop windows, the actual camera, weather, lamps' `on` and the ground. The renderer
-//! owns the bank; nothing in the simulation is touched.
+//! Wet street reflections for this frame's weather and camera. Street views
+//! use working optics and surveyed walls. Overhead keeps the Source marker
+//! list. Both paths consume the same published scene without advancing it.
 use crate::{App, Ground};
 use anyhow::{Context, Result};
 use sop_core::signals::Light as Phase;
@@ -28,9 +24,8 @@ const fn lowest(phase: Phase) -> usize {
     }
 }
 
-// The ground mirror captures the scene, but it does not draw the glows.
-// On a wet street let the existing light streaks fill in those highlights.
-// Keep part of the reflected energy in the mirror image of the lamp or car.
+// The mirror includes the glass and lenses. Reserve some energy for their
+// image and add only the rough-surface highlight on the street.
 fn streak_weight(reflections: crate::native_mirror_main::ReflectionState, look: bool, street: bool, gloss: bool) -> f32 {
     if !look {
         0.
@@ -65,7 +60,7 @@ impl App {
         streak_weight(
             self.reflections,
             self.graphics_settings.inputs().look,
-            self.game.view != crate::View::Overhead && !self.photo.active(),
+            self.render_detail(),
             sop_render::source_mirror::wet_gloss(),
         )
     }
@@ -119,17 +114,50 @@ impl App {
         let lamps = &self.street_lamps;
         let signals = &self.signal_head_instances;
         gpu.renderer.stage_source_streaks(camera, extent, radius, frame, |b| {
-            mvp.context("streaks need the actual World")?;
+            let world = &mvp.context("streaks need the actual World")?.world;
+            if self.render_detail() && let Some(frame) = frame && let Some(surface) = b.street(frame) {
+                if let Some(stream) = &self.streaming {
+                    // Use resident shells, including the occluders just
+                    // outside the lens and beyond close-model range.
+                    surface.walls(stream.cache.residents().filter_map(|r| {
+                        let shell = r.payload.as_ref()?.shell.as_ref().ok()?.as_ref()?;
+                        Some(shell.close.as_ref().ok()?.as_ref())
+                    }).flat_map(|source| &source.walls));
+                }
+                if let Some(shadows) = &self.lamp_shadows
+                    && shadows.current(self.scene_epoch, &world.index)
+                {
+                    surface.blockers(shadows.bank.blocks());
+                }
+                for signal in signals {
+                    surface.signal(signal);
+                }
+                for (ordinal, pool) in lamps.pools.iter().enumerate() {
+                    surface.lamp(ordinal, pool);
+                }
+                for (pool, across) in lamps.vehicles.street_optics() {
+                    surface.beam(pool, across);
+                }
+                for pool in &lamps.trams.pools {
+                    if matches!(pool.at[3] as u32, 1 | 3) {
+                        surface.beam(pool, 0.9);
+                    }
+                }
+                for (window, outward) in gpu.renderer.window_lights() {
+                    surface.window(window, outward);
+                }
+                return Ok(());
+            }
             for g in lamps.glows.iter().chain(&lamps.vehicles.glows).chain(&lamps.trams.glows) {
                 b.offer(glow(g), height);
             }
-            for w in gpu.renderer.window_lights() {
+            for (w, _) in gpu.renderer.window_lights() {
                 b.offer(w, height);
             }
-            for s in signals.iter().filter(|s| !s.walk) {
+            for s in signals.iter().filter(|s| !s.walk && !s.down) {
                 b.offer(source_streaks::signal_flare(s.root, lowest(s.phase))?, height);
             }
-            for s in signals.iter().filter(|s| s.walk) {
+            for s in signals.iter().filter(|s| s.walk && !s.down) {
                 b.offer(source_streaks::crossing_glow(s.root, s.phase == Phase::Green)?, height);
             }
             Ok(())

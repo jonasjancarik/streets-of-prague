@@ -3,7 +3,11 @@
 use anyhow::{Context, Result, ensure};
 use std::borrow::Cow;
 pub(crate) const WGSL: &str = include_str!("probe.wgsl");
-const LAMPS: &str = include_str!("lamps.wgsl");
+const LAMPS: &str = concat!(
+    include_str!("../street_lamps/gloss.wgsl"),
+    "\n",
+    include_str!("lamps.wgsl")
+);
 const NO_LAMPS: &str =
     "fn probe_lamps(r:vec3<f32>,world:vec3<f32>,spread:f32)->vec3<f32>{return vec3(0.);}\n";
 const SOURCE_LIMIT: usize = crate::shadow_quality::SHADER_CPU_BYTES;

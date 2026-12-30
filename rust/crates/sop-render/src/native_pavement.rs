@@ -19,7 +19,8 @@ fn pavement_shader(gloss: bool) -> Result<String> {
         .find("struct Output")
         .context("pavement vertexOutput seam")?;
     let end = start + s[start..].find("};").context("pavement vertexOutput end")?;
-    s.insert_str(end, "@location(6) lay:f32,");
+    // Keep the laying angle constant as the triangle moves across the screen.
+    s.insert_str(end, "@location(6) @interpolate(flat) lay:f32,");
     ensure!(
         s.matches("@location(2) color: vec3<f32>)").count() == 1,
         "pavement vertexinput seam"

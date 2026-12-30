@@ -14,7 +14,9 @@ pub fn shader() -> Result<String> {
     let mut s = full[..at].to_owned();
     let start = s.find("struct Output").context("setts vertexOutput seam")?;
     let end = start + s[start..].find("};").context("setts vertexOutput end")?;
-    s.insert_str(end, "@location(6) lay:f32,");
+    // Constant per triangle. Interpolation error in the angle rotates coordinates
+    // kilometres from the map origin, moving millimetre-wide joints in motion.
+    s.insert_str(end, "@location(6) @interpolate(flat) lay:f32,");
     ensure!(
         s.matches("@location(2) color: vec3<f32>)").count() == 1,
         "setts vertexinput seam"
@@ -228,7 +230,7 @@ impl crate::Renderer {
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         use crate::antialiasing::street_variants;
-        let (pipeline, worker) = street_variants::prepare(self, |i| {
+        let make = |i: usize| {
             let double = i % 2 == 1;
             let area = i >= 2;
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
@@ -288,7 +290,16 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        }, street_variants::pop);
+        };
+        // The two depth states share their shaders. Keep each pair on
+        // one DX12 worker so the second request hits the compiled stages.
+        let (pipeline, worker) = if cfg!(windows) && self.adapter.get_info().backend == wgpu::Backend::Dx12 {
+            let ([[front, area_front], [double, area_double]], worker) =
+                street_variants::prepare(self, |i| [make(i), make(i + 2)], street_variants::pop);
+            ([front, double, area_front, area_double], worker)
+        } else {
+            street_variants::prepare(self, make, street_variants::pop)
+        };
         let paint = ground.with_paint_setts(&self.device,self.texture_filtering,Some(&sv));
         let submission = self.queue.submit([]);
         let validation = validation.pop();
