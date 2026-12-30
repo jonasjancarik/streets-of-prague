@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {passed,summary} from './rust-tram-series.mjs';
+
+function run(i,change={}){
+  const first=i%2?38:0;
+  return summary(String(i),{
+    binary_sha256:'compiled',lines_sha256:'timetable',bank:'city',line:9,
+    phase:'complete',daylight:i<4,auto_unchanged:true,
+    departure:{direction:first?'to_repy':'to_spojovaci',minute:[485,990,1350][Math.floor(i/2)]},
+    calls:Array.from({length:38},(_,k)=>({halt:first+k,served:true,missed:false,arrival_s:12})),
+    served:38,missed:0,incidents:0,overspeed_s:0,last_delta_s:12,
+    traffic_holds:{total_s:43.1,longest_s:24,before:'Anděl'},...change,
+  });
+}
+test('require independent completed trips both ways by day and night on one build',()=>{
+  const rows=Array.from({length:6},(_,i)=>run(i));
+  assert(passed(rows));
+  for(const change of [{binary_sha256:'other'},{lines_sha256:'old'},{bank:'elsewhere'},
+    {calls:[]},{last_delta_s:10},{incidents:1},{missed:1},{overspeed_s:0.01},{traffic_holds:null},
+    {daylight:true},{auto_unchanged:false},{incomplete:true}]){
+    assert(!passed([...rows.slice(0,5),run(5,change)]));
+  }
+  assert(!passed(rows.slice(1)));
+  assert(!passed([...rows,rows[0]]));
+  assert(!passed([...rows.slice(0,5),run(6)]));
+});
+test('a failed handover keeps the delay evidence without using the previous departure as arrival',()=>{
+  const r=summary('blocked',{incomplete:true,direction:'back',wetNight:false,
+    traffic_holds:{total_s:167,longest_s:150,before:'Biskupcova'}},[
+    {kind:'service',duty:{served:6,missed:0,overspeed_s:0,timing:{last_delta_s:13}},load:{aboard:5}},
+    {kind:'notice',crime:'wreck'},{kind:'blocked'},
+  ]);
+  assert.equal(r.ok,false);
+  assert.deepEqual([r.arrival_s,r.served,r.incidents,r.peak,r.held_s,r.longest_s,r.before],
+    [undefined,6,1,5,167,150,'Biskupcova']);
+  assert.equal(summary('unfinished',{incomplete:true}).minute,undefined);
+});
