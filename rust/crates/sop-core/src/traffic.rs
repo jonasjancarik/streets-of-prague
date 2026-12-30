@@ -777,6 +777,9 @@ impl Traffic {
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
+            if ordinary && !edge.allows_ordinary(bus) {
+                continue;
+            }
             let lorry = matches!(kind,"truck"|"artic");
             let p = edge.path().at(station);
             let Some(allowed) = avoid([p.x,p.y], &edge, station)? else {

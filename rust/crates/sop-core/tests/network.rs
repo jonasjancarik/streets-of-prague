@@ -4,6 +4,27 @@ use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[test]
+fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
+    let mut g = DriveGraph::default();
+    let roads = |v| serde_json::from_value(v).unwrap();
+    let _start = g.add_batch(roads(json!([
+        {"id":"a","u":"p","v":"q","pts":[[0,0],[60,0]],"hw":"primary","oneway":true,"width":9},
+        {"id":"b","u":"q","v":"r","pts":[[60,0],[120,0]],"hw":"busway","oneway":true,"width":6}
+    ]))).unwrap();
+    let start = g.edges()[0].clone();
+    assert!(g.next_edge(&start, 0., false, true).unwrap().is_none());
+    for (main, lean) in [(true, true), (true, false), (false, false)] {
+        assert_eq!(g.next_edge(&start, 0., main, lean).unwrap().unwrap().raw().id, "b");
+    }
+    let _parallel = g.add_batch(roads(json!([
+        {"id":"c","u":"q","v":"s","pts":[[60,0],[120,5]],"hw":"primary","oneway":true,"width":9}
+    ]))).unwrap();
+    for draw in [0., 0.5, 0.999] {
+        assert_eq!(g.next_edge(&start, draw, false, true).unwrap().unwrap().raw().id, "c");
+    }
+}
+
+#[test]
 fn sharp_connectors_mirror_and_do_not_displace_a_wider_bus_exit() {
     let a = PathPoint { x: 0., y: 0., ang: 0. };
     let bend = |side: f64, angle: f64| {

@@ -213,6 +213,12 @@ pub struct DriveEdge {
     _lease: Lease,
 }
 impl DriveEdge {
+    // A busway can share the tram reservation even when the map draws
+    // separate lanes for general traffic right beside it.
+    pub(crate) fn allows_ordinary(&self, bus: bool) -> bool {
+        bus || self.raw.hw != "busway"
+    }
+
     fn set_twin(&self, edge: Option<&Arc<Self>>) {
         self.twin.store(edge.map_or(0, |e| e.n.0), Relaxed);
         *self.twin_ref.lock().expect("graph twin mutation") =
@@ -668,14 +674,18 @@ impl DriveGraph {
         // Source nextEdge removes avoidable hairpins before applying bus
         // road preference. Retain the original order and single random draw.
         let twin = e.twin();
-        let forward = all.iter().filter(|f| Some(f.n) != twin).take(2).count();
+        // Weighted ambient routes use lean, buses use main. Explicit
+        // services and emergency routing retain the complete graph.
+        let allowed = |f: &DriveEdge| !lean || f.allows_ordinary(main);
+        let onward = |f: &DriveEdge| Some(f.n) != twin && allowed(f);
+        let forward = all.iter().filter(|f| onward(f)).take(2).count();
         let end = (forward > 1).then(|| e.path().at(e.path().length()).ang);
         let wide = |f: &DriveEdge| end.is_some_and(|a| turn_of(a, f.path().at(0.).ang).abs() <= 2.6);
-        let avoid = forward > 1 && all.iter().any(|f| Some(f.n) != twin && wide(f));
-        let candidate = |f: &DriveEdge| Some(f.n) != twin && (!avoid || wide(f));
+        let avoid = forward > 1 && all.iter().any(|f| onward(f) && wide(f));
+        let candidate = |f: &DriveEdge| onward(f) && (!avoid || wide(f));
         let prefer = main && all.iter().any(|f| candidate(f) && main_road(&f.raw.hw));
         let eligible = |f: &&Arc<DriveEdge>| {
-            forward == 0 || (candidate(f) && (!prefer || main_road(&f.raw.hw)))
+            if forward == 0 { allowed(f) } else { candidate(f) && (!prefer || main_road(&f.raw.hw)) }
         };
         if !lean {
             let count = all.iter().filter(eligible).count();
