@@ -104,6 +104,16 @@ Všechny čtyři pokusy ukončila kontrola postupu. Žádný neměl vynechanou z
 
 Na Biskupcově vjel sedan přes první kolej, ale za další výhybkou už se nedokázal vyhnout tramvaji. Při jízdě z Řep se po 14 s rozjela fronta na mostě Legií. Další překážkou byl svoz u nároží Mikulandské. Před Chmelnicí zůstal svoz přes trať při výjezdu z ulice V Jezerách. V noční jízdě stálo za Spojovací kombi opřené o bok autobusu.
 
+Ve verzi `3bda0fb54b83` couvalo stejné kombi od boku zastaveného autobusu. V noci tak první zdržení trvalo 20,8 s a další měřené čekání už nebylo. Příjezd na konečnou byl 4 s po plánu. Ráno se objevily dva jiné problémy. V Jungmannově čekal sedan na volný výjezd, ale předním rohem už zasahoval do průjezdného prostoru. Ze Štefánikovy se svozový vůz při odbočování na náměstí 14. října nedostal za koleje.
+
+| Záznam | Odkud a kdy | Obslouženo | Čekání celkem | Nejdelší | Před zastávkou | Nejvíc cestujících |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 19292 | Spojovací 22:30 | 38/38 | 20,8 | 20,8 | Kněžská luka | 14 |
+| 21336 | Spojovací 08:05 | 17/38 | 150,6 | 150,6 | Lazarská | 18 |
+| 7584 | Řepy 08:05 | 15/38 | 150,0 | 150,0 | Arbesovo náměstí | 20 |
+
+V žádné z těchto tří jízd nebyl hlášen incident, vynechaná zastávka ani překročení rychlosti. Obě nedokončené jízdy se počítají jako neúspěšné.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).

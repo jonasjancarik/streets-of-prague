@@ -1386,6 +1386,29 @@ copies it to a new profile, takes the benchmark lease via game-lock.mjs,
 walks to the platform and waits for a scheduled 15T. Screenshots, logs
 and the isolated save go to docs/evidence/tram-duty.
 
+To measure the same relief in a normal window, run
+
+```
+node scripts/rust-tram-duty.mjs BANK FOOT_SAVE EXE --live-pilot --graphics=high
+```
+
+The test puts a copy of the foot save on platform A at Anděl and waits
+for a scheduled 15T. Keep the game focused. The driver uses the native
+clock and ordinary controls, including door interlocks. The game holds
+the last throttle and brake request for at most 750 ms between polls.
+Changing cab, scene or focus cancels it. This mode needs a working audio
+device. It leaves the original profile alone.
+
+The driver logs boarding, progress and the five drive intervals to
+`live.jsonl`. Its single cab picture is taken at the first platform.
+`live.json` reports frame times per leg and overall from the native
+`frames.json`. The intervals start after the doors close and end when the
+tram stops. They include traffic holds. Door operation and waiting at
+platforms are outside the timed intervals. Check elapsed time against
+the number of completed world and physics steps as well as the frame
+time percentiles. A frame that presents the same world twice can hide
+a simulation stall.
+
 For a normal passenger run, append `--route`. The driver uses the door
 keys at all six stops, observes the speed profile and returns the same
 vehicle at Národní třída. If early it keeps the doors open until the
