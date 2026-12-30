@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
 test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
   const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
@@ -63,6 +63,24 @@ test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
     assert.equal(straight(0,8,[{...rider,h:0,vy:0,y:2.25}]).limit,Infinity);
   }
   assert.deepEqual(liveDrivers({poses:[car]}),[car]);
+});
+
+test('traffic time counts live decisions including creeping and an unfinished queue',()=>{
+  const holds=trafficHolds();
+  const cab={time:1,speed:0,name:'Biskupcova',distance:80,waiting:null,roadLimit:0};
+  holds.add(cab,2);
+  holds.add({...cab,time:2,speed:.42},2.2);
+  holds.add({...cab,time:2.2,roadLimit:Infinity,rail:{limit:0}},3);
+  assert.deepEqual(holds.summary(),{count:1,total_s:2,longest_s:2,before:'Biskupcova'});
+  // Ordinary departure, an approaching platform, motion and a timetable
+  // hold between stops must not extend or join traffic delays.
+  holds.add({...cab,time:3,roadLimit:Infinity},4);
+  holds.add({...cab,time:4,distance:7},5);
+  holds.add({...cab,time:5,speed:.8},6);
+  holds.add({...cab,time:92,name:'Ohrada',roadLimit:Infinity,waiting:10},93);
+  holds.add({...cab,time:140,name:'Anděl'},290);
+  assert.deepEqual(holds.summary(),{count:3,total_s:153,longest_s:150,before:'Anděl'});
+  assert.throws(()=>holds.add(cab,0),/clock/);
 });
 
 test('a late restart on Senovážné must actually clear one metre',()=>{

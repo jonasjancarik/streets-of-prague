@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync} from 'node:fs';
+import {writeFileSync,mkdirSync,copyFileSync,readFileSync,appendFileSync,statfsSync,createReadStream} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
 import {schedule,dutySession} from './rust-tram-line9.mjs';
 import {lineClearance} from './rust-tram-clearance.mjs';
-import {stationaryProbes} from './rust-tram-lookout.mjs';
+import {stationaryProbes,trafficHolds} from './rust-tram-lookout.mjs';
 import {tramCityArgs} from './rust-tram-play.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
 import {checkIn} from './game-lock.mjs';
@@ -251,11 +251,21 @@ if(!lease){
   await lease.take();
 }
 let child,done,timer,unchanged,report,readClock,log='',connected=false,failedLog=false;
+const holds=card&&!early&&!miss&&!deskOnly&&!menuCheck?trafficHolds():null;
+const executable=resolve(bin??join(root,'.night/sop-native.exe'));
+let binary_sha256;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
 let tailBytes=0;
 const stop=()=>child?.kill();
 try{
+ if(holds){
+   // Identify a repeatable service series even when the local binary is
+   // rebuilt under the same name. Keep hashing outside the drive clock.
+   const digest=createHash('sha256');
+   for await(const chunk of createReadStream(executable))digest.update(chunk);
+   binary_sha256=digest.digest('hex');
+ }
  const server=createServer();
  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
  const {port}=server.address();
@@ -275,7 +285,7 @@ try{
  // comparison use the same session-only preset switch as the native game.
  const processAt=performance.now();
  if(graphics)args.push(graphics);
- child=spawn(resolve(bin??join(root,'.night/sop-native.exe')),args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,sop_physics=warn,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
+ child=spawn(executable,args,{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,sop_physics=warn,wgpu_core=warn,wgpu_hal=warn'+(decisions?',sop_native::tram_lookout=debug':'')}});
  done=new Promise(ok=>child.once('close',(code,signal)=>{
    if(!child.killed && (signal||code!==0)){
      const note='native exited '+(signal??('0x'+(code>>>0).toString(16)));
@@ -434,7 +444,7 @@ try{
      for(let i=0;s.trams.runtime.active&&i<30;i++)s=await step({},6);
      assert(!s.trams.runtime.active,'early handover');
    }else{
-     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain});
+     survey=await drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly,wetNight,working,retain,holds});
    }
    const driving={...readClock(),verification:audit?.finish()};
    console.log('Drive clock',JSON.stringify(driving));
@@ -514,7 +524,8 @@ try{
    const lines=readFileSync(resolve(bank,'praha_now','lines.json'));
    const sha256=createHash('sha256').update(lines).digest('hex');
    writeFileSync(join(out,'duty.json'),JSON.stringify({
-     bank:basename(resolve(bank)),lines_sha256:sha256,prior_slot:!!prior,auto_unchanged:true,...report
+     bank:basename(resolve(bank)),lines_sha256:sha256,binary_sha256,traffic_holds:holds?.summary(),
+     prior_slot:!!prior,auto_unchanged:true,...report
    },null,2)+'\n');
  }
 }catch(error){
@@ -523,7 +534,7 @@ try{
    // outside the completed duty and paired comparison files.
    try{
      const failure=String(error.message).split('\n')[0].slice(0,240);
-     const timing={incomplete:true,direction,wetNight,failure,driving:readClock()};
+     const timing={incomplete:true,direction,wetNight,failure,driving:readClock(),binary_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
    }catch(logError){console.warn('Incomplete timing unavailable',logError.message);}
  }

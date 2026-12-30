@@ -420,6 +420,32 @@ export function lookout(pts,clearance=null){
   };
 }
 
+// Count simulated time during each actual control interval. Sampling the
+// sparse drive log would miss short stops and merge distinct queues. The
+// driver can creep in a jam, so a held interval need not have zero speed.
+export function trafficHolds(){
+  let count=0,total=0,longest=0,at=null,current=0,last=null;
+  return {
+    add({time,speed,name,distance,waiting,roadLimit,rail},end){
+      if(!Number.isFinite(time)||!Number.isFinite(end)||end<time||(last!==null&&time<last))
+        throw Error('invalid traffic observation clock');
+      const held=distance>=9 && speed<=.6 &&
+        ((waiting!=null&&waiting!==false) || (roadLimit??Infinity)<=.6 || (rail?.limit??Infinity)<=.6);
+      if(!held||time!==last)current=0;
+      last=end;
+      if(!held||end===time)return;
+      if(current===0)count++;
+      current+=end-time;
+      total+=end-time;
+      if(current>longest){longest=current;at=name;}
+    },
+    summary(){
+      const seconds=x=>Math.round(x*1000)/1000;
+      return {count,total_s:seconds(total),longest_s:seconds(longest),before:at};
+    },
+  };
+}
+
 // A decision isn't a second. Near Motol a van moving at 0.3 m/s
 // needed several observations per second. Measure forward progress on
 // the game's monotonic clock, including held inputs, never wall time.

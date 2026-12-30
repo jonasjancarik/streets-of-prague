@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {publishedStreet,railProfile} from './rust-tram-line9.mjs';
 import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
 
-export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null}){
+export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null,holds=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
  const actor=()=>passenger(s,id);
  const profile=working&&railProfile(id,trace,track);
@@ -1170,7 +1170,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        if(still===25)await capture('waiting-'+i);
        const stalled=checkProgress(s.progress.clock,front,a.speed);
        if(stalled){
-         trace('blocked',{...sample,reason:stalled});
+         trace('blocked',{...sample,reason:stalled,traffic_holds:holds?.summary()});
          await capture('blocked-'+i);
          throw Error(stalled+' before '+name+' '+JSON.stringify(sample));
        }
@@ -1179,6 +1179,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          bookedIn:diagram?(60*diagram[i].minute-s.progress.clock%86400+129600)%86400-43200:null,
          wet:manual().t15.wet,ceiling:working?ema.ceiling:Infinity,emergency:sight.emergency||rail?.emergency});
        await advance({throttle,handbrake},ticks,!!working);
+       holds?.add(sample,s.progress.clock);
      }
    }
    assert.equal(actor().speed,0);
@@ -1455,7 +1456,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  assert(!returned[0].rider);
  assert.equal(s.trams.runtime.takeovers,0);
  if(!working)await capture('handover');
- trace('handed-back',{id,controls:clicked.size,incidents,overspeed,time:s.progress.clock});
+ trace('handed-back',{id,controls:clicked.size,incidents,overspeed,time:s.progress.clock,traffic_holds:holds?.summary()});
  assert.deepEqual(incidents,[],'reported incident during passenger service');
  assert.equal(overspeed,0,'speeding during passenger service');
  console.log('Pilot passed, handed back',id,'controls',clicked.size,'incidents',incidents);
