@@ -104,10 +104,10 @@ impl Approach {
         // A side street may approach the rail nearly square. Compare the
         // occupation intervals while the entire car is still outside it.
         if !self.wait
-            && projection * projection < 0.45 * norm
+            && projection * projection < 0.58 * norm
             && let Some(path) = &self.path
         {
-            self.wait = path.crossing(o, tangent, norm, self.half_length, self.half_width);
+            self.wait = path.crossing(o, tangent, norm, self.lane, self.half_length, self.half_width);
         }
         // A tram turning across a straight-ahead road stream presents
         // an oblique section to a driver still alongside the rear.
@@ -190,6 +190,7 @@ impl Preview {
         rail: Obstacle,
         [tx, ty]: Point,
         norm: f64,
+        lane: Point,
         half_length: f64,
         half_width: f64,
     ) -> bool {
@@ -200,11 +201,6 @@ impl Preview {
         }
         let inverse = norm.sqrt().recip();
         let train = (rail.vx * tx + rail.vy * ty) * inverse;
-        // Stationary circles on our road are ordinary blockers. No
-        // hypothetical approach across a stopped or receding track.
-        if train.abs() < 0.45 {
-            return false;
-        }
         let dx = rail.x - self.car[0];
         let dy = rail.y - self.car[1];
         let along = (dx * ty - dy * tx) / cross;
@@ -215,6 +211,15 @@ impl Preview {
         // top of the rails. The ordinary obstacle check remains in force.
         if along < reach + 0.12 || along > self.length + rail.r {
             return false;
+        }
+        if train.abs() < 0.45 {
+            // A stopped tram already in the lane is an obstacle. On an
+            // oblique crossing, creeping up to its cab can strand a front
+            // corner on the rail. Hold outside its swept width, but don't
+            // project a stopped tram from another lane into the crossing.
+            let side = (dx * lane[1] - dy * lane[0]).abs();
+            return side < half_width + rail.r + 0.25
+                && along - reach <= 1. + self.speed * self.speed / 6.;
         }
         let travel = ((dx * fy - dy * fx) / cross) / inverse * train.signum();
         let edge = rail.r + half_width / skew;
@@ -472,6 +477,29 @@ mod tests {
             assert!(!crossing(s, 5.2, 5.3, -1., -5., 5.), "receding");
             assert!(!crossing(s, 5.2, 5.3, -11., 1.4, 5.), "real gap");
         }
+    }
+
+    #[test]
+    fn oblique_spojovaci_approach_keeps_the_cab_clear_even_as_it_stops() {
+        // The sedan approached the westbound 15T diagonally. A normal
+        // 1.5 m following gap to its cab left the corner over the track.
+        let holds = |car: Point, speed: f64, x, y, tram_speed: f64| {
+            let h = -0.9_f64;
+            let lane = [h.cos(), h.sin()];
+            let mut p = Approach::new(car, lane, 4.7, 1.86, 20.);
+            p.preview(car, speed, [car[0] + lane[0] * 7., car[1] + lane[1] * 7.], h);
+            let mut a = circle(x, y);
+            a.vx = -0.995 * tram_speed;
+            a.vy = 0.095 * tram_speed;
+            p.observe(a, [-7.66, 0.73]);
+            p.yield_to_tram()
+        };
+        assert!(holds([2321., 3588.62], 2.6, 2327.47, 3583.56, 1.99));
+        let near = [2321.3, 3588.35];
+        assert!(holds(near, 1.4, 2326.32, 3583.68, 0.));
+        assert!(!holds(near, 1.4, 2331., 3583.21, 0.), "stopped short");
+        assert!(!holds(near, 1.4, 2317., 3584.51, 0.), "tail clear");
+        assert!(!holds([2323., 3586.], 2., 2326.32, 3583.68, 0.), "committed");
     }
 
     #[test]

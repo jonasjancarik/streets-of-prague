@@ -18,6 +18,18 @@ pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
     }
 }
 
+// Check the outgoing street, including a short intervening link and
+// the two junction connectors. On a narrow road a longer bus preview
+// can cut across the inside kerb.
+fn left_into_wide_road(route: &Route, heading: f64, ahead: f64) -> bool {
+    turn_of(heading, ahead) > 0.6 && route.legs().iter().take(5).any(|leg| {
+        leg.edge().is_some_and(|e| {
+            e.raw().oneway && e.raw().lanes.unwrap_or(1.) >= 2.
+                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.6
+        })
+    })
+}
+
 fn heavy_centre(route: &Route, p: PathPoint, reference: external_motion::HeavyReference) -> (f64, f64, f64) {
     let f = route.lookahead(reference.wheelbase).p;
     let angle = if (f.x - p.x).hypot(f.y - p.y) > reference.wheelbase / 2. {
@@ -841,6 +853,7 @@ fn step(
     // route pose here would invalidate the very body we must import.
     let birth_step = a.police_birth_step || a.vehicle.patrol_import_pending()
         || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
+    let awaiting_exit = migrated && a.route.awaiting_exit(g, r)?;
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
@@ -854,6 +867,18 @@ fn step(
     let (fx, fy) = (c.h.cos(), c.h.sin());
     let reach = length / 2. + 5. + a.speed * 1.6;
     let here = a.route.legs()[0].path().at(a.route.station());
+    // The tight bend before an intersection may be inside the lane,
+    // where it has no turn speed of its own. A physical rider still
+    // needs to brake before it, and look through the next short link.
+    let rider_bend = migrated && c.two_wheel().is_some() && {
+        let mid = a.route.lookahead(6. + a.speed * 0.4).p;
+        turn_of(here.ang, look.p.ang).abs() > 0.6
+            || turn_of(here.ang, mid.ang).abs() > 0.6
+            || turn_of(c.h, here.ang).abs() > 0.6
+    };
+    if rider_bend {
+        target = target.min(4.5);
+    }
     let (hx, hy) = (here.ang.cos(), here.ang.sin());
     let edge = a.route.legs()[0].edge();
     let keep_left = if edge.is_some_and(|e| e.raw().oneway) {
@@ -1498,6 +1523,12 @@ fn step(
     };
     a.controller.turns.signal=held;
     let after_signal = target;
+    if awaiting_exit {
+        // Keep the junction trim free until the driver knows the next lane.
+        let room = (a.route.legs()[0].end() - a.route.station() - 7.).max(0.);
+        target = target.min((5. * room).sqrt()).min(room);
+        held = true;
+    }
     if let Some(line)=rail_queue {
         if !line.is_finite() || line<0. {
             return Err(NetworkError::Invalid("traffic rail queue distance"));
@@ -1723,14 +1754,21 @@ fn step(
         let preview = if migrated && retreat == 0. && a.bus.is_some() && a.kerb.is_none()
             && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
         {
-            // Look ahead by at most the nose overhang. A full axle
-            // offset here would cut across the lane on a tight bend.
             let overhang = (length * 0.5 - bus.axles.front).max(0.);
-            let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
-            preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
+            let front = preview + length * 0.5;
+            if left_into_wide_road(&a.route, p.ang, a.route.lookahead(front).p.ang) {
+                // A stopped bus can straighten its wheels and catch the
+                // far kerb on restart. Look past the whole front overhang
+                // and keep a minimum sight distance through the turn.
+                front + 0.4 * (5.0 - a.speed).max(0.)
+            } else {
+                let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
+                preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
+            }
         } else {
             preview
         };
+        let preview = if rider_bend { preview.max(4.5) } else { preview };
         let ahead = a.route.lookahead(preview).p;
         // Oncoming coaches can close the gap before the lateral slew
         // reaches even half the required clearance. Aim at the bounded

@@ -47,6 +47,33 @@ impl CityVehicle {
     }
 }
 
+// A side impact on a two-way street can leave a driver between the
+// two lane centres. Only recover to the right on the same surveyed
+// carriageway, well inside the link, with a matching opposite lane.
+fn displaced_left(edge: &DriveEdge, car: &Car, p: crate::network::Projection) -> bool {
+    let raw = edge.raw();
+    if p.d <= 2. || p.d > 3.5 || (p.ang - car.h).cos() < 0.98
+        || p.s < car.dimensions().length || p.s + car.dimensions().length > edge.path().length()
+        || !edge.two_way() || raw.park != Some([Some(ParkingOrientation::No); 2])
+        || raw.source_lane.as_ref().and_then(|l| l.width).is_none()
+    {
+        return false;
+    }
+    let at = edge.path().at(p.s);
+    let left = (car.y - at.y) * p.ang.cos() - (car.x - at.x) * p.ang.sin();
+    if left <= 2. {
+        return false;
+    }
+    let Some(twin) = edge.twin_edge() else { return false };
+    let path = twin.path();
+    let q = project(path, car.x, car.y, 0., path.length());
+    let other = path.at(q.s);
+    let between = (car.y - other.y) * q.ang.cos() - (car.x - other.x) * q.ang.sin();
+    twin.refs() > 0 && !twin.raw().bridge && !twin.raw().tunnel
+        && q.s > 0. && q.s < path.length() && q.d <= 2. && between > 0.
+        && (p.ang - q.ang).cos() < -0.98 && level_on_lane(&twin, q.s).unwrap_or(0) == 0
+}
+
 /// Identify a lane under the stopped vehicle. Never take a crossing,
 /// an opposing lane or a different deck. At a junction the two map
 /// centrelines may be offset by a lane width (e.g. Vodičkova). Only
@@ -58,8 +85,9 @@ fn return_lane(graph: &DriveGraph, car: &Car) -> Option<(Arc<DriveEdge>, f64)> {
         .filter_map(|edge| {
             let path = edge.path();
             let p = project(path, car.x, car.y, 0., path.length());
-            if p.d > 2. || p.s < 0.5 || (p.ang - car.h).cos() < 0.935
+            if p.d > 3.5 || p.s < 0.5 || (p.ang - car.h).cos() < 0.935
                 || level_on_lane(edge, p.s).unwrap_or(0) != 0
+                || (p.d > 2. && !displaced_left(edge, car, p))
             {
                 return None;
             }
@@ -84,6 +112,17 @@ fn return_lane(graph: &DriveGraph, car: &Car) -> Option<(Arc<DriveEdge>, f64)> {
         })
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map(|(edge, s, _)| (edge.clone(), s))
+}
+
+impl CityVehicle {
+    /// An opposing tram may only prompt a return away from its own track.
+    pub fn can_return_right(&self, graph: &DriveGraph) -> bool {
+        return_lane(graph, &self.car).is_some_and(|(edge, _)| {
+            let path = edge.path();
+            let p = project(path, self.car.x, self.car.y, 0., path.length());
+            displaced_left(&edge, &self.car, p)
+        })
+    }
 }
 
 impl Traffic {

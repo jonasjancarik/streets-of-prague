@@ -219,10 +219,176 @@ impl Reposition {
     }
 }
 
+/// Back a short distance parallel to the track, away from a stopped
+/// tram. The driver steers the rear axle towards the kerb, then straightens
+/// the wheels. This is only for a car already almost clear of a straight.
+#[derive(Clone, Copy)]
+pub struct PullAside {
+    axis: Corridor,
+    rear: f64,
+    initial: f64,
+    shift: f64,
+}
+
+impl PullAside {
+    const TRAVEL: f64 = 6.;
+
+    /// The sample origin is the cab of the tram waiting for this driver.
+    pub fn new(car: &Car, track: impl Fn(f64) -> [f64; 2]) -> Option<Self> {
+        let model = car.four_wheel()?;
+        let rear = -model.axles.rear;
+        let mut axis = Corridor::backing(car);
+        if !still(car) || !model.class.ordinary() || axis.half > 2.5
+            || !(0.9..=1.75).contains(&rear) || model.physical_spec.radius > 7.
+        {
+            return None;
+        }
+        let [x, y] = track(0.);
+        let [a, b] = track(1.);
+        let norm = (a - x).hypot(b - y);
+        if !(0.99..=1.01).contains(&norm) {
+            return None;
+        }
+        let (c, s) = ((a - x) / norm, (b - y) / norm);
+        let initial = (c * axis.s - s * axis.c).atan2(c * axis.c + s * axis.s);
+        axis.c = c;
+        axis.s = s;
+        let [behind, side] = axis.local(x, y);
+        let move_out = super::RAIL_MARGIN + 0.14 + axis.width - side.abs();
+        if initial.abs() > 0.06 || !(4.5..=30.).contains(&-behind)
+            || !(0.1..=0.5).contains(&move_out)
+        {
+            return None;
+        }
+        // Reject curves under either vehicle or immediately beyond the exit.
+        let end = -behind + Self::TRAVEL + axis.half + 1.;
+        for n in 2..=end.ceil() as u32 {
+            let at = track(f64::from(n));
+            let (dx, dy) = (at[0] - x, at[1] - y);
+            if (dx * c + dy * s - f64::from(n)).abs() > 0.05 || (dy * c - dx * s).abs() > 0.05 {
+                return None;
+            }
+        }
+        Some(Self { axis, rear, initial, shift: -side.signum() * move_out })
+    }
+
+    /// Cubic through the measured axle position and heading, with the
+    /// wheels parallel to the track at the end. Return offset, heading
+    /// and curvature in the direction of reverse travel.
+    fn path(self, d: f64) -> (f64, f64, f64) {
+        let t = (d / Self::TRAVEL).clamp(0., 1.);
+        let start = self.rear * self.initial.sin();
+        let delta = self.shift - start;
+        let slope = self.initial.tan();
+        let y = start + slope * Self::TRAVEL * t * (1. - t).powi(2)
+            + delta * t * t * (3. - 2. * t);
+        let dy = slope * (1. - t) * (1. - 3. * t) + 6. * delta * t * (1. - t) / Self::TRAVEL;
+        let ddy = (slope * (6. * t - 4.) + 6. * delta * (1. - 2. * t) / Self::TRAVEL) / Self::TRAVEL;
+        (y, dy.atan(), ddy / (1. + dy * dy).powf(1.5))
+    }
+
+    fn at(self, d: f64) -> Corridor {
+        let (offset, h, _) = self.path(d);
+        let (s, c) = h.sin_cos();
+        let a = self.axis;
+        let [x, y] = a.at(d + self.rear * (self.initial.cos() - c), offset - self.rear * s);
+        Corridor { x, y, c: a.c * c - a.s * s, s: a.s * c + a.c * s, ..a }
+    }
+
+    pub fn swept(self) -> Corridor {
+        // Enclose the maximum half-metre shift and the front corner's
+        // swing. The host checks other road users against the whole strip.
+        let mut strip = self.axis;
+        strip.end = Self::TRAVEL;
+        strip.width += 0.75;
+        strip.half += 0.25;
+        strip
+    }
+
+    pub fn paved(self, world: &impl Ground) -> bool {
+        (0..=42).all(|n| Reposition::footprint(self.at(f64::from(n) * 0.15), world))
+    }
+
+    // The host already accounts for reverse travel at 0.7 m/s.
+    // Include the additional time spent steering at walking pace.
+    pub fn delay(self) -> f64 {
+        Self::TRAVEL * (SPEED.recip() - self.swept().crawl_speed().recip()) + 1.
+    }
+
+    pub fn clear_exit<'a>(self, lines: impl IntoIterator<Item = &'a [[f64; 2]]>) -> bool {
+        let exit = self.at(Self::TRAVEL);
+        let nose = exit.half + super::RAIL_MARGIN + 0.3;
+        let side = exit.width + super::RAIL_MARGIN;
+        lines.into_iter().all(|points| points.windows(2).all(|w| {
+            let [u, v] = exit.local(w[0][0], w[0][1]);
+            let [x, y] = exit.local(w[1][0], w[1][1]);
+            u.min(x) > nose || u.max(x) < -nose - Self::TRAVEL
+                || v.min(y) > side || v.max(y) < -side
+        }))
+    }
+
+    pub fn pedal(self, car: &Car, world: &impl Ground) -> Option<MotionIntent> {
+        let a = self.axis;
+        let [u, v] = a.local(car.x, car.y);
+        let (s, c) = car.h.sin_cos();
+        let cos = -a.c * c - a.s * s;
+        let sin = a.s * c - a.c * s;
+        let d = u + self.rear * (cos - self.initial.cos());
+        let (y, h, bend) = self.path(d);
+        let error = y - v - self.rear * sin;
+        let yaw = h - sin.atan2(cos);
+        if !(-0.1..Self::TRAVEL).contains(&d) || error.abs() > 0.15 || yaw.abs() > 0.07
+            || !Reposition::footprint(Corridor::new(car), world)
+        {
+            return None;
+        }
+        let curvature = (bend + 0.9 * yaw + 0.35 * error).clamp(-0.16, 0.16);
+        let (s, c) = (car.h + curvature.asin()).sin_cos();
+        let speed = SPEED.min((2. * (Self::TRAVEL - d)).sqrt());
+        Some(MotionIntent {
+            heading: car.h,
+            target: [car.x - 2. * c, car.y - 2. * s],
+            speed: -speed,
+            braking: speed < SPEED,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::vehicle::{FourWheelClass, profile};
+
+    #[test]
+    fn reverse_away_from_a_stopped_tram_needs_a_straight_and_clear_exit() {
+        let mut car = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(), 6., -2.35, std::f64::consts::PI,
+        ).unwrap();
+        let track = |s| [s, 0.];
+        let turn = PullAside::new(&car, track).unwrap();
+        let own = [[0., 0.], [25., 0.]];
+        let crossing = [[12., -6.], [12., 3.]];
+        let other = [[0., -4.], [25., -4.]];
+        assert!(turn.clear_exit([own.as_slice()]));
+        assert!(!turn.clear_exit([own.as_slice(), crossing.as_slice()]));
+        assert!(!turn.clear_exit([own.as_slice(), other.as_slice()]));
+        let strip = turn.swept();
+        assert!(strip.reversing());
+        assert!(strip.blocked(0., [8., -5.], [0., 1.5], [0.55; 2]));
+        assert!(!strip.blocked(0., [8., -5.], [0., 0.], [0.55; 2]));
+        let mut queue = Car::from_profile(
+            profile(FourWheelClass::Mini, None).unwrap(), 14., -2.4, 0.,
+        ).unwrap();
+        assert!(strip.car(0., &queue));
+        queue.y = 3.5;
+        assert!(!strip.car(0., &queue));
+        assert!(PullAside::new(&car, |s| [s, (s - 7.).max(0.) * 0.2]).is_none());
+        for (x, y, h) in [(6., -1.7, car.h), (6., -3., car.h), (2., -2.3, car.h),
+            (6., -2.3, 0.), (6., -2.3, car.h - 0.18)] {
+            (car.x, car.y, car.h) = (x, y, h);
+            assert!(PullAside::new(&car, track).is_none());
+        }
+    }
 
     #[test]
     fn only_a_separating_vehicle_can_start_beside_the_other_driver() {

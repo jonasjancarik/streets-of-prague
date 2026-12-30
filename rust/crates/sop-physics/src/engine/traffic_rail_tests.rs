@@ -12,7 +12,13 @@ struct StreetDriver {
 }
 
 fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriver {
-    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    spawn_driver(id, entry, sop_core::traffic::SpawnKind::Explicit(kind.into()), sample)
+}
+
+fn spawn_driver(
+    id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, sample: f64,
+) -> StreetDriver {
+    use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let path = format!("tiles/{}_{}.json", id.0, id.1);
@@ -46,20 +52,17 @@ fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriv
         .find(|e| e.raw().id == entry)
         .unwrap()
         .clone();
-    let sampler =
-        SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Explicit(kind.into())).unwrap();
+    let sampler = SpawnSampler::new(&graph, vec![edge], kind).unwrap();
     let mut random = || sample;
+    let candidate = traffic
+        .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
+        .unwrap()
+        .unwrap();
     let SpawnOutcome::Spawned(actor) = traffic
-        .spawn(
-            &graph,
-            &sampler,
-            &mut random,
-            &mut |_, _, _| true,
-            &mut |_| true,
-        )
+        .admit_vehicle(&graph, candidate, &mut |_| true, &mut random, Default::default())
         .unwrap()
     else {
-        panic!("road constructor {kind}")
+        panic!("road constructor {:?}", sampler.kind())
     };
     traffic.track_support(world).unwrap();
     assert!(ridden::admitted(&traffic.vehicle_mut(actor).unwrap().car));
@@ -74,6 +77,33 @@ fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriv
         actor,
         input,
     }
+}
+
+// Let the real driver update its route and aim from the latest R2 readback.
+fn update_lone_driver(
+    traffic: &mut Traffic,
+    graph: &DriveGraph,
+    actor: sop_core::city_identity::CityActorId,
+    world: &impl Ground,
+    random: &mut dyn FnMut() -> f64,
+) {
+    let mut source = ControllerInputs {
+        near: &mut |_, _, _| Ok(()),
+        parked_cars: None,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Street {
+            lights: None,
+            rail_queue: &mut |_, _| Ok(None),
+            rail_aim: &|a, at, tangent, right| {
+                sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+            },
+        },
+    };
+    traffic.update_guarded_with_external(
+        graph, DT, &mut source, random, &mut |_| true,
+        &mut |a| a.vehicle().id() == actor,
+    ).unwrap();
 }
 
 // On the western approach the Source path follower still owns the
@@ -165,30 +195,126 @@ fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
 // section axes and present the same seven circles per section to the driver.
 #[test]
 fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
-    use sop_core::traffic::{Obstacle, ObstacleKind};
-    let StreetDriver {
-        mut scene,
-        graph,
-        _roads,
-        mut traffic,
-        world,
-        actor,
-        input,
-    } = street_driver(TileId(60, 64), "25655163>25655180>0", "sedan", 0.69);
-    let world = world.as_ref();
-    let mut random = || 0.69;
+    let driver = street_driver(TileId(60, 64), "25655163>25655180>0", "sedan", 0.69);
     let tram = [
         (-2226.84470, 2953.10933, 3.11088837_f64),
         (-2237.27446, 2952.96494, -3.07981603),
         (-2247.66045, 2951.90194, -2.99724416),
     ];
-    let mut minimum = f64::INFINITY;
     let mut east = false;
+    drive_near_tram(driver, tram, 0.69, usize::MAX, |a| {
+        east |= a.route().head().raw().id == "8346382207>25655177>0";
+        a.vehicle().car.x > -2219.
+    });
+    assert!(east);
+}
+
+// Recreate a minor contact from the recorded pose. The same seated
+// driver must keep the actual physics readback on returning to Traffic.
+fn rejoin_after_contact(driver: &mut StreetDriver, [x, y, h]: [f64; 3], sample: f64, displaced: bool) {
+    use sop_core::traffic::MotionIntent;
+    let StreetDriver { scene, graph, traffic, world, actor, input, .. } = driver;
+    let world = world.as_ref();
+    let v = traffic.vehicle_mut(*actor).unwrap();
+    // Keep the admitted traffic variant and its actual wheel configuration.
+    v.car.x = x;
+    v.car.y = y;
+    v.car.h = h;
+    v.car.vx = 0.;
+    v.car.vy = 0.;
+    v.car.damage = 2.;
+    assert!(ridden::admitted(&v.car));
+    let held = MotionIntent {
+        speed: 0., heading: h, target: [x + h.cos() * 3., y + h.sin() * 3.], braking: true,
+    };
+    for _ in 0..120 {
+        traffic.track_support(world).unwrap();
+        step_driver(scene, traffic, *actor, world, input, held);
+        drain(scene);
+    }
+    let mut vehicle = traffic.detach_after_body_contact(*actor).unwrap();
+    assert!(vehicle.complete_source_contact_release());
+    vehicle.publish_source_loose().unwrap();
+    let before = &vehicle.car;
+    let stamp = before.external_motion.unwrap();
+    let pose = (before.x, before.y, before.h, before.damage);
+    assert_eq!(vehicle.can_return_right(graph), displaced);
+    assert!(traffic.rejoin_shared_lane(graph, vehicle, &mut || sample).is_ok());
+    let a = &traffic.agents()[0];
+    assert_eq!(a.vehicle().id(), *actor);
+    let c = &a.vehicle().car;
+    let m = c.external_motion.unwrap();
+    assert_eq!((m.owner, m.sequence), (stamp.owner, stamp.sequence));
+    assert_eq!((c.x, c.y, c.h, c.damage), pose);
+}
+
+#[test]
+fn actual_lazarska_mpv_returns_to_its_own_side_before_passing_the_stopped_tram() {
+    let sample = 0.85;
+    let mut driver = street_driver(TileId(56, 60), "4704962006>25656667>0", "mpv", sample);
+    rejoin_after_contact(&mut driver, [-3167.56697, 2166.13135, -3.115013], sample, true);
+    let a = &driver.traffic.agents()[0];
+    assert_eq!(a.route().head().raw().id, "4704962006>25656667>0");
+    let tram = [
+        (-3206.97869, 2166.78999, -0.041071),
+        (-3196.53750, 2166.36092, -0.041071),
+        (-3186.09632, 2165.93185, -0.041071),
+    ];
+    drive_near_tram(driver, tram, sample, usize::MAX, |a| a.vehicle().car.x < -3215.);
+}
+
+#[test]
+fn actual_spojovaci_sedan_waits_outside_the_sweep_then_crosses() {
+    let sample = 0.72;
+    let driver = street_driver(TileId(78, 66), "21262875>30727076>0", "sedan", sample);
+    let tram = [
+        (2350.85822, 3580.49940, 2.96939),
+        (2340.53399, 3582.10283, 3.00107),
+        (2330.15697, 3583.31448, 3.04641),
+    ];
+    let mut frames = 0;
+    let mut stopped = 0;
+    let mut entered = false;
+    drive_near_tram(driver, tram, sample, 600, |a| {
+        frames += 1;
+        let c = &a.vehicle().car;
+        entered |= a.route().head().raw().id == "30727076>6436144743>0";
+        if frames <= 600 {
+            // Clearance from the track projected ahead of the cab,
+            // including the nearest bumper corner of the turning car.
+            let (x, y, h) = tram[2];
+            let (s, f) = (c.h - h).sin_cos();
+            let d = c.dimensions();
+            let side = (c.x - x) * h.sin() - (c.y - y) * h.cos();
+            let clear = side - 1.25 - (s.abs() * d.length + f.abs() * d.width) * 0.5;
+            assert!(clear > 0.25, "corner {clear:.3} m at {},{}, h={}",c.x,c.y,c.h);
+            if c.speed() < 0.1 && clear < 3. {
+                stopped += 1;
+            }
+        }
+        c.y < 3582.
+    });
+    assert!(entered && stopped > 120, "entered={entered}, stopped={stopped}");
+}
+
+fn drive_near_tram(
+    driver: StreetDriver,
+    tram: [(f64, f64, f64); 3],
+    sample: f64,
+    present_frames: usize,
+    mut passed: impl FnMut(&sop_core::traffic::Agent) -> bool,
+) {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
+    let world = world.as_ref();
+    let mut random = || sample;
+    let mut minimum = f64::INFINITY;
     for frame in 0..3600 {
         let request = traffic.agents()[0].motion_intent();
         step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        let sections = if frame < present_frames { &tram[..] } else { &[] };
         let mut near = |_, _, buffer: &mut ObstacleBuffer| {
-            for (x, y, h) in tram {
+            for &(x, y, h) in sections {
                 let (s, f) = h.sin_cos();
                 for i in -3..=3 {
                     let u = i as f64 * (5.1 - 1.25) / 3.;
@@ -236,7 +362,7 @@ fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
         let a = &traffic.agents()[0];
         let c = &a.vehicle().car;
         drain(&mut scene);
-        for (x, y, h) in tram {
+        for &(x, y, h) in sections {
             let (s, f) = h.sin_cos();
             let (sin, cos) = (c.h - h).sin_cos();
             let d = c.dimensions();
@@ -248,15 +374,98 @@ fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
                 - 0.5 * (sin.abs() * d.length + cos.abs() * d.width);
             minimum = minimum.min(along.max(across));
         }
-        east |= a.route().head().raw().id == "8346382207>25655177>0";
-        if c.x > -2219. {
-            assert!(east);
-            eprintln!("Senovazne passed in {frame} steps with clearance={minimum:.3}");
+        if passed(a) {
+            eprintln!("Passed in {frame} steps with clearance={minimum:.3}");
             assert!(minimum > 0.25, "side clearance {minimum}");
             return;
         }
     }
-    panic!("did not pass the tram, minimum clearance {minimum}");
+    let c = &traffic.agents()[0].vehicle().car;
+    panic!("did not pass the tram at {}, {}, h={}, minimum clearance {minimum}", c.x, c.y, c.h);
+}
+
+#[test]
+fn actual_vodickova_through_traffic_avoids_a_turn_at_the_tram_platform() {
+    use sop_core::traffic::{SpawnKind, SpawnSampler};
+
+    let StreetDriver { graph, _roads, world, .. } =
+        street_driver(TileId(57, 61), "4747985386>25655303>0", "sedan", 0.65);
+    let edge = |id: &str| graph.edges().iter().find(|e| e.raw().id == id).unwrap();
+    let approach = edge("25655304>25655303>0");
+    let inbound = edge("25655303>4747985386>0");
+    let outbound = edge("4747985386>25655303>0");
+    let next = |lean| graph.next_edge(approach, 0., false, lean).unwrap().unwrap();
+    assert_eq!(next(true).serial(), inbound.serial());
+    _roads.record_shared_lanes(world.as_ref());
+    assert_eq!(next(true).raw().id, "25655303>305304117>0");
+    assert_eq!(next(false).serial(), inbound.serial());
+    // A car already there still has a route back out.
+    let turn = graph.next_edge(inbound, 0., false, true).unwrap().unwrap();
+    assert_eq!(turn.serial(), outbound.serial());
+
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let traffic = Traffic::new(&graph, ids, TrafficLimits::default()).unwrap();
+    let spawn = |edge: &Arc<sop_core::network::DriveEdge>, kind| {
+        let sampler = SpawnSampler::new(&graph, vec![edge.clone()], kind).unwrap();
+        traffic.prepare_candidate(&graph, &sampler, &mut || 0.6, &mut |_, _, _| true)
+            .unwrap().is_some()
+    };
+    assert!(!spawn(inbound, SpawnKind::Ordinary));
+    assert!(spawn(outbound, SpawnKind::Ordinary));
+    assert!(spawn(inbound, SpawnKind::Explicit("sedan".into())));
+}
+
+#[test]
+fn actual_garbage_keeps_to_vodickova_at_the_short_palackeho_entrance() {
+    let entry = "4747985386>25655303>0";
+    let side = "25655303>305304117>0";
+    let through = "25655303>25655304>0";
+    let sample = 0.65;
+    {
+        let car = street_driver(TileId(57, 61), entry, "sedan", sample);
+        let route = car.traffic.agents()[0].route();
+        let second = route.legs().iter().filter_map(|leg| leg.edge()).nth(1).unwrap();
+        assert_eq!(second.raw().id, side);
+    }
+    drive_collection_through(
+        TileId(57, 61), entry, sample, through, side, |_, y| y < 2323.,
+    );
+}
+
+#[test]
+fn actual_garbage_continues_west_on_taboritska_without_a_turning_loop() {
+    drive_collection_through(
+        TileId(66, 62), "1826208712>305830601>0", 0.65,
+        "305830601>29381084>0", "305830601>1826208700>0", |x, _| x < -720.,
+    );
+}
+
+fn drive_collection_through(
+    tile: TileId, entry: &str, sample: f64, through: &str, side: &str,
+    clear: impl Fn(f64, f64) -> bool,
+) {
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(tile, entry, "garbage", sample);
+    let world = world.as_ref();
+    let mut random = || sample;
+    let _round = traffic.configure_refuse(actor).unwrap();
+    let mut passed = false;
+    for _ in 0..1200 {
+        let request = traffic.agents()[0].motion_intent();
+        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        update_lone_driver(&mut traffic, &graph, actor, world, &mut random);
+        drain(&mut scene);
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        let edge = &a.route().head().raw().id;
+        assert_ne!(edge, side);
+        passed |= edge == through;
+        if passed && clear(c.x, c.y) {
+            return;
+        }
+    }
+    let car = &traffic.agents()[0].vehicle().car;
+    panic!("collection truck from {entry} stalled at {:.2}, {:.2}", car.x, car.y);
 }
 
 #[test]
@@ -366,52 +575,20 @@ fn actual_garbage_queue_on_vodickova_leaves_the_running_line_clear() {
     }
 }
 
-// Two seated drivers at the crossing after Hlušičkova. Use the actual
-// street and the bumper contact pose as the initial conditions. The
-// fixed sedan is a clearance constraint throughout, never moved by us.
 #[test]
 fn actual_vodickova_driver_rejoins_with_the_same_solved_car_and_stops_in_queue() {
     use sop_core::{
         driving::Car,
-        traffic::{CarKey, CarMode, ExternalCar, MotionIntent, Obstacle, ObstacleKind},
+        traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind},
         vehicle::{FourWheelClass, profile},
     };
-    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
-        street_driver(TileId(57, 61), "4747985386>25655303>0", "mini", 0.27);
+    let mut driver = street_driver(TileId(57, 61), "4747985386>25655303>0", "mini", 0.27);
+    let pose = [-2921.4848879962806, 2399.2607463984023, -2.403930837471726];
+    rejoin_after_contact(&mut driver, pose, 0.27, false);
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
     let world = world.as_ref();
-    let (x, y, h) = (-2921.4848879962806, 2399.2607463984023, -2.403930837471726_f64);
-    let v = traffic.vehicle_mut(actor).unwrap();
-    // Keep the actual traffic constructor variant. A generic Mini
-    // without a variant is not an admitted R2 road body.
-    v.car.x = x;
-    v.car.y = y;
-    v.car.h = h;
-    v.car.vx = 0.;
-    v.car.vy = 0.;
-    v.car.damage = 2.;
-    assert!(ridden::admitted(&v.car));
-    let held = MotionIntent {
-        speed: 0., heading: h, target: [x + h.cos() * 3., y + h.sin() * 3.], braking: true,
-    };
-    for _ in 0..120 {
-        traffic.track_support(world).unwrap();
-        step_driver(&mut scene, &mut traffic, actor, world, &input, held);
-        drain(&mut scene);
-    }
-    let mut vehicle = traffic.detach_after_body_contact(actor).unwrap();
-    assert!(vehicle.complete_source_contact_release());
-    vehicle.publish_source_loose().unwrap();
-    let before = &vehicle.car;
-    let stamp = before.external_motion.unwrap();
-    let pose = (before.x, before.y, before.h, before.damage);
+    let stamp = traffic.agents()[0].vehicle().car.external_motion.unwrap();
     let mut random = || 0.27;
-    assert!(traffic.rejoin_shared_lane(&graph, vehicle, &mut random).is_ok());
-    let a = &traffic.agents()[0];
-    assert_eq!(a.vehicle().id(), actor);
-    let c = &a.vehicle().car;
-    let m = c.external_motion.unwrap();
-    assert_eq!((m.owner, m.sequence), (stamp.owner, stamp.sequence));
-    assert_eq!((c.x, c.y, c.h, c.damage), pose);
     let traffic_ahead = graph.edges().iter()
         .find(|e| e.raw().id == "4747985386>25655303>0").unwrap().path().at(54.);
     let other = Car::from_profile(profile(FourWheelClass::Hatch, None).unwrap(),
@@ -450,11 +627,11 @@ fn actual_vodickova_driver_rejoins_with_the_same_solved_car_and_stops_in_queue()
         let v = traffic.agents()[0].vehicle();
         assert_eq!(v.id(), actor);
         let c = &v.car;
-        assert_eq!(c.damage, pose.3);
+        assert_eq!(c.damage, 2.);
         assert_eq!(c.external_motion.unwrap().sequence, stamp.sequence + frame + 1);
         let gap = (other.x - c.x).hypot(other.y - c.y)
             - (other.dimensions().length + c.dimensions().length) * 0.5;
-        let progress = (c.x - x).hypot(c.y - y);
+        let progress = (c.x - pose[0]).hypot(c.y - pose[1]);
         assert!(gap > 0., "queue contact at frame {frame}");
         if progress > 15. && c.speed() < 0.1 && gap < 6. {
             return;
@@ -605,6 +782,228 @@ fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
     panic!("pair did not clear");
 }
 
+fn install_neighbour(scene: &mut Scene, id: TileId) -> Arc<sop_world::bounded::World> {
+    let files = bus_files();
+    let index = scene.map.clone();
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+        .build_r1(index, Some(context), None, || false).unwrap();
+    let cooked = Cooked::prepare(
+        tile.physics.as_ref().unwrap().as_ref().unwrap(),
+        CookLimits::default(), || false,
+    ).unwrap();
+    let ticket = Ticket { tile: id, generation: 1 };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    tile.world.clone()
+}
+
+#[test]
+fn actual_postovka_sedan_waits_for_the_next_lane_then_keeps_to_plzenska() {
+    // The incoming lane arrives on tile 35. The adjacent road surface
+    // can be ready before navigation publishes the exits on tile 36.
+    let StreetDriver { mut scene, mut graph, _roads, mut traffic, world, actor, input } =
+        spawn_driver(TileId(35, 56), "243491432>67409028>0",
+            sop_core::traffic::SpawnKind::Ordinary, 0.25);
+    let next = install_neighbour(&mut scene, TileId(36, 56));
+    let before = &traffic.agents()[0];
+    assert!(before.route().dead());
+    assert_eq!(before.vehicle().car.logical_key(), "sedan");
+    let mut random = || 0.99;
+    let mut stopped = 0;
+    let mut roads = None;
+    for _ in 0..2700 {
+        let c = &traffic.agents()[0].vehicle().car;
+        let ground = if world.ready(c.x, c.y) { world.as_ref() } else { next.as_ref() };
+        traffic.track_support(ground).unwrap();
+        let request = traffic.agents()[0].motion_intent();
+        step_driver(&mut scene, &mut traffic, actor, ground, &input, request);
+        update_lone_driver(&mut traffic, &graph, actor, ground, &mut random);
+        drain(&mut scene);
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        assert_eq!(a.vehicle().id(), actor);
+        assert!(c.y < 950. && c.h.cos() > 0.7, "turned around at {}, {}", c.x, c.y);
+        if roads.is_none() {
+            assert!(c.x < -8275., "overshot the incomplete approach");
+            if c.x > -8281. && c.speed() < 0.1 {
+                stopped += 1;
+                if stopped == 120 {
+                    let bytes = ready(bus_files().read("tiles/36_56.json")).unwrap();
+                    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    let edges = serde_json::from_value(raw["drive"].clone()).unwrap();
+                    roads = Some(graph.add_batch(edges).unwrap());
+                }
+            } else {
+                stopped = 0;
+            }
+        } else if c.x > -8259. {
+            assert_eq!(a.route().head().raw().id, "67409028>12042378657>0");
+            return;
+        }
+    }
+    let c = &traffic.agents()[0].vehicle().car;
+    panic!("failed to continue on Plzenska at {}, {}, speed {}, stopped {stopped}", c.x,c.y,c.speed());
+}
+
+#[test]
+fn actual_motol_rider_can_restart_across_the_plzenska_tracks() {
+    // At rest on the lip of the crossing the old belly took the load
+    // off the driven wheel. The bike starts east of the tile boundary,
+    // a couple of metres to the right of the northbound lane.
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(31, 55), "21516838>21516897>0", "moto", 0.365);
+        let east = install_neighbour(&mut scene, TileId(32, 55));
+        {
+            let v = traffic.vehicle_mut(actor).unwrap();
+            // Drop the spawn height before placing the two wheels at the recorded stop.
+            v.support = Default::default();
+            let c = &mut v.car;
+            c.x = -9313.08553;
+            c.y = 898.07495;
+            c.h = 1.41207461;
+            c.vx = 0.;
+            c.vy = 0.;
+            c.w = 0.;
+        }
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        let mut random = || 0.95;
+        let mut clear = false;
+        let mut rear = false;
+        for _ in 0..600 {
+            let c = &traffic.agents()[0].vehicle().car;
+            let world = if east.ready(c.x, c.y) {
+                east.as_ref()
+            } else {
+                world.as_ref()
+            };
+            traffic.track_support(world).unwrap();
+            let request = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
+            update_lone_driver(&mut traffic, &graph, actor, world, &mut random);
+            drain(&mut scene);
+            let c = &traffic.agents()[0].vehicle().car;
+            rear |= c.external_motion.unwrap().wheel_contact[1] && c.speed() > 0.5;
+            if c.y > 906. {
+                clear = true;
+                break;
+            }
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        assert!(rear && clear, "motorcycle stuck at Motol {:.2}, {:.2}, wet={wet}", c.x, c.y);
+    }
+}
+
+#[test]
+fn actual_hlusickova_rider_turns_from_ke_koh_i_nooru_without_entering_the_tracks() {
+    use sop_core::play::Ground;
+    // The tight bend is inside the incoming lane, just before a short
+    // link to Plzenska. Cover both early braking and a late approach.
+    for (sample, wet) in [(0.81, 1.), (0.86, 1.), (0.955, 1.), (0.995, 1.), (0.86, 0.), (0.955, 0.)] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(27, 54), "25924846>476083232>0", "moto", sample);
+        let world = world.as_ref();
+        let mut random = || sample;
+        let mut east = false;
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        for _ in 0..1500 {
+            let agent = &traffic.agents()[0];
+            let c = &agent.vehicle().car;
+            let request = agent.motion_intent();
+            // Probe across both east-west tracks at the front and rear of
+            // the solved bike, independent of which way it is pointing.
+            for u in c.collision_offsets() {
+                let x = c.x + u * c.h.cos();
+                let y = c.y + u * c.h.sin();
+                assert!(!world.crossing_rail(x, y, 0, [0., 1.]),
+                    "rider on tramway at {x}, {y} from {sample}, wet={wet}");
+            }
+            if c.x > -10388. && c.y > 607. {
+                east = true;
+                break;
+            }
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
+            update_lone_driver(&mut traffic, &graph, actor, world, &mut random);
+            drain(&mut scene);
+        }
+        assert!(east, "turn not completed from {sample}, wet={wet}");
+    }
+}
+
+#[test]
+fn actual_vodickova_sedan_reverse_parks_clear_of_the_standing_tram() {
+    use sop_core::{
+        driving::Car,
+        traffic::{MotionIntent, rail_crossing::{Corridor, RAIL_MARGIN, reposition::PullAside}},
+        vehicle::{FourWheelClass, profile},
+    };
+    let h = 0.7282527065041052_f64;
+    let track = |s: f64| [
+        -3097.15837 + (s + 5.1) * h.cos(),
+        2188.18419 + (s + 5.1) * h.sin(),
+    ];
+    // The four distinct service paths here differ from the simplified
+    // tram-bed line by up to 13 cm. Check all of the actual trajectories.
+    let rails: [&[[f64; 2]]; 4] = [
+        &[[-3110.81, 2176.01], [-3061.93, 2219.6]],
+        &[[-3077.6, 2210.07], [-3112.15, 2179.32]],
+        &[[-3064.53, 2222.01], [-3105.23, 2185.36]],
+        &[[-3106.11, 2180.03], [-3061.93, 2219.6]],
+    ];
+    let mini = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(),
+        -3091.75269, 2189.56639, 0.660886).unwrap();
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, mut traffic, world, actor, input, _roads, graph: _graph } =
+            street_driver(TileId(56, 61), "9062547291>415004424>0", "sedan", 0.52);
+        let world = world.as_ref();
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        let car = Car::from_profile(profile(FourWheelClass::Sedan, None).unwrap(),
+            -3088.02388, 2193.27389, -2.37826844).unwrap();
+        let turn = PullAside::new(&car, track).expect("on the straight beside the cab");
+        assert!(turn.paved(world));
+        assert!(turn.clear_exit(rails));
+        let strip = turn.swept();
+        assert!(!strip.car(0., &mini));
+        let x = car.x;
+        let y = car.y;
+        traffic.vehicle_mut(actor).unwrap().car = car;
+        let mut stopped = 0;
+        for frame in 0..1400 {
+            traffic.track_support(world).unwrap();
+            let c = &traffic.agents()[0].vehicle().car;
+            let request = if let Some(intent) = turn.pedal(c, world) {
+                assert!(intent.speed < 0.);
+                stopped = 0;
+                intent
+            } else {
+                stopped += 1;
+                MotionIntent { speed: 0., heading: c.h, target: [c.x, c.y], braking: true }
+            };
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
+            drain(&mut scene);
+            let c = &traffic.agents()[0].vehicle().car;
+            let [u, v] = strip.local(c.x, c.y);
+            let offset = (c.x - track(0.)[0]) * h.sin() - (c.y - track(0.)[1]) * h.cos();
+            let d = c.dimensions();
+            let gap = offset - 0.5 * (d.width * (c.h - h).cos().abs() + d.length * (c.h - h).sin().abs());
+            assert!(world.road_at(c.x, c.y) == Some(true));
+            assert!(u > -0.15 && v.abs() < 0.6 && c.speed() < 0.95);
+            if stopped >= 120 {
+                eprintln!("Vodičkova reverse {frame} gap {gap:.3} at {u:.2}/{v:.2}, wet={wet}");
+                assert!(gap >= RAIL_MARGIN && c.speed() < 0.08);
+                assert!((c.x-x).hypot(c.y-y) < 6.4);
+                assert!(Corridor::new(c).crossing(rails).is_none());
+                break;
+            }
+        }
+        assert!(stopped >= 120);
+    }
+}
+
+// Two seated drivers at the crossing after Hlušičkova. Use the actual
+// street and the bumper contact pose as the initial conditions. The
+// fixed sedan is a clearance constraint throughout, never moved by us.
 #[test]
 fn actual_hatch_can_back_away_and_clear_both_tracks_after_hlusickova() {
     use sop_core::{

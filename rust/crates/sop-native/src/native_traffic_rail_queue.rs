@@ -106,7 +106,11 @@ struct Crossing {
     exit: f64,
     nose: f64,
     width: f64,
+    left_turn: Option<[f64; 2]>,
 }
+
+// Only a left turn across opposing traffic needs the longer query.
+const APPROACH: f64 = 18.;
 
 impl Crossing {
     fn locate(
@@ -176,16 +180,58 @@ impl Crossing {
         if !outside {
             return None;
         }
+        let exit = last + 0.5 + length + 1.5;
+        let [fx, fy] = at(0.)?.tangent;
+        let left_turn = at(exit).and_then(|p| {
+            (fx * p.tangent[1] - fy * p.tangent[0] > 0.5).then_some([fx, fy])
+        });
+        // Where a turn goes straight into another set of points, two
+        // narrow gaps can look like a place to queue. Leave a full car
+        // length after the next rail entry as well. Limit this to one
+        // extra entry so distant crossings keep independent queues.
+        let mut exit = exit;
+        if left_turn.is_some() {
+            for step in 1..=4 {
+                let entry = exit + f64::from(step) * 0.5;
+                let Some(p) = at(entry) else { break };
+                if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
+                    exit = entry + length + 1.5;
+                    break;
+                }
+            }
+        }
         Some(Self {
             first: start - 0.5,
-            exit: last + 0.5 + length + 1.5,
+            exit,
             nose,
             width,
+            left_turn,
         })
     }
 
     fn line(self) -> f64 {
         (self.first - self.nose).max(0.)
+    }
+
+    // At an oblique crossing the inner bumper corner can reach a rail
+    // before the middle of the nose. Only adjust an existing hold. The
+    // actual crossing, signal and commitment tests stay on the lane.
+    fn stop_before(self, at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground, level: i32) -> f64 {
+        let line = self.line();
+        if line == 0. {
+            return 0.;
+        }
+        for setback in [1.5, 1., 0.5] {
+            let Some(p) = at((self.first - setback).max(0.)) else { continue };
+            let [fx, fy] = p.tangent;
+            for side in [-self.width * 0.5, self.width * 0.5] {
+                if world.crossing_rail(p.at[0] - side * fy, p.at[1] + side * fx, level, p.tangent) {
+                    // This sample is already inside. Stop at the previous one.
+                    return (line - setback - 0.5).max(0.);
+                }
+            }
+        }
+        line
     }
 
     fn red_within(self, light: Option<SignalAhead>) -> bool {
@@ -204,8 +250,18 @@ impl Crossing {
             o.kind,
             ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person
         ) || o.car_key == Some(own)
-            || o.vx * o.vx + o.vy * o.vy > 3. * 3.
         {
+            return false;
+        }
+        // A left-turning driver can enter an empty crossing and meet an
+        // oncoming car nose to nose at the exit. Check its next two seconds
+        // of travel before committing. Keep through traffic and pedestrians
+        // on the ordinary slow-queue test.
+        let speed2 = o.vx * o.vx + o.vy * o.vy;
+        let approaching = o.kind != ObstacleKind::Person && speed2 > 1.
+            && self.left_turn.is_some_and(|[x, y]| o.vx * x + o.vy * y < -0.85 * speed2.sqrt());
+        let slow = speed2 <= 9.;
+        if !slow && !approaching {
             return false;
         }
         // The snapshot already contains the full sequence of bumper
@@ -220,7 +276,12 @@ impl Crossing {
             let Some(p) = at(d) else { return false };
             let dx = o.x - p.at[0];
             let dy = o.y - p.at[1];
-            if dx * dx + dy * dy <= r * r {
+            let arriving = approaching && {
+                let t = -(dx * o.vx + dy * o.vy) / speed2;
+                t > 0. && t <= 2. && speed2 * t * t <= APPROACH * APPROACH
+                    && (dx + t * o.vx).powi(2) + (dy + t * o.vy).powi(2) <= r * r
+            };
+            if (slow && dx * dx + dy * dy <= r * r) || arriving {
                 if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
                     return false;
                 }
@@ -268,18 +329,19 @@ pub(super) fn wait_at(
         return Ok(None);
     };
     if gate.red_within(light) {
-        return Ok(Some(gate.line()));
+        return Ok(Some(gate.stop_before(&at, world, level)));
     }
     let Some(centre) = at((gate.first + gate.exit) * 0.5) else {
         return Ok(None);
     };
-    let radius = (gate.exit - gate.first) * 0.5 + 3.;
+    let radius = (gate.exit - gate.first) * 0.5 + 3.
+        + if gate.left_turn.is_some() { APPROACH } else { 0. };
     let mut blocked = false;
     snapshot.visit_combined(parked, centre.at, radius, &mut |row| {
         blocked = blocked || gate.contains(&at, CarKey(v.id().encoded()), world, level, row.value);
         Ok(())
     })?;
-    Ok(blocked.then_some(gate.line()))
+    Ok(blocked.then(|| gate.stop_before(&at, world, level)))
 }
 
 #[cfg(test)]
@@ -423,14 +485,36 @@ mod tests {
     }
 
     #[test]
-    fn narodni_divadlo_wait_before_the_whole_fan_if_the_exit_is_occupied() {
+    fn kinskych_queue_leaves_room_for_the_front_corner_of_the_suv() {
+        // The curb-side rail and north-west approach observed before Ujezd.
+        let world = Street(vec![Rail {
+            kind: "tram".to_owned(),
+            pts: vec![[-4398.43, 2119.95], [-4397.49, 2124.19],
+                [-4396.87, 2126.45], [-4395.1, 2131.79]],
+        }]);
+        let (s, c) = 2.125114_f64.sin_cos();
+        let at = |d: f64| Some(Lane {
+            at: [-4394.58965 + (d - 8.) * c, 2122.67492 + (d - 8.) * s],
+            tangent: [c, s],
+        });
+        let gate = Crossing::locate(&at, &world, 0, 2.325, 7., 4.65, 1.88).unwrap();
+        let corner_on_track = |stop| {
+            let p = at(stop + gate.nose).unwrap();
+            world.crossing_rail(p.at[0] - 0.94 * s, p.at[1] + 0.94 * c, 0, p.tangent)
+        };
+        assert!(corner_on_track(gate.line()));
+        let stop = gate.stop_before(&at, &world, 0);
+        assert!(!corner_on_track(stop));
+        assert!((0.5..=2.).contains(&(gate.line() - stop)));
+        assert_eq!(gate.stop_before(&at, &world, 1), gate.line());
+        assert!(!gate.red_within(Some(SignalAhead { distance: stop, held: true })));
+    }
+
+    fn junction(tile: &str, legs: &[&str], approach: f64) -> (Street, Route) {
         use sop_core::{
             network::{DriveGraph, RawStreetEdge},
             routing::{RouteChoice, RouteOptions, SearchLimits},
         };
-        // From the embankment across the bridge approach, including both
-        // rounded lane connectors. A coarse line between the three nodes
-        // would miss the short gap beside the incoming shared track.
         let base = std::env::var_os("SOP_PRAGUE_DATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
@@ -438,13 +522,12 @@ mod tests {
                     .join("../../../public/data/praha_now")
             });
         let tile: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(base.join("tiles/54_61.json")).unwrap(),
+            &std::fs::read(base.join(format!("tiles/{tile}.json"))).unwrap(),
         )
         .unwrap();
         let world = Street(serde_json::from_value(tile["rails"].clone()).unwrap());
         let streets: Vec<RawStreetEdge> =
             serde_json::from_value(tile["drive"].clone()).unwrap();
-        let legs = ["1548825601>1014526019>0", "1014526019>8810430>0", "8810430>1014526065>0"];
         let mut graph = DriveGraph::default();
         let _batch = graph
             .add_batch(streets.into_iter().filter(|e| legs.contains(&e.id.as_str())).collect())
@@ -453,12 +536,79 @@ mod tests {
         let route = Route::new(
             &graph,
             edge.clone(),
-            edge.path().length() - 7.6,
+            edge.path().length() - approach,
             &mut RouteChoice { random: &mut || 0.5, pick: None },
             RouteOptions { main: false, lean: false },
             SearchLimits::default(),
         )
         .unwrap();
+        (world, route)
+    }
+
+    #[test]
+    fn biskupcova_connector_keeps_the_approach_to_the_rail_fan_clear() {
+        let (world, route) = junction("69_65", &[
+            "29527230>21673415>0", "21673415>29527232>0", "29527232>21673414>0",
+        ], 17.);
+        let at = |d| sample(&route, d);
+        let car = Obstacle {
+            x: 178.5, y: 3417.5, r: 0.91, z: None, ..obstruction()
+        };
+        let gate = Crossing::locate(&at, &world, 0, 2.3, 8., 4.6, 1.86).unwrap();
+        assert!(gate.stop_before(&at, &world, 0) > 0.);
+        assert!(gate.contains(&at, CarKey(28), &world, 0, car));
+        let away = Obstacle { x: 175., y: 3429., ..car };
+        assert!(!gate.contains(&at, CarKey(28), &world, 0, away));
+        let committed = |d| at(d + 6.);
+        assert!(Crossing::locate(&committed, &world, 0, 2.3, 8., 4.6, 1.86).is_none());
+    }
+
+    #[test]
+    fn vozovna_zizkov_left_turn_does_not_commit_across_the_tracks_into_an_oncoming_taxi() {
+        let (world, route) = junction("72_66", &[
+            "25973312>21673421>0", "21673421>25917319>0", "25917319>25973396>0",
+        ], 9.);
+        let at = |d| sample(&route, 5. + d);
+        let gate = Crossing::locate(&at, &world, 0, 2.3, 5.24, 4.6, 1.88).unwrap();
+        let taxi = Obstacle {
+            x: 892.49, y: 3608.13, vx: 1.01, vy: -8.38, r: 0.93, z: None, ..obstruction()
+        };
+        let blocked = |o| gate.contains(&at, CarKey(41), &world, 0, o);
+        assert!(gate.line() > 2.);
+        assert!(blocked(taxi), "{gate:?}");
+        assert!(!blocked(Obstacle { vx: -1.01, vy: 8.38, ..taxi }));
+        assert!(!blocked(Obstacle { y: 3634., ..taxi }));
+        assert!(!blocked(Obstacle { z: Some(84.), ..taxi }));
+        assert!(!blocked(Obstacle { vx: 8., vy: 1., ..taxi }));
+    }
+
+    #[test]
+    fn spalena_truck_can_turn_when_the_crossing_queue_steps_back_to_the_kerb() {
+        let (world, route) = junction("55_62", &[
+            "25657382>25657274>0", "25657274>282761013>0",
+        ], 7.);
+        // At the recorded cursor on the connector the truck's front
+        // overhang has already swung out from the incoming lane.
+        let at = |d| sample(&route, 0.82446 + d);
+        let here = at(0.).unwrap();
+        let nose = 4.8 + (-3327.109 - here.at[0]) * here.tangent[0]
+            + (2523.245 - here.at[1]) * here.tangent[1];
+        let gate = Crossing::locate(&at, &world, 0, nose.max(0.), 0., 9.6, 2.54).unwrap();
+        let waiting = |x, y| gate.contains(&at, CarKey(79), &world, 0, Obstacle {
+            x, y, z: None, kind: ObstacleKind::Person, r: 0.4, car_key: None, ..obstruction()
+        });
+        assert!(waiting(-3323.59, 2512.51), "{gate:?}");
+        assert!(!waiting(-3327.82, 2511.55));
+    }
+
+    #[test]
+    fn narodni_divadlo_wait_before_the_whole_fan_if_the_exit_is_occupied() {
+        // From the embankment across the bridge approach, including both
+        // rounded lane connectors. A coarse line between the three nodes
+        // would miss the short gap beside the incoming shared track.
+        let (world, route) = junction("54_61", &[
+            "1548825601>1014526019>0", "1014526019>8810430>0", "8810430>1014526065>0",
+        ], 7.6);
         let mut car = obstruction();
         car.x = -3757.27;
         car.y = 2421.90;

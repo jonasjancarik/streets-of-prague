@@ -94,7 +94,14 @@ fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {
     p
 }
 
-fn physical_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading: f64, reach: f64) -> f64 {
+fn physical_station(
+    head: &RouteLeg,
+    next: &RouteLeg,
+    [x, y]: [f64; 2],
+    heading: f64,
+    reach: f64,
+    bus_side: f64,
+) -> f64 {
     let p = on_leg(head, x, y);
     let end = head.path().at(head.end());
     let near = (x - end.x).hypot(y - end.y) <= reach;
@@ -105,8 +112,17 @@ fn physical_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading:
     // to be closer, forward-facing and within Source's lateral envelope.
     if near || returning || p.s == head.end() {
         let q = on_leg(next, x, y);
+        let angle = turn_of(heading, q.ang).abs();
+        // On the 253 a rear reference 3.5 m from the next arc can
+        // still have its inside wheels in the 3.2 m corridor. Only use
+        // the projected half-width after exhausting the incoming lane.
+        let side = if bus_side > 0. && p.s == head.end() && angle < 0.8 {
+            bus_side * angle.cos()
+        } else {
+            0.
+        };
         if q.s > next.start() && q.d < p.d
-            && (near || (q.d <= 3.2 && (returning || turn_of(heading, q.ang).abs() < 0.8)))
+            && (near || (q.d <= 3.2 + side && (returning || angle < 0.8)))
         {
             return head.end() + (q.s - next.start());
         }
@@ -136,7 +152,15 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     // Source places route traffic directly. Every physical driver instead
     // needs the same trimmed comparison against the real chassis reference.
     let station = if let Some(next) = a.route.legs().get(1) {
-        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60.)
+        let bus_side = if a.bus.is_some() && head.edge().is_some()
+            && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
+            && c.four_wheel().is_some_and(|v| v.class == FourWheelClass::Bus)
+        {
+            c.dimensions().width * 0.5
+        } else {
+            0.
+        };
+        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus_side)
     } else {
         let p = on_leg(head, x, y);
         if !p.d.is_finite() {
@@ -373,21 +397,23 @@ mod junction_tests {
             assert!(lane.end()-lane.start()<4.1 && curve.turn().unwrap()>1.);
             let p = curve.path().at(curve.end()*0.72);
             let at = [p.x,p.y];
-            let s = physical_station(lane, curve, at, p.ang, 2.);
-            assert!(s > lane.end()+2. && s <= lane.end()+curve.end());
-            assert_eq!(physical_station(lane,curve,at,p.ang+PI,2.),lane.end());
-            let far = [p.x+12.*p.ang.cos(),p.y+12.*p.ang.sin()];
-            assert!(physical_station(lane,curve,far,p.ang,2.)<=lane.end());
-            let ahead = lane.path().at(lane.end()-0.6);
-            assert!(physical_station(lane,curve,[ahead.x,ahead.y],ahead.ang,2.)<lane.end());
+            let s = physical_station(lane, curve, at, p.ang, 2., 0.);
+            assert!(s > lane.end() + 2. && s <= lane.end() + curve.end());
+            let far = [p.x + 12. * p.ang.cos(), p.y + 12. * p.ang.sin()];
+            let ahead = lane.path().at(lane.end() - 0.6);
+            for side in [0., 1.275] {
+                assert_eq!(physical_station(lane, curve, at, p.ang + PI, 2., side), lane.end());
+                assert!(physical_station(lane, curve, far, p.ang, 2., side) <= lane.end());
+                assert!(physical_station(lane, curve, [ahead.x, ahead.y], ahead.ang, 2., side) < lane.end());
+            }
             let exit = &legs[4];
-            let next = exit.path().at(exit.start()+3.);
-            assert!(physical_station(curve,exit,[next.x,next.y],next.ang,2.)>curve.end());
+            let next = exit.path().at(exit.start() + 3.);
+            assert!(physical_station(curve, exit, [next.x, next.y], next.ang, 2., 0.) > curve.end());
             if !mirror {
                 // Step 953, already turning down Drtinova outside the former endpoint gate.
-                let at = [-4550.651234757445,1924.7557072325917];
-                let projected = on_leg(curve,at[0],at[1]);
-                assert!(physical_station(lane,curve,at,projected.ang,2.11)>lane.end());
+                let at = [-4550.651234757445, 1924.7557072325917];
+                let projected = on_leg(curve, at[0], at[1]);
+                assert!(physical_station(lane, curve, at, projected.ang, 2.11, 0.) > lane.end());
             }
         }
     }

@@ -125,6 +125,18 @@ fn step_driver(
     input: &actors::Inputs,
     request: sop_core::traffic::MotionIntent,
 ) {
+    step_driver_on(scene, traffic, actor, world, input, request, Default::default());
+}
+
+fn step_driver_on(
+    scene: &mut Scene,
+    traffic: &mut Traffic,
+    actor: sop_core::city_identity::CityActorId,
+    world: &impl Ground,
+    input: &actors::Inputs,
+    request: sop_core::traffic::MotionIntent,
+    road: sop_core::vehicle::RoadConditions,
+) {
     let intent = driver::Intent::Traffic(request);
     {
         let v = traffic.vehicle_mut(actor).unwrap();
@@ -148,7 +160,7 @@ fn step_driver(
             intent: Some(intent),
         })];
         scene
-            .run_r2_without_original(1, None, input, Default::default(), &mut borrowed)
+            .run_r2_without_original(1, None, input, road, &mut borrowed)
             .unwrap();
     }
     assert_eq!(scene.steps(), before + 1);
@@ -159,26 +171,45 @@ mod traffic_rail_tests;
 
 #[test]
 fn actual_253_turn_from_postovka_crosses_tram_tracks_into_plzenska() {
-    postovka(false, None, false);
-    postovka(true, None, false);
+    postovka(Postovka::Through, None, false);
+    postovka(Postovka::Recorded, None, false);
 }
 
 #[test]
 fn actual_253_restarts_beside_waiting_car_on_plzenska() {
-    postovka(true, Some(950.13), false);
+    postovka(Postovka::Recorded, Some(950.13), false);
 }
 
 #[test]
 fn actual_253_restarts_beside_a_driver_already_assigned_the_exit_edge() {
-    postovka(true, Some(950.13), true);
+    postovka(Postovka::Recorded, Some(950.13), true);
 }
 
 #[test]
 fn actual_253_approach_to_the_queue_on_plzenska() {
-    postovka(false, Some(970.), false);
+    postovka(Postovka::Through, Some(970.), false);
 }
 
-fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
+#[test]
+fn actual_253_clears_the_posts_after_braking_partway_through_the_turn() {
+    for stop in [954.5, 953.5, 952.5, 951.5] {
+        postovka(Postovka::Brake(stop), None, false);
+    }
+}
+
+enum Postovka {
+    Through,
+    Brake(f64),
+    Recorded,
+}
+
+fn postovka(run: Postovka, obstruction: Option<f64>, registered: bool) {
+    let captured = matches!(run, Postovka::Recorded);
+    let restart = !matches!(run, Postovka::Through);
+    let stop_y = match run {
+        Postovka::Brake(y) => y,
+        _ => obstruction.unwrap_or(949.),
+    };
     let queue = obstruction.is_some();
     use sop_core::{
         driving::Car,
@@ -284,18 +315,21 @@ fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
     let mut crossed = false;
     let mut stop_start = None;
     let mut yield_start = None;
+    let mut nearest = f64::INFINITY;
     for frame in 0_i32..2700 {
         // Brake on approach to the observed standstill, then let the
         // normal route controller pull away. The real bus, steering,
         // suspension, support and gear stay active during the stop.
         let prior = &traffic.bus_agent(bus).unwrap().vehicle().car;
         // The crossing queue stopped the bus earlier than the kerb did.
-        if restart && prior.y < obstruction.unwrap_or(949.) {
+        if restart && prior.y < stop_y {
             stop_start.get_or_insert(frame);
         }
         let stop = stop_start.is_some_and(|at| frame < at + 180);
         if stop_start == Some(frame - 180) {
             assert!(prior.speed() < 0.1);
+        }
+        if captured && stop_start == Some(frame - 180) {
             let (x, y, h, tolerance) = if queue {
                 (-8268.1505, 949.2286, -0.91374, 0.5)
             } else {
@@ -327,11 +361,20 @@ fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
                 prior.y < at && yield_start.is_none_or(|start| frame < start + 90)
             }
         });
-        if restart && queue && !waiting && prior.y < 953.4 {
-            // Recreate the observed approach heading through steering
-            // and braking. Do not write a position to the physical bus.
+        // For the standstill fixtures keep the captured incoming heading
+        // until the bus is on the crossing. An earlier turn would miss the
+        // original restart position. The uninterrupted approaches above
+        // use the ordinary controller for the entire turn.
+        if captured && prior.y < 958. && (stop_start.is_none() || stop) {
             let mut request = traffic.bus_agent(bus).unwrap().motion_intent();
-            let aim = prior.h + ((-0.914 - prior.h) * 0.8).clamp(-0.2, 0.2);
+            let heading = if prior.y >= 953.4 {
+                -1.45
+            } else if queue {
+                -0.914
+            } else {
+                -1.222
+            };
+            let aim = prior.h + ((heading - prior.h) * 0.8).clamp(-0.2, 0.2);
             request.target = [prior.x + 3. * aim.cos(), prior.y + 3. * aim.sin()];
             if stop {
                 request.speed = 0.;
@@ -398,6 +441,24 @@ fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
             minimum = minimum.min(gap);
             assert!(gap > 0.1, "car clearance {gap} at frame {frame}");
         }
+        // The captured restarts above deliberately reproduce the old
+        // approach beside the hatch. For a normal approach, check the
+        // swept box against the actual sign and lamp cylinders as well.
+        if !captured {
+            let (s, f) = c.h.sin_cos();
+            let shape = c.dimensions();
+            for (x, y, radius) in [
+                (-8264.90039, 943.40002, 0.5),
+                (-8264.87988, 942.29846, sop_world::lamp_post_source::RADIUS),
+                (-8266.52832, 940.99451, 0.5),
+            ] {
+                let (dx, dy) = (x - c.x, y - c.y);
+                let along = (dx * f + dy * s).abs() - shape.length * 0.5;
+                let side = (dy * f - dx * s).abs() - shape.width * 0.5;
+                let gap = along.max(0.).hypot(side.max(0.)) - radius;
+                nearest = nearest.min(gap);
+            }
+        }
         let clear = c.x > -8244. && c.h.cos() > 0.9;
         crossed |= edge == Some("8001215645>67409028>0");
         drain(&mut scene);
@@ -414,6 +475,10 @@ fn postovka(restart: bool, obstruction: Option<f64>, registered: bool) {
                 "Postovka restart={restart} cleared after {} steps",
                 frame + 1
             );
+            if !captured {
+                assert!(nearest > 0.1, "post clearance {nearest:.3} m");
+                eprintln!("Postovka post clearance {nearest:.3} m");
+            }
             return;
         }
         traffic.track_support(world).unwrap();

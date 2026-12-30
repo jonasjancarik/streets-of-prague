@@ -17,7 +17,7 @@ use sop_core::{
     play::Ground,
     traffic::rail_crossing::{
         Corridor, RAIL_MARGIN,
-        reposition::{Action, Reposition},
+        reposition::{Action, PullAside, Reposition},
     },
     traffic::{CityVehicle, MotionIntent},
     trams::TramId,
@@ -29,8 +29,8 @@ const REACTION: u64 = 4 * 60;
 // First allow the driver to go forward. Only consider backing when
 // the whole alternative path can be checked after a longer standstill.
 const BACKING_DELAY: u64 = 8 * 60;
-// Try both straight exits first. A reverse turn is only for a pair of
-// stopped drivers, with one already touching or close to the other's nose.
+// Try both straight exits first. A reverse turn can separate a stopped
+// pair or let a nearly parallel car pull out of the tram's path.
 const TURN_DELAY: u64 = 12 * 60;
 
 #[derive(Clone, Copy, Default)]
@@ -46,6 +46,7 @@ struct Request {
     since: u64,
     crossing: Option<Corridor>,
     turn: Option<(CityActorId, Reposition)>,
+    pull_aside: Option<PullAside>,
 }
 
 pub(crate) struct Neighbours<'a> {
@@ -209,6 +210,23 @@ fn shared_lane(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
     })
 }
 
+// A car deflected out of its lane towards a stopped opposing tram
+// needs space to steer back right. Never start across the tram's nose
+// or from the wrong side of its centreline.
+fn room_to_pass(lane: Corridor, mut at: impl FnMut(f64) -> [f64; 2]) -> bool {
+    (24..=SIGHT * 2).any(|n| {
+        let d = f64::from(n) * 0.5;
+        let [x, y] = at(d);
+        let [u, v] = lane.local(x, y);
+        if u.abs() > 0.55 || v < 0.6 || !lane.intersects_rail(x, y) {
+            return false;
+        }
+        let [a, b] = at(d - 5.);
+        let [along, side] = lane.local(a, b);
+        along - u > 4.8 && (side - v).abs() < 1.
+    })
+}
+
 impl State {
     /// Resume under the full road controller only when there is no
     /// active clearance manoeuvre or contact. The same solved wheels
@@ -247,11 +265,17 @@ impl State {
             return Ok(());
         };
         let front = self.service.front(tram);
-        if !tram.waiting_for_road()
-            || !shared_lane(Corridor::new(c), |s| {
-                let p = self.service.path_at(tram, front + s);
-                [p.x, p.y]
-            })
+        if !tram.waiting_for_road() {
+            return Ok(());
+        }
+        let at = |s| {
+            let p = self.service.path_at(tram, front + s);
+            [p.x, p.y]
+        };
+        let lane = Corridor::new(c);
+        if !shared_lane(lane, at)
+            && !(elapsed >= TURN_DELAY && room_to_pass(lane, at)
+                && vehicle.can_return_right(graph))
         {
             return Ok(());
         }
@@ -365,6 +389,7 @@ impl State {
                     since: step,
                     crossing: None,
                     turn: None,
+                    pull_aside: None,
                 }
             };
             let available = |lane: Corridor, delay: f64| {
@@ -414,10 +439,33 @@ impl State {
                         break;
                     }
                 }
+                if request.crossing.is_none() && elapsed >= TURN_DELAY
+                    && let Some(tram) = self.service.actor(request.tram)
+                    && let Some(turn) = PullAside::new(c, |s| {
+                        let p = self.service.path_at(tram, self.service.front(tram) + s);
+                        [p.x, p.y]
+                    })
+                    && turn.clear_exit(self.service.lines().iter().map(|line| line.points.as_slice()))
+                    && turn.paved(world)
+                    && !nearby.blocked(id, turn.swept(), 0.)
+                    && !self.approaching(turn.swept(), height, turn.delay())
+                {
+                    request.pull_aside = Some(turn);
+                    request.crossing = Some(turn.swept());
+                }
                 if request.crossing.is_none() {
                     next.request = Some(request);
                     return (next, None);
                 }
+            }
+            if let Some(turn) = request.pull_aside {
+                let Some(intent) = turn.pedal(c, world) else { continue };
+                let strip = turn.swept();
+                let pedal = (!nearby.blocked(id, strip, 0.) && !self.approaching(strip, height, turn.delay()))
+                    .then_some((i, intent));
+                next.next_scan = step + 1;
+                next.request = Some(request);
+                return (next, pedal);
             }
             if let Some((other, turn)) = request.turn {
                 let Some(peer) = nearby.peers.iter().flatten().find(|row| row.vehicle.id() == other)
@@ -560,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_shared_lane_in_the_same_direction_can_resume_the_road_route() {
+    fn shared_lane_follows_the_same_direction_as_the_tram() {
         use sop_core::vehicle::{FourWheelClass, profile};
         for (class, x, y, h, fx, fy, heading) in [
             (FourWheelClass::Mini, -2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
@@ -577,6 +625,21 @@ mod tests {
             assert!(!shared_lane(lane, |s| [x - s * h.sin(), y + s * h.cos()]));
             assert!(!shared_lane(lane, |s| [x + 3. * h.sin() + s * h.cos(), y - 3. * h.cos() + s * h.sin()]));
         }
+    }
+
+    #[test]
+    fn lazarska_requires_space_and_a_clear_return_to_the_right() {
+        use sop_core::vehicle::{FourWheelClass, profile};
+        let car = Car::from_profile(profile(FourWheelClass::Mpv, None).unwrap(),
+            -3167.56697, 2166.13135, -3.115013).unwrap();
+        let lane = Corridor::new(&car);
+        let h = -0.041071_f64;
+        let at = |s: f64| [-3186.09632 + (s + 5.1) * h.cos(), 2165.93185 + (s + 5.1) * h.sin()];
+        assert!(!shared_lane(lane, at));
+        assert!(room_to_pass(lane, at));
+        assert!(!room_to_pass(lane, |s| at(s + 5.)));
+        assert!(!room_to_pass(lane, |s| [at(s)[0], at(s)[1] + 1.5]));
+        assert!(!room_to_pass(lane, |s| [car.x, car.y + s - 14.]));
     }
 
     #[test]
