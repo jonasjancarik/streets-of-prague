@@ -230,8 +230,15 @@ impl Passengers {
     }
     /// Keep using the actual six thresholds for the warning and beam.
     /// No driver command or door state is changed by a walker stepping back.
-    pub(crate) fn door_warning(&self, service: &Service) -> Option<([Part; 6], u8)> {
-        let v = service.actor(self.vehicle?)?;
+    pub(crate) fn door_warning(
+        &self,
+        service: &Service,
+        active: Option<TramId>,
+    ) -> Option<([Part; 6], u8)> {
+        // close() releases the passenger exchange before the doors finish
+        // moving. Keep warning walkers at the same car as occupied() while
+        // the leaves close or reverse against a broken beam.
+        let v = service.actor(active.or(self.vehicle)?)?;
         let run = v.manual.as_ref()?.duty.as_ref()?;
         if v.speed != 0. {
             return None;

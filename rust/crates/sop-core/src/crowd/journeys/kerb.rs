@@ -21,7 +21,8 @@ impl Crowd {
             let turn = p.edge.path().at(p.station);
             let (s, c) = turn.ang.sin_cos();
             let anchor = [turn.x, turn.y];
-            let goal = refuge(q, start, anchor, [c, s], p.support.height, |end| {
+            let into = if p.forward { [c, s] } else { [-c, -s] };
+            let goal = refuge(q, start, anchor, into, p.support.height, |end| {
                 (1..=4).all(|i| {
                     let next = mix(start, end, f64::from(i) * 0.25);
                     self.local_crowding(q, p, start, next) == Some(false)
@@ -58,13 +59,23 @@ fn refuge(
     room: impl Fn(Point) -> bool,
 ) -> Option<Point> {
     let road = q.road(a[0], a[1])?;
-    if dist(a, anchor) > 3.5 || !q.charge() {
+    // A passing tram can displace someone sideways off a diagonal
+    // crossing. Beyond the usual search radius, only retrace the way
+    // to their own kerb, within one step of the normal search area.
+    let offset = dist(a, anchor);
+    let displaced = offset > 3.5;
+    if displaced && (!road || offset > 4.5) {
+        return None;
+    }
+    if !q.charge() {
         return None;
     }
     let mut nearest = 2.25;
     let mut away = None;
-    if let Err(e) = q.env.obstacles(a[0], a[1], 4., &mut |o| {
-        if !q.charge() || o.kind != ObstructionKind::Car
+    let mut tram = false;
+    let radius = if road { 7. } else { 4. };
+    if let Err(e) = q.env.obstacles(a[0], a[1], radius, &mut |o| {
+        if !q.charge() || !matches!(o.kind, ObstructionKind::Car | ObstructionKind::Tram)
             || (!road && o.radius < 1.1) || o.vx * o.vx + o.vy * o.vy > 0.2 * 0.2
             || height.zip(o.height).is_some_and(|(z, h)| (z - h).abs() > 3.)
         {
@@ -72,6 +83,10 @@ fn refuge(
         }
         let (x, y) = (a[0] - o.x, a[1] - o.y);
         let d = x.hypot(y);
+        if o.kind == ObstructionKind::Tram {
+            tram |= d <= 7. && x * axis[0] + y * axis[1] < 0.;
+            return;
+        }
         if d > o.radius && d - o.radius < nearest {
             nearest = d - o.radius;
             away = Some([x / d, y / d]);
@@ -80,7 +95,6 @@ fn refuge(
         q.fault.set(Some(e));
         return None;
     }
-    let away = away?;
     // At a split crossing stay on the crossing axis. On the pavement
     // step away from a bus overhang while keeping both feet off the road.
     let clear = |end: Point| {
@@ -90,6 +104,32 @@ fn refuge(
                 let [x, y] = mix(a, end, i as f64 / 10.);
                 !q.blocked(x, y, 0.) && (road || q.road(x, y) == Some(false))
             })
+    };
+    // A tram waiting at a crossing can hold walkers in the road far
+    // enough from a turning vehicle that they never see its bumper.
+    // Back up to the start of this crossing, on the same side. Check
+    // room for the first step in the queue, then for every step below
+    // the walking speed limit. The traffic gap covers the entire move.
+    if tram && road && (a[0] - anchor[0]) * axis[0] + (a[1] - anchor[1]) * axis[1] >= -0.25 {
+        let [x, y] = axis;
+        for back in [0.75, 1.5] {
+            for side in [0., 0.8, -0.8, 1.5, -1.5] {
+                let end = [anchor[0] - x * back - y * side, anchor[1] - y * back + x * side];
+                let d = dist(a, end);
+                if d <= 4.5 && clear(end) && room(mix(a, end, (0.8 / d).min(1.))) {
+                    return Some(end);
+                }
+            }
+        }
+    }
+    let away = away?;
+    let axis = if displaced {
+        if q.road(anchor[0], anchor[1]) != Some(false) {
+            return None;
+        }
+        [(anchor[0] - a[0]) / offset, (anchor[1] - a[1]) / offset]
+    } else {
+        axis
     };
     if !road {
         // At a crowded kerb the person immediately behind may also
@@ -115,11 +155,14 @@ fn refuge(
     }
     for i in 1..=12 {
         for sign in [1., -1.] {
+            if displaced && sign < 0. {
+                continue;
+            }
             let at = |d: f64| [a[0] + sign * d * axis[0], a[1] + sign * d * axis[1]];
             let d = 0.25 * i as f64;
             let [x, y] = at(d);
             let end = at(d + 0.42);
-            if q.road(x, y) == Some(false) && clear(end) {
+            if q.road(x, y) == Some(false) && clear(end) && (!displaced || room(end)) {
                 return Some(end);
             }
         }
@@ -184,6 +227,69 @@ mod tests {
         street.front.height = Some(72.);
         street.kerb = 202.;
         assert!(escape(&street).is_none());
+    }
+
+    #[test]
+    fn spalena_queue_steps_back_to_its_own_kerb_only_with_a_clear_path() {
+        let anchor = [-3327.1, 2511.78];
+        let axis = [0.9535, 0.3014];
+        let mut street = Street {
+            front: Obstruction {
+                kind: ObstructionKind::Tram,
+                ..obstacle(-3320.06, 2512.55, 1.25)
+            },
+            kerb: -3327.2,
+            fence: false,
+        };
+        let escape = |s: &Street, start, dir, room| {
+            refuge(&Queries::new(s, 512), start, anchor, dir, Some(72.), |_| room)
+        };
+        for start in [[-3323.59, 2512.51], [-3325.42, 2512.33], [-3324.33, 2511.86]] {
+            let end = escape(&street, start, axis, true).unwrap();
+            assert!(end[0] < street.kerb && dist(start, end) <= 4.5);
+            assert!(escape(&street, start, axis, false).is_none());
+        }
+        let start = [-3323.59, 2512.51];
+        assert!(escape(&street, start, [-axis[0], -axis[1]], true).is_none());
+        street.fence = true;
+        assert!(escape(&street, start, axis, true).is_none());
+        street.fence = false;
+        street.front.vy = 1.;
+        assert!(escape(&street, start, axis, true).is_none());
+        street.front.vy = 0.;
+        street.front.height = Some(68.);
+        assert!(escape(&street, start, axis, true).is_none());
+    }
+
+    #[test]
+    fn narodni_trida_waiter_displaced_from_a_diagonal_crossing_can_return_to_the_kerb() {
+        let anchor = [-3293.29, 2393.74];
+        let axis = [0.819, 0.574];
+        let mut street = Street {
+            front: obstacle(-3290.96, 2396.15, 0.90),
+            kerb: -3291.84,
+            fence: false,
+        };
+        let escape = |s: &Street, start, room| {
+            refuge(&Queries::new(s, 512), start, anchor, axis, Some(72.), |_| room)
+        };
+        // The same person stopped in front of the van twice, after
+        // passing trams had moved them sideways off the crossing.
+        let start = [-3288.926, 2393.754];
+        for p in [start, [-3289.568, 2393.626]] {
+            let end = escape(&street, p, true).unwrap();
+            assert!(end[0] <= street.kerb - 0.35 && end[0] >= anchor[0]);
+            assert!(dist(p, end) <= 3.42 + 1e-8);
+            assert!(escape(&street, p, false).is_none());
+        }
+        street.fence = true;
+        assert!(escape(&street, start, true).is_none());
+        street.fence = false;
+        street.front.vy = -1.;
+        assert!(escape(&street, start, true).is_none());
+        street.front.vy = 0.;
+        street.kerb = -3294.;
+        assert!(escape(&street, start, true).is_none());
     }
 
     #[test]

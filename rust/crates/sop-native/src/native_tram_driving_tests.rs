@@ -115,12 +115,31 @@ fn actual_driver(){
         assert_eq!(t.departure_minute,(booked+[0,1,2,3,6,8][i])%1440);
         assert_eq!(t.last_delta_s.is_some(),i>0);
         if i==5 {break;}
-        run.exchanged=true;
-        run.served=(i+1) as u32;
+        if i == 0 {
+            // At Biskupcova the rear beam remained occupied after passenger
+            // exchange had released the car. Only that doorway stays active.
+            run.begin_exchange();
+            run.finish_exchange();
+            run.advance_doors(1., 1 << 5);
+            assert_eq!(run.obstructed, 1 << 5);
+            assert!(owner.passengers.vehicle.is_none());
+            let warning = |state: &State| {
+                state.passengers.door_warning(&state.service, state.ride.vehicle)
+            };
+            assert_eq!(warning(&owner).unwrap().1, 1 << 5);
+            let v = owner.service.actor_mut(id).unwrap();
+            let run = v.manual.as_mut().unwrap().duty.as_mut().unwrap();
+            run.advance_doors(1., 0);
+            assert_eq!(run.served, 1);
+            assert!(warning(&owner).is_none());
+        } else {
+            run.exchanged=true;
+            run.served=(i+1) as u32;
+        }
         if i==3 {
             // At Újezd a short adjustment after closing must keep the same
             // platform eligible for handover, without a second boarding.
-            let start=v.station;
+            let start=owner.service.actor(id).unwrap().station;
             for k in 0..250 {
                 let movement=if k<80 {1.}else{-1.};
                 owner.service.drive_steps(1./60.,Some(id),sop_core::trams::manual::Controls{movement,..Default::default()},&owner.net).unwrap();

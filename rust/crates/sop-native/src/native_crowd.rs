@@ -187,7 +187,7 @@ struct Walled<'a, E> {
 impl<E: Environment> Environment for Walled<'_, E> {
     fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)> {
         let trams = self.trams?;
-        trams.passengers.door_warning(&trams.service)
+        trams.passengers.door_warning(&trams.service, trams.ride.vehicle)
     }
     fn rail_paths(&self,visit:&mut dyn FnMut([sop_core::trams::Part;4],f64)) {
         let Some(trams)=self.trams else{return;};

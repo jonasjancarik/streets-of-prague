@@ -608,8 +608,20 @@ mod tests {
             y: 2469.447484 + (13.175 - 10.45) * s - 1.6 * c,
             angle,
         };
-        let mut doors = ClosingDoors { gates: [gate; 6], mask: 1, level: 0 };
-        let mut at = [-2872.472877, 2468.383496];
+        check_beam_exit(gate, 0, [-2872.472877, 2468.383496]);
+    }
+
+    #[test]
+    fn biskupcova_walkers_can_leave_the_rear_beam_during_reversal() {
+        let rear = Part { x: 220.761249, y: 3239.063105, angle: -1.25133559 };
+        for at in [[220.322792, 3239.082496], [220.306427, 3239.082135]] {
+            check_beam_exit(rear, 5, at);
+        }
+    }
+
+    fn check_beam_exit(gate: Part, portal: usize, mut at: [f64; 2]) {
+        let (s, c) = gate.angle.sin_cos();
+        let mut doors = ClosingDoors { gates: [gate; 6], mask: 1 << portal, level: 0 };
         let lateral = |[x, y]: [f64; 2]| (x - gate.x) * s - (y - gate.y) * c;
         assert!(lateral(at).abs() < 0.48);
         let street = Street::default();
@@ -621,7 +633,7 @@ mod tests {
         assert_eq!(doors.step(&q, at, 1, None, stride), None);
         doors.mask = 0;
         assert_eq!(doors.step(&q, at, 0, None, stride), None);
-        doors.mask = 1;
+        doors.mask = 1 << portal;
         for _ in 0..90 {
             let [dx, dy] = doors.step(&q, at, 0, None, stride).unwrap();
             assert!(dx.hypot(dy) <= stride + 1e-10);
