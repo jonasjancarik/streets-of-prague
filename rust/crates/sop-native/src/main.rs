@@ -10971,9 +10971,9 @@ impl App {
             g.walker_support.level
         };
         let (x,y)=if g.driving {(g.car.x,g.car.y)}else{(g.walker.x,g.walker.y)};
-        // The cab and its mirrors see into the tram underpass from either
-        // ramp while the passenger's support may still be on the street.
-        let rail_portal = at_desk && inside_view
+        // A low camera can see into the tram passage from the street,
+        // before the vehicle or pedestrian has reached the tunnel floor.
+        let rail_portal = inside_view
             && self.camera.is_some_and(|cam| world.sees_tram_portal(cam.eye));
         let cut_earth = !self.metro_walk.below()
             && (rail_portal || level.is_some_and(|l| world.needs_tunnel_cut(x, y, l)));

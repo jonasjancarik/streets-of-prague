@@ -4,8 +4,14 @@
 //! end up on the viaduct 10 m above. Retain the through alignment of the
 //! two tracks across the tile boundary and use one grade for both rails.
 
-use crate::{MapIndex, TileMetadata, levels::Kind, static_tram::DeckRail};
+use crate::{
+    MapIndex, TileMetadata,
+    levels::Kind,
+    static_tram::{DeckRail, Rail},
+};
 type Point = [f64; 2];
+mod lining;
+pub(crate) use lining::lining;
 struct Portal {
     boundary: &'static [Point],
     rails: [&'static [Point]; 2],
@@ -82,9 +88,54 @@ const EAST: Portal = Portal {
     old_count: 10,
 };
 
+// Further east the same survey omitted the two street tracks beneath
+// the railway viaduct. They stay at road level, even under the bridge.
+// The corrected survey cuts both lines at the same north tile boundary.
+const VIADUCT_SOUTH: [&[Point]; 2] = [
+    &[[-1927.13, 2930.67], [-1904.26, 2918.45]],
+    &[[-1902.65, 2921.22], [-1920.36, 2930.67]],
+];
+const VIADUCT_NORTH: [&[Point]; 2] = [
+    &[[-1961.02, 2947.97], [-1957.78, 2947.05], [-1927.13, 2930.67]],
+    &[[-1920.36, 2930.67], [-1958.46, 2950.99]],
+];
+
+fn viaduct(j: i32, rails: &mut Vec<Rail>) {
+    let (old_count, missing) = match j {
+        63 => (5, VIADUCT_SOUTH),
+        64 => (4, VIADUCT_NORTH),
+        _ => return,
+    };
+    let trams = || rails.iter().filter(|r| r.kind == "tram");
+    // Both interior ends must be dangling and neither seam may already
+    // be occupied. Leave partial, updated and differently routed maps alone.
+    if trams().count() != old_count
+        || !missing.iter().all(|p| {
+            [p[0], p[p.len() - 1]].into_iter().all(|end| {
+                let expected = usize::from(end[1] != 2930.67);
+                trams()
+                    .filter(|r| r.pts.first() == Some(&end) || r.pts.last() == Some(&end))
+                    .count() == expected
+            })
+        })
+    {
+        return;
+    }
+    rails.extend(missing.map(|pts| Rail {
+        kind: "tram".into(),
+        pts: pts.to_vec(),
+    }));
+}
+
 pub(crate) fn fit(t: &mut TileMetadata, index: &MapIndex) {
     if index.area != "praha" || index.reference() != 180. {
         return;
+    }
+    if t.i == 61
+        && t.deck_rails.as_ref().is_some_and(Vec::is_empty)
+        && let Some(rails) = &mut t.rails
+    {
+        viaduct(t.j, rails);
     }
     let portal = match (t.i, t.j) {
         (60, 63) => &WEST,
@@ -255,6 +306,29 @@ pub(crate) fn approach(x: f64, y: f64, h: f64, depth: impl FnOnce() -> f64) -> f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_only_the_two_dangling_street_tracks_once() {
+        for (j, missing, n) in [(63, VIADUCT_SOUTH, 5), (64, VIADUCT_NORTH, 4)] {
+            let mut rails = Vec::new();
+            for line in missing {
+                let end = if line[0][1] == 2930.67 { *line.last().unwrap() } else { line[0] };
+                rails.push(Rail { kind: "tram".into(), pts: vec![end, [end[0] + 1., end[1]]] });
+            }
+            for i in 2..n {
+                rails.push(Rail { kind: "tram".into(), pts: vec![[i as f64, 0.], [i as f64, 10.]] });
+            }
+            rails[0].pts[0][0] += 1.;
+            viaduct(j, &mut rails);
+            assert_eq!(rails.len(), n);
+            rails[0].pts[0][0] -= 1.;
+            viaduct(j, &mut rails);
+            viaduct(j, &mut rails);
+            assert_eq!(rails.len(), n + 2);
+            assert_eq!(rails[n].pts, missing[0]);
+            assert_eq!(rails[n + 1].pts, missing[1]);
+        }
+    }
 
     #[test]
     fn both_pairs_of_rails_share_the_grade_through_the_curve() {
