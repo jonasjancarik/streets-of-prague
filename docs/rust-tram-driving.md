@@ -558,7 +558,12 @@ to inspect the slope from Řepy, from overhead and from the seat. The
 cars when they enter the active physics scene. Optional `spalena-in` and
 `spalena-crossing` views cover the crossing between Národní třída and
 Lazarská from the cab and from overhead in either direction.
-These are sampled candidates. The driver never changes a traffic signal,
+From Spojovací, use `--stills=cab,spojovaci-exit,luka-in,luka-sign,strazni-in,strazni-sign,ohrada-in`
+to inspect the ballast, the clearance around posts and the platform edge.
+On the same working, `legii-east,legii-west,kavalirka-in,postovka-in,motol-in`
+show the deck joints and paved crossings. The pilot saves a view only
+when the tram reaches its location.
+The driver never changes a traffic signal,
 a vehicle or a pedestrian to resolve a queue.
 On a completed test, `duty.json` contains the platform
 log, the hash of the line bank and the save comparison. The full run
@@ -1198,6 +1203,30 @@ isolated positions on separate tiles, a refused wake, an approaching actor
 away from the camera and a real second contact after removing and restoring
 the floor.
 
+### Line 9 track and clearance
+
+The [route test](../rust/crates/sop-world/tests/tram_line9_ground/spojovaci.rs)
+uses the native map and follows both directions at 25 cm intervals, including
+the turn at Spojovací. It checks for a rail on each side, follows the finished
+street surface under embedded rails and compares the heights under both bogies.
+It reports the largest change in height and pitch in each direction. A change
+of 6 cm or 0.5° in one step fails the test. A signpost closer than 1.8 m to
+the centreline fails unless it is more than 3.5 m above or below the track.
+These are game regression limits. A separate test runs the native projection
+worker for embedded rails on every tile along the route, including the
+turnouts at Motol depot. It also checks separately projected track beds on
+older maps. Maps with `bed_gravel` draw the ballast in the road surface.
+Use the full working to check moving traffic and passenger exchanges.
+
+Set `SOP_PRAGUE_DATA` to the native `praha_now` directory containing
+`index.json`, `lines.json` and `tiles/`. The sign check requires assembled
+parking data (`technicalLots`) on tiles with surveyed parking. A web map
+without that layer cannot run the full clearance check.
+
+```sh
+node scripts/rust-worktree.mjs cargo test --release --locked -p sop-world --features landmark-assets --test tram_line9_ground -- --ignored --nocapture --test-threads=1
+```
+
 ### U Bulhara underpass
 
 The two tracks curve through the [underpass beneath Wilsonova](tram-15t-references.md#line-9-through-u-bulhara).
@@ -1210,12 +1239,8 @@ Ordinary terrain, the upper road and the elevated Wilsonova decks continue
 to use their own levels. These are game map heights, with no claim to a
 measured track gradient.
 
-For the CPU regression set `SOP_PRAGUE_DATA` to the directory containing
-`index.json`, `lines.json` and `tiles/`. Repeat with the other map when available.
-
-```sh
-node scripts/rust-worktree.mjs cargo test --release --locked -p sop-world --features landmark-assets --test tram_line9_ground -- --ignored --nocapture --test-threads=1
-```
+To repeat just the underpass check with another map, change `SOP_PRAGUE_DATA`
+and add `line9_wilsonova_both_directions` after `--ignored` in the command above.
 
 The check follows both directions with the real support tracker, checks four
 rail heads across the tile boundary and pitches a section on a seven metre

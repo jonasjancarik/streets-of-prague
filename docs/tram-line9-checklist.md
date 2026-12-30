@@ -2,7 +2,7 @@
 
 **Milník pro linku 9 zahrnuje službu od volby v hlavním menu po předání vozu na protější konečné.** Hráč si vybere směr, převezme stojící 15T, odveze cestující přes všech 38 zastavení a dostane výsledek jízdy.
 
-Stav ve worktree `codex/tram-15t` k 29. 12. 2026. Zaškrtnuté body v oddílu P0 označují hotové části implementace. Úplné herní zkoušky mají samostatný seznam podmínek převzetí. [Návod](rust-tram-driving.md) uvádí ovládání a příkazy k ověření.
+Stav ve worktree `codex/tram-15t` k 30. 12. 2026. Zaškrtnuté body v oddílu P0 označují hotové části implementace. Úplné herní zkoušky mají samostatný seznam podmínek převzetí. [Návod](rust-tram-driving.md) uvádí ovládání a příkazy k ověření.
 
 V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru s místní mapou, běžným provozem a zvukem. Vyber **Řídit tramvaj → Převzít řízení**. Při úklidu ponech profil `.night/tram-profile`. [Volba dat a spustitelného souboru](rust-tram-driving.md#interactive-worktree-launch) je popsaná v návodu.
 
@@ -37,6 +37,22 @@ V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru
 - [ ] Spojovací → Sídliště Řepy se stejnými kontrolami, včetně dvojice na Žižkově a správné výstupní hrany. Alespoň jednu celou jízdu zopakovat za deště nebo za tmy.
 - [ ] Ověřit i nedostupný vůz, předčasné předání, vynechanou zastávku, opakované dveře, pauzu a nový start po dokončení. Výsledek se nikdy nepřičte dvakrát.
 - [ ] Po předání zůstává jediný původní vůz s automatickým řidičem. Hráč může bezpečně pokračovat a původní uložená hra zůstala dostupná.
+
+### Kolejiště a průjezdnost
+
+[Kontrola kolejí](rust-tram-driving.md#line-9-track-and-clearance) na nativní mapě prošla oba směry po 25 cm, celkem 34,94 km. V každém vzorku našla obě kolejnice. Ve výšce trati nebyl žádný sloupek značky blíž než 1,8 m od osy. Největší změna výšky mezi sousedními vzorky klesla ze Spojovací z 12,5 na 3,3 cm a z Řep z 12,8 na 3,8 cm.
+
+Příprava kolejí pro vykreslení prošla na všech 84 dílech trasy v obou místních mapách. Včetně výhybek vozovny Motol se na nativní mapě vešla do 7,03 MiB z povolených 8 MiB. Webové mapě chybějí podklady pro rozmístění značek u parkovišť, proto pro ni výsledek kontroly sloupků neplatí.
+
+Bod 5 zůstává otevřený. Při zkouškách s provozem zůstala tramvaj stát za vozidly v těchto místech.
+
+| Zkušební jízda | Obslouženo | Poslední průjezd a místo zastavení |
+| --- | --- | --- |
+| Spojovací → Sídliště Řepy, den | 14/38 | Projela Biskupcovou a obsloužila Hlavní nádraží. Zastavila 353 m před Jindřišskou. |
+| Spojovací → Sídliště Řepy, noc a déšť | 1/38 | Zastavila 28 m za výchozí zastávkou směrem na Kněžskou luku. |
+| Sídliště Řepy → Spojovací, den | 18/38 | Projela kolem vozovny Motol. Zastavila za taxíkem 221 m za Újezdem, 586 m před Národním divadlem. |
+
+Při obou denních zkouškách hra během stání zaznamenala událost `wreck`. Při ověřování průjezdnosti zkontrolovat také kolize kolem stojící soupravy.
 
 ### Krátké zkoušky služby
 
