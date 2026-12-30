@@ -93,6 +93,29 @@ pub(super) fn clean(s: &Value) -> bool {
 }
 
 impl App {
+    pub(super) fn profile_cab(&self) -> Option<crate::profiling::Cab> {
+        if !self.options.profile_drive_telemetry || !self.tram_service.driving() {
+            return None;
+        }
+        let id = self.tram_service.owner.as_ref()?.ride.vehicle?;
+        Some((self.scene_epoch, id.0))
+    }
+
+    // Live feedback only. A regular Status would refresh every owner and
+    // add work to the measured redraws. Keep it for platform inspections.
+    pub(super) fn tram_profile_reply(&self) -> Value {
+        json!({
+            "drive_telemetry":true, "frames":self.frames, "focused":self.input_focused,
+            "game":{"paused":self.game.paused,"view":self.game.view},
+            "progress":{"clock":self.progress.clock.t}, "trams":self.tram_command_status(true),
+            "motion":self.city_motion.as_ref().map(|(m,b)| b.command_status(m, true)),
+            "traffic":{
+                "poses":self.city_traffic.as_ref().map(|t| crate::native_traffic::CommandPoses(t.poses(), true)),
+                "cycle_poses":self.city_motion.as_ref().map(|(_,b)| b.traffic_cycle_poses())
+            }
+        })
+    }
+
     pub(super) fn tram_drive_physics(&self) -> Value {
         #[cfg(not(feature = "rapier-physics"))]
         { self.physics_status() }

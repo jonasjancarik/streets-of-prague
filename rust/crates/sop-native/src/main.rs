@@ -733,7 +733,7 @@ struct Options {
     /// The save, wall clock, mixer and all real-time ticks still use normal paths.
     #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
     profile_population_time_ms: Option<i64>,
-    /// Lightweight live feedback for driving input/status and walking aim input.
+    /// Lightweight live feedback for driving input/status, tram input and walking aim.
     /// Full inspection refreshes the world and serializes every owner.
     #[arg(long, requires_all=["profile_population_time_ms","rapier_r2"])]
     profile_drive_telemetry: bool,
@@ -12650,9 +12650,10 @@ impl App {
     ) -> serde_json::Value {
         // A replay startup poll must observe the last real extraction. Even a
         // zero-dt refresh publishes a picture, making network latency an input.
+        let cab = self.profile_cab();
         let control_telemetry = self.options.profile_drive_telemetry
             && match &command {
-                Command::Input { input } => self.game.driving || input.aim.is_some(),
+                Command::Input { input } => self.game.driving || input.aim.is_some() || (cab.is_some() && valid_controls(input)),
                 Command::Status => self.game.driving,
                 _ => false,
             }
@@ -12953,7 +12954,7 @@ impl App {
                     if self.options.profile_population_time_ms.is_some() {
                         self.profile_axes = ((self.game.driving || control_telemetry) && self.input_focused
                             && !self.game.paused && !self.photo.active())
-                            .then(|| profiling::Axes::from_input(input, self.game.driving))
+                            .then(|| profiling::Axes::from_input(input, self.game.driving, cab))
                             .flatten().map(|axes| (Instant::now(), axes));
                     }
                     self.profiler.input("api");
@@ -13252,6 +13253,9 @@ impl App {
         }
         self.maybe_autosave();
         if control_telemetry {
+            if cab.is_some() {
+                return self.tram_profile_reply();
+            }
             let car = &self.game.car;
             let walker = &self.game.walker;
             return serde_json::json!({
@@ -14463,7 +14467,7 @@ impl App {
                 if let Some((sent, axes)) = self.profile_axes
                     && (!self.input_focused || self.game.paused || self.photo.active()
                         || self.visibility.hidden() || sent.elapsed() >= Duration::from_millis(750)
-                        || !axes.apply(&mut self.input, self.game.driving))
+                        || !axes.apply(self.game.driving, self.profile_cab(), &mut self.input))
                 {
                     self.profile_axes = None;
                 }
