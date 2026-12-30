@@ -8,11 +8,19 @@ use sop_core::{
     trams::SECTION,
 };
 use sop_world::{
+    facade_shade::{self, Ground as ReceiverGround, Limits, Source},
+    native_bins::Catalogue,
     render_roles::Role,
     static_tram::{Kind, Request},
+    streaming::Ticket,
     tile_job::physics_budget::WorkerBudget,
+    tile_sources::TileSources,
 };
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    path::PathBuf,
+    sync::Arc,
+};
 
 type Point = [f64; 2];
 type Triangle = [[f32; 3]; 3];
@@ -146,55 +154,173 @@ fn check_rails(
     panic!("missing rail at {station} m ({x},{y}), left/right present {sides:?}");
 }
 
-#[test]
-#[ignore = "uses the installed native Praha bank"]
-fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
-    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
-    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
-    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
-    let bins = Arc::new(sop_world::native_bins::Catalogue::decode(
-        index.clone(),
-        &ready(files.read("street-furniture.json"))?,
-        &ready(files.read("lamps.bin.gz"))?,
-    )?);
-    let routes: serde_json::Value = serde_json::from_slice(&ready(files.read("lines.json"))?)?;
-    let line = routes["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|l| l["ref"] == "9")
-        .unwrap();
-    let path = Polyline::new(serde_json::from_value(line["pts"].clone())?).unwrap();
-    let stops = line["stops"].as_array().unwrap();
-    let departure = stops[38][0].as_f64().unwrap();
-    assert_eq!(stops[38][1], "Spojovací");
-    let end = stops.last().unwrap()[0].as_f64().unwrap();
-    let position = |s| {
-        let p = path.at(s);
-        [p.x, p.y]
-    };
-    let load = |(i, j)| -> anyhow::Result<_> {
-        let mut bytes = ready(TileBytes::fetch(&files, &index, TileId(i, j)))?
+struct City {
+    files: Files,
+    index: Arc<MapIndex>,
+    sources: Arc<TileSources>,
+    bins: Arc<Catalogue>,
+}
+
+impl City {
+    fn open() -> anyhow::Result<Self> {
+        let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(TileSources::fetch(&files))?);
+        let bins = Arc::new(Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json"))?,
+            &ready(files.read("lamps.bin.gz"))?,
+        )?);
+        Ok(Self {
+            files,
+            index,
+            sources,
+            bins,
+        })
+    }
+
+    fn tile(&self, id: TileId) -> anyhow::Result<PreparedTile> {
+        let Self {
+            files,
+            index,
+            sources,
+            bins,
+        } = self;
+        let mut bytes = ready(TileBytes::fetch(files, index, id))?
             .with_source_ground()
             .with_ground_spacing(Default::default())?
             .with_worker_budget(WorkerBudget::Generated)
             .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
             .with_roof_clutter(false)
             .with_static_tram_request(Request::Requested);
-        ready(bytes.fetch_shell(
-            &files,
-            &index,
-            sop_world::building_shell::Request::Requested,
-        ));
-        ready(bytes.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
-        let tile = bytes.build_r1(
+        ready(bytes.fetch_shell(files, index, sop_world::building_shell::Request::Requested));
+        ready(bytes.fetch_traffic_signs(files, index, sources, Default::default(), &|| false))?;
+        bytes.build_r1(
             index.clone(),
             Some(sources.clone()),
             Some(bins.clone()),
             || false,
-        )?;
+        )
+    }
+
+    fn line9(&self) -> anyhow::Result<(Polyline, f64, f64)> {
+        let routes: serde_json::Value =
+            serde_json::from_slice(&ready(self.files.read("lines.json"))?)?;
+        let line = routes["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["ref"] == "9")
+            .unwrap();
+        let path = Polyline::new(serde_json::from_value(line["pts"].clone())?).unwrap();
+        let stops = line["stops"].as_array().unwrap();
+        let departure = stops[38][0].as_f64().unwrap();
+        assert_eq!(stops[38][1], "Spojovací");
+        let end = stops.last().unwrap()[0].as_f64().unwrap();
+        Ok((path, departure, end))
+    }
+
+    fn cached<'a>(
+        &self,
+        tiles: &'a mut BTreeMap<TileId, PreparedTile>,
+        id: TileId,
+    ) -> anyhow::Result<&'a PreparedTile> {
+        Ok(match tiles.entry(id) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => slot.insert(self.tile(id)?),
+        })
+    }
+}
+
+// Preparing steel for the cab also projects the other tracks owned by
+// that tile. At Motol this includes all of the depot turnouts.
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn line9_projects_rails_and_beds_inside_the_native_budget() -> anyhow::Result<()> {
+    let city = City::open()?;
+    let (path, _, end) = city.line9()?;
+    let ticket = |tile| Ticket {
+        tile,
+        generation: 1,
+    };
+    let mut visited = BTreeSet::new();
+    let mut tiles = BTreeMap::<TileId, PreparedTile>::new();
+    let mut projected = [0; 2];
+    let mut peak = 0;
+    for k in 0..=(end * 4.) as usize {
+        let p = path.at(k as f64 / 4.);
+        let (i, j) = home(&city.index, [p.x, p.y]);
+        let id = TileId(i, j);
+        if !visited.insert(id) {
+            continue;
+        }
+        tiles.retain(|t, _| (t.0 - i).abs() <= 1 && (t.1 - j).abs() <= 1);
+        for (kind, count) in [Kind::Rail, Kind::Trambed].into_iter().zip(&mut projected) {
+            let tile = city.cached(&mut tiles, id)?;
+            // Only legacy maps project a separate Trambed. Classified
+            // bed_gravel is already part of the finished road surface.
+            let bank = tile.static_tram.as_ref().unwrap().as_ref().unwrap();
+            let expected: usize = bank
+                .parts
+                .iter()
+                .filter(|p| p.level == 0 && p.kind == kind)
+                .map(|p| p.indices.len() / 3)
+                .sum();
+            if expected == 0 {
+                continue;
+            }
+            let source = Source::from_tram(ticket(id), tile, kind, Limits::default(), &|| false)?;
+            let owners = source
+                .needed_tiles()
+                .iter()
+                .map(|&owner| -> anyhow::Result<_> {
+                    Ok(ReceiverGround::from_tile_with_source_proof(
+                        ticket(owner),
+                        city.cached(&mut tiles, owner)?,
+                    )?)
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let cap = facade_shade::PROJECTION_BYTES - 2 * size_of::<usize>();
+            let layer =
+                facade_shade::prepare_tram_sliced(&source, &owners, cap, &|| false, &|_| {})
+                    .unwrap_or_else(|e| panic!("{kind:?} {id:?} failed to project: {e}"));
+            let metrics = layer.metrics();
+            assert_eq!(metrics.source_triangles, expected);
+            assert_eq!(layer.sources().len(), expected);
+            assert!(metrics.preparation_bytes <= facade_shade::PROJECTION_BYTES);
+            assert!(layer.retained_bytes() <= cap);
+            peak = peak.max(metrics.preparation_bytes);
+            *count += 1;
+        }
+    }
+    assert!(projected[0] > 0);
+    eprintln!(
+        "Line 9 for {} tiles, {} rail and {} bed projections, peak {peak} bytes",
+        visited.len(),
+        projected[0],
+        projected[1]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
+    let city = City::open()?;
+    let index = &city.index;
+    let (path, departure, end) = city.line9()?;
+    let position = |s| {
+        let p = path.at(s);
+        [p.x, p.y]
+    };
+    let load = |(i, j)| -> anyhow::Result<_> {
+        let tile = city.tile(TileId(i, j))?;
         let w = &tile.world;
-        for post in &w.traffic_signs.get().expect("traffic signs").worker().posts {
+        let signs = w
+            .traffic_signs
+            .get()
+            .unwrap_or_else(|| panic!("traffic signs {i}_{j}: {:?}", w.traffic_signs_error.get()));
+        for post in &signs.worker().posts {
             let p = project(&path, post.x, post.y, 0., end);
             if p.d >= 1.8 {
                 continue;
@@ -225,7 +351,7 @@ fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
         let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
         let len = dx.hypot(dy);
         let (u, v) = (dx / len, dy / len);
-        let (i, j) = home(&index, [x, y]);
+        let (i, j) = home(index, [x, y]);
         for p in [
             a,
             b,
@@ -234,13 +360,13 @@ fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
             [x + 1.25 * v, y - 1.25 * u],
             [x - 1.25 * v, y + 1.25 * u],
         ] {
-            let id = home(&index, p);
+            let id = home(index, p);
             if !tiles.contains_key(&id) {
                 tiles.retain(|&(m, n): &Cell, _| (m - i).abs() <= 1 && (n - j).abs() <= 1);
                 tiles.insert(id, load(id)?);
             }
         }
-        let world = |p| tiles[&home(&index, p)].0.world.as_ref();
+        let world = |p| tiles[&home(index, p)].0.world.as_ref();
         let level = support.track_tram(world(c), c[0], c[1]);
         let bogie = |p: Point| support.sample_bogie(world(p), p[0], p[1]);
         let pitch = (bogie(a) - bogie(b)).atan2(2. * pivot).to_degrees();
