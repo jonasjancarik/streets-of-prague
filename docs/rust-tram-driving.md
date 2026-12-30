@@ -475,6 +475,31 @@ node scripts/rust-tram-duty.mjs BANK --line9=back EXE
 node scripts/rust-tram-duty.mjs BANK --line9=out EXE --wet-night
 ```
 
+For a series, use `--graphics=high --headless --decisions` with each
+direction. Start at 08:05 by default, add `--afternoon` for 16:30 and
+use `--wet-night` for the 22:30 departure in rain. Keep the executable
+and city data fixed. The game lock is released after each service.
+
+```sh
+node scripts/rust-tram-series.mjs FIRST_RUN LAST_RUN
+```
+
+Pass the first and last directory names from `docs/evidence/tram-duty`.
+The comparison includes every run in between. Keep short probes outside
+that range. It fails on an unfinished or repeated record, a different
+binary, bank name or timetable, an incident, overspeed or a missed stop.
+It requires three clean workings each way, including day and night in
+both directions. The table shows peak occupancy and terminal arrival
+relative to schedule in seconds. A blank arrival on a failed run means
+the final trip report is missing. The last departure shown in the cab
+belongs to the previous stop.
+
+The driver records the time spent at or below 0.6 m/s under a traffic
+restriction of at most 0.6 m/s or an explicit wait for traffic. The last
+9 m before each stop, exchanges and timetable waits are excluded. Both
+`duty.json` and `incomplete.json` carry the executable SHA-256 and
+`traffic_holds`, including the longest delay and the following stop.
+
 Both `--menu-check` runs use ordinary menu actions and the real clock
 with `--mute` and a private test port. They omit `--scripted`. The live
 check waits for the clock to advance in the cab, pauses, resumes and
@@ -1144,14 +1169,21 @@ movement, a paved path and room for the entire car. People, traffic,
 poles and approaching trams can stop the manoeuvre at any step.
 The test repeats the recorded position on dry and wet roads.
 
-A 9.6 m collection truck turning into Palackého ran up against the
-kerb in a short one-way entrance. When a turn that tight is shorter
-than the truck and the same street continues straight, the driver
-stays on that street. The test drives the truck through the junction
-and checks that a sedan with the same route draw still turns. When
-extending a round on a divided street, the truck can also stay on
-the through road instead of turning back across the tramway. The
-test on Táboritská covers the approach to Lipanská.
+Before a sharp turn into a one-way street a collection driver estimates
+how much space the truck needs between the kerbs. The tangents at each
+end of the planned turn give the radius that fits the shorter approach.
+The outside front corner and inside flank of the 9.6 m rigid truck must
+fit with 15 cm to spare on each side. The estimate uses the surveyed
+road width when available. It can change a choice only if the driver
+has another usable street.
+
+This covers a short turn into Palackého and a long street with a tight
+entrance at Mikulandská. The test drives a sedan around the latter turn
+and the truck straight ahead with the same draw. At V Jezerách the
+second turn is compulsory and the truck cannot straighten between turns.
+The driver checks both before entering the median. On Táboritská the
+driver can continue along the divided road instead of turning back
+across the tramway at Lipanská.
 
 The following High runs used ordinary traffic and no drawn frames.
 They all stopped early. The issue column describes the last obstacle
@@ -1467,6 +1499,10 @@ This only affects an existing hold. Before a left turn across the
 tracks the driver checks the next two seconds of oncoming traffic,
 up to 18 m. A bend through a second set of points at Biskupcova
 needs enough space for the whole car beyond the next rail entry.
+Before entering the first track the driver also checks where a moving
+tram will meet the road connector. The check uses all three sections,
+including the time needed for the tail to pass, and looks up to 4.5 s
+or 18 m ahead. A stopped tram occupies only its current footprint.
 
 At Spojovací a sedan approaching at an angle could stop with 1.5 m
 to the cab but a bumper corner on the tram's path. The crossing check
@@ -1474,6 +1510,17 @@ uses the width of the moving tram through the bend. As the tram slows
 to a stop the driver holds outside that width if a tram circle already
 overlaps the driver's lane. The test on the mapped approach waits for
 the obstruction to clear and verifies the sedan then crosses.
+
+A different night run started with an estate car against the side of
+a bus beyond the first crossing. Projecting the long bus on the car's
+two axes made the reverse path look occupied. For a stopped driver in
+a collision the straight reverse check also tests the other body's axes.
+One axis must already separate the bodies within the contact tolerance
+of 2.5 cm, and backing up must widen that gap by at least 0.5 m per
+metre. Both the actual heading and the planned direction must open the
+gap. The driver checks this on every step, alongside the full road,
+pedestrian, tram and vehicle checks. In the repeated wet run the estate
+reversed at about 0.7 m/s. The tram got moving again after about 21 s.
 
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most

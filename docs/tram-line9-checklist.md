@@ -2,7 +2,7 @@
 
 **Milník pro linku 9 zahrnuje službu od volby v hlavním menu po předání vozu na protější konečné.** Hráč si vybere směr, převezme stojící 15T, odveze cestující přes všech 38 zastavení a dostane výsledek jízdy.
 
-Stav ve worktree `codex/tram-15t` k 30. 12. 2026. Zaškrtnuté body v oddílu P0 označují hotové části implementace. Úplné herní zkoušky mají samostatný seznam podmínek převzetí. [Návod](rust-tram-driving.md) uvádí ovládání a příkazy k ověření.
+Stav ve worktree `codex/tram-15t` k 31. 12. 2026. Zaškrtnuté body v oddílu P0 označují hotové části implementace. Úplné herní zkoušky mají samostatný seznam podmínek převzetí. [Návod](rust-tram-driving.md) uvádí ovládání a příkazy k ověření.
 
 V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru s místní mapou, běžným provozem a zvukem. Vyber **Řídit tramvaj → Převzít řízení**. Při úklidu ponech profil `.night/tram-profile`. [Volba dat a spustitelného souboru](rust-tram-driving.md#interactive-worktree-launch) je popsaná v návodu.
 
@@ -58,9 +58,9 @@ Při obou denních zkouškách hra během stání zaznamenala událost `wreck`.
 
 [Změny chování řidičů a chodců](rust-tram-driving.md#reproducing-the-pilot) zachovávají přednost, semafory, kolize a kontrolu dveří. Řidiči při křížení hlídají prostor pro průjezd tramvaje včetně rohů karoserie. Samotná délka čekání nespustí odklizení auta.
 
-Během úprav dojela noční jízda ze Spojovací za deště do Řep se všemi 38 zastaveními, bez překročení rychlosti a bez hlášené kolize. Za motocyklem před Hlušičkovou jí ale průjezd 18 m trval přes 12 minut. Do cíle přijela se zpožděním 14 min 12 s. Po úpravě řízení projela jednostopá vozidla touto zatáčkou při fyzikální zkoušce za sucha i za mokra bez vjezdu do kolejí.
+Během úprav dojela noční jízda ze Spojovací za deště do Řep se všemi 38 zastaveními, bez překročení rychlosti a bez hlášené kolize. Za motocyklem před Hlušičkovou jí ale průjezd 18 m trval přes 12 minut. Výkaz služby uvádí příjezd do Řep o 13 min 11 s později. Údaj +852 s v posledním vzorku pultu ještě patří odjezdu z Blatin. Po úpravě řízení projela jednostopá vozidla touto zatáčkou při fyzikální zkoušce za sucha i za mokra bez vjezdu do kolejí.
 
-Při denní jízdě z Řep obsloužila tramvaj všech 38 zastavení, nepřekročila rychlost a na Spojovací přijela o 13 s později. Pět zdržení za vozidly zabralo dohromady 137 s, nejdelší 39,6 s. Vůz byl na konečné předán, ale kvůli dvěma hlášením `wreck` jízda nesplnila podmínky převzetí. První kolize na Poštovce vedla k testu rozjezdu po načtení sousední ulice. Druhá nastala u západního vjezdu na most Legií.
+Při denní jízdě z Řep obsloužila tramvaj všech 38 zastavení, nepřekročila rychlost a z Kněžské luky odjela o 13 s později. Čas příjezdu na Spojovací se do výkazu neuložil. Pět zdržení za vozidly zabralo dohromady 137 s, nejdelší 39,6 s. Vůz byl na konečné předán, ale kvůli dvěma hlášením `wreck` jízda nesplnila podmínky převzetí. První kolize na Poštovce vedla k testu rozjezdu po načtení sousední ulice. Druhá nastala u západního vjezdu na most Legií.
 
 Jako zdržení za vozidlem se tu počítá souvislá jízda rychlostí do 0,6 m/s po dobu alespoň 5 s s vozidlem v dráze tramvaje. Nezapočítává se obsluha zastávky, čekání na čas odjezdu ani posledních 9 m před zastavením.
 
@@ -88,6 +88,21 @@ Při křížení trati teď [řidiči porovnávají své trasy](../rust/crates/s
 Při nové zkoušce celé služby se v `duty.json` nebo `incomplete.json` uloží otisk hry `binary_sha256` a přehled `traffic_holds`. Počítá se každý interval, v němž tramvaj jede nejvýše 0,6 m/s a provoz ji omezuje na nejvýše 0,6 m/s nebo má nařízené čekání na průjezd. Měří se herní čas mezi rozhodnutími řidiče mimo posledních 9 m před zastavením. Měření nezahrnuje výměnu cestujících ani vyčkávání na jízdní řád. Zahrnuje i krátké pauzy a právě probíhající blokaci. Dřívější odhad ze vzorků proto není přímo srovnatelný.
 
 Při opakování porovnat tři jízdy v každém směru se stejným otiskem hry, včetně noční jízdy za deště. Uvést i nedokončené pokusy, součet sekund `total_s`, nejdelší čekání `longest_s` a následující zastávku `before`. Při ověřování průjezdnosti nevyužívat zásah dispečera.
+
+[Kontrola série](../scripts/rust-tram-series.mjs) čte celý úsek místních záznamů mezi dvěma zadanými jízdami včetně obou krajních. Porovnává otisk hry, název datové banky a otisk jízdního řádu. V každém směru lze zvolit 08:05, 16:30 (`--afternoon`) a 22:30 za deště (`--wet-night`). [Postup měření](rust-tram-driving.md#full-working-test) popisuje i kontrolu příjezdu na konečnou.
+
+### Průběžné zkoušky při úpravách provozu
+
+Všechny čtyři pokusy ukončila kontrola postupu. Žádný neměl vynechanou zastávku, hlášený incident řidiče tramvaje ani překročení rychlosti. Časy jsou v herních sekundách. Celkové čekání může překročit 150 s i při jediné překážce, když tramvaj nejprve popojíždí.
+
+| Záznam | Začátek otisku | Odkud a kdy | Obslouženo | Čekání celkem | Nejdelší | Další zastávka |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| 30268 | `623384a09523` | Spojovací 08:05 | 6/38 | 149,6 | 149,6 | Biskupcova |
+| 11752 | `623384a09523` | Řepy 08:05 | 19/38 | 190,2 | 149,6 | Národní třída |
+| 1920 | `5c79fd59e764` | Spojovací 08:05 | 2/38 | 202,0 | 202,0 | Chmelnice |
+| 11304 | `5c79fd59e764` | Spojovací 22:30 | 1/38 | 150,0 | 150,0 | Kněžská luka |
+
+Na Biskupcově vjel sedan přes první kolej, ale za další výhybkou už se nedokázal vyhnout tramvaji. Při jízdě z Řep se po 14 s rozjela fronta na mostě Legií. Další překážkou byl svoz u nároží Mikulandské. Před Chmelnicí zůstal svoz přes trať při výjezdu z ulice V Jezerách. V noční jízdě stálo za Spojovací kombi opřené o bok autobusu.
 
 ### Krátké zkoušky služby
 
