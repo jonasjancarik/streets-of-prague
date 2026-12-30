@@ -19,6 +19,13 @@ fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
         (right, 6., Some("residential"), "4>5"),
         (right, 3.75, Some("busway"), "4>5"),
         (right, 3.75, None, "4>5"),
+        // A long block does not make the entrance wider. With a
+        // shallower turn the original draw remains feasible.
+        ([120., -100.], 3.75, Some("residential"), "4>6"),
+        ([120., -100.], 4.5, Some("residential"), "4>5"),
+        ([180., -80.], 3.75, Some("residential"), "4>5"),
+        ([120., -100.], 3.75, Some("busway"), "4>5"),
+        ([120., -100.], 3.75, None, "4>5"),
     ] {
         let mut roads: Vec<_> = (0..4).map(|i| {
             edge(i, i + 1, [((i + 1) * 30) as f64, 0.], 5., "residential")

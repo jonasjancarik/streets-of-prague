@@ -178,31 +178,74 @@ impl CityVehicleOwner {
         Ok(())
     }
 }
-// A 9.6 m rigid collection vehicle cannot straighten in a short, single-lane
-// entrance after a square turn (Vodičkova into Palackého) or turn around
-// across a median (Táboritská). Keep the original draw unless the same
-// street also continues straight through the junction.
+// Compare the width swept by the outside front corner and inside
+// flank of a rigid body with the surveyed carriageway at the exit.
+// A long street may have a very short throat (Národní to Mikulandská).
+fn too_tight(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> bool {
+    if !to.raw().oneway {
+        return false;
+    }
+    let trim = junction_trim(from, to, false);
+    let a = from.path().at(from.path().length() - trim);
+    let b = to.path().at(trim);
+    let turn = turn_of(a.ang, b.ang);
+    if turn.abs() < 1.1 {
+        return false;
+    }
+    // On a circular bend each end is R*(1-cos(turn)) from the
+    // other end's tangent. Use the tighter end of the actual connector.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let side = turn.signum();
+    let approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
+    let exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
+    let radius = approach.min(exit).max(0.) / (1. - turn.cos());
+    let outer = (radius + width * 0.5).hypot(length * 0.5);
+    // Allow 15 cm at each kerb.
+    outer - (radius - width * 0.5) + 0.3 > to.width()
+}
+
 fn collection_turn(
+    graph: &DriveGraph,
     from: &DriveEdge,
     chosen: Arc<DriveEdge>,
     options: &[Arc<DriveEdge>],
 ) -> Arc<DriveEdge> {
-    let r = chosen.raw();
-    if !r.oneway || from.raw().name.is_none() {
+    if !chosen.raw().oneway || options.len() < 2 {
+        return chosen;
+    }
+    let Some(body) = crate::vehicle::saved_body_dimensions("garbage") else {
+        return chosen;
+    };
+    let allowed = |e: &DriveEdge| {
+        let r = e.raw();
+        e.allows_ordinary(false) && crate::refuse::street(&r.hw, r.bridge, r.tunnel)
+    };
+    let impractical = |e: &DriveEdge| {
+        if too_tight(from, e, body) || from.raw().oneway && turning_loop(from, e) {
+            return true;
+        }
+        // On a short median link the rear may still be in the first
+        // turn when the front has to enter the next. Check a forced
+        // second turn before committing to the link (V Jezerách).
+        if !e.raw().oneway || e.path().length() >= 3. * body[0] {
+            return false;
+        }
+        let mut next = graph.outgoing(&e.raw().v).iter().filter(|x| allowed(x));
+        let Some(f) = next.next() else { return false };
+        next.next().is_none()
+            && e.path().length() - junction_trim(from, e, false) - junction_trim(e, f, false) < body[0]
+            && too_tight(e, f, body)
+    };
+    if !impractical(&chosen) {
         return chosen;
     }
     let h = from.path().at(from.path().length()).ang;
-    let tight = r.width <= 4.25 && chosen.path().length() < 9.6
-        && turn_of(h, chosen.path().at(0.).ang).abs() >= 1.1;
-    if !tight && !(from.raw().oneway && turning_loop(from, &chosen)) {
-        return chosen;
-    }
-    options.iter().find(|f| {
-        let road = f.raw();
-        road.name == from.raw().name
-            && f.allows_ordinary(false)
-            && crate::refuse::street(&road.hw, road.bridge, road.tunnel)
-            && turn_of(h, f.path().at(0.).ang).abs() < 0.5
+    options.iter().filter(|e| {
+        e.serial() != chosen.serial() && Some(e.serial()) != from.twin()
+            && allowed(e) && !impractical(e)
+    }).min_by_key(|e| {
+        let straight = turn_of(h, e.path().at(0.).ang).abs() < 0.5;
+        (!straight, e.raw().name != from.raw().name)
     }).cloned().unwrap_or(chosen)
 }
 
@@ -228,7 +271,7 @@ pub(super) fn new_route(
             // Preserve the uniform service draw on unrestricted junctions.
             let restricted = options.iter().any(|e| !e.allows_ordinary(false));
             let chosen = g.next_edge(from, sample(&mut **cursor.borrow_mut())?, false, restricted)?;
-            Ok(chosen.map(|e| collection_turn(from, e, options)))
+            Ok(chosen.map(|e| collection_turn(g, from, e, options)))
         },
     )
 }
@@ -259,7 +302,7 @@ pub(super) fn advance(
             }
             let at = (sample(&mut **cursor.borrow_mut())? * n as f64).floor() as usize;
             let chosen = options.iter().filter(street).nth(at).cloned();
-            Ok(chosen.map(|e| collection_turn(from, e, options)))
+            Ok(chosen.map(|e| collection_turn(g, from, e, options)))
         },
     )
 }

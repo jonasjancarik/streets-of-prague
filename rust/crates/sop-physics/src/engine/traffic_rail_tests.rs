@@ -433,6 +433,54 @@ fn actual_garbage_keeps_to_vodickova_at_the_short_palackeho_entrance() {
 }
 
 #[test]
+fn actual_mikulandska_turn_fits_a_car_but_fouls_the_truck_nose() {
+    // At 7.2 m into the side street the 9.6 m truck stood at
+    // (-3429.47, 2475.97), nose against the corner (-3425.18, 2473.83).
+    // Both streets are long. It is the turn itself that lacks space.
+    let entry = "25657389>25657382>0";
+    let side = "25657382>25656653>0";
+    let through = "25657382>25657274>0";
+    let sample = 0.47;
+    {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(55, 62), entry, "sedan", sample);
+        let mut random = || sample;
+        let mut clear = false;
+        for _ in 0..1200 {
+            let request = traffic.agents()[0].motion_intent();
+            step_driver(&mut scene, &mut traffic, actor, world.as_ref(), &input, request);
+            update_lone_driver(&mut traffic, &graph, actor, world.as_ref(), &mut random);
+            drain(&mut scene);
+            let a = &traffic.agents()[0];
+            if a.route().head().raw().id == side && a.vehicle().car.y < 2464. {
+                clear = true;
+                break;
+            }
+        }
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        assert!(clear, "sedan on {} at {:.2}, {:.2}", a.route().head().raw().id, c.x, c.y);
+    }
+    drive_collection_through(
+        TileId(55, 62), entry, sample, through, side, |x, _| x > -3418.,
+    );
+}
+
+#[test]
+fn actual_hartigova_truck_avoids_a_forced_second_turn_across_the_tracks() {
+    // At 1841.59, 3637.25 the truck had reached the north kerb while
+    // its tail was still across the westbound track, ahead of the cab.
+    // The survey leaves only 2.92 m of the 8 m street open to traffic.
+    let link = "24969860>25917343>0";
+    let east = "24969860>1627168771>0";
+    for entry in ["25917176>24969860>0", "25917184>24969860>0"] {
+        drive_collection_through(
+            TileId(76, 66), entry, 0.78, east, link, |x, _| x > 1852.,
+        );
+    }
+}
+
+#[test]
 fn actual_garbage_continues_west_on_taboritska_without_a_turning_loop() {
     drive_collection_through(
         TileId(66, 62), "1826208712>305830601>0", 0.65,
