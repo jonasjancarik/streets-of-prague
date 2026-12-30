@@ -2006,7 +2006,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   back to back with its neighbour's, and showing where the neighbour is lower) are
   plastered without windows. So is a wall with another building's OSM outline just
   outside it (a neighbour in the next tile, or one whose own wall IPR doesn't have),
-  unless that building is lower than 4 m or than 40 % of the wall. Each building gets its own plaster colour: mostly ochres,
+  unless that building is lower than 4 m or than 40 % of the wall. A wall on a street
+  keeps its windows all the same where nothing in IPR's model covers 40 % of its height
+  (`building_shell/neighbours.rs`): the other wall may be a porch's, or the outline wrong.
+  A neighbour on the edge of the tile, or one drawn from its outline, still counts as
+  there. Each building gets its own plaster colour: mostly ochres,
   yellows, creams and stone-like sands and greys, with a few pale greens, pinks and
   blues, mixed differently for each style. The parts were
   drawn by an image model as twelve sheets, each asked for with an earlier sheet as a
