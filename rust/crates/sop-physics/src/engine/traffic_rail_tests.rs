@@ -692,6 +692,126 @@ fn actual_vodickova_driver_rejoins_with_the_same_solved_car_and_stops_in_queue()
 // Vodičkova at Školská. The through lane shifts between the two map
 // edges. Two lightly damaged cars came to rest side by side near the
 // join. Both must keep their actual wheels and see each other on restart.
+fn step_pair(
+    scene: &mut Scene, traffic: &mut Traffic, world: &impl Ground, input: &actors::Inputs,
+    requests: &[(sop_core::city_identity::CityActorId, Option<driver::Intent>)],
+    road: sop_core::vehicle::RoadConditions,
+) {
+    let intent = |v: &sop_core::traffic::CityVehicle| {
+        requests.iter().find(|p| p.0 == v.id()).unwrap().1
+    };
+    {
+        let prepared: Vec<_> = traffic.agents().iter().map(|a| {
+            let v = a.vehicle();
+            Some(ridden::Prepared {
+                vehicle: v, matrix: matrix(v, world), intent: intent(v),
+            })
+        }).collect();
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2_original(1, None, input).unwrap();
+        scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+    }
+    {
+        let mut moved: Vec<_> = traffic.vehicles_mut().map(|v| {
+            Some(ridden::Input { matrix: matrix(v, world), intent: intent(v), vehicle: v })
+        }).collect();
+        scene.run_r2_without_original(1, None, input, road, &mut moved).unwrap();
+    }
+    drain(scene);
+}
+
+#[test]
+fn actual_spojovaci_estate_backs_clear_of_the_side_of_a_stopped_bus() {
+    use sop_core::{
+        driving::Car, traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::Corridor},
+        vehicle::{FourWheelClass, RoadConditions, profile},
+    };
+    let tracks: [&[[f64; 2]]; 2] = [
+        &[[2289.88, 3583.89], [2329.35, 3580.31], [2342.58, 3578.74], [2361.32, 3575.53]],
+        &[[2350.26, 3580.67], [2338.77, 3582.4], [2331.63, 3583.21], [2025.42, 3610.21]],
+    ];
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(78, 66), "21262875>30727076>0", "estate", 0.365);
+        let world = world.as_ref();
+        let edge = graph.edges().iter().find(|e| e.raw().id == "257822135>4548605903>0").unwrap();
+        // Reserve a second traffic identity. A service bus has no
+        // ordinary spawn profile. Install its actual body before R2
+        // prepares either actor, without scheduling a new bus route.
+        let sampler = SpawnSampler::new(
+            &graph, vec![edge.clone()], SpawnKind::Explicit("sedan".into()),
+        ).unwrap();
+        let SpawnOutcome::Spawned(other) = traffic.spawn(
+            &graph, &sampler, &mut || 0.37, &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("second driver") };
+        let mut bus = Car::from_profile(
+            profile(FourWheelClass::Bus, None).unwrap(), 2335.91918979, 3589.62747944, 2.35721145179,
+        ).unwrap();
+        bus.damage = 1.;
+        traffic.vehicle_mut(other).unwrap().car = bus;
+        let c = &mut traffic.vehicle_mut(actor).unwrap().car;
+        (c.x, c.y, c.h, c.damage) = (2334.68789377, 3585.51111011, 1.26805395142, 2.);
+        (c.vx, c.vy, c.w) = (0., 0., 0.);
+        let lane = Corridor::backing(c).crossing(tracks).unwrap().paved_exit(world).unwrap();
+        assert!((10.3..10.6).contains(&lane.distance()));
+        let road = RoadConditions { wet, ..Default::default() };
+        let mut stopped = 0;
+        for i in 0..1800 {
+            traffic.track_support(world).unwrap();
+            let c = &traffic.agents()[0].vehicle().car;
+            let bus = &traffic.agents()[1].vehicle().car;
+            let [u, _] = lane.local(c.x, c.y);
+            let brake = |v: &Car| MotionIntent {
+                heading: v.h, target: [v.x, v.y], speed: 0., braking: true,
+            };
+            let request = if i < 120 {
+                brake(c)
+            } else if let Some(rev) = lane.pedal(c.x, c.y, c.h) {
+                assert!(lane.paved(world, u));
+                assert!(!lane.car(u, bus) || lane.backs_away_from(c, bus), "blocked at {i} after {u:.2}");
+                rev
+            } else {
+                assert!(u >= lane.distance(), "off path at {i} after {u:.2}");
+                stopped += 1;
+                brake(c)
+            };
+            let requests = [
+                (actor, Some(driver::Intent::Traffic(request))),
+                (other, Some(driver::Intent::Traffic(brake(bus)))),
+            ];
+            step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+            if stopped >= 120 { break; }
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let bus = &traffic.agents()[1].vehicle().car;
+        assert!(stopped >= 120 && c.speed() < 0.08 && bus.speed() < 0.08);
+        // The car is facing the tracks after reversing. A forward
+        // crossing query would therefore still find them ahead. Test
+        // the actual resting rectangle against both tracks instead.
+        let body = Corridor::new(c);
+        let dims = c.dimensions();
+        let mut gap = f64::INFINITY;
+        for rail in tracks {
+            for pair in rail.windows(2) {
+                let [x, y] = pair[0];
+                let (dx, dy) = (pair[1][0] - x, pair[1][1] - y);
+                let n = (dx.hypot(dy) * 20.).ceil() as i32;
+                for i in 0..=n {
+                    let t = f64::from(i) / f64::from(n);
+                    let [u, v] = body.local(x + t * dx, y + t * dy);
+                    let du = (u.abs() - dims.length * 0.5).max(0.);
+                    let dv = (v.abs() - dims.width * 0.5).max(0.);
+                    gap = gap.min(du.hypot(dv));
+                }
+            }
+        }
+        // At most 2.5 cm from a sample to the closest point on a rail.
+        eprintln!("Spojovaci estate wet={wet}, rail gap {gap:.3} m");
+        assert!(gap >= sop_core::traffic::rail_crossing::RAIL_MARGIN + 0.025);
+        assert_eq!((c.damage, bus.damage), (2., 1.));
+    }
+}
+
 #[test]
 fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
     use sop_core::{
@@ -776,27 +896,7 @@ fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
             };
             (v.id(), Some(driver::Intent::Traffic(command)))
         }).collect();
-        let intent = |v: &sop_core::traffic::CityVehicle| {
-            requests.iter().find(|p| p.0 == v.id()).unwrap().1
-        };
-        {
-            let prepared: Vec<_> = traffic.agents().iter().map(|a| {
-                let v = a.vehicle();
-                Some(ridden::Prepared {
-                    vehicle: v, matrix: matrix(v, world), intent: intent(v),
-                })
-            }).collect();
-            scene.set_r2_ridden_footprints(&prepared).unwrap();
-            scene.prepare_r2_original(1, None, &input).unwrap();
-            scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
-        }
-        {
-            let mut moved: Vec<_> = traffic.vehicles_mut().map(|v| {
-                Some(ridden::Input { matrix: matrix(v, world), intent: intent(v), vehicle: v })
-            }).collect();
-            scene.run_r2_without_original(1, None, &input, Default::default(), &mut moved).unwrap();
-        }
-        drain(&mut scene);
+        step_pair(&mut scene, &mut traffic, world, &input, &requests, Default::default());
         let a = traffic.agents();
         let c = &a[0].vehicle().car;
         let car = &a[1].vehicle().car;
