@@ -67,10 +67,12 @@ export async function livePilot({call,stops,track,limits,out}){
   const here=()=>r().actors.find(a=>a.id===s.trams.boardable);
   const eligible=()=>here()?.kind==='t15' && r().lines[here().line].ref==='9' &&
     Math.abs(here().station+15.55-stops[0][0])<9;
-  const deadline=Date.now()+900000;
+  // Several consecutive line 9 workings can be other classes. An
+  // actual 15T starting near Řepy needs over 15 minutes to reach us.
+  const deadline=Date.now()+30*60_000;
   let next=0;
   while(!eligible()){
-    assert(Date.now()<deadline,'no scheduled 15T at Anděl within 15 minutes');
+    assert(Date.now()<deadline,'no scheduled 15T at Anděl within 30 minutes');
     if(s.progress.clock>=next){
       event('platform',{time:s.progress.clock,board:r().board?.name,here:s.trams.boardable,
         near:r().actors.filter(a=>a.kind==='t15' && r().lines[a.line].ref==='9')

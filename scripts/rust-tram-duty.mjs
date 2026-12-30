@@ -320,7 +320,7 @@ try{
      while(tailBytes>1048576 && tail.length>1)tailBytes-=tail.shift().length;
    }
  });
- timer=setTimeout(stop,live?2100000:menuCheck?300000:card&&!early&&!miss?4*3600000:pilot?1500000:600000);
+ timer=setTimeout(stop,live?50*60_000:menuCheck?300000:card&&!early&&!miss?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
