@@ -2224,7 +2224,7 @@ impl NativeTraffic {
             Ok(result)
         };
         let mut rail_queue=|driver:&traffic::Agent, light|{
-            rail_queue::wait_at(driver,light,world,snapshot,parked)
+            rail_queue::wait_at(driver,light,world,snapshot,parked,trams)
         };
         let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {
