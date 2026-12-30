@@ -133,7 +133,7 @@ pub fn street(hw: &str, bridge: bool, tunnel: bool) -> bool {
         && !tunnel
         && !matches!(
             hw,
-            "motorway" | "motorway_link" | "trunk" | "trunk_link" | "primary" | "primary_link"
+            "busway" | "motorway" | "motorway_link" | "trunk" | "trunk_link" | "primary" | "primary_link"
         )
 }
 pub fn wanted(hour: f64, point: Point, quiet: bool) -> usize {

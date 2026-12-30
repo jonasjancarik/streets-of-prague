@@ -217,13 +217,17 @@ pub(super) fn new_route(
     Route::new_with_checked_pick(
         g, edge, station,
         &mut RouteChoice { random: &mut draw, pick: None },
-        RouteOptions { main: false, lean: false },
+        // A collection round uses the ordinary road network. In particular
+        // the fallback for a single exit must not enter a reserved busway.
+        RouteOptions { main: false, lean: true },
         SearchLimits::default(),
         &mut |from, options| {
-            if options.len() < 2 {
+            if options.len() < 2 || options.iter().all(|e| !e.allows_ordinary(false)) {
                 return Ok(None);
             }
-            let chosen = g.next_edge(from, sample(&mut **cursor.borrow_mut())?, false, false)?;
+            // Preserve the uniform service draw on unrestricted junctions.
+            let restricted = options.iter().any(|e| !e.allows_ordinary(false));
+            let chosen = g.next_edge(from, sample(&mut **cursor.borrow_mut())?, false, restricted)?;
             Ok(chosen.map(|e| collection_turn(from, e, options)))
         },
     )

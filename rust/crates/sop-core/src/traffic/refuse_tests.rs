@@ -41,6 +41,42 @@ fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
     }
 }
 
+#[test]
+fn jana_zelivskeho_collection_round_leaves_the_reserved_tracks_to_buses() {
+    // At Jeseniova the northbound collection truck and the southbound
+    // 133 met on the adjacent reserved tracks. Use the actual fork.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../public/data/praha_now/tiles/70_64.json");
+    let tile: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let streets: Vec<RawStreetEdge> = serde_json::from_value(tile["drive"].clone()).unwrap();
+    let approach = "10567878472>11267251944>0";
+    let lanes = ["11267251944>10567878473>0", "11267251944>4142343071>0"];
+    for parallel in [false, true] {
+        let mut g = DriveGraph::default();
+        let _batch = g.add_batch(streets.iter().filter(|e| {
+            e.id == approach || e.id == lanes[1] || parallel && e.id == lanes[0]
+        }).cloned().collect()).unwrap();
+        let edge = |id: &str| g.edges().iter().find(|e| e.raw().id == id).unwrap();
+        let busway = edge(lanes[1]);
+        assert!(busway.path().length() > 100.);
+        let at = crate::network::project(busway.path(), 242.73, 3188.56, 0., busway.path().length());
+        assert!(at.d < 0.3);
+        assert!(!crate::refuse::street(&busway.raw().hw, false, false));
+        if !parallel {
+            let bus = g.next_edge(edge(approach), 0.99, true, true).unwrap().unwrap();
+            assert_eq!(bus.raw().id, lanes[1]);
+        }
+        for sample in [0., 0.25, 0.99] {
+            let mut draws = 0;
+            let mut draw = || { draws += 1; sample };
+            let mut route = refuse::new_route(&g, edge(approach).clone(), 0., &mut draw).unwrap();
+            refuse::advance(&mut route, &g, 300., &mut draw).unwrap();
+            assert_eq!(route.head().raw().id, if parallel { lanes[0] } else { approach });
+            assert_eq!(draws, 1);
+        }
+    }
+}
+
 fn actual() -> (DriveGraph, DriveBatch, CityIds, Traffic, RefuseCart) {
     let f: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();

@@ -19,6 +19,7 @@ fn a_busway_does_not_spawn_ordinary_cars_beside_the_tram() {
     assert!(!can_spawn(0, SpawnKind::Ordinary));
     assert!(can_spawn(1, SpawnKind::Ordinary));
     assert!(can_spawn(0, SpawnKind::Explicit("bus".into())));
+    assert!(!can_spawn(0, SpawnKind::Explicit("garbage".into())));
 }
 
 #[test]
