@@ -911,10 +911,39 @@ The four process samples spanned 3,981–5,803 MiB working set and
 
 The 253 bus regression uses the turn from the Poštovka crossing onto
 Plzeňská. A three-second braking request followed by a restart exposed a
-front corner caught on a roadside barrier. The bus driver now looks up
-to one front overhang farther through sharp turns. The 12 m vehicle
-cleared the turn in 1,406 ticks without a stop and 1,792 ticks with
-the stop. The test uses the ordinary steering, tyres, road mesh and route.
+front corner caught on a roadside barrier. The driver looks through the
+turn using the front overhang. For a sharp left onto a multi-lane one-way
+road the driver looks ahead from the nose, even when starting from rest.
+At Poštovka the rear reference could miss the 3.2 m corridor at the
+beginning of the connector and leave the steering target behind the bus.
+After the incoming lane ends, the inside edge of a turning bus can also
+reach that corridor. The adjacent arc must still be closer, ahead and
+aligned with the bus. The route advances from the rear reference.
+
+The [253 tests](../rust/crates/sop-physics/src/engine/bus_service_tests.rs)
+use the ordinary steering, tyres, road mesh and route. They measure
+body clearance from two signs and a lamp through the turn and after
+braking in the bend. The original captured restarts separately check
+the gap to a waiting hatch.
+
+A separate test starts a sedan on Plzeňská with only the first
+navigation tile loaded. A physical driver's projection stops at
+the end of the last known lane. Without an exit the car could try
+to steer back to that point. The driver now brakes before the junction
+and checks for a legal exit as neighbouring roads load. The test holds
+the car for two seconds and then loads the rest of the junction. The
+same car continues along Plzeňská. A reserved bus lane cannot release
+the wait.
+
+On most Legií, loading tile `53_61` before the two banks can make a
+U-turn appear to be the only way off the bridge. In the Řepy run
+`1798665766112-19420` two cars followed this connector at the eastern
+end and the pilot stopped before Národní divadlo after 18 calls.
+A driver on the incoming lane checks for a newly loaded continuation
+before following a fallback reversal. The check covers both banks.
+It preserves explicit itineraries, a turn already in progress and
+the driver's position.
+
 The separate 176 service test selects its actual line and Švandovo
 divadlo call and loads the approach roads from the game bank.
 
@@ -1097,6 +1126,32 @@ The current R2 solve must show no contact. The road must align within
 the driver's lane on the same deck. The controller receives the same
 body, city ID, pose, damage and wheel readback. A refused transfer
 preserves the original row, including its place in the loose-body list.
+
+On Lazarská a minor impact left a westbound MPV between the two
+lanes, facing a stationary eastbound tram. After twelve seconds the
+driver may return to the right if the tram is still waiting at least
+12 m back. This requires two opposing lanes on the same surveyed road,
+no parking, a clear physics readback and room to rejoin before the
+next junction. The driver steers back under normal traffic control.
+The [physics test](../rust/crates/sop-physics/src/engine/traffic_rail_tests.rs)
+measures clearance against all three sections of the stopped tram.
+
+A sedan on Vodičkova was facing a stopped tram with one corner
+only 4 cm from its side. A seated driver who has waited twelve
+seconds may reverse up to six metres at 0.55 m/s to pull clear.
+This needs a straight track, at most half a metre of lateral
+movement, a paved path and room for the entire car. People, traffic,
+poles and approaching trams can stop the manoeuvre at any step.
+The test repeats the recorded position on dry and wet roads.
+
+A 9.6 m collection truck turning into Palackého ran up against the
+kerb in a short one-way entrance. When a turn that tight is shorter
+than the truck and the same street continues straight, the driver
+stays on that street. The test drives the truck through the junction
+and checks that a sedan with the same route draw still turns. When
+extending a round on a divided street, the truck can also stay on
+the through road instead of turning back across the tramway. The
+test on Táboritská covers the approach to Lipanská.
 
 The following High runs used ordinary traffic and no drawn frames.
 They all stopped early. The issue column describes the last obstacle
@@ -1347,6 +1402,95 @@ The test driver also leaves turning room on a tight bend when a car is
 entering the tracks. This came from a left turn at Ohrada, where the car
 was yielding to the tram and the tram had stopped inside its turning
 path. This rule only adjusts the driver's requested brake.
+
+The [entry order](../rust/crates/sop-core/src/traffic/rail_crossing/entry.rs)
+only applies to drivers who are ready to move. A gap between rail
+bands must fit the whole vehicle plus 1.5 m. A truck and a bike
+can therefore see different places to wait. Both sides of the body
+are checked on bends. In a tight gap the driver also checks for a
+queue at the next entrance. A red light in the exit or a slow body
+in the lane can still hold the driver regardless of priority.
+
+When two approaches overlap on the same deck the road drivers
+compare their planned paths from the previous simulation tick.
+Drivers who can still brake yield to those too close to stop normally.
+Otherwise the first ready driver goes first, with the vehicle ID
+breaking ties. A driver blocked by a signal, tram or other road user
+stops requesting priority. Vehicles already sharing one lane use
+ordinary following distances. No part of this decision changes a
+vehicle's position or disables a collision.
+
+At a junction like Spojovací, ordinary drivers avoid a triangle
+of three links under 12 m each when they have another legal exit.
+At Opletalova the approach and the return carriageway look like a
+normal turn at their endpoints. At the trimmed endpoints used for
+steering, the same turn requires a hairpin on Senovážné náměstí.
+Drivers use the trimmed angles to avoid that loop when possible.
+Scheduled routes keep their turns.
+
+At Václavské náměstí the driveable part of Vodičkova ends at the
+platform. The return lane starts on the rails. When that lane is
+the only way out, ordinary cars can leave the street but new through
+traffic takes another available exit. The check uses the current
+road graph and two rail samples along the return lane. It keeps
+the sole route available and rechecks the exits as tiles load.
+
+At Jeseniova a northbound refuse truck met a southbound 133 bus
+on the reserved alignment in run `1798665444250-5132`. Collection
+rounds exclude dedicated busways when starting and extending a route.
+The scheduled bus keeps its own path.
+
+On short two-way streets with no fitted kerbs, an estimated centre
+more than 3.5 m from the mapped
+line can put a bus on an island. The road graph then uses the kerb
+distances from both directions where available. The Olšanské náměstí
+test checks the two recorded waiting positions and the next lane.
+
+At Národní třída a walker was over 3.5 m from the start of a diagonal
+crossing. A walker already in the road up to 4.5 m from that point can
+retreat towards their own pavement if a car has stopped nearby. The
+route must leave space for other walkers and clear the traffic and
+fence checks. A pedestrian waiting on the pavement stays off the road.
+
+On Spálená a stationary tram ahead of a crossing held a queue of
+walkers in the exit lane of a turning refuse truck. They were too
+far from the truck to react to its bumper. Walkers already in the
+road can step back towards their own kerb when a tram has stopped
+within 7 m on that crossing. They must have a clear path, with room
+to join the queue on the way back. The truck waits until its lane
+is clear.
+
+At náměstí Kinských a driver waiting for an exit can still obstruct
+a tram with the corner of the bumper. The queue checks both corners
+and moves the stopping point up to 2 m back on a skew crossing.
+This only affects an existing hold. Before a left turn across the
+tracks the driver checks the next two seconds of oncoming traffic,
+up to 18 m. A bend through a second set of points at Biskupcova
+needs enough space for the whole car beyond the next rail entry.
+
+At Spojovací a sedan approaching at an angle could stop with 1.5 m
+to the cab but a bumper corner on the tram's path. The crossing check
+uses the width of the moving tram through the bend. As the tram slows
+to a stop the driver holds outside that width if a tram circle already
+overlaps the driver's lane. The test on the mapped approach waits for
+the obstruction to clear and verifies the sedan then crosses.
+
+At Hlušičkova the last bend before Plzeňská starts inside the
+incoming lane. Physical two-wheelers slow to a target of at most
+4.5 m/s for a sharp bend and look through
+the short link while steering. The wet and dry tests check the wheel
+path against the rails in the map.
+
+At Motol a motorcycle could hang on its chassis between the wheels
+at the crossing. The rounded collider extended to 8 cm from the road.
+The lowest rigid fittings in the detailed model sit 18.2 cm above
+it. The collision shape now ends at 18 cm. The tyres still use both
+suspension rays and the rear wheel supplies all drive force.
+
+The departure warning uses the driven tram until the last moving
+door closes. At Biskupcova the passenger exchange had ended while
+two people were still standing in the rear beam. They can now step
+clear during a reversal. The beam and traction interlock stay active.
 
 Add `--decisions` to include slow or stopping road users within 30 m
 in `run.log`. Filter the JSON lines on `target == "sop_native::tram_lookout"`

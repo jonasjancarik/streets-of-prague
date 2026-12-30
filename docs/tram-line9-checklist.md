@@ -44,7 +44,7 @@ V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru
 
 Příprava kolejí pro vykreslení prošla na všech 84 dílech trasy v obou místních mapách. Včetně výhybek vozovny Motol se na nativní mapě vešla do 7,03 MiB z povolených 8 MiB. Webové mapě chybějí podklady pro rozmístění značek u parkovišť, proto pro ni výsledek kontroly sloupků neplatí.
 
-Bod 5 zůstává otevřený. Při zkouškách s provozem zůstala tramvaj stát za vozidly v těchto místech.
+Před úpravou provozu se všechny tři zkušební jízdy s běžnou hustotou aut zastavily. Automatická kontrola ukončí jízdu, když se tramvaj za 150 sekund neposune ani o metr.
 
 | Zkušební jízda | Obslouženo | Poslední průjezd a místo zastavení |
 | --- | --- | --- |
@@ -52,7 +52,42 @@ Bod 5 zůstává otevřený. Při zkouškách s provozem zůstala tramvaj stát 
 | Spojovací → Sídliště Řepy, noc a déšť | 1/38 | Zastavila 28 m za výchozí zastávkou směrem na Kněžskou luku. |
 | Sídliště Řepy → Spojovací, den | 18/38 | Projela kolem vozovny Motol. Zastavila za taxíkem 221 m za Újezdem, 586 m před Národním divadlem. |
 
-Při obou denních zkouškách hra během stání zaznamenala událost `wreck`. Při ověřování průjezdnosti zkontrolovat také kolize kolem stojící soupravy.
+Při obou denních zkouškách hra během stání zaznamenala událost `wreck`.
+
+### Provoz na trati
+
+[Změny chování řidičů a chodců](rust-tram-driving.md#reproducing-the-pilot) zachovávají přednost, semafory, kolize a kontrolu dveří. Řidiči při křížení hlídají prostor pro průjezd tramvaje včetně rohů karoserie. Samotná délka čekání nespustí odklizení auta.
+
+Během úprav dojela noční jízda ze Spojovací za deště do Řep se všemi 38 zastaveními, bez překročení rychlosti a bez hlášené kolize. Za motocyklem před Hlušičkovou jí ale průjezd 18 m trval přes 12 minut. Do cíle přijela se zpožděním 14 min 12 s. Po úpravě řízení projela jednostopá vozidla touto zatáčkou při fyzikální zkoušce za sucha i za mokra bez vjezdu do kolejí.
+
+Při denní jízdě z Řep obsloužila tramvaj všech 38 zastavení, nepřekročila rychlost a na Spojovací přijela o 13 s později. Pět zdržení za vozidly zabralo dohromady 137 s, nejdelší 39,6 s. Vůz byl na konečné předán, ale kvůli dvěma hlášením `wreck` jízda nesplnila podmínky převzetí. První kolize na Poštovce vedla k testu rozjezdu po načtení sousední ulice. Druhá nastala u západního vjezdu na most Legií.
+
+Jako zdržení za vozidlem se tu počítá souvislá jízda rychlostí do 0,6 m/s po dobu alespoň 5 s s vozidlem v dráze tramvaje. Nezapočítává se obsluha zastávky, čekání na čas odjezdu ani posledních 9 m před zastavením.
+
+### Příčiny dlouhého stání
+
+Do prvního souboru z 30. 12. patří 26 dokončených pokusů o celou službu od `1798641807703-2428` do `1798665444250-5132`. V průběhu se měnil kód. Dvě jízdy dojely na konečnou, jednu ukončil zámek dveří, jednu limit přípravy kolejí a 22 kontrola postupu. Z těchto 22 se osm zastavilo na příjezdu k Jindřišské, Vodičkově nebo Lazarské.
+
+Tabulka přiřazuje každý z 22 případů jediné hlavní překážce. Poslední sloupec uvádí koncovky místních záznamů `tram-duty`. U jízd bez záznamu rozhodování řidičů jde o odhad podle polohy, poškození a směru jízdy. Obsazený výjezd na konci čekání sám o sobě nedokazuje, že byl obsazený už při vjezdu.
+
+| Hlavní překážka | Počet | Co bylo vidět | Koncovky záznamů |
+| --- | ---: | --- | --- |
+| Trasa nebo zatáčka | 6 | Tři osobní auta ve vyhrazeném pruhu u Biskupcovy, smyčka aut na Spojovací a dvě neproveditelná odbočení svozu. | 2428, 1432, 6800, 24436, 2760, 8936 |
+| Obsazený výjezd | 4 | Na Senovážném náměstí dvakrát, dále na Poštovce a u obratu ve Vodičkově zůstalo za odbočením další vozidlo. | 27884, 7800, 6060, 24996 |
+| Vůz po kontaktu | 4 | Řidič po nárazu zůstal v cestě u Biskupcovy, na cestě od Újezdu, v Lazarské nebo ve Vodičkově. | 25968, 25508, 11412, 15768 |
+| Chodci | 4 | Autobus u ostrůvku na Olšanském náměstí, dodávka před Lazarskou, dvojice aut u Vozovny Žižkov a svoz před přechodem ve Spálené. | 19108, 1424, 18160, 25036 |
+| Vzájemné čekání | 2 | Šikmo stojící sedan a tramvaj na Spojovací. U Jeseniovy se potkal autobus 133 s protijedoucím svozem na vyhrazeném pásu. | 5520, 5132 |
+| Ostatní | 2 | Motorka v Motole ztratila záběr zadního kola. U dodávky ve Vodičkově chybí podrobný záznam řízení. | 25900, 22016 |
+
+Další pokus z Řep (`1798665766112-19420`) skončil po 18 zastaveních před Národním divadlem. Na mostě Legií si dvě auta vybrala otočku, protože při načtení prostředního dílu mostu ještě chyběl výjezd na nábřeží. [Test obou směrů](../rust/crates/sop-core/src/routing/route.rs) ověřuje, že řidič před vjezdem do takové otočky znovu zkontroluje dostupné výjezdy.
+
+Při křížení trati teď [řidiči porovnávají své trasy](../rust/crates/sop-core/src/traffic/rail_crossing/entry.rs). Ve volném prostoru za kolejemi se musí vejít celý vůz. Při střetu dvou zamýšlených jízd má přednost ten, kdo už nemůže bezpečně zastavit. Potom rozhoduje doba čekání na volný průjezd a při shodě číslo vozidla. Kdo čeká na červenou nebo má cestu zablokovanou, přestane si průjezd nárokovat.
+
+### Měření dalších jízd
+
+Při nové zkoušce celé služby se v `duty.json` nebo `incomplete.json` uloží otisk hry `binary_sha256` a přehled `traffic_holds`. Počítá se každý interval, v němž tramvaj jede nejvýše 0,6 m/s a provoz ji omezuje na nejvýše 0,6 m/s nebo má nařízené čekání na průjezd. Měří se herní čas mezi rozhodnutími řidiče mimo posledních 9 m před zastavením. Měření nezahrnuje výměnu cestujících ani vyčkávání na jízdní řád. Zahrnuje i krátké pauzy a právě probíhající blokaci. Dřívější odhad ze vzorků proto není přímo srovnatelný.
+
+Při opakování porovnat tři jízdy v každém směru se stejným otiskem hry, včetně noční jízdy za deště. Uvést i nedokončené pokusy, součet sekund `total_s`, nejdelší čekání `longest_s` a následující zastávku `before`. Při ověřování průjezdnosti nevyužívat zásah dispečera.
 
 ### Krátké zkoušky služby
 
