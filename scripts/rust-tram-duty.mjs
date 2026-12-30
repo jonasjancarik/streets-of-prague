@@ -12,6 +12,7 @@ import {lineClearance} from './rust-tram-clearance.mjs';
 import {stationaryProbes,trafficHolds} from './rust-tram-lookout.mjs';
 import {tramCityArgs} from './rust-tram-play.mjs';
 import {drivePilot} from './rust-tram-pilot-drive.mjs';
+import {frameReport,livePilot} from './rust-tram-live.mjs';
 import {checkIn} from './game-lock.mjs';
 import {command as send} from './rust-control.mjs';
 import {fixedStepper,validateReadinessFaults} from './rust-fixed-steps.mjs';
@@ -137,7 +138,8 @@ const decisions=process.argv.includes('--decisions');
 const card=process.argv.find(a=>a.startsWith('--line9='));
 const probe=process.argv.find(a=>a.startsWith('--menu-check='));
 const menuCheck=probe?.slice('--menu-check='.length);
-const routeOnly=process.argv.includes('--route')||!!card&&!deskOnly;
+const live=process.argv.includes('--live-pilot');
+const routeOnly=live||process.argv.includes('--route')||!!card&&!deskOnly;
 assert(!wetNight || deskOnly || routeOnly,'--wet-night requires --desk or --route');
 assert(!(routeOnly&&(deskOnly||process.argv.includes('--pilot'))),'--route already exercises the full drive, omit --desk and --pilot');
 const pilot=routeOnly||deskOnly||process.argv.includes('--pilot');
@@ -156,7 +158,7 @@ assert(!card||!sun&&!process.argv.includes('--pilot'),'line 9 uses the menu time
 assert(!card||!clean||deskOnly,'keep the duty card visible on a line 9 drive');
 assert(!card||!deskOnly||!miss&&!early,'the menu desk exercise includes the first exchange and handover');
 assert(card||!early&&!again&&!prior,'--early, --again and --prior require --line9');
-const city=!!card||process.argv.includes('--city');
+const city=live||!!card||process.argv.includes('--city');
 const graphics=process.argv.find(a=>a.startsWith('--graphics='));
 if(graphics)assert(/^--graphics=(auto|medium|high|ultra)$/.test(graphics),'unsupported duty graphics preset');
 const headless=process.argv.includes('--headless');
@@ -168,15 +170,16 @@ const parity=!!(record||replay||pair);
 const witness=process.argv.find(a=>a.startsWith('--witness='));
 if(witness)assert(parity&&/^--witness=\d{1,8}$/.test(witness),'--witness=NUMBER needs a record or replay');
 const observeOnly=headless||parity;
+assert(!live||!card&&!observeOnly&&!stills&&!clean&&!decisions,'--live-pilot needs a foot save and normal window');
 if(observeOnly){
  assert(card&&!menuCheck&&!deskOnly&&!stills&&!clean,'use a line 9 working without stills, menu checks or desk inspection');
  assert(!record||!replay,'record and replay are separate runs');
  if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
  if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
 }
-const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--live-pilot','--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--live-pilot|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--summer-light] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -259,7 +262,7 @@ const tail=[];
 let tailBytes=0;
 const stop=()=>child?.kill();
 try{
- if(holds){
+ if(holds||live){
    // Identify a repeatable service series even when the local binary is
    // rebuilt under the same name. Keep hashing outside the drive clock.
    const digest=createHash('sha256');
@@ -271,14 +274,18 @@ try{
  const {port}=server.address();
  await new Promise(ok=>server.close(ok));
  const args=tramCityArgs({bank,profile,city,slot:card?null:slot});
- args.push('--mute','--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800');
+ if(live){
+   args.push('--metrics-out',join(out,'frames.json'),'--profile-drive-telemetry',
+     '--profile-population-time-ms',String(JSON.parse(readFileSync(dest)).at));
+ }else args.push('--mute');
+ args.push('--test-port',String(port),'--width',hd?'1920':'1280','--height',hd?'1200':'800');
  const missing=menuCheck==='unavailable'?join(out,'uninstalled-tram-cache.bin'):null;
  if(missing){
    const key=args.indexOf('--tram-model-cache');
    assert(key>=0);
    args[key+1]=missing; // Only this process points at a missing file. Never move a bank.
  }
- if(!menuCheck){
+ if(!menuCheck&&!live){
    args.push(...nativeTestArgs({city,headless,parity}));
  }
  // The scripted 5 Hz observer can lead Auto to reduce detail. For a cab
@@ -311,7 +318,7 @@ try{
      while(tailBytes>1048576 && tail.length>1)tailBytes-=tail.shift().length;
    }
  });
- timer=setTimeout(stop,menuCheck?300000:card&&!early&&!miss?4*3600000:pilot?1500000:600000);
+ timer=setTimeout(stop,live?2100000:menuCheck?300000:card&&!early&&!miss?4*3600000:pilot?1500000:600000);
  process.on('SIGINT',stop);
  const until=Date.now()+90000;
  while(!confirmsPort(log,port)){assert(child.exitCode===null&&Date.now()<until,log.slice(-1500));await sleep(50);}
@@ -415,7 +422,19 @@ try{
    assert(readFileSync(path).length>1000);
    return s;
  }
- if(menuCheck){
+ if(live){
+   const run=await livePilot({call,stops,track,limits,out});
+   await call({op:'shutdown'});
+   assert.equal(await done,0);
+   assert(!failedLog,'native panic or GPU fault during live tram run');
+   const {frames,dropped_frames,metadata}=JSON.parse(readFileSync(join(out,'frames.json')));
+   assert(!metadata?.failure && dropped_frames===0,'failed or incomplete live frame trace');
+   const stats=frameReport(frames,run.legs);
+   const measured={...run,binary_sha256,stats,legs:run.legs.map(leg=>({...leg,stats:frameReport(frames,[leg])}))};
+   writeFileSync(join(out,'live.json'),JSON.stringify(measured,null,2)+'\n');
+   console.log('Live drive',JSON.stringify(stats));
+   return {out};
+ }else if(menuCheck){
    const session=dutySession({call,out,profile,...working,wetNight,early:true,menuCheck,missing});
    unchanged=session.unchanged;
    report=await session.liveMenu();
