@@ -16,6 +16,22 @@ export function liveDrivers(traffic,motion){
   return road;
 }
 
+// Follow the same vehicle through a long queue, even after it has left
+// the swept path or moved from controlled traffic to the loose roster.
+// A reused slot is a different vehicle. Missing data cannot prove a tow.
+export function queueDrivers(r,drivers,observed){
+  return observed.map(({id,gen})=>{
+    const car=drivers.find(c=>c.id?.slot===id && c.id.generation===gen);
+    if(!car)return {id,gen,missing:true};
+    const {x,y,h,vx,vy,braking,broken,loose,seated_after_crash,transform}=car;
+    const key=gen*2**32+id+3;
+    const shoving=Number.isSafeInteger(key)?r.actors.filter(a=>
+      a.shove?.slice(0,a.shove_count).includes(key)).map(a=>a.id):undefined;
+    return {id,gen,kind:car.class??car.kind,x,y,h,vx,vy,braking,broken,loose,
+      seated_after_crash,up:transform?.axes?.[2],shoving};
+  });
+}
+
 function centreline(pts){
   let length=0;
   const segments=[];

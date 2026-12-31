@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes,queueDrivers} from './rust-tram-lookout.mjs';
 
 test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
   const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
@@ -15,6 +15,22 @@ test('stopped car probes wrap on their own raw line and identify walkers separat
   assert(Math.abs(rows[0].probe[0]-1.55)<1e-10);
   assert.deepEqual(rows[0].people.map(p=>p.id),[7]);
   assert.deepEqual(stationaryProbes(s,network,{x:200,y:80}),[]);
+});
+
+test('long waits follow a detached driver through release and never adopt a reused slot',()=>{
+  const key=26*2**32+50+3;
+  const r={actors:[{id:7,shove:[key],shove_count:0},{id:8,shove:[key],shove_count:1}]};
+  const source={id:{slot:50,generation:26},class:'mpv',x:10,y:15,vx:0,vy:0};
+  const seen=[{id:50,gen:26}];
+  const moved={...source,loose:true,seated_after_crash:true,x:10.4,vx:-1.5};
+  const drivers=liveDrivers({poses:[source]},{poses:[moved]});
+  const [pose]=queueDrivers(r,drivers,seen);
+  assert.deepEqual(pose.shoving,[8]);
+  assert.equal(pose.x,10.4);
+  assert.equal(pose.seated_after_crash,true);
+  assert.deepEqual(queueDrivers(r,[{...source,id:{slot:50,generation:27}}],seen),
+    [{id:50,gen:26,missing:true}]);
+  assert.equal(source.x,10);
 });
 
 const car={id:{slot:69,generation:2},class:'hatch',x:20,y:1.55,h:Math.PI,vx:-10,vy:0};

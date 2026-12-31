@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {publishedStreet,railProfile} from './rust-tram-line9.mjs';
-import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes,queueDrivers} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null,holds=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -1127,6 +1127,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    }
    if(i>0){
      let waiting=null,still=0,bridge=false,previous=[],box=null;
+     const queued=[];
      const checkProgress=legWatch(s.progress.clock,nose());
      for(let k=0;;k++){
        const a=actor(),distance=gap(station);
@@ -1145,7 +1146,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          continue; // recompute live gaps and controller after the capture
        }
        const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
-       const sight=scan(front,a.speed,liveDrivers(s.traffic,s.motion),grade,manual().t15.wet,load.mass_kg,previous,!!working,lead,
+       const drivers=liveDrivers(s.traffic,s.motion);
+       const sight=scan(front,a.speed,drivers,grade,manual().t15.wet,load.mass_kg,previous,!!working,lead,
          working?{clock:s.progress.clock,last:box}:null);
        box=sight.box;
        previous=sight.cars;
@@ -1164,9 +1166,22 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        }
        if(k%100===0||waiting!==a.wait_for)console.log(name,Math.round(distance),a.speed.toFixed(1),a.wait_for);
        waiting=a.wait_for;
+       const released=still>=25 && a.speed!==0;
        still=a.speed===0?still+1:0;
-       if(working&&(still===25||still===150))
-         trace('queue',{time:s.progress.clock,front,name,probes:stationaryProbes(s,working.network,a.parts[1],id)});
+       if(working && (still>=25 || released)){
+         // Keep the first blocker even if another car replaces it.
+         for(const c of sight.cars){
+           if(c.conflicting && !queued.some(q=>q.id===c.id && q.gen===c.gen))
+             queued.push({id:c.id,gen:c.gen});
+         }
+         if(still===25 || released || still%15===0){
+           const runtime=s.trams.runtime;
+           trace('queue',{time:s.progress.clock,front,name,released,
+             drivers:queueDrivers(runtime,drivers,queued),clearance:runtime.rail_clearance?.request,
+             probes:stationaryProbes(s,working.network,a.parts[1],id)});
+         }
+         if(released)queued.length=0;
+       }
        if(still===25)await capture('waiting-'+i);
        const stalled=checkProgress(s.progress.clock,front,a.speed);
        if(stalled){
