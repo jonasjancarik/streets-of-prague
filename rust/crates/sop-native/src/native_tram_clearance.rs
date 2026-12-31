@@ -44,6 +44,7 @@ struct Request {
     driver: CityActorId,
     tram: TramId,
     since: u64,
+    level: i32,
     crossing: Option<Corridor>,
     turn: Option<(CityActorId, Reposition)>,
     pull_aside: Option<PullAside>,
@@ -161,25 +162,28 @@ fn choose_exit(
     })
 }
 
-fn eligible(vehicle: &CityVehicle) -> bool {
+fn seated(vehicle: &CityVehicle) -> bool {
     let c = &vehicle.car;
     vehicle.crashed_driver()
         && !vehicle.source_parked_origin()
         && c.burnt != Some(true)
         && c.damage < 35.
         && c.four_wheel().is_some()
-        && vehicle
-            .support
-            .level
-            .or(vehicle.support.road_level)
-            .unwrap_or(0)
-            == 0
         && c.external_motion.is_some_and(|m| {
             m.wheel_count == 4
                 && m.valid_wheels()
                 && m.up > 0.95
                 && m.wheel_contact.iter().all(|&b| b)
         })
+}
+
+fn level(vehicle: &CityVehicle) -> i32 {
+    vehicle.support.level.or(vehicle.support.road_level).unwrap_or(0)
+}
+
+// All movement pedals in this module sample ground-level pavement.
+fn eligible(vehicle: &CityVehicle) -> bool {
+    level(vehicle) == 0 && seated(vehicle)
 }
 
 impl Clearance {
@@ -275,7 +279,8 @@ impl State {
         };
         let vehicle = body.vehicle();
         let c = &vehicle.car;
-        if body.held() || !eligible(vehicle) || c.speed() > 0.15 || c.w.abs() > 0.08
+        if body.held() || !seated(vehicle) || request.level != level(vehicle)
+            || c.speed() > 0.15 || c.w.abs() > 0.08
             || c.external_motion.is_none_or(|m| (m.owner, m.sequence) != stamp)
             || !c.source_loose().is_member() || !isolated(id)
         {
@@ -299,7 +304,7 @@ impl State {
             };
             let lane = Corridor::new(c);
             if !shared_lane(lane, at)
-                && !(elapsed >= TURN_DELAY && room_to_pass(lane, at)
+                && !(request.level == 0 && elapsed >= TURN_DELAY && room_to_pass(lane, at)
                     && vehicle.can_return_right(graph))
             {
                 return Ok(());
@@ -396,7 +401,8 @@ impl State {
             let vehicle = row.vehicle;
             let id = vehicle.id();
             let retained = old.filter(|r| r.driver == id);
-            if row.intent.is_some() || !eligible(vehicle)
+            if row.intent.is_some() || !seated(vehicle) || level(vehicle) < 0
+                || retained.is_some_and(|r| r.level != level(vehicle))
                 || (after.is_none() && old.is_some() && retained.is_none())
             {
                 continue;
@@ -421,11 +427,31 @@ impl State {
                     driver: id,
                     tram,
                     since: step,
+                    level: level(vehicle),
                     crossing: None,
                     turn: None,
                     pull_aside: None,
                 }
             };
+            if request.level > 0 {
+                // No ground-level exit or reverse manoeuvre on a bridge.
+                // Only wait for the full road controller to take back a
+                // stationary car facing the same way on the same deck.
+                let Some(tram) = self.service.actor(request.tram) else { continue };
+                let front = self.service.front(tram);
+                if c.speed() > 0.15 || c.w.abs() > 0.08
+                    || self.stopped_behind(Corridor::new(c), height) != Some(request.tram)
+                    || !shared_lane(Corridor::new(c), |s| {
+                        let p = self.service.path_at(tram, front + s);
+                        [p.x, p.y]
+                    })
+                    || !nearby.graph.is_some_and(|g| vehicle.can_resume_on_bridge(g))
+                {
+                    continue;
+                }
+                next.request = Some(request);
+                return (next, None);
+            }
             let crossing = |lane: Corridor| {
                 lane
                     .crossing(
@@ -699,6 +725,7 @@ mod tests {
     fn shared_lane_follows_the_same_direction_as_the_tram() {
         use sop_core::vehicle::{FourWheelClass, profile};
         for (class, x, y, h, fx, fy, heading) in [
+            (FourWheelClass::Mini, -3792.491, 2417.302, 0.05857, -3802.672, 2417.185, 0.040855_f64),
             (FourWheelClass::Mini, -2921.485, 2399.261, -2.40393, -2915.284, 2407.426, -2.26134_f64),
             (FourWheelClass::Smallvan, -2684.224, 2676.650, 0.85876, -2690.877, 2672.778, 0.80028_f64),
             (FourWheelClass::Hatch, -3014.117, 2278.383, 1.05184, -3023.235, 2265.700, 0.92008_f64),

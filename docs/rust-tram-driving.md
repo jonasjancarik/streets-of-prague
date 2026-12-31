@@ -1695,6 +1695,16 @@ by 1.62 m in the dry, constant-speed case. With the new check the bus
 waits for all three sections and completes the turn. The minimum
 separation was 0.94 m dry and 0.70 m wet with both approaches.
 
+On most Legií a stopped mini with a seated driver had all four tyres on
+the correct bridge deck. Previously only a ground-level driver could
+resume. A bridge restart now requires the car and waiting tram to have
+the same direction, one mapped span under the full length of the car,
+and matching support and road levels. The original owner, contact
+checks, eight-second wait and stopped vehicle checks still apply.
+Bridge drivers get no reverse manoeuvre, side step or ground hint.
+The dry and wet tests start from the recorded pose on level 1 and
+reject the wrong deck, mismatched road support and wrong heading.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through

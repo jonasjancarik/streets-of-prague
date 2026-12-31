@@ -403,6 +403,22 @@ fn rejoin_after_contact(driver: &mut StreetDriver, [x, y, h]: [f64; 3], sample: 
     let stamp = before.external_motion.unwrap();
     let pose = (before.x, before.y, before.h, before.damage);
     assert_eq!(vehicle.can_return_right(graph), displaced);
+    if vehicle.support.level == Some(1) {
+        assert!(vehicle.can_resume_on_bridge(graph));
+        vehicle.support.level = Some(2);
+        assert!(!vehicle.can_resume_on_bridge(graph));
+        vehicle = match traffic.rejoin_shared_lane(graph, vehicle, &mut || panic!("wrong deck")) {
+            Ok(()) => panic!("a neighbouring deck must never take this driver"),
+            Err(v) => v,
+        };
+        vehicle.support.level = Some(1);
+        vehicle.support.road_level = Some(0);
+        assert!(!vehicle.can_resume_on_bridge(graph));
+        vehicle.support.road_level = None;
+        vehicle.car.h += 0.2;
+        assert!(!vehicle.can_resume_on_bridge(graph));
+        vehicle.car.h = pose.2;
+    }
     assert!(traffic.rejoin_shared_lane(graph, vehicle, &mut || sample).is_ok());
     let a = &traffic.agents()[0];
     assert_eq!(a.vehicle().id(), *actor);
@@ -410,6 +426,37 @@ fn rejoin_after_contact(driver: &mut StreetDriver, [x, y, h]: [f64; 3], sample: 
     let m = c.external_motion.unwrap();
     assert_eq!((m.owner, m.sequence), (stamp.owner, stamp.sequence));
     assert_eq!((c.x, c.y, c.h, c.damage), pose);
+}
+
+#[test]
+fn actual_held_mini_follows_the_rails_again_on_the_legii_deck() {
+    let edge = "1225419809>299059749>0";
+    let tram = [
+        (-3823.55430, 2416.33131, 0.040855),
+        (-3813.11302, 2416.75813, 0.040855),
+        (-3802.67174, 2417.18494, 0.040855),
+    ];
+    let sample = 0.94;
+    for wet in [0., 1.] {
+        let mut driver = street_driver(TileId(54, 61), edge, "mini", sample);
+        rejoin_after_contact(&mut driver, [-3792.49067, 2417.30227, 0.058572], sample, false);
+        let a = &driver.traffic.agents()[0];
+        assert_eq!(a.route().head().raw().id, edge);
+        let id = a.vehicle().id();
+        let support = &a.vehicle().support;
+        assert_eq!(support.level, Some(1));
+        assert_eq!(support.hint, Some(sop_core::support::Hint::Number(1)));
+        let z = support.height.unwrap();
+        assert!((z - 14.61).abs() < 0.2);
+        // Keep the tram immediately behind the car throughout departure.
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        drive_near_tram_on(driver, tram, sample, usize::MAX, road, |a| {
+            assert_eq!(a.vehicle().id(), id);
+            assert_eq!(a.vehicle().support.level, Some(1));
+            assert!((a.vehicle().support.height.unwrap() - z).abs() < 0.35);
+            a.motion_intent()
+        }, |a| a.vehicle().car.x > -3779.);
+    }
 }
 
 #[test]

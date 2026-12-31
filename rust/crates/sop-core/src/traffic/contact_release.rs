@@ -114,7 +114,46 @@ fn return_lane(graph: &DriveGraph, car: &Car) -> Option<(Arc<DriveEdge>, f64)> {
         .map(|(edge, s, _)| (edge.clone(), s))
 }
 
+// A bridge has its own support even where a second road runs beneath it.
+// Require the whole car on one mapped deck and already aligned inside
+// the lane. This is a return to the controller, never a reversal or a
+// transfer over a ramp or to the ground graph.
+fn bridge_lane(graph: &DriveGraph, vehicle: &CityVehicle) -> Option<(Arc<DriveEdge>, f64)> {
+    let c = &vehicle.car;
+    let support = &vehicle.support;
+    let level = support.level?;
+    if level <= 0 || !support.height.is_some_and(f64::is_finite)
+        || support.overboard.is_some() || support.road_level.is_some_and(|z| z != level)
+    {
+        return None;
+    }
+    let body = c.dimensions();
+    graph.edges().iter().filter_map(|edge| {
+        let raw = edge.raw();
+        if edge.refs() == 0 || !raw.bridge || raw.tunnel || raw.deck.is_none()
+            || !edge.allows_ordinary(false)
+        {
+            return None;
+        }
+        let path = edge.path();
+        let p = project(path, c.x, c.y, 0., path.length());
+        let half = 0.5 * body.length;
+        if p.d > 0.75 || p.s < half + 1. || p.s + half + 1. > path.length() {
+            return None;
+        }
+        let aligned = [p.s - half, p.s, p.s + half].into_iter().all(|s| {
+            level_on_lane(edge, s) == Some(level) && (path.at(s).ang - c.h).cos() > 0.994
+        });
+        aligned.then_some((edge, p.s, p.d))
+    }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(edge, s, _)| (edge.clone(), s))
+}
+
 impl CityVehicle {
+    pub fn can_resume_on_bridge(&self, graph: &DriveGraph) -> bool {
+        self.car.four_wheel().is_some_and(|p| p.class.ordinary() && p.class != FourWheelClass::Taxi)
+            && bridge_lane(graph, self).is_some()
+    }
+
     /// An opposing tram may only prompt a return away from its own track.
     pub fn can_return_right(&self, graph: &DriveGraph) -> bool {
         return_lane(graph, &self.car).is_some_and(|(edge, _)| {
@@ -147,8 +186,16 @@ impl Traffic {
         {
             return Err(vehicle);
         }
-        let Some((edge, station)) = return_lane(graph, c) else {
+        let level = vehicle.support.level.or(vehicle.support.road_level).unwrap_or(0);
+        let lane = if level > 0 { bridge_lane(graph, &vehicle) }
+            else if level == 0 { return_lane(graph, c) } else { None };
+        let Some((edge, station)) = lane else {
             return Err(vehicle);
+        };
+        let hint = if level > 0 {
+            crate::network::road_hint(&edge, station)
+        } else {
+            crate::support::Hint::Kind(crate::support::Kind::Ground)
         };
         let p = edge.path().at(station);
         let offset = (c.x - p.x) * p.ang.sin() - (c.y - p.y) * p.ang.cos();
@@ -163,7 +210,7 @@ impl Traffic {
         // priority and crossing reservations apply from tick one.
         vehicle.car.remove_source_loose();
         vehicle.cabin = CabinProvenance::Unknown;
-        vehicle.support.hint = Some(crate::support::Hint::Kind(crate::support::Kind::Ground));
+        vehicle.support.hint = Some(hint);
         self.agents.push(Agent {
             vehicle, route, speed: 0., cruise: 1., stuck: 0., jam: 0., ignore: 0.,
             off: offset, off_v: Some(0.), notice: None, controller: Default::default(),
