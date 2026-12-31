@@ -355,7 +355,9 @@ try{
        }
        props.bins=(p.poses??[]).filter(v=>v.detached);
        roadObjects.push({clock:seenClock,props});
-       if(roadObjects.length>4)roadObjects.shift();
+       // A free fall reaches the contact sweep limit after about 29 s.
+       // Retain a minute so the last grounded poses survive the failure.
+       if(roadObjects.length>11)roadObjects.shift();
      }
    }
    if(s.game){
