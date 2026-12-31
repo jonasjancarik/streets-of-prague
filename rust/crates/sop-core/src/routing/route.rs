@@ -355,7 +355,7 @@ impl Route {
     fn append_turn(&mut self,e:Arc<DriveEdge>,f:Arc<DriveEdge>)->Result<(),NetworkError>{
         let trim = junction_trim(&e, &f, self.options.main);
         let last = self.legs.back().unwrap();
-        let to = last.s0.max(e.path().length() - trim);
+        let (to, trim) = junction_extent(e.path(), f.path(), trim, last.s0);
         let a = e.path().at(to);
         // A short central link can leave the exit lane a road width
         // to the side. Give a through driver space on the long outgoing

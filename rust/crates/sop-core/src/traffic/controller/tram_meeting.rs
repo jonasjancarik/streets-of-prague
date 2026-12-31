@@ -54,8 +54,10 @@ pub(super) fn avoid_closed_exit(
         // rounded connector actually used by Route, then the part of the
         // exit needed to clear the rails. A wreck near the centre can
         // obstruct a left turn while leaving the right completely clear.
-        let trim = junction_trim(on, e, false);
-        let from = on.path().at(on.path().length() - trim);
+        let (end, trim) = crate::network::junction_extent(
+            on.path(), e.path(), junction_trim(on, e, false), legs[0].start(),
+        );
+        let from = on.path().at(end);
         let start = e.path().at(trim);
         let mut points = [[0.; 2]; JUNCTION_POINTS];
         let curve = junction_samples(from, start, &mut points);
@@ -89,11 +91,13 @@ pub(super) fn avoid_closed_exit(
         {
             return false;
         }
-        let trim = junction_trim(on, e, false);
+        let (end, trim) = crate::network::junction_extent(
+            on.path(), e.path(), junction_trim(on, e, false), legs[0].start(),
+        );
         let angle = turn_of(heading, e.path().at(trim).ang);
         let onward = graph.outgoing(&e.raw().v);
         (-1.9..=-0.3).contains(&angle)
-            && on.path().length() - trim - a.route.station() >= dims.length / 2. + 1.
+            && end - a.route.station() >= dims.length / 2. + 1.
             && onward.len() <= graph.budget().limits().candidates
             && onward.iter().any(|f| f.refs() != 0 && Some(f.serial()) != e.twin()
                 && f.allows_ordinary(false) && !graph.turns_on_rails(f))

@@ -207,7 +207,22 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
             let dims = c.dimensions();
             [dims.length, dims.width]
         });
-        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus, car)
+        let s = physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus, car);
+        // A connector shorter than the bus overhang can disappear
+        // inside a turn together with its short exit lane. Test the
+        // actual exit axis, not the tangent of an intermediate sample.
+        if let Some(bus) = bus
+            && s == head.end() && head.edge().is_some()
+            && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
+            && next.end() - next.start() <= 2.
+            && let Some(exit) = a.route.legs().get(2)
+            && exit.edge().is_some() && exit.end() - exit.start() <= 2.
+            && bus.spans_exit([x, y], c.h, exit.path().at(exit.end()), on_leg(head, x, y).d)
+        {
+            s + (next.end() - next.start()) + (exit.end() - exit.start())
+        } else {
+            s
+        }
     } else {
         let p = on_leg(head, x, y);
         if !p.d.is_finite() {

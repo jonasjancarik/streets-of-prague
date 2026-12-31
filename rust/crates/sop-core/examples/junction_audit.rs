@@ -2,7 +2,7 @@
 //! Read-only check of the lane connections in a tiled survey. These are
 //! geometrically possible neighbours, before route preferences and bans.
 use serde::Deserialize;
-use sop_core::network::{DriveGraph, PathPoint, Polyline, RawStreetEdge, junction_curve, turn_of};
+use sop_core::network::{DriveGraph, PathPoint, Polyline, RawStreetEdge, junction_curve, junction_extent, turn_of};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -28,6 +28,7 @@ struct Lane {
 struct Count {
     sampled: usize,
     sharp: usize,
+    shifted: usize,
     offset: usize,
     forward: usize,
     reversed_entry: usize,
@@ -111,7 +112,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             for (cap, count) in [7_f64, 11.].into_iter().zip(&mut counts) {
                 let trim = cap.min(e.path.length() / 3.).min(f.path.length() / 3.);
-                count.check(e.path.at(e.path.length() - trim), f.path.at(trim), id, name);
+                let (end, start) = junction_extent(&e.path, &f.path, trim, 0.);
+                count.shifted += usize::from(end < e.path.length() - trim || start > trim);
+                count.check(e.path.at(end), f.path.at(start), id, name);
             }
         }
     }

@@ -80,12 +80,42 @@ fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
 }
 
 #[test]
+fn an_offset_turn_borrows_space_only_on_the_reversing_end() {
+    // The short approach runs four metres past the other lane,
+    // as at the turns at both ends of most Legií.
+    let lane = Polyline::new(vec![[0., -5.], [0., 4.]]).unwrap();
+    let exit = Polyline::new(vec![[0., 0.], [10., 0.]]).unwrap();
+    let rev = |p: &Polyline| Polyline::new(p.pts().iter().rev().copied().collect()).unwrap();
+    for (a, b) in [(lane.clone(), exit.clone()), (rev(&exit), rev(&lane))] {
+        let (end, start) = junction_extent(&a, &b, 3., 0.);
+        assert!((end == a.length() - 3.) ^ (start == 3.));
+        assert!(end >= a.length() / 3. + 0.25);
+        assert!(start <= b.length() * (2. / 3.) - 0.25);
+        let (from, to) = (a.at(end), b.at(start));
+        let turn = junction_curve(from, to).unwrap();
+        for w in turn.pts().windows(2) {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            assert!(dx * from.ang.cos() + dy * from.ang.sin() > 0.);
+            assert!(dx * to.ang.cos() + dy * to.ang.sin() > 0.);
+        }
+    }
+    // Never cut back across the preceding junction. Do not invent a
+    // new link if two adjacent curves already consume all the space.
+    assert_eq!(junction_extent(&lane, &exit, 3., 5.9), (6., 3.));
+}
+
+#[test]
 fn the_motol_ramp_does_not_double_back_at_either_end() {
     // At a shallow junction the tangent intersection lies six metres
     // beyond the exit. Check forward progress in both directions.
     let a = PathPoint { x: -9325.533, y: 953.579, ang: -1.449 };
     let b = PathPoint { x: -9320.875, y: 932.147, ang: -1.793 };
     let back = |p: PathPoint| PathPoint { ang: p.ang + std::f64::consts::PI, ..p };
+    let rev = junction_curve(back(b), back(a)).unwrap();
+    let fwd = junction_curve(a, b).unwrap();
+    for (p, q) in fwd.pts().iter().zip(rev.pts().iter().rev()) {
+        assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-8);
+    }
     for (from, to) in [(a, b), (back(b), back(a))] {
         let path = junction_curve(from, to).unwrap();
         assert_eq!(path.pts()[0], [from.x, from.y]);
