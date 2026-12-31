@@ -305,6 +305,37 @@ fn line9_projects_rails_and_beds_inside_the_native_budget() -> anyhow::Result<()
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn olsanska_crossing_sign_stays_clear_of_both_roads() -> anyhow::Result<()> {
+    let city = City::open()?;
+    let (path, _, end) = city.line9()?;
+    let south = city.tile(TileId(69, 62))?;
+    let north = city.tile(TileId(69, 63))?;
+    let poles = south.world.traffic_signs.get().unwrap().worker();
+    // The sign worker groups plates by the original float coordinates.
+    // Keep the give-way sign, its orientation and its physical post.
+    let origin = f64::from(91.9_f32) * 1e5 + f64::from(2676.6_f32);
+    let (part, plate) = poles.traffic.as_ref().unwrap().posts.iter().enumerate()
+        .find(|(_, p)| p.from.contains(&origin)).expect("give way at Olšanská");
+    assert!(!plate.wall && plate.signs.contains(&4));
+    assert!((plate.angle - 178_f64.to_radians()).abs() < 1e-6);
+    let pole = poles.posts.iter().find(|p| p.mesh == 0 && p.part == part as i32).unwrap();
+    assert!((pole.x - 89.11677).hypot(pole.y - 2675.69664) < 0.02);
+    assert!(project(&path, pole.x, pole.y, 0., end).d > 2.2);
+    // The old post was four metres into the next tile, on the sett
+    // crossing. Its owner could not see that road.
+    let old = [89.43087, 2684.69116];
+    assert_eq!(south.world.road_at(old[0], old[1]), None);
+    assert_eq!(north.world.road_at(old[0], old[1]), Some(true));
+    for tile in [south, north] {
+        for p in &tile.world.traffic_signs.get().unwrap().worker().posts {
+            assert!((p.x - old[0]).hypot(p.y - old[1]) > 1., "{p:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn both_line9_tracks_are_continuous_and_clear() -> anyhow::Result<()> {
     let city = City::open()?;
     let index = &city.index;

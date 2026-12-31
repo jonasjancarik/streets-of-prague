@@ -125,6 +125,12 @@ impl sign::Environment for Environment<'_> {
         blocked(&self.outlines, [x, y], |n| Self::charge(&mut self.work, n))
             .map_err(|_| sign::ProviderError::Limit)
     }
+    fn covers_relocation(&self, x: f64, y: f64) -> bool {
+        // The polygon lists stop at the edge of this streaming tile.
+        // A miss across that edge does not establish a clear verge.
+        let [west, south, east, north] = self.world.bounds;
+        x >= west && y >= south && x < east && y < north
+    }
     fn on_tracks(&mut self, x: f64, y: f64) -> std::result::Result<bool, sign::ProviderError> {
         // Half a car, the edge of a sign and clearance for the swept
         // corners on curves. Test the final post, before grouping and

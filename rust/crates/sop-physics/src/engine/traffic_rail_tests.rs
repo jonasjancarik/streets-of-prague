@@ -3081,6 +3081,65 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
 }
 
 #[test]
+fn actual_olsanska_hatch_clears_the_relocated_sign() {
+    for wet in [0., 1.] {
+        for handoff in [0, 290, 315, 345, 390, 435, 460] {
+            olsanska_sign_pass(handoff, wet);
+        }
+    }
+}
+
+fn olsanska_sign_pass(handoff: usize, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let south = TileId(69, 62);
+    let mut draws = [0.35, 0.66, 0.5].into_iter();
+    let mut driver = spawn_with_neighbours(
+        TileId(69, 63), &[south], "1134588980>25972980>0",
+        SpawnKind::Explicit("hatch".into()), &mut || draws.next().unwrap_or(0.5), false,
+    );
+    let tile = driver.world.clone();
+    let south = install_neighbour(&mut driver.scene, south);
+    let world = &RoadTiles([&tile, &south]);
+    driver._roads.record_shared_lanes(world);
+    let route = driver.traffic.agents()[0].route();
+    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "25972980>25973017>0");
+    let StreetDriver { mut scene, graph, mut traffic, actor, input, .. } = driver;
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let mut clearance = [f64::INFINITY; 2];
+    // Compare the entire hatchback against a 10 cm post allowance.
+    // The map test checks the actual old and new mounting points.
+    for frame in 0..850 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.5, None);
+        let c = &traffic.agents()[0].vehicle().car;
+        let (s, f) = c.h.sin_cos();
+        let d = c.dimensions();
+        for (min, [x, y]) in clearance.iter_mut().zip([[89.43087, 2684.69116], [89.11677, 2675.69664]]) {
+            let (dx, dy) = (x - c.x, y - c.y);
+            let along = (dx * f + dy * s).abs() - d.length * 0.5;
+            let side = (dy * f - dx * s).abs() - d.width * 0.5;
+            *min = min.min(along.max(0.).hypot(side.max(0.)) - 0.1);
+        }
+        assert_eq!(c.damage, 0.);
+        assert!(clearance[1] > 1.75, "frame={frame} handoff={handoff} wet={wet} {clearance:?}");
+        if c.y < 2673. {
+            if handoff == 345 && wet == 0. {
+                // In this handoff the original post was inside the body.
+                assert!(clearance[0] < -0.09);
+            }
+            return;
+        }
+    }
+    panic!("failed to exit the crossing, handoff={handoff} wet={wet}");
+}
+
+#[test]
 fn actual_olsanske_bus_turns_between_the_two_tram_routes() {
     use sop_core::{
         traffic::{MotionIntent, rail_crossing::{Corridor, RAIL_MARGIN, reposition::PullAside}},

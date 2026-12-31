@@ -1430,6 +1430,19 @@ turnouts at Motol depot. It also checks separately projected track beds on
 older maps. Maps with `bed_gravel` draw the ballast in the road surface.
 Use the full working to check moving traffic and passenger exchanges.
 
+At Olšanská a give-way sign at the edge of tile `69_62` moved eight
+metres across the tracks. The old search mistook empty results outside
+its clipped road polygons for a free verge. A hatchback caught the
+post on the paved crossing in `69_63` and held the 08:05 tram for 247 s.
+The original post was already 2.23 m from the tram centre line, so
+checking the tram's width alone could not catch the error.
+
+When moving posts away from rails, require road, wall and ground
+coverage at the destination. Also check up to two metres along the
+kerb in the other direction. Keep the sign's original orientation.
+The two-tile test checks the give-way plate and its physical post,
+the old position on the road and clearance on the new side of the tracks.
+
 Set `SOP_PRAGUE_DATA` to the native `praha_now` directory containing
 `index.json`, `lines.json` and `tiles/`. The sign check requires assembled
 parking data (`technicalLots`) on tiles with surveyed parking. A web map
