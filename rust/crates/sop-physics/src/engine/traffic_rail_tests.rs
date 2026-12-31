@@ -657,6 +657,108 @@ fn gap_to_section(c: &sop_core::driving::Car, (x, y, h): (f64, f64, f64)) -> f64
 }
 
 #[test]
+fn actual_ae_avoids_the_crossing_post_when_turning_into_opletalova() {
+    for wet in [0., 1.] {
+        for limit in [9., 2., 1., 0.6] {
+            ae_opletalova(wet, limit, &[]);
+            ae_opletalova(wet, limit, &[2951., 2953., 2955.]);
+        }
+    }
+}
+
+// Same AE approach as the opposite tram test. Here the road is
+// clear. The bus can turn at once or restart with its rear still on
+// the two-metre connector. Follow it beyond both crossing posts.
+fn ae_opletalova(wet: f64, limit: f64, holds: &[f64]) {
+    let speed = 6.2;
+    let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
+        TileId(60, 64), "AE", "Náměstí Republiky", |graph, line| {
+            let edge = graph.edges().iter().find(|e| e.raw().id == "25655180>8346382207>0").unwrap();
+            sop_core::buses::Start { line, edge: edge.clone(), station: 6.5, along: 464.5 }
+        },
+    );
+    let world = world.as_ref();
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+    (c.vx, c.vy) = (speed * c.h.cos(), speed * c.h.sin());
+    traffic.track_support(world).unwrap();
+    let input = actors::Inputs::default();
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut closest = f64::INFINITY;
+    let mut kerb = f64::INFINITY;
+    let mut done = 0;
+    let mut brake_until = 0;
+    for frame in 0..4800 {
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        if frame > brake_until && holds.get(done).is_some_and(|&y| c.y >= y) {
+            brake_until = frame + 100;
+            done += 1;
+        }
+        let mut request = a.motion_intent();
+        if c.x > -2226. && request.speed > limit {
+            request.speed = limit;
+            request.braking = true;
+        }
+        if frame < brake_until {
+            request.speed = 0.;
+            request.braking = true;
+        }
+        step_driver_on(&mut scene, &mut traffic, bus, world, &input, request, road);
+        let mut source = ControllerInputs {
+            near: &mut |_, _, _| Ok(()), parked_cars: None, external_cars: &[],
+            emergencies: &[], signals: SignalProvider::Street {
+                lights: None, rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic.update_guarded_with_external(
+            &graph, DT, &mut source, &mut || 0.5, &mut |_| true,
+            &mut |a| a.vehicle().id() == bus,
+        ).unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        let (s, f) = c.h.sin_cos();
+        let d = c.dimensions();
+        for (x, y) in [(-2201.60673, 2959.89399), (-2211.43919, 2967.15089)] {
+            let (dx, dy) = (x - c.x, y - c.y);
+            let along = (dx * f + dy * s).abs() - d.length * 0.5;
+            let side = (dy * f - dx * s).abs() - d.width * 0.5;
+            closest = closest.min(along.max(0.).hypot(side.max(0.)) - 0.5);
+        }
+        // Check the outer corners, axles and centre as the bus leaves
+        // the junction. Passing a sign on the pavement is not an exit.
+        let axles = c.four_wheel().unwrap().axles;
+        let half = d.length * 0.5;
+        for part in [-half, axles.rear, 0., axles.front, half] {
+            let x = c.x + f * part + s * d.width * 0.5;
+            let y = c.y + s * part - f * d.width * 0.5;
+            if y > 2955. {
+                for step in 0..=20 {
+                    let gap = f64::from(step) / 40.;
+                    if world.road_at(x + s * gap, y - f * gap) != Some(true) {
+                        kerb = kerb.min(gap - 0.025);
+                        break;
+                    }
+                }
+            }
+        }
+        drain(&mut scene);
+        if c.y > 2977. {
+            eprintln!("Opletalova wet {wet} limit {limit} stops {done} post {closest:.3} kerb {kerb:.3}");
+            assert_eq!(done, holds.len());
+            assert!(closest > 0.80 && kerb >= 0.);
+            assert_eq!(a.route().head().raw().id, "5066391877>12534792700>0");
+            return;
+        }
+        traffic.track_support(world).unwrap();
+    }
+    panic!("AE did not finish turning into Opletalova");
+}
+
+#[test]
 fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
     use sop_core::{network::Polyline, traffic::{Obstacle, ObstacleKind, rail_crossing::left_turn}, trams::STEP};
     // The front reached 23189.10 m at 4.93 m/s when first observed

@@ -1696,7 +1696,23 @@ In the test the tram continues around the bend at 5 m/s or accelerates
 out of Hlavní nádraží. Before the change the projected bodies overlapped
 by 1.62 m in the dry, constant-speed case. With the new check the bus
 waits for all three sections and completes the turn. The minimum
-separation was 0.94 m dry and 0.70 m wet with both approaches.
+separation was 0.74 m dry and 0.47 m wet with both approaches.
+
+One connector at the exit is shorter than two metres and its last
+tangent points back towards the junction. The rear reference of a long
+bus could stay on that bend with the steering target already behind
+the driver. The controller now compares the end of the next short link
+when the rear overhang still spans that end. The exit must face the
+right way and be closer laterally. Only the route reference advances.
+The driver looks across the short link on approach and keeps a full
+wheelbase of preview while straightening on a narrow two-way exit.
+
+The separate test without an oncoming tram follows the bus past both
+crossing posts and onto the next street segment. The 16 approaches
+cover dry and wet roads, four speed limits and either zero or three
+stops on the bend. The minimum clearance to the posts was 0.92 m.
+The outer corners and side at both axles and at the centre stayed on
+the road. At a crawl the front corner came within 25 mm of the kerb.
 
 On most Legií a stopped mini with a seated driver had all four tyres on
 the correct bridge deck. Previously only a ground-level driver could

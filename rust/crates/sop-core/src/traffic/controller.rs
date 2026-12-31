@@ -30,10 +30,13 @@ fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Opti
         }
         let across = if edge.raw().oneway && edge.raw().lanes.unwrap_or(1.) >= 2. {
             0.
-        } else if edge.two_way() && edge.width() >= 12. && edge.raw().source_lane.is_some() {
-            // The outgoing path runs beyond the centre of a wide
-            // two-way street. Look past that offset to start steering
-            // before the nose enters the oncoming lanes.
+        } else if edge.two_way() && ((edge.width() >= 12. && edge.raw().source_lane.is_some())
+            || (edge.width() >= 6. && edge.path().length() < front
+                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.9))
+        {
+            // A short exit link can be shorter than the wheelbase.
+            // Look past the lane offset before the nose reaches the
+            // opposite kerb, even if the lane is built from road width.
             edge.relative_at(leg.start()).clamp(0., 3.5)
         } else {
             return None;
@@ -1848,6 +1851,14 @@ fn step(
             let front = preview + length * 0.5;
             if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed) {
                 sight
+            } else if let Some(reference) = heavy_reference
+                && a.route.legs()[0].edge().is_some_and(|e| e.two_way() && e.width() <= 8.)
+                && turn_of(c.h, p.ang) > 0.16
+            {
+                // The rear reference can reach a narrow exit while the
+                // bus is still straightening after a left turn. Keep the
+                // target at least as far as the front of the route chord.
+                preview.max(reference.wheelbase)
             } else {
                 let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
                 preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
