@@ -182,11 +182,10 @@ impl CityVehicleOwner {
 // flank of a rigid body with the surveyed carriageway at the exit.
 // A long street may have a very short throat (Národní to Mikulandská).
 fn too_tight(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> bool {
-    if !to.raw().oneway {
-        return false;
-    }
-    let trim = junction_trim(from, to, false);
-    let a = from.path().at(from.path().length() - trim);
+    let (end, trim) = crate::network::junction_extent(
+        from.path(), to.path(), junction_trim(from, to, false), 0.,
+    );
+    let a = from.path().at(end);
     let b = to.path().at(trim);
     let turn = turn_of(a.ang, b.ang);
     if turn.abs() < 1.1 {
@@ -210,9 +209,7 @@ fn collection_turn(
     chosen: Arc<DriveEdge>,
     options: &[Arc<DriveEdge>],
 ) -> Arc<DriveEdge> {
-    if options.len() < 2 || !chosen.raw().oneway && !graph.turns_on_rails(&chosen)
-        && !crate::network::folds_back(from, &chosen)
-    {
+    if options.len() < 2 {
         return chosen;
     }
     let Some(body) = crate::vehicle::saved_body_dimensions("garbage") else {
@@ -236,8 +233,13 @@ fn collection_turn(
         }
         let mut next = graph.outgoing(&e.raw().v).iter().filter(|x| allowed(x));
         let Some(f) = next.next() else { return false };
-        next.next().is_none()
-            && e.path().length() - junction_trim(from, e, false) - junction_trim(e, f, false) < body[0]
+        let (_, start) = crate::network::junction_extent(
+            from.path(), e.path(), junction_trim(from, e, false), 0.,
+        );
+        let (end, _) = crate::network::junction_extent(
+            e.path(), f.path(), junction_trim(e, f, false), start,
+        );
+        next.next().is_none() && end - start < body[0]
             && too_tight(e, f, body)
     };
     // A forced U-turn across a tram platform is worse than a narrow

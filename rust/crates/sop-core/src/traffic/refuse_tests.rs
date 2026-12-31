@@ -12,25 +12,32 @@ fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
     };
     let right = [120., -8.];
     let back = [112., -5.7]; // Táboritská at the end of the divided road
-    for (end, width, exit, expected) in [
-        (back, 10., Some("residential"), "4>6"),
-        (back, 10., None, "4>5"),
-        (right, 3.75, Some("residential"), "4>6"),
-        (right, 6., Some("residential"), "4>5"),
-        (right, 3.75, Some("busway"), "4>5"),
-        (right, 3.75, None, "4>5"),
+    for (end, width, oneway, exit, expected) in [
+        (back, 10., true, Some("residential"), "4>6"),
+        (back, 10., true, None, "4>5"),
+        (right, 3.75, true, Some("residential"), "4>6"),
+        (right, 6., true, Some("residential"), "4>5"),
+        (right, 3.75, true, Some("busway"), "4>5"),
+        (right, 3.75, true, None, "4>5"),
+        // A narrow two-way street can have just a single traffic
+        // lane between the kerbs, as at Malostranské nábřeží.
+        (right, 3.75, false, Some("residential"), "4>6"),
+        (right, 6., false, Some("residential"), "4>5"),
+        (right, 3.75, false, None, "4>5"),
         // A long block does not make the entrance wider. With a
         // shallower turn the original draw remains feasible.
-        ([120., -100.], 3.75, Some("residential"), "4>6"),
-        ([120., -100.], 4.5, Some("residential"), "4>5"),
-        ([180., -80.], 3.75, Some("residential"), "4>5"),
-        ([120., -100.], 3.75, Some("busway"), "4>5"),
-        ([120., -100.], 3.75, None, "4>5"),
+        ([120., -100.], 3.75, true, Some("residential"), "4>6"),
+        ([120., -100.], 4.5, true, Some("residential"), "4>5"),
+        ([180., -80.], 3.75, true, Some("residential"), "4>5"),
+        ([120., -100.], 3.75, true, Some("busway"), "4>5"),
+        ([120., -100.], 3.75, true, None, "4>5"),
     ] {
         let mut roads: Vec<_> = (0..4).map(|i| {
             edge(i, i + 1, [((i + 1) * 30) as f64, 0.], 5., "residential")
         }).collect();
-        roads.push(edge(4, 5, end, width, "residential"));
+        let mut turn = edge(4, 5, end, width, "residential");
+        turn.oneway = oneway;
+        roads.push(turn);
         if let Some(hw) = exit {
             roads.push(edge(4, 6, [150., 0.], 5., hw));
         }
