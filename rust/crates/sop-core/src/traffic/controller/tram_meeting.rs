@@ -85,7 +85,7 @@ pub(super) fn avoid_closed_exit(
     let open = exits.iter().find(|e| {
         if e.serial() == into.serial() || Some(e.serial()) == on.twin() || e.refs() == 0
             || e.meets() || !e.allows_ordinary(false) || e.path().length() < dims.length + 14.
-            || e.raw().bridge || e.raw().tunnel
+            || e.raw().bridge || e.raw().tunnel || crate::network::folds_back(on, e)
         {
             return false;
         }

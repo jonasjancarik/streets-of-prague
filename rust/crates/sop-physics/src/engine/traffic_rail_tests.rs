@@ -706,6 +706,53 @@ fn gap_to_section(c: &sop_core::driving::Car, (x, y, h): (f64, f64, f64)) -> f64
 }
 
 #[test]
+fn actual_opletalova_short_link_avoids_the_backwards_connector() {
+    // At the bottom of Opletalova the approach ends nearly five metres
+    // past the beginning of the turning lane on Senovážné náměstí.
+    // The van used to loop across the rails and strand the AE bus.
+    for wet in [0., 1.] {
+        for (kind, body) in [("van", 0.62), ("sedan", 0.3)] {
+            let mut draws = [0.35, body, 0.08].into_iter();
+            let StreetDriver { mut scene, mut graph, _roads, mut traffic, world, actor, input } =
+                spawn_driver_by(TileId(60, 64), "12534792700>5066391877>0",
+                    sop_core::traffic::SpawnKind::Ordinary, &mut || draws.next().unwrap_or(0.05));
+            let next = install_neighbour(&mut scene, TileId(60, 63));
+            let bytes = ready(bus_files().read("tiles/60_63.json")).unwrap();
+            let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let _south = graph.add_batch(serde_json::from_value(raw["drive"].clone()).unwrap()).unwrap();
+            let world = world.as_ref();
+            _roads.record_shared_lanes(world);
+            assert_eq!(traffic.agents()[0].vehicle().car.four_wheel().unwrap().class.body_key(), kind);
+            let legs = traffic.agents()[0].route().legs();
+            let link = legs[4].edge().unwrap();
+            assert_eq!(link.raw().id, "4704898275>25655177>0");
+            // Keep the full graph available to explicit routes.
+            let turn = graph.next_edge(link, 0.05, false, false).unwrap().unwrap();
+            assert_eq!(turn.raw().id, "25655177>8346382207>0");
+            let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+            for _ in 0..1800 {
+                let c = &traffic.agents()[0].vehicle().car;
+                let world = if world.ready(c.x, c.y) { world } else { next.as_ref() };
+                traffic.track_support(world).unwrap();
+                let cmd = traffic.agents()[0].motion_intent();
+                step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
+                update_lone_driver(&mut traffic, &graph, actor, world, &mut || 0.05);
+                drain(&mut scene);
+                let c = &traffic.agents()[0].vehicle().car;
+                assert_eq!(c.damage, 0., "{kind} wet={wet} x={} y={}", c.x,c.y);
+                assert!(c.external_motion.unwrap().up > 0.98);
+                if c.y < 2905. { break; }
+            }
+            let a = &traffic.agents()[0];
+            let c = &a.vehicle().car;
+            eprintln!("Opletalova {kind} wet={wet} x={:.2} y={:.2} v={:.1}", c.x,c.y,c.speed());
+            assert_eq!(a.route().head().raw().id, "9335809676>1166042444>0");
+            assert!(c.y < 2905. && c.speed() > 2.);
+        }
+    }
+}
+
+#[test]
 fn actual_ae_avoids_the_crossing_post_when_turning_into_opletalova() {
     for wet in [0., 1.] {
         for limit in [9., 2., 1., 0.6] {
@@ -2184,12 +2231,12 @@ fn install_neighbour(scene: &mut Scene, id: TileId) -> Arc<sop_world::bounded::W
     let files = bus_files();
     let index = scene.map.clone();
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    // Match the native street cache, including dense city-centre tiles.
     let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
         .build_r1(index, Some(context), None, || false).unwrap();
-    let cooked = Cooked::prepare(
-        tile.physics.as_ref().unwrap().as_ref().unwrap(),
-        CookLimits::default(), || false,
-    ).unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::for_source(source), || false).unwrap();
     let ticket = Ticket { tile: id, generation: 1 };
     scene.expect(1, ticket).unwrap();
     scene.install(1, ticket, cooked).unwrap();

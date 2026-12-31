@@ -210,7 +210,9 @@ fn collection_turn(
     chosen: Arc<DriveEdge>,
     options: &[Arc<DriveEdge>],
 ) -> Arc<DriveEdge> {
-    if options.len() < 2 || !chosen.raw().oneway && !graph.turns_on_rails(&chosen) {
+    if options.len() < 2 || !chosen.raw().oneway && !graph.turns_on_rails(&chosen)
+        && !crate::network::folds_back(from, &chosen)
+    {
         return chosen;
     }
     let Some(body) = crate::vehicle::saved_body_dimensions("garbage") else {
@@ -221,7 +223,9 @@ fn collection_turn(
         e.allows_ordinary(false) && crate::refuse::street(&r.hw, r.bridge, r.tunnel)
     };
     let impractical = |e: &DriveEdge| {
-        if too_tight(from, e, body) || from.raw().oneway && turning_loop(from, e) {
+        if crate::network::folds_back(from, e) || too_tight(from, e, body)
+            || from.raw().oneway && turning_loop(from, e)
+        {
             return true;
         }
         // On a short median link the rear may still be in the first

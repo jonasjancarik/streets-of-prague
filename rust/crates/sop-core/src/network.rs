@@ -419,6 +419,18 @@ pub(crate) const JUNCTION_POINTS: usize = 29;
 const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
 
+/// On offset streets a very short link can end beyond the far lane.
+/// If both tangents point back through their own lanes by more than
+/// a metre, following the connector would require two reversals.
+pub(crate) fn folds_back(from: &DriveEdge, to: &DriveEdge) -> bool {
+    let trim = junction_trim(from, to, false);
+    let a = from.path().at(from.path().length() - trim);
+    let b = to.path().at(trim);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let behind = |angle: f64| dx * angle.cos() + dy * angle.sin() < -1.;
+    behind(a.ang) && behind(b.ang)
+}
+
 // Use the headings of the actual junction connector. The untrimmed
 // ends of a divided road can make a turning loop look like a bend.
 pub(crate) fn turning_loop(from: &DriveEdge, to: &DriveEdge) -> bool {

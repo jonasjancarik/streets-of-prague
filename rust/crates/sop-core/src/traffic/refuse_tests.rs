@@ -49,6 +49,36 @@ fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
 }
 
 #[test]
+fn short_offset_connector_keeps_only_usable_local_alternatives() {
+    // At Opletalova the approach between the two junction nodes is only
+    // 1.24 m. The trimmed right turn points behind both road tangents.
+    let road = |a: i32, b: i32, hw: &str, from: [f64; 2], to: [f64; 2]| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+            "hw":hw, "lanes":1, "oneway":true, "width":6., "pts":[from,to]
+        })).unwrap()
+    };
+    for (alternative, selected) in [(None, "1>2"), (Some("busway"), "1>2"), (Some("residential"), "1>3")] {
+        let mut edges = vec![
+            road(0, 1, "tertiary", [-2217.82, 2953.94], [-2218.39, 2952.84]),
+            road(1, 2, "residential", [-2212.82, 2956.11], [-2242.97, 2955.27]),
+        ];
+        if let Some(hw) = alternative {
+            edges.push(road(1, 3, hw, [-2210.37, 2946.69], [-2235.52, 2923.71]));
+        }
+        let mut g = DriveGraph::default();
+        let tile = g.add_batch(edges).unwrap();
+        let head = &tile.edges()[0];
+        assert!(crate::network::folds_back(head, &tile.edges()[1]));
+        let next = |lean| g.next_edge(head, 0.01, false, lean).unwrap().unwrap();
+        assert_eq!(next(false).raw().id, "1>2");
+        assert_eq!(next(true).raw().id, selected);
+        let route = refuse::new_route(&g, head.clone(), 0., &mut || 0.01).unwrap();
+        assert_eq!(route.legs()[2].edge().unwrap().raw().id, selected);
+    }
+}
+
+#[test]
 fn collection_round_checks_the_shared_return_lane_when_extending() {
     struct Track;
     impl crate::play::Ground for Track {

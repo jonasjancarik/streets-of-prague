@@ -1805,6 +1805,17 @@ normal controller and physics. The dry and wet tests include a van,
 pickup and sedan, plus mirrored cases for wrong headings, excessive
 distance and links longer than the vehicle.
 
+At Senovážné náměstí a van had left its turn through the middle of
+Opletalova and was trying to steer back to a point ten metres away.
+The last link between junctions is 1.24 m long. The connector onto
+Senovážné runs backwards by nearly five metres along both lane
+headings. Ambient traffic and collection rounds now prefer a usable
+exit to such a connector. Explicit routes and sole continuations stay
+available. On a short central link with a large lateral offset, allow
+space on the outgoing lane for the through movement. With both
+adjoining tiles loaded, a van and a sedan continued down Opletalova
+at 8.7 m/s without body damage on dry and wet roads.
+
 A driver approaching a left turn across the opposite tram track checks
 the exit for a stopped, detached vehicle on the same level. While still
 on the approach, ordinary drivers and riders without an assigned route

@@ -357,7 +357,22 @@ impl Route {
         let last = self.legs.back().unwrap();
         let to = last.s0.max(e.path().length() - trim);
         let a = e.path().at(to);
-        let b = f.path().at(trim);
+        // A short central link can leave the exit lane a road width
+        // to the side. Give a through driver space on the long outgoing
+        // lane to make that shift, keeping the whole approach intact.
+        let mut b = f.path().at(trim);
+        let mut trim = trim;
+        if self.options.lean && !self.options.main && e.path().length() < 6.
+            && turn_of(a.ang, b.ang).abs() < 0.6
+        {
+            let (s, c) = a.ang.sin_cos();
+            let (x, y) = (b.x - a.x, b.y - a.y);
+            let across = (y*c - x*s).abs();
+            if across > 4. && (x*c + y*s).abs() < 0.5*across {
+                trim = 7_f64.min(f.path().length() / 3.);
+                b = f.path().at(trim);
+            }
+        }
         let turn = turn_of(a.ang, b.ang).abs();
         // Charge actual retained connectors before allocating the new
         // Polyline. The 2 KiB per lane pair covers even the longest bend.

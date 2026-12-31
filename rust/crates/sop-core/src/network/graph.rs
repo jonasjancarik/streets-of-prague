@@ -735,6 +735,9 @@ impl DriveGraph {
             if turn_of(a, f.path().at(0.).ang).abs() > 2.6 {
                 return false;
             }
+            if lean && !main && folds_back(e, f) {
+                return false;
+            }
             if lean && !main && e.raw.oneway && f.raw.oneway
                 && e.raw.name.is_some() && e.raw.name == f.raw.name
             {
