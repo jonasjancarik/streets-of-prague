@@ -416,6 +416,59 @@ fn actual_vodickova_through_traffic_avoids_a_turn_at_the_tram_platform() {
 }
 
 #[test]
+fn actual_senovazne_pair_passes_through_the_surveyed_split() {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(TileId(60, 64), "25655163>25655180>0", "sedan", 0.86);
+    let world = world.as_ref();
+    let edge = graph.edges().iter().find(|e| e.raw().id == "25655177>8346382207>0").unwrap();
+    let sampler = SpawnSampler::new(
+        &graph, vec![edge.clone()], SpawnKind::Explicit("hatch".into()),
+    ).unwrap();
+    let mut random = || 0.35;
+    let SpawnOutcome::Spawned(other) = traffic.spawn(
+        &graph, &sampler, &mut random, &mut |_, _, _| true, &mut |_| true,
+    ).unwrap() else { panic!("second driver") };
+    // Stop the sedan at the turnout. Release it once the hatch has
+    // left the wide carriageway and reached the pair of one-way edges.
+    let mut random = || 0.69;
+    let mut min_gap = f64::INFINITY;
+    for frame in 0..1320 {
+        traffic.track_support(world).unwrap();
+        if frame > 0 {
+            update_pair(&mut traffic, &graph, world, &mut random);
+        }
+        assert_eq!(traffic.agents().len(), 2);
+        let requests: Vec<_> = traffic.agents().iter().map(|a| {
+            let v = a.vehicle();
+            let mut command = a.motion_intent();
+            if v.id() == actor && frame < 708 && v.car.x > -2254. {
+                command.speed = 0.;
+                command.braking = true;
+            }
+            if v.id() == other && frame < 260 {
+                command.speed = 0.;
+                command.braking = true;
+            }
+            (v.id(), Some(driver::Intent::Traffic(command)))
+        }).collect();
+        step_pair(&mut scene, &mut traffic, world, &input, &requests, Default::default());
+        let a = traffic.agents();
+        let c = &a[0].vehicle().car;
+        let car = &a[1].vehicle().car;
+        let gap = body_gap(c, car);
+        min_gap = min_gap.min(gap);
+        assert!(gap > 0., "pair gap {gap} at frame {frame}");
+        assert_eq!((c.damage, car.damage), (0., 0.));
+        if c.x > -2234. && car.x < -2260. {
+            eprintln!("Senovazne pair, closest gap {min_gap:.3} m");
+            return;
+        }
+    }
+    panic!("pair did not clear {min_gap}");
+}
+
+#[test]
 fn actual_garbage_keeps_to_vodickova_at_the_short_palackeho_entrance() {
     let entry = "4747985386>25655303>0";
     let side = "25655303>305304117>0";
@@ -1080,12 +1133,65 @@ fn actual_kinskych_van_gives_the_suv_room_to_clear_the_rails() {
     }
 }
 
+fn update_pair(
+    traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
+) {
+    use sop_core::traffic::{CarKey, Obstacle, ObstacleKind, rail_crossing};
+    let mut cars = Vec::new();
+    for a in traffic.agents() {
+        let v = a.vehicle();
+        let c = &v.car;
+        for u in c.collision_offsets() {
+            cars.push(Obstacle {
+                x: c.x + u * c.h.cos(), y: c.y + u * c.h.sin(), z: v.support.height,
+                r: c.collision_radius(), vx: c.vx, vy: c.vy, kind: ObstacleKind::Car,
+                car_key: Some(CarKey(v.id().encoded())), piece_key: None,
+            });
+        }
+    }
+    let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+        for &o in &cars { buffer.push(o)?; }
+        Ok(())
+    };
+    let mut source = ControllerInputs {
+        near: &mut near, parked_cars: None, external_cars: &[], emergencies: &[],
+        signals: SignalProvider::Street {
+            lights: None, rail_queue: &mut |_, _| Ok(None),
+            rail_aim: &|a, at, tangent, right| {
+                if a.route().head().raw().oneway {
+                    rail_crossing::paired_street(a, at, tangent, right, world)
+                } else {
+                    rail_crossing::queue_line(a, at, tangent, right, world)
+                }
+            },
+        },
+    };
+    traffic.update_guarded_with_external(
+        graph, DT, &mut source, random, &mut |_| true, &mut |_| true,
+    ).unwrap();
+}
+
+fn body_gap(c: &sop_core::driving::Car, car: &sop_core::driving::Car) -> f64 {
+    use sop_core::driving::Car;
+    let mut gap = f64::NEG_INFINITY;
+    for h in [c.h, car.h] {
+        for (u, v) in [(h.cos(), h.sin()), (-h.sin(), h.cos())] {
+            let extent = |a: &Car| {
+                let d = a.dimensions();
+                (d.length * (a.h.cos() * u + a.h.sin() * v).abs()
+                    + d.width * (a.h.cos() * v - a.h.sin() * u).abs())
+                    * 0.5
+            };
+            let distance = ((c.x - car.x) * u + (c.y - car.y) * v).abs();
+            gap = gap.max(distance - extent(c) - extent(car));
+        }
+    }
+    gap
+}
+
 #[test]
 fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
-    use sop_core::{
-        driving::Car,
-        traffic::{CarKey, MotionIntent, Obstacle, ObstacleKind, SpawnKind, SpawnOutcome, SpawnSampler},
-    };
+    use sop_core::traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler};
     let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
         street_driver(TileId(57, 61), "415004424>415004426>0", "hatch", 0.63);
     let world = world.as_ref();
@@ -1121,34 +1227,7 @@ fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
             }
         }
         if frame >= 120 {
-            let mut cars = Vec::new();
-            for a in traffic.agents() {
-                let v = a.vehicle();
-                let c = &v.car;
-                for u in c.collision_offsets() {
-                    cars.push(Obstacle {
-                        x: c.x + u * c.h.cos(), y: c.y + u * c.h.sin(), z: v.support.height,
-                        r: c.collision_radius(), vx: c.vx, vy: c.vy, kind: ObstacleKind::Car,
-                        car_key: Some(CarKey(v.id().encoded())), piece_key: None,
-                    });
-                }
-            }
-            let mut near = |_, _, buffer: &mut ObstacleBuffer| {
-                for &o in &cars { buffer.push(o)?; }
-                Ok(())
-            };
-            let mut source = ControllerInputs {
-                near: &mut near, parked_cars: None, external_cars: &[], emergencies: &[],
-                signals: SignalProvider::Street {
-                    lights: None, rail_queue: &mut |_, _| Ok(None),
-                    rail_aim: &|a, at, tangent, right| {
-                        sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
-                    },
-                },
-            };
-            traffic.update_guarded_with_external(
-                &graph, DT, &mut source, &mut random, &mut |_| true, &mut |_| true,
-            ).unwrap();
+            update_pair(&mut traffic, &graph, world, &mut random);
         }
         assert_eq!(traffic.agents().len(), 2);
         let requests: Vec<_> = traffic.agents().iter().map(|a| {
@@ -1168,19 +1247,7 @@ fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
         let a = traffic.agents();
         let c = &a[0].vehicle().car;
         let car = &a[1].vehicle().car;
-        let mut gap = f64::NEG_INFINITY;
-        for h in [c.h, car.h] {
-            for (u, v) in [(h.cos(), h.sin()), (-h.sin(), h.cos())] {
-                let extent = |a: &Car| {
-                    let d = a.dimensions();
-                    (d.length * (a.h.cos() * u + a.h.sin() * v).abs()
-                        + d.width * (a.h.cos() * v - a.h.sin() * u).abs())
-                        * 0.5
-                };
-                let distance = ((c.x - car.x) * u + (c.y - car.y) * v).abs();
-                gap = gap.max(distance - extent(c) - extent(car));
-            }
-        }
+        let gap = body_gap(c, car);
         assert!(gap > 0., "pair gap {gap} at frame {frame}");
         let mut clear = true;
         for (id, x, y, _, damage) in starts {

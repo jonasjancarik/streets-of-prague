@@ -275,16 +275,21 @@ pub fn paired_street(
         .or(vehicle.support.road_level)
         .unwrap_or(0);
     let point = |side: f64| [at[0] + fy * side, at[1] - fx * side];
+    let mut limit = right;
     for side in [-0.95, 2.65] {
         let [x, y] = point(side);
-        if !world.crossing_rail(x, y, level, [fy, -fx])
-            || world.crossing_rail(x, y, level, [fx, fy])
-        {
+        if !world.crossing_rail(x, y, level, [fy, -fx]) {
             return None;
+        }
+        // An extra rail at a turnout does not end the two parallel
+        // tracks. Keep the existing side while waiting there. Starting
+        // a new lateral move across the turnout is still forbidden.
+        if world.crossing_rail(x, y, level, [fx, fy]) {
+            limit = limit.min(a.off);
         }
     }
     let half = vehicle.car.dimensions().width * 0.5;
-    let shift = right.min(r - half - 0.42).min(2.7);
+    let shift = limit.min(r - half - 0.42).min(2.7);
     if shift < 0.2 {
         return None;
     }
