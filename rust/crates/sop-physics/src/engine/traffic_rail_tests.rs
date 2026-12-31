@@ -1824,6 +1824,91 @@ fn actual_jungmannova_sedan_makes_room_for_the_tram_only_after_the_walker_passes
 }
 
 #[test]
+fn actual_pitterova_pickup_pulls_forward_away_from_a_braked_hatch() {
+    use sop_core::{
+        driving::Car,
+        traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::Corridor},
+        vehicle::{FourWheelClass, RoadConditions, profile},
+    };
+    let tracks: [&[[f64; 2]]; 3] = [
+        &[[-203.09, 2606.44], [-133.97, 2623.26], [231.34, 2713.24]],
+        &[[230.4, 2717.11], [-135.06, 2627.1], [-204.13, 2610.3]],
+        &[[235.35, 2718.33], [-135.06, 2627.1], [-204.13, 2610.3]],
+    ];
+    for wet in [0., 1.] {
+        let StreetDriver {mut scene, graph, _roads, mut traffic, world, actor, input} =
+            street_driver(TileId(68, 62), "4761483230>384773256>0", "pickup", 0.18);
+        let world = world.as_ref();
+        let edge = graph.edges().iter().find(|e| e.raw().id == "9254639008>4761483230>0").unwrap();
+        let sampler = SpawnSampler::new(
+            &graph, vec![edge.clone()], SpawnKind::Explicit("hatch".into()),
+        ).unwrap();
+        let SpawnOutcome::Spawned(other) = traffic.spawn(
+            &graph, &sampler, &mut || 0.4, &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("second driver") };
+        // At the time of the call a loose hatchback was resting against
+        // the pickup's rear bumper. Reversing would push it into traffic.
+        for (id, x, y, h, damage) in [
+            (actor, -130.46882438, 2620.34581985, 1.27419516, 2.),
+            (other, -131.50113481, 2615.34364214, 0.88006497, 5.),
+        ] {
+            let c = &mut traffic.vehicle_mut(id).unwrap().car;
+            (c.x, c.y, c.h, c.damage) = (x, y, h, damage);
+            (c.vx, c.vy, c.w) = (0., 0., 0.);
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let rear = &traffic.agents()[1].vehicle().car;
+        let van = Car::from_profile(profile(FourWheelClass::Smallvan, None).unwrap(),
+            -135.01555, 2615.85185, 0.505227).unwrap();
+        let mini = Car::from_profile(profile(FourWheelClass::Mini, None).unwrap(),
+            -138.32, 2631.09, -1.40).unwrap();
+        let lane = Corridor::new(c).crossing(tracks).unwrap().paved_exit(world).unwrap();
+        let back = Corridor::backing(c).crossing(tracks).unwrap();
+        assert!(lane.car(0., rear) && lane.leaving_follower(c, rear));
+        assert!(back.car(0., &van) && !back.backs_away_from(c, rear));
+        assert!(!lane.car(0., &van) && !lane.car(0., &mini));
+        assert!(!lane.blocked(0., [-133.22, 2626.17], [0.; 2], [0.55; 2]));
+        assert!(lane.blocked(0., [-128.8, 2626.17], [0.; 2], [0.55; 2]));
+        let road = RoadConditions { wet, ..Default::default() };
+        let mut stopped = 0;
+        for i in 0..1800 {
+            traffic.track_support(world).unwrap();
+            let c = &traffic.agents()[0].vehicle().car;
+            let rear = &traffic.agents()[1].vehicle().car;
+            let [u, _] = lane.local(c.x, c.y);
+            let brake = |v: &Car| MotionIntent {
+                heading: v.h, target: [v.x, v.y], speed: 0., braking: true,
+            };
+            let request = if i < 60 {
+                brake(c)
+            } else if let Some(go) = lane.pedal(c.x, c.y, c.h) {
+                assert!(lane.paved(world, u));
+                assert!(!lane.car(u, rear) || lane.leaving_follower(c, rear), "frame {i} after {u:.2}");
+                go
+            } else {
+                assert!(u >= lane.distance(), "off path at {i} after {u:.2} of {:.2}", lane.distance());
+                stopped += 1;
+                brake(c)
+            };
+            assert!(body_gap(c, rear) > -0.025);
+            let requests = [
+                (actor, Some(driver::Intent::Traffic(request))),
+                (other, Some(driver::Intent::Traffic(brake(rear)))),
+            ];
+            step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+            if stopped >= 120 { break; }
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let rear = &traffic.agents()[1].vehicle().car;
+        let gap = rail_gap(c, &tracks);
+        eprintln!("Olšanská pickup wet={wet}, rail gap {gap:.3} m");
+        assert!(stopped >= 120 && c.speed() < 0.08 && rear.speed() < 0.08);
+        assert!(gap >= sop_core::traffic::rail_crossing::RAIL_MARGIN);
+        assert_eq!((c.damage, rear.damage), (2., 5.));
+    }
+}
+
+#[test]
 fn actual_slanska_hatch_opens_the_rear_gap_before_the_queue_fills() {
     use sop_core::{
         driving::Car, traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::{Corridor, reposition::PullAside}},

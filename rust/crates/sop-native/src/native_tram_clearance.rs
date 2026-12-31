@@ -63,31 +63,38 @@ pub(crate) struct Neighbours<'a> {
 }
 
 impl Neighbours<'_> {
-    fn blocked(&self, id: CityActorId, lane: Corridor, along: f64) -> bool {
-        self.obstructed(id, lane, along, None)
+    // The following car can be in traffic or have stopped after a
+    // rear-end collision. Exempt at most one braked, stationary car
+    // from the buffer, only while the real bumper gap is opening.
+    fn follower(
+        &self, id: CityActorId, lane: Corridor, along: f64, opening: impl Fn(&Car) -> bool,
+    ) -> Option<CityActorId> {
+        let behind = |v: &CityVehicle| {
+            v.id() != id && lane.car(along, &v.car) && opening(&v.car)
+        };
+        self.peers.iter().flatten().find_map(|p| {
+            let v = p.vehicle;
+            (p.intent.is_none() && v.car.braking && eligible(v) && behind(v)).then_some(v.id())
+        }).or_else(|| {
+            self.traffic?.agents().iter().find_map(|a| {
+                let v = a.vehicle();
+                (a.motion_intent().braking && behind(v)).then_some(v.id())
+            })
+        })
     }
 
     fn turn_blocked(&self, driver: &CityVehicle, turn: PullAside, strip: Corridor) -> bool {
         let c = &driver.car;
         let along = turn.cleared(c);
-        // An approaching vehicle keeps its full clearance. Only a
-        // stationary follower already braking behind the rear bumper
-        // may overlap the launch margin of a forward curve.
-        let opening = self.traffic.and_then(|traffic| {
-            traffic.agents().iter().find_map(|agent| {
-                let v = agent.vehicle();
-                (v.id() != driver.id() && strip.car(along, &v.car)
-                    && agent.motion_intent().braking && turn.leaving_follower(c, &v.car))
-                    .then_some(v.id())
-            })
-        });
+        let opening = self.follower(driver.id(), strip, along, |o| turn.leaving_follower(c, o));
         self.obstructed(driver.id(), strip, along, opening)
     }
 
     fn straight_blocked(&self, driver: &CityVehicle, lane: Corridor, along: f64) -> bool {
         let id = driver.id();
         if !lane.reversing() {
-            return self.blocked(id, lane, along);
+            let opening = self.follower(id, lane, along, |o| lane.leaving_follower(&driver.car, o));
+            return self.obstructed(id, lane, along, opening);
         }
         // Only one other stopped, seated driver may have an existing
         // contact. Check the actual separating axis before excluding
@@ -781,53 +788,103 @@ mod tests {
         assert!(!room_to_pass(lane, |s| [car.x, car.y + s - 14.]));
     }
 
-    #[test]
-    fn only_a_seated_driver_after_a_completed_release_may_clear_the_rails() {
+    fn after_contact() -> [CityVehicle; 2] {
         let src: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
         let mut graph = DriveGraph::default();
         let _roads = graph
             .add_batch(serde_json::from_value(src["raws"].clone()).unwrap())
             .unwrap();
-        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let ids = CityIds::new(graph.budget(), 2).unwrap();
         let mut traffic = Traffic::new(&graph, ids, Default::default()).unwrap();
-        let sampler = SpawnSampler::new(
-            &graph,
-            vec![graph.edges()[0].clone()],
-            SpawnKind::Explicit("hatch".into()),
-        )
-        .unwrap();
-        let car = traffic
-            .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
-            .unwrap()
-            .unwrap();
-        let SpawnOutcome::Spawned(id) = traffic
-            .admit_vehicle(
+        let mut make = |kind: &str| {
+            let sampler = SpawnSampler::new(
                 &graph,
-                car,
-                &mut |_| true,
-                &mut || 0.5,
-                sop_core::crowd::Wardrobe::default(),
+                vec![graph.edges()[0].clone()],
+                SpawnKind::Explicit(kind.into()),
             )
-            .unwrap()
-        else {
-            panic!("road constructor")
+            .unwrap();
+            let car = traffic
+                .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
+                .unwrap()
+                .unwrap();
+            let SpawnOutcome::Spawned(id) = traffic
+                .admit_vehicle(
+                    &graph,
+                    car,
+                    &mut |_| true,
+                    &mut || 0.5,
+                    sop_core::crowd::Wardrobe::default(),
+                )
+                .unwrap()
+            else {
+                panic!("road constructor")
+            };
+            let mut v = traffic.detach_after_body_contact(id).unwrap();
+            v.support.level = Some(0);
+            v.car.external_motion = Some(ExternalMotion {
+                owner: 3,
+                sequence: 1440,
+                linear_velocity: [0.; 3],
+                angular_velocity: [0.; 3],
+                wheel_rotation: [0.; 4],
+                wheel_steering: [0.; 4],
+                wheel_contact: [true; 4],
+                suspension_length: [0.04; 4],
+                up: 1.,
+                sleeping: true,
+                wheel_count: 4,
+            });
+            v
         };
-        let mut v = traffic.detach_after_body_contact(id).unwrap();
-        v.support.level = Some(0);
-        v.car.external_motion = Some(ExternalMotion {
-            owner: 3,
-            sequence: 1440,
-            linear_velocity: [0.; 3],
-            angular_velocity: [0.; 3],
-            wheel_rotation: [0.; 4],
-            wheel_steering: [0.; 4],
-            wheel_contact: [true; 4],
-            suspension_length: [0.04; 4],
-            up: 1.,
-            sleeping: true,
-            wheel_count: 4,
-        });
+        [make("hatch"), make("pickup")]
+    }
+
+    #[test]
+    fn braked_rear_contact_allows_only_the_leading_driver_to_pull_away() {
+        let [mut hatch, mut pickup] = after_contact();
+        for (v, x, y, h) in [
+            (&mut pickup, -130.46882438, 2620.34581985, 1.27419516),
+            (&mut hatch, -131.50113481, 2615.34364214, 0.88006497),
+        ] {
+            assert!(v.complete_source_contact_release());
+            (v.car.x, v.car.y, v.car.h) = (x, y, h);
+            (v.car.vx, v.car.vy, v.car.w) = (0., 0., 0.);
+            v.car.braking = true;
+        }
+        let track = [[-133.97, 2623.26], [231.34, 2713.24]];
+        let actors = Inputs::default();
+        let blocked = |a: &CityVehicle, b: &CityVehicle, reverse| {
+            let peers = [Some(Prepared {vehicle: b, matrix: [[0.; 4]; 4], intent: None})];
+            let nearby = Neighbours {
+                peers: &peers, traffic: None, graph: None, motion: None, crowd: None,
+                parking: None, poles: None, players: [None, None], actors: &actors,
+            };
+            let axis = if reverse { Corridor::backing(&a.car) } else { Corridor::new(&a.car) };
+            let lane = axis.crossing([track.as_slice()]).unwrap();
+            assert!(lane.car(0., &b.car));
+            nearby.straight_blocked(a, lane, 0.)
+        };
+        assert!(!blocked(&pickup, &hatch, false));
+        // At this shallow angle the following car has no short crossing
+        // of its own. Its nose is facing the pickup, not away from it.
+        let following = Corridor::new(&hatch.car);
+        assert!(following.crossing([track.as_slice()]).is_none());
+        assert!(!following.leaving_follower(&hatch.car, &pickup.car));
+        assert!(blocked(&pickup, &hatch, true));
+        hatch.car.braking = false;
+        assert!(blocked(&pickup, &hatch, false));
+        hatch.car.braking = true;
+        hatch.car.vy = 0.3;
+        assert!(blocked(&pickup, &hatch, false));
+        hatch.car.vy = 0.;
+        hatch.car.y += 0.15;
+        assert!(blocked(&pickup, &hatch, false));
+    }
+
+    #[test]
+    fn only_a_seated_driver_after_a_completed_release_may_clear_the_rails() {
+        let [mut v, _] = after_contact();
         assert!(!eligible(&v));
         assert!(v.complete_source_contact_release());
         assert!(eligible(&v));

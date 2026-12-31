@@ -1828,6 +1828,22 @@ space on the outgoing lane for the through movement. With both
 adjoining tiles loaded, a van and a sedan continued down Opletalova
 at 8.7 m/s without body damage on dry and wet roads.
 
+Before Olšanská in `1798702197267-18064` the pickup reported by
+the driver had a second car resting against its rear bumper. Reversing
+would have pushed the hatchback into the queue. The original forward
+check treated the overlap of their safety margins as a blocked exit.
+A driver can now pull away from a single stationary braked follower
+after a rear impact. Straight and gently curved exits use the same
+longitudinal gap check. The bodies stay in the physics solve, and
+any other obstruction still prevents starting.
+
+In the Pitterova replay the two braked cars start at the positions
+saved when the call became available. The pickup moves forward across
+the tracks and stops with its body 2.33 m from the nearest track
+centreline in dry and wet conditions. Neither car takes further damage.
+The test uses the recorded road and fixed neighbour positions. It does
+not recreate the original impact or guarantee an exit in moving traffic.
+
 A driver approaching a left turn across the opposite tram track checks
 the exit for a stopped, detached vehicle on the same level. While still
 on the approach, ordinary drivers and riders without an assigned route

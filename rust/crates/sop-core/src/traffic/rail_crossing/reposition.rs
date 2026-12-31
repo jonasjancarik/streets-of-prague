@@ -84,6 +84,34 @@ impl Corridor {
         (side.abs() < self.width + width).then_some(gap)
     }
 
+    fn longitudinal(self, v: Corridor) -> (f64, f64) {
+        let half = v.half * (v.c * self.c + v.s * self.s).abs()
+            + v.width * (v.s * self.c - v.c * self.s).abs();
+        let [u, _] = self.local(v.x, v.y);
+        (u - half, u + half)
+    }
+
+    /// The bumper of a waiting follower can be inside the margin of
+    /// the swept strip. Allow only an opening longitudinal gap. The
+    /// real cars still collide normally and every step rechecks both.
+    pub fn leaving_follower(self, car: &Car, other: &Car) -> bool {
+        if self.reverse || !still(other) || car.w.abs() > 0.1
+            || !car.four_wheel().is_some_and(|p| p.class.ordinary())
+            || !other.four_wheel().is_some_and(|p| p.class.ordinary())
+        {
+            return false;
+        }
+        let (s, c) = car.h.sin_cos();
+        if self.c * c + self.s * s < 0.9 || self.c * car.vx + self.s * car.vy < -0.04
+            || self.c * other.h.cos() + self.s * other.h.sin() < 0.5
+        {
+            return false;
+        }
+        let rear = self.longitudinal(Self::new(car)).0;
+        let front = self.longitudinal(Self::new(other)).1;
+        rear - front >= -0.025 && front <= -self.half + 0.025
+    }
+
     /// The stationary body touching the nose may cover a large part
     /// of the reverse strip when projected on the driver's axes alone.
     /// Require a separating axis on which reversing opens the gap by
@@ -381,31 +409,9 @@ impl PullAside {
         (self.axis.local(car.x, car.y)[0] - 0.25).max(0.)
     }
 
-    /// The bumper of a waiting follower can be inside the margin of
-    /// the swept strip. Allow only an opening longitudinal gap. The
-    /// real cars still collide normally and every step rechecks both.
     pub fn leaving_follower(self, car: &Car, other: &Car) -> bool {
-        if self.axis.reverse || self.travel < 4. || !still(other)
-            || car.w.abs() > 0.1 || !other.four_wheel().is_some_and(|p| p.class.ordinary())
-        {
-            return false;
-        }
-        let a = self.axis;
-        let (s, c) = car.h.sin_cos();
-        if a.c * c + a.s * s < 0.9 || a.c * car.vx + a.s * car.vy < -0.04
-            || a.c * other.h.cos() + a.s * other.h.sin() < 0.5
-        {
-            return false;
-        }
-        let back = |v: Corridor| {
-            let l = v.half * (v.c * a.c + v.s * a.s).abs() + v.width * (v.s * a.c - v.c * a.s).abs();
-            let [u, _] = a.local(v.x, v.y);
-            (u - l, u + l)
-        };
-        let rear = back(Corridor::new(car)).0;
-        let front = back(Corridor::new(other)).1;
-        rear - front >= -0.025 && front <= -a.half + 0.025
-            && back(self.at(0.25)).0 > -a.half + 0.2
+        self.travel >= 4. && self.axis.leaving_follower(car, other)
+            && self.axis.longitudinal(self.at(0.25)).0 > -self.axis.half + 0.2
     }
 
     /// A straight exit can put the nose onto an adjoining track before
