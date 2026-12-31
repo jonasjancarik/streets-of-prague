@@ -146,6 +146,25 @@ Při opakování vůz dojel až na Spojovací a řidič ho předal. Celkem nasto
 
 Po úpravách [samostatné zkoušky](rust-tram-driving.md#reproducing-the-pilot) ověřují vyhýbání autobusu na Senovážném náměstí, přednost dodávky na Arbesově náměstí a větší odstup před havarovaným svozem v Opletalově. U posledního případu se zatím podařilo zopakovat rozhodnutí o brzdění. Další průběh nehody zůstává neověřený.
 
+### První série na jednom sestavení
+
+Šest po sobě jdoucích jízd na `8fa5b8015cfc` se stejnou mapou a ovládáním. Každý směr se jel ráno, za deště v noci a odpoledne. Všechny pokusy proběhly bez zásahu dispečera. Do přerušení nebyla žádná vynechaná zastávka, překročení rychlosti ani incident. **Žádná jízda nedojela na konečnou.**
+
+| Záznam | Odkud a kdy | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou s nejdelším čekáním | Nejvíc cestujících |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 1372 | Spojovací 08:05 | 14/38 | 155,2 | 150,2 | Jindřišská | 4 |
+| 11584 | Řepy 08:05 | 23/38 | 160,2 | 149,8 | Jindřišská | 19 |
+| 10732 | Spojovací 22:30 | 14/38 | 149,8 | 149,8 | Jindřišská | 6 |
+| 19512 | Řepy 22:30 | 18/38 | 153,8 | 150,6 | Národní divadlo | 15 |
+| 16120 | Spojovací 16:30 | 19/38 | 77,4 | 75,2 | Lazarská | 21 |
+| 30704 | Řepy 16:30 | 19/38 | 262,6 | 150,2 | Národní třída | 15 |
+
+Tři přerušení před Jindřišskou měla různé příčiny. Ve směru od hlavního nádraží stálo proti tramvaji nejprve kombi po nárazu, při noční jízdě autobus AE před levým odbočením. Z druhé strany zůstala dodávka napříč kolejemi při odbočování do Politických vězňů. V ulici už ležel na boku svozový vůz. Jeho převrácení záznam nezachytil. Na mostě Legií se zase řidič malého auta po kontaktu neuměl vrátit do provozu na mostovce.
+
+Odpoledne na Lazarské se auto stojící před chodcem rozjelo. Pokus 16120 přerušila až za Národní třídou příprava světa. Simulace nepostoupila po dobu 15 s skutečného času přes 81 připravených kolizních dlaždic. V opačném směru se před Národní třídou nejdřív uvolnil sedan, potom zastavil cyklista před chodci na přechodu ve Spálené. Po 150 s bez postupu o metr skončil i tento pokus.
+
+Následné fyzikální testy využívají zaznamenaná místa a rozměry vozidel. Úspěch jednotlivého manévru se do počtu dokončených služeb nezapočítává.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).
