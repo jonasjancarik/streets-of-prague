@@ -251,6 +251,7 @@ pub(crate) fn rear_blocked(car: &Car, step: f64, o: &Obstacle) -> bool {
 #[derive(Clone, Copy, Debug)]
 struct Request {
     key: CarKey,
+    stopped_for: Option<CarKey>,
     since: u64,
     committed: bool,
     radius: f64,
@@ -345,6 +346,16 @@ impl State {
         self.previous.as_ref().is_some_and(|q| q.committed)
     }
 
+    // Only the driver actually holding a committed claimant in
+    // place may proceed without the courtesy stop. Keep the claim
+    // visible to the rest of the queue, including that driver's
+    // followers. Like the claim, this decision lasts one tick.
+    pub(crate) fn stopped_for(&mut self, blocker: Option<CarKey>) {
+        if let Some(q) = &mut self.current {
+            q.stopped_for = blocker;
+        }
+    }
+
     /// The through lane can be outside the tracks and therefore has
     /// no entry of its own. Yield to a driver already committed to the
     /// crossing. Compare both routes, including the curved exit.
@@ -352,6 +363,9 @@ impl State {
         use super::passage::sample;
         let q = self.previous.as_ref().filter(|q| q.committed)?;
         let v = a.vehicle();
+        if q.stopped_for == Some(CarKey(v.id().encoded())) {
+            return None;
+        }
         let c = &v.car;
         if v.support.level.or(v.support.road_level).unwrap_or(0) != q.level {
             return None;
@@ -477,6 +491,7 @@ impl State {
             .map_or(tick, |q| q.since);
         let request = Request {
             key,
+            stopped_for: None,
             since,
             // Never add a new courtesy stop if it would require emergency
             // braking. This exception cannot override an occupied exit.
@@ -502,7 +517,7 @@ mod tests {
     fn only_a_driver_behind_on_the_same_path_is_following() {
         use super::super::passage::Lane;
         let q = Request {
-            key: CarKey(11), since: 0, committed: true, radius: 0.9, level: 0,
+            key: CarKey(11), stopped_for: None, since: 0, committed: true, radius: 0.9, level: 0,
             path: std::array::from_fn(|i| [2. * i as f64, (i as f64 - 5.).max(0.)]),
         };
         let here = Lane { at: [8., 0.], tangent: [1., 0.] };

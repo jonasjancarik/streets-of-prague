@@ -1666,6 +1666,14 @@ fn step(
     a.ignore = (a.ignore - dt).max(0.);
     let front = blocker.and_then(|o| o.car_key).and_then(|k| other.agent(k));
     a.controller.turns.behind=front.map(|f|CarKey(f.vehicle.id().encoded()));
+    // A crossing driver who has come to a stop for another vehicle
+    // must let that vehicle clear the exit. Use the actual following
+    // brake here, before any signal, tram or reservation limits.
+    let stopped_for = a.controller.turns.behind.filter(|_| {
+        a.speed < 0.3 && a.vehicle.car.speed() < 0.3
+            && before_obstacle >= 0.3 && after_obstacle < 0.3
+    });
+    a.controller.crossing.stopped_for(stopped_for);
     let first = blocker.is_some_and(|o| o.kind == ObstacleKind::Player);
     if target < 0.3
         && a.speed < 0.3

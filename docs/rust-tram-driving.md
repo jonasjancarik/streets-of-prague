@@ -2178,6 +2178,15 @@ following control the gap. This leaves crossing and oncoming
 movements, signals, and actual obstacles in force. Both vehicles
 cleared in 28 dry and wet replays with the same or different exits.
 
+At Ohrada the hatch in `1798740509606-20740` was braking for the
+bicycle on Hartigova. The bicycle yielded to the hatch's reserved
+exit. If a driver on the crossing has stopped for another vehicle's
+body, let that vehicle leave. Keep the reservation for everyone else.
+This uses the previous tick, so reversing the update order gives the
+same result. The test replays the two recorded poses and a reconstructed
+reservation on the actual junction, with and without a red light. The
+gap to the bicycle's forward circle was 1.435 m.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles
