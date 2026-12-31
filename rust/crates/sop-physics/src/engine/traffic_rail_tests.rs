@@ -3135,6 +3135,51 @@ fn actual_jungmannova_roaming_cars_choose_a_turn_their_steering_can_make() {
     }
 }
 
+#[test]
+fn actual_spojovaci_leader_clears_the_rails_before_the_follower_turns() {
+    use sop_core::traffic::SpawnKind;
+    // The estate keeps to Českobrodská. The sedan behind it can
+    // either follow or take Spojovací. Both have already entered the
+    // crossing when the reservation for the sedan reaches the bend.
+    let street = "318031956>8533550691>0";
+    let through = "257822135>30727076>0";
+    let turn = "257822135>5644343837>0";
+    let data = ready(bus_files().read("signals.json")).unwrap();
+    for wet in [0., 1.] {
+        for (start, gap, handoff) in [(0.92, 0.23, 0), (0.8, 0.25, 120),
+            (0.92, 0.23, 225), (0.92, 0.23, 350)] {
+            for (draw, exit) in [(0.01, through), (0.48, turn)] {
+                let mut draws = [0.35, start].into_iter();
+                let mut pair = spawn_on_street(
+                    TileId(78, 66), street, SpawnKind::Explicit("estate".into()),
+                    &mut || draws.next().unwrap_or(0.01), true,
+                );
+                let tile = pair.world.clone();
+                let signals = sop_world::signals::Source::decode(
+                    pair.scene.map.clone(), &data, pair.graph.budget(),
+                ).unwrap();
+                pair.add_driver("sedan", street, start - gap, draw);
+                for (a, id) in pair.traffic.agents().iter().zip([through, exit]) {
+                    let road = a.route().legs().iter().filter_map(|l| l.edge()).nth(3).unwrap();
+                    assert_eq!(road.raw().id, id);
+                }
+                let mut cleared = false;
+                for frame in 0..1420 {
+                    let lights = (signals.catalogue(), 288294. + frame as f64 * DT);
+                    let [a, b] = pair.drive_pair(tile.as_ref(), wet, frame >= handoff, Some(lights));
+                    assert_eq!((a.damage, b.damage), (0., 0.));
+                    assert!(body_gap(a, b) > 0.3);
+                    if a.x < 2330. && (if exit == turn { b.y > 3598. } else { b.x < 2330. }) {
+                        cleared = true;
+                        break;
+                    }
+                }
+                assert!(cleared, "Spojovací {exit} wet={wet} handoff={handoff}");
+            }
+        }
+    }
+}
+
 fn install_traction_pole(
     scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
 ) -> Arc<sop_world::native_wire_poles::Pole> {

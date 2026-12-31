@@ -288,7 +288,8 @@ pub(super) struct Scratch {
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
     migrated: Vec<bool>,
-    committed: Vec<CarKey>,
+    // Freeze the position before any driver advances this tick.
+    committed: Vec<(CarKey, Point)>,
     pub(super) bus_detour:Option<crate::buses::Detour>,
     pub(super) bus_probe:Option<crate::buses::Run>,
     pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
@@ -308,7 +309,7 @@ impl Scratch {
             .obstacles
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
-            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<CarKey>())?))
+            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<(CarKey, Point)>())?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
@@ -502,7 +503,10 @@ impl Traffic {
                 work.allowed.push(allowed);
                 let key = CarKey(a.vehicle.id().encoded());
                 work.index.insert(key, i);
-                if a.controller.crossing.committed() { work.committed.push(key); }
+                if a.controller.crossing.committed() {
+                    let car = &a.vehicle.car;
+                    work.committed.push((key, [car.x, car.y]));
+                }
                 if a.off.abs() > 0.3 {
                     work.out.insert(key);
                 }
@@ -1578,8 +1582,8 @@ fn step(
                 let level = support.level.or(support.road_level).unwrap_or(0);
                 let entry = a.controller.crossing.at_gate(gate, key, &a.vehicle.car, level, dt);
                 rail_entry = entry::with_hold(entry, blocked_turn).or_else(|| {
-                    work.committed.iter().filter_map(|&k| {
-                        other.agent(k)?.controller.crossing.yield_line(a)
+                    work.committed.iter().filter_map(|&(k, position)| {
+                        other.agent(k)?.controller.crossing.yield_line(a, position)
                     }).reduce(f64::min).map(entry::Entry::Occupied)
                 });
             }

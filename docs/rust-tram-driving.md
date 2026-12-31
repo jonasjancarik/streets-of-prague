@@ -2141,6 +2141,17 @@ and turning loops. In the same 39 dry replays the pickup and van
 turned right, the sedan turned left and all three cleared the rails
 without damage.
 
+At Spojovací the car in front can still have a rear corner across
+the rails when a follower commits to the crossing. In
+`1798735682449-24104` the estate on Českobrodská stopped for a sedan
+behind it and the sedan braked for the estate. The reservation bent
+towards Spojovací and looked like crossing traffic. Use the holder's
+position from the start of the tick. If it is behind the leader's
+rear bumper and its path follows the same lane here, let ordinary
+following control the gap. This leaves crossing and oncoming
+movements, signals, and actual obstacles in force. Both vehicles
+cleared in 28 dry and wet replays with the same or different exits.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles
