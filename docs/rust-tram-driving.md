@@ -2066,6 +2066,27 @@ moving traffic on both sides of the rails. All observed body circles
 count. The earliest conflict along the turn determines the stop
 position, even if it is in the lane before the first track.
 
+A fast car crossing the exit can leave before the turning driver
+arrives. For each crossing circle, compare its clearance time plus
+0.45 s with the earliest arrival of the approaching bumper at the
+conflict or first rail, whichever comes first. The Olšanská case
+allows a clearing car at 6 m/s but holds for its rear seven metres
+farther back. The slow queue check still applies at 3 m/s or less.
+
+At the Pitterova crossing on Olšanská a hatchback stopped against a
+give-way sign in run `1798724749308-14388`. Moving the post clear
+of the rails had put it four metres into a neighbouring tile, on
+a paved crossing outside the road mask used to place the sign.
+Only move a post to a point covered by the mask. Include the first
+two metres back along the kerb in the search. The sign now stays
+beside its original track, over 2.2 m from the centre.
+
+The map test checks the actual post and both tiles. A separate
+driving test measures the swept body against both post positions
+with a 10 cm allowance. It reproduces an overlap at the original
+position and checks at least 1.75 m of clearance at the new one
+for seven handoffs on both dry and wet roads.
+
 Once a vehicle commits, through drivers check their own curved
 route against its path over their braking distance. They see the
 same previous step as the other crossing approaches. On Plzeňská an
