@@ -1409,6 +1409,37 @@ the number of completed world and physics steps as well as the frame
 time percentiles. A frame that presents the same world twice can hide
 a simulation stall.
 
+A High window at 1280 × 800 on an RTX 5060 Ti completed the relief on
+car 413 in run `1798677140217-29312` (build `9d984383c304`). The
+driver served all six platforms and handed the car back at Národní
+třída without a notice or overspeed. The first 15T arrived after over
+16 minutes of real time. Waiting for the train and all platform stops
+are excluded from the following figures.
+
+| Next stop | Intervals | Median (ms) | p95 (ms) | p99 (ms) | Max (ms) | Longest pause in world updates (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arbesovo náměstí | 5,604 | 16.68 | 17.97 | 19.88 | 23.68 | 17.31 |
+| Švandovo divadlo | 2,472 | 16.67 | 18.16 | 21.91 | 30.41 | 17.24 |
+| Újezd | 2,317 | 16.70 | 17.88 | 18.58 | 25.48 | 14.33 |
+| Národní divadlo | 9,903 | 16.68 | 17.74 | 18.44 | 32.51 | 82.76 |
+| Národní třída | 5,022 | 16.64 | 18.17 | 21.53 | 33.32 | 83.82 |
+| All five legs | 25,318 | 16.67 | 17.93 | 19.53 | 33.32 | 83.82 |
+
+The five legs took 422.275 s of wall time at 59.956 FPS. World and
+physics each advanced by 25,313 steps. No frame exceeded 50 ms, but
+the last two legs showed brief pauses in world updates. The profiler
+marked 351 ms of fixed-step waits, split between R1 source or bin data
+(183 ms) and pending collision geometry (168 ms). It marked missing
+required tiles in 1,141 frames. None of the 21 held frames had this
+flag. The two longest physics pauses began at frames 85,577 and
+88,128, about 220 m and 10 m before Národní třída respectively. A
+third started at frame 81,983 near Národní divadlo (83 ms).
+
+The first report exceeded the Node.js string limit after handover.
+The measured counters above were recovered from the complete 850 MB
+trace, the logged drive windows and the service counters. The test
+now reads native trace arrays one row at a time.
+
 For a normal passenger run, append `--route`. The driver uses the door
 keys at all six stops, observes the speed profile and returns the same
 vehicle at Národní třída. If early it keeps the doors open until the
@@ -1568,6 +1599,30 @@ metre. Both the actual heading and the planned direction must open the
 gap. The driver checks this on every step, alongside the full road,
 pedestrian, tram and vehicle checks. In the repeated wet run the estate
 reversed at about 0.7 m/s. The tram got moving again after about 21 s.
+
+At náměstí Kinských, an SUV and a small van stopped after a side
+impact. The SUV faced the van with a bus close behind it. If both exits
+are blocked after 12 s, the other seated driver can use the same
+clearance request to reverse up to half a vehicle length. The move
+must open the first driver's forward exit and pass the same checks
+for road, moving traffic, pedestrians and approaching trams. Only
+one driver moves. After the reverse the first driver must check the
+crossing again. The physics test starts with both damaged vehicles at
+their recorded poses. In dry and wet conditions the nearest corner of
+either vehicle ended 1.94 m from the nearest track centre.
+
+For the left turn from Opletalova, the airport bus driver now looks
+farther ahead by the lane offset on a wide two-way exit. The test
+starts at the measured halt, repeats three more stops and limits the
+queue to 1.8 m/s in the bend. The nearest point of the body stayed at
+least 1.76 m from the outside sign post in both dry and wet conditions.
+
+At the Senovážné turnout, the two directions of traffic briefly share
+a surveyed centreline. A branching rail used to cancel the running
+offset even though both parallel tracks continued. A car waiting there
+now keeps its side within the available road width. It cannot start a
+new lateral move over the turnout. A sedan restarting opposite a hatch
+cleared it by 0.38 m in the paired physics test.
 
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most

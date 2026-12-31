@@ -114,6 +114,21 @@ Ve verzi `3bda0fb54b83` couvalo stejné kombi od boku zastaveného autobusu. V n
 
 V žádné z těchto tří jízd nebyl hlášen incident, vynechaná zastávka ani překročení rychlosti. Obě nedokončené jízdy se počítají jako neúspěšné.
 
+Dva další pokusy v 08:05 skončily po 150 s bez postupu. Oba byly bez překročení rychlosti, bez incidentu tramvaje a bez vynechané zastávky do místa přerušení.
+
+| Záznam | Začátek otisku | Odkud | Obslouženo | Čekání celkem | Nejdelší | Před zastávkou | Nejvíc cestujících |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: |
+| 13464 | `59cf4172baad` | Spojovací | 14/38 | 155,8 | 150,4 | Jindřišská | 11 |
+| 21148 | `9d984383c304` | Řepy | 17/38 | 157,0 | 150,4 | Újezd | 13 |
+
+Před Jindřišskou zůstal letištní autobus po několika rozjezdech v odbočení z Opletalovy čelem u sloupku a zádí přes trať. O kus dál se u rozvětvení kolejí na Senovážném náměstí potkala dvě protijedoucí auta. Při plynulé jízdě se v testu bezpečně minula. Po zastavení jednoho vozu u výhybky se zaklínila.
+
+Z Řep tentokrát projela tramvaj za Andělem bez čekání na svoz. Na náměstí Kinských se asi 30 m před tramvají střetla dodávka se SUV. Oba řidiči zůstali ve vozech. Řidiči SUV bránila v rozjezdu dodávka a za zády měl autobus.
+
+Při [opakování těchto situací ve fyzice](rust-tram-driving.md#reproducing-the-pilot) projel autobus po třech dalších zastaveních kolem sloupku s rezervou alespoň 1,76 m. Sedan u výhybky držel svou stranu a minul protijedoucí auto o 38 cm. U nehody nejdřív couvla dodávka. Po jejím zastavení vyjelo SUV a nejbližší roh obou vozů zůstal 1,94 m od osy koleje. Tyto zkoušky se do počtu celých směn nepočítají.
+
+V [jízdě v reálném čase](rust-tram-driving.md#reproducing-the-pilot) z Anděla na Národní třídu obsloužil vůz 413 všech šest zastávek bez překročení rychlosti a incidentu. Hra při převzetí rozjeté 15T počítá s 56 lidmi kvůli odhadu hmotnosti. Na Andělu po výměně cestujících odjelo 58 lidí. Celá služba přes nabídku začíná prázdným vozem. Špičky obsazenosti z těchto dvou režimů proto nelze přímo srovnávat.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).
