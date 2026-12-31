@@ -251,7 +251,7 @@ fn senovazne_meeting(takeover: f64, wet: f64) {
     let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
         street_driver(TileId(60, 64), "25655163>25655180>0", "hatch", 0.65);
     let south = install_neighbour(&mut scene, TileId(60, 63));
-    let world = &TwoTiles(&world, &south);
+    let world = &RoadTiles([&world, &south]);
     let road = RoadConditions { wet, ..Default::default() };
     // Elapsed seconds, front station on this track and speed in duty
     // 1798704385623-3648, starting when the car reached x = -2298.13.
@@ -782,7 +782,7 @@ fn actual_opletalova_short_link_avoids_the_backwards_connector() {
             assert_eq!(turn.raw().id, "25655177>8346382207>0");
             let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
             for _ in 0..1800 {
-                let world = &TwoTiles(world, &next);
+                let world = &RoadTiles([world, &next]);
                 traffic.track_support(world).unwrap();
                 let cmd = traffic.agents()[0].motion_intent();
                 step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
@@ -931,7 +931,7 @@ fn motol_ramp(takeover: f64, wet: f64) {
         },
     );
     let south = install_neighbour(&mut scene, TileId(31, 55));
-    let world = &TwoTiles(&world, &south);
+    let world = &RoadTiles([&world, &south]);
     let c = &mut traffic.vehicle_mut(bus).unwrap().car;
     (c.vx, c.vy) = (9. * c.h.cos(), 9. * c.h.sin());
     let input = actors::Inputs::default();
@@ -992,7 +992,7 @@ fn actual_jungmannova_mini_waits_for_the_tram_before_joining_its_track() {
                     SpawnKind::Explicit("mini".into()), &mut || draws.next().unwrap_or(0.85));
                 let south = install_neighbour(&mut driver.scene, TileId(56, 60));
                 let world = driver.world.clone();
-                wait_then_turn(driver, &TwoTiles(&world, &south), &track,
+                wait_then_turn(driver, &RoadTiles([&world, &south]), &track,
                     (start, 7.3), wet, takeover, 0.85, |x| x < -3112.);
             }
         }
@@ -1466,20 +1466,20 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
 
 // The crossing straddles the boundary. Both drivers must start on
 // the correct tile and see the other road and rails in their preview.
-struct TwoTiles<'a>(&'a sop_world::bounded::World, &'a sop_world::bounded::World);
+struct RoadTiles<'a, const N: usize>([&'a sop_world::bounded::World; N]);
 
-impl TwoTiles<'_> {
+impl<const N: usize> RoadTiles<'_, N> {
     fn contains(world: &sop_world::bounded::World, x: f64, y: f64) -> bool {
         world.ready_region([[x, y]; 2])
     }
 
     fn at(&self, x: f64, y: f64) -> &sop_world::bounded::World {
-        if Self::contains(self.0, x, y) { self.0 } else { self.1 }
+        self.0.iter().copied().find(|w| Self::contains(w, x, y)).unwrap_or(self.0[N - 1])
     }
 }
 
-impl Ground for TwoTiles<'_> {
-    fn ready(&self, x: f64, y: f64) -> bool { Self::contains(self.0, x, y) || Self::contains(self.1, x, y) }
+impl<const N: usize> Ground for RoadTiles<'_, N> {
+    fn ready(&self, x: f64, y: f64) -> bool { self.0.iter().any(|w| Self::contains(w, x, y)) }
     fn height(&self, x: f64, y: f64) -> f64 { self.at(x, y).height(x, y) }
     fn solid(&self, x: f64, y: f64) -> bool { self.at(x, y).solid(x, y) }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> { self.at(x, y).road_at(x, y) }
@@ -1489,6 +1489,133 @@ impl Ground for TwoTiles<'_> {
     }
     fn crossing_rail(&self, x: f64, y: f64, level: i32, along: [f64; 2]) -> bool {
         self.at(x, y).crossing_rail(x, y, level, along)
+    }
+}
+
+impl StreetDriver {
+    fn add_driver(&mut self, kind: &str, entry: &str, start: f64, draw: f64) {
+        use sop_core::traffic::{SpawnKind, SpawnSampler, SpawnOutcome};
+        let edge = self.graph.get(entry).unwrap();
+        let sampler = SpawnSampler::new(
+            &self.graph, vec![edge.clone()], SpawnKind::Explicit(kind.into()),
+        ).unwrap();
+        let mut choices = [0.35, start, draw].into_iter();
+        let SpawnOutcome::Spawned(_) = self.traffic.spawn(
+            &self.graph, &sampler, &mut || choices.next().unwrap_or(draw),
+            &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("no second driver on {entry}") };
+    }
+
+    fn assert_exits(&self, exits: [&str; 2]) {
+        assert_eq!(self.traffic.agents().len(), exits.len());
+        for (driver, exit) in self.traffic.agents().iter().zip(exits) {
+            assert_eq!(driver.route().legs()[2].edge().unwrap().raw().id, exit);
+        }
+    }
+
+    fn drive_pair(
+        &mut self, world: &impl Ground, wet: f64, physical: bool,
+        lights: Option<(&sop_core::signals::Catalogue, f64)>,
+    ) -> [&sop_core::driving::Car; 2] {
+        let traffic = &mut self.traffic;
+        traffic.track_support(world).unwrap();
+        if physical {
+            let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+            let requests = [0, 1].map(|i| {
+                let a = &traffic.agents()[i];
+                (a.vehicle().id(), Some(driver::Intent::Traffic(a.motion_intent())))
+            });
+            step_pair(&mut self.scene, traffic, world, &self.input, &requests, road);
+        }
+        let cars = pair_obstacles(traffic);
+        update_with_signals(traffic, &self.graph, world, &mut || 0.5, &cars, &[], physical, lights);
+        [0, 1].map(|i| &traffic.agents()[i].vehicle().car)
+    }
+}
+
+#[test]
+fn actual_narodni_divided_road_keeps_both_directions_apart() {
+    // The survey for the eastbound lane of Národní crosses the queue
+    // for the westbound light. Both MPVs used to meet bumper to bumper.
+    for wet in [0., 1.] {
+        for start in [0.65, 0.83, 0.95] {
+            narodni_pair(start, 0, wet);
+        }
+        for takeover in [1, 40, 90, 165, 200] {
+            narodni_pair(0.75, takeover, wet);
+        }
+    }
+}
+
+fn narodni_pair(start: f64, takeover: usize, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let mut draws = [0.35, 0.20, 0.01].into_iter();
+    let mut pair = spawn_driver_by(
+        TileId(54, 61), "8810430>1014525982>0", SpawnKind::Explicit("mpv".into()),
+        &mut || draws.next().unwrap_or(0.5),
+    );
+    let world = pair.world.clone();
+    let data = ready(bus_files().read("signals.json")).unwrap();
+    let signals = sop_world::signals::Source::decode(
+        pair.scene.map.clone(), &data, pair.graph.budget(),
+    ).unwrap();
+    pair._roads.record_shared_lanes(world.as_ref());
+    pair.add_driver("mpv", "1265637966>1014525982>0", start, 0.5);
+    pair.assert_exits(["1014525982>1265637966>0", "1014525982>8810430>0"]);
+    let mut held = 0;
+    let mut closest = f64::INFINITY;
+    for frame in 0..1080 {
+        let lights = (signals.catalogue(), 320161. + frame as f64 * DT);
+        let [one, two] = pair.drive_pair(world.as_ref(), wet, frame >= takeover, Some(lights));
+        closest = closest.min(body_gap(one, two));
+        assert_eq!((one.damage, two.damage), (0., 0.));
+        assert!(closest > 1., "Národní start {start} handoff {takeover} wet {wet} gap {closest}");
+        // Stop at the same line while the signal is red. At t = 320171
+        // the westbound traffic can leave and cross onto the bridge.
+        if frame < 600 {
+            assert!(two.x > -3731.5);
+            held += usize::from(two.speed() < 0.2 && two.x < -3730.);
+        }
+        if one.x > -3719. && two.x < -3746. {
+            assert!(held > 20);
+            return;
+        }
+    }
+    panic!("Národní start {start} handoff {takeover} wet {wet} did not clear");
+}
+
+#[test]
+fn actual_narodni_divided_east_approaches() {
+    // At the eastern end of the same divided section the approaches
+    // and exits lie on four different physics tiles.
+    for wet in [0., 1.] {
+        for (start, takeover) in [(0.75, 0), (0.90, 0), (0.74, 10), (0.74, 150)] {
+            let mut draws = [0.35, 0.45, 0.01].into_iter();
+            let mut pair = spawn_driver_by(
+                TileId(54, 62), "25657389>1265637966>0",
+                sop_core::traffic::SpawnKind::Explicit("mpv".into()),
+                &mut || draws.next().unwrap_or(0.5),
+            );
+            let tile = pair.world.clone();
+            let south = install_neighbour(&mut pair.scene, TileId(54, 61));
+            let east = install_neighbour(&mut pair.scene, TileId(55, 62));
+            let southeast = install_neighbour(&mut pair.scene, TileId(55, 61));
+            let world = &RoadTiles([&tile, &south, &east, &southeast]);
+            pair._roads.record_shared_lanes(world);
+            pair.add_driver("mpv", "1014525982>1265637966>0", start, 0.5);
+            pair.assert_exits(["1265637966>1014525982>0", "1265637966>25657389>0"]);
+            let mut clear = false;
+            for frame in 0..1080 {
+                let [one, two] = pair.drive_pair(world, wet, frame >= takeover, None);
+                assert_eq!((one.damage, two.damage), (0., 0.));
+                assert!(body_gap(one, two) > 0.3, "Národní start {start} handoff {takeover} wet {wet} step {frame}");
+                if one.x < -3594. && two.x > -3559. {
+                    clear = true;
+                    break;
+                }
+            }
+            assert!(clear, "Národní start {start} handoff {takeover} wet {wet}");
+        }
     }
 }
 
@@ -1511,7 +1638,7 @@ fn panska_pair(start: f64, wet: f64) {
         spawn_driver_by(TileId(58, 63), "25655262>21672755>0", SpawnKind::Explicit("garbage".into()),
             &mut || draws.next().unwrap_or(0.5));
     let other_tile = install_neighbour(&mut scene, TileId(58, 62));
-    let world = &TwoTiles(&world, &other_tile);
+    let world = &RoadTiles([&world, &other_tile]);
     _roads.record_shared_lanes(world);
     let edge = graph.edges().iter().find(|e| e.raw().id == "4747985363>21672755>0").unwrap();
     let sampler = SpawnSampler::new(
@@ -2910,15 +3037,28 @@ fn update_with_queue(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
     cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
 ) {
+    update_with_signals(traffic, graph, world, random, cars, external_cars, physical, None);
+}
+
+fn update_with_signals(
+    traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
+    cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
+    signals: Option<(&sop_core::signals::Catalogue, f64)>,
+) {
     use sop_core::traffic::rail_crossing;
     let mut near = |_, _, buffer: &mut ObstacleBuffer| {
         for &o in cars { buffer.push(o)?; }
         Ok(())
     };
+    let mut light = |route: &sop_core::routing::Route, front, speed, reckless| {
+        let (source, time) = signals.unwrap();
+        source.ahead(graph, route, front, speed, time, reckless)
+    };
     let mut source = ControllerInputs {
         near: &mut near, parked_cars: None, external_cars, emergencies: &[],
         signals: SignalProvider::Street {
-            lights: None, rail_queue: &mut |a, light| {
+            lights: if signals.is_some() { Some(&mut light) } else { None },
+            rail_queue: &mut |a, light| {
                 rail_crossing::passage::wait_at(a, light, world, &[], &[], |_, _, blocks|
                     Ok(cars.iter().copied().any(blocks)))
             },
@@ -3134,7 +3274,7 @@ fn actual_postovka_sedan_waits_for_the_next_lane_then_keeps_to_plzenska() {
     let mut stopped = 0;
     let mut roads = None;
     for _ in 0..2700 {
-        let ground = &TwoTiles(&world, &next);
+        let ground = &RoadTiles([&world, &next]);
         traffic.track_support(ground).unwrap();
         let request = traffic.agents()[0].motion_intent();
         step_driver(&mut scene, &mut traffic, actor, ground, &input, request);
@@ -3192,7 +3332,7 @@ fn actual_motol_rider_can_restart_across_the_plzenska_tracks() {
         let mut clear = false;
         let mut rear = false;
         for _ in 0..600 {
-            let world = &TwoTiles(&world, &east);
+            let world = &RoadTiles([&world, &east]);
             traffic.track_support(world).unwrap();
             let request = traffic.agents()[0].motion_intent();
             step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);

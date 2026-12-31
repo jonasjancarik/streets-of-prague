@@ -17,7 +17,7 @@ pub(super) fn avoid_closed_exit(
     random: &mut dyn FnMut() -> f64,
 ) -> Result<Option<f64>, super::NetworkError> {
     use super::{CarKey, CarMode, ObstacleKind};
-    use crate::network::{DriveEdge, JUNCTION_POINTS, junction_samples, junction_trim, project, seg_dist, turn_of};
+    use crate::network::{DriveEdge, JUNCTION_POINTS, junction_samples, junction_stations, project, seg_dist, turn_of};
     if other.external.is_empty() || !a.route.can_choose_exit() || a.hired
         || a.bus.is_some() || a.refuse.is_some() || a.controller.taxi.is_some()
         || a.kerb.is_some() || a.controller.turns.claimed()
@@ -54,9 +54,7 @@ pub(super) fn avoid_closed_exit(
         // rounded connector actually used by Route, then the part of the
         // exit needed to clear the rails. A wreck near the centre can
         // obstruct a left turn while leaving the right completely clear.
-        let (end, trim) = crate::network::junction_extent(
-            on.path(), e.path(), junction_trim(on, e, false), legs[0].start(),
-        );
+        let (end, trim) = junction_stations(on, e, false, legs[0].start());
         let from = on.path().at(end);
         let start = e.path().at(trim);
         let mut points = [[0.; 2]; JUNCTION_POINTS];
@@ -91,9 +89,7 @@ pub(super) fn avoid_closed_exit(
         {
             return false;
         }
-        let (end, trim) = crate::network::junction_extent(
-            on.path(), e.path(), junction_trim(on, e, false), legs[0].start(),
-        );
+        let (end, trim) = junction_stations(on, e, false, legs[0].start());
         let angle = turn_of(heading, e.path().at(trim).ang);
         let onward = graph.outgoing(&e.raw().v);
         (-1.9..=-0.3).contains(&angle)

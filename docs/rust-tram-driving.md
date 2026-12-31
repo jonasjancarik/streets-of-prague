@@ -1209,6 +1209,21 @@ trim still had 749 offset connections without a forward chord, the
 main-road trim 656. These sets overlap. The audit covers possible connections.
 A service uses only the ones selected for its vehicles.
 
+Append `--offsets` to print one JSON line per unresolved connection and
+trim setting. Entry and exit contain map coordinates and heading in
+radians. The totals go to standard error. The audit keeps the complete
+graph in memory so it can also compare opposing lanes across tile edges.
+
+On Národní the two directions of a divided street cross near the split.
+A driver entering from a two-way street now joins the outbound lane where
+the two directions have separated. The opposing stop line stays in place.
+On this map the check changed two connections at each trim setting, one
+at each end of the divided section. The unresolved connections were
+unchanged. At the theatre the two MPVs touched and stayed blocked in
+all six dry replays. In 28 wet and dry replays with different handoff times the
+minimum body gap was 1.69 m. At the other end 42 replays cleared the
+oncoming vehicle with at least 0.39 m to spare.
+
 The physical replay at Motol hands control to the rigid body at five
 stations in dry and wet conditions. The Karmelitská minibus also tests
 centre continuity through the entire turn. A separate folded street

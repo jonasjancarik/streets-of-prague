@@ -377,7 +377,7 @@ fn lay(
         let next = edges.get(i + 1);
         let p = e.path();
         let (to, trim) = next.map_or((from.max(s1), 0.), |f| {
-            junction_extent(p, f.path(), junction_trim(e, f, false), from)
+            junction_stations(e, f, false, from)
         });
         let a = p.at(from);
         put(

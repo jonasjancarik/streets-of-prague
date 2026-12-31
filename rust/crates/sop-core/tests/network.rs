@@ -4,6 +4,38 @@ use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[test]
+fn the_divided_exit_waits_for_two_distinct_lanes_without_moving_the_stop_line() {
+    let edge = |id: &str, u: &str, v: &str, points: [[f64; 2]; 2], oneway: bool| -> RawStreetEdge {
+        serde_json::from_value(json!({
+            "id":id, "u":u, "v":v, "pts":points, "hw":"residential", "oneway":oneway,
+            "width":3.2, "lanes":1,
+            "sourceLane":{"path":points,"middle":0.,"offset":0.,"speed":10.}
+        })).unwrap()
+    };
+    let mut g = DriveGraph::default();
+    let _roads = g.add_batch(vec![
+        edge("approach", "a", "b", [[-30., -3.], [0., -3.]], false),
+        edge("east", "b", "c", [[0., 0.], [60., -7.5]], true),
+    ]).unwrap();
+    let a = g.get("approach").unwrap().clone();
+    let b = g.get("east").unwrap().clone();
+    let bounds = || junction_stations(&a, &b, false, 0.);
+    assert_eq!(bounds(), (23., 7.));
+    let west = edge("west", "c", "b", [[60., 7.5], [0., 0.]], true);
+    let loaded = g.add_batch(vec![west.clone()]).unwrap();
+    let (end, split) = bounds();
+    assert_eq!(end, 23.);
+    assert!((13. ..=14.).contains(&split));
+    assert_eq!(b.path().pts()[0], [0., 0.]);
+    drop(g.release(loaded).unwrap());
+    assert_eq!(bounds(), (23., 7.));
+    let mut elevated = west;
+    elevated.level = Some(1);
+    let _other_deck = g.add_batch(vec![elevated]).unwrap();
+    assert_eq!(bounds(), (23., 7.));
+}
+
+#[test]
 fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     let street: RawStreetEdge = serde_json::from_value(json!({
         "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",
