@@ -913,7 +913,8 @@ impl Crowd {
                         p.pause = 1. + q.random(r) * 4.;
                     }
                 }
-                if !red {
+                let queued = !red && !local && independent && self.held_inside_crossing(&q, &p);
+                if !red && !queued {
                     p.journey.wait = Default::default();
                 }
                 if red {
@@ -921,10 +922,12 @@ impl Crowd {
                     if p.journey.gate > 0. {
                         self.make_room(&q, &mut p, dt);
                     } else if independent {
-                        self.wait_clear_of_lane(&q, &mut p, dt);
+                        self.wait_clear_of_lane(&q, &mut p, dt, false);
                     }
                     p.stuck = 0.;
                     p.cap = f64::INFINITY;
+                } else if queued && self.wait_clear_of_lane(&q, &mut p, dt, true) {
+                    p.stuck = 0.;
                 } else if !local {
                     if i % 4 == self.tick {
                         if self.indoor(&q, &p.edge, false) {

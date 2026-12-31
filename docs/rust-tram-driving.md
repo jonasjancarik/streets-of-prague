@@ -1728,6 +1728,21 @@ of a 12 m bus turning into Opletalova. The regressions include both
 the recorded pose and a clear exit. This is a brake input from visible
 traffic, independent of the game's damage and incident reports.
 
+At a crowded crossing a pedestrian can be stationary in the road
+even after passing the signal. The headway controller approaches
+zero speed as the queue closes. On a ground-level footway, a walker
+waiting near their own kerb can step back beside the queue if road
+traffic is stopped. Check the entire retreat for other people and
+obstacles, then check every step. Only resume at the start of the
+crossing after physically reaching the pavement. Signals and traffic
+are checked again there.
+
+The Spálená replay uses the recorded road mask and positions of the
+cyclist and fourteen walkers. The route cursor and queue order are
+inferred from the spacing. With the other walkers held still, the
+pedestrian steps back at up to 1.25 m/s, stays clear of the queue and
+waits at the kerb when the bike occupies the vacated space.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through
