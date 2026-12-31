@@ -656,6 +656,13 @@ and the real city resources are still required. Uploads and completion
 callbacks participate in admitting the next physics step. The device
 submits outstanding writes without drawing a game frame.
 
+On Linux the winit event loop still needs a Wayland or X11 connection.
+On a build host without a desktop, run the same Node command under
+`xvfb-run -a` with a working Vulkan driver. For a container use
+`--init` so that the X server can signal readiness to its parent.
+A software adapter can exercise the simulation. Use a visible hardware
+run for frame timings.
+
 The driver sends normal menu and cab commands. It advances the game's
 fixed clock on demand, without waiting for wall time. The ordinary
 streaming, entity activation, physics, traffic, crowd, transit, passenger
@@ -672,6 +679,16 @@ vehicles, nearby trams, the sealed rigid bodies and the driver's probes.
 Stops, menu interactions, failures, ground waits, recording and replay
 use full observations.
 An older server can always send a full reply.
+
+Each service event includes cumulative `trackWalks` counts. Match moving
+walkers by slot and generation at adjacent observations less than a
+second apart. Within 1.65 m of the published line, follow steps within
+30 degrees of the track axis. Record the longest displacement in metres
+and emit `check-track-walk` once per walker at 2 m, up to 32 examples.
+The count continues after the example limit. Inspect the map and elevation
+at each suspect position. The service path can deviate from the static
+rails, and another road can pass above or below it. The survey sends no
+commands and has no effect on the score.
 
 For a paired comparison under a single `scripts/game-lock.mjs` lease, use
 
@@ -2421,6 +2438,17 @@ walker in seven kept 88 crossings and no such waits. These trials use
 the actual crowd and signal simulation with no road or tram traffic.
 A separate moving-tram test checks both the pace and the jogging
 animation.
+
+The native crowd reads a cached view of the current streamed tiles
+during a step. Forward the rail query there as well as during spawn.
+A test of the underlying tile alone missed this distinction. In the
+08:05 game from Spojovací a walker on Hartigova stayed within 32 cm
+of the rail axis over a two-metre sample. At both ends the city saw
+the rail while the crowd view returned none. Reproduce this with
+`SOP_ACTUAL_PRAHA` set to the Prague data directory and run
+`cargo test --release -p sop-native --bin sop-native -- streaming::crowd_grid:: --include-ignored`
+from `rust`. The two views must agree on both the tangent and the side,
+and both samples must remain clear one level higher.
 
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer

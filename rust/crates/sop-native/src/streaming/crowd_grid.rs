@@ -64,8 +64,12 @@ impl<'a> Pages<'a> {
         Some(page.world.crowd_grid_at(x, y, furniture))
     }
 
+    fn world(&self, x: f64, y: f64) -> Option<&'a World> {
+        Some(self.page(self.coverage.at([x, y])?)?.world)
+    }
+
     fn road(&self, x: f64, y: f64) -> Option<bool> {
-        self.page(self.coverage.at([x, y])?)?.world.road_at(x, y)
+        self.world(x, y)?.road_at(x, y)
     }
 }
 
@@ -81,6 +85,12 @@ impl Streaming {
 }
 
 impl Ground for CrowdGround<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        // The pedestrian step uses this view even away from a tram.
+        // Cache the resident, never the tangent or the walker's deck.
+        self.pages.world(x, y)?.tram_track(x, y, level)
+    }
+
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
         if self.stream.scatter_pending {
             return self.stream.placement_cell(x, y);
@@ -132,6 +142,38 @@ impl Ground for CrowdGround<'_> {
         include: &dyn Fn(i32, i32) -> bool) -> Result<bool, sop_core::network::NetworkError> {
         self.stream.crowd_fence(x, y, radius, up, include)
     }
+}
+
+#[test]
+#[ignore = "Prague data for the native pedestrian update at Ohrada"]
+fn ohrada_live_walkers_see_the_same_rails_as_the_city() -> anyhow::Result<()> {
+    use crate::{assets::Assets, profiling::Trace};
+    use sop_world::{AssetSource, MapIndex, tile_job::TileBytes, tile_sources::TileSources};
+    use std::sync::Arc;
+
+    let location = std::env::var("SOP_ACTUAL_PRAHA")?;
+    let files = Assets::new(&location)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let index = Arc::new(MapIndex::decode(&rt.block_on(files.read("index.json"))?)?);
+    let sources = Arc::new(rt.block_on(TileSources::fetch(&files))?);
+    let seed = rt.block_on(TileBytes::fetch(&files, &index, TileId(71, 66)))?
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .build_r1(index, Some(sources), None, || false)?;
+    let stream = Streaming::new(seed, &location, None, Arc::new(Trace::new(false)))?;
+    // The full city uses a cached view during the walk step. These
+    // are two observed steps by the same walker along Hartigova.
+    let live = stream.crowd_ground();
+    for [x, y] in [[452.569094, 3492.005369], [454.584937, 3492.517464]] {
+        let rail = stream.tram_track(x, y, 0).expect("resident tram track");
+        assert!(rail.side.abs() < 0.32);
+        let seen = live.tram_track(x, y, 0).expect("crowd tram track");
+        assert_eq!(seen.along, rail.along);
+        assert_eq!(seen.side, rail.side);
+        assert!(live.tram_track(x, y, 1).is_none());
+    }
+    Ok(())
 }
 
 #[test]
