@@ -386,7 +386,14 @@ try{
      vehicle:r?.actors?.find(a=>a.rider),hold:r?.physics?.hold,waiting_at:r?.physics?.waiting_at,
      consumer:p?.r2_consumer_wait,trunk:p?.r2_unsupported_trunk,region:p?.source_consumer_support,
      upgrade:p?.io?.upgrade?.wait,admission:p?.io?.cpu_admission,world:p?.world_ready,
-     trams:s.trams?.hold,pictures:r?.pictures?.missing
+     trams:s.trams?.hold,pictures:r?.pictures?.missing,
+     city:s.metro_trip?.interior?.city_waits,motion:s.motion?.held,
+     traffic:{pending:s.traffic?.state?.pending,reason:s.traffic?.state?.held_reason,
+       actors:s.traffic?.state?.held_actors},
+     prefix:p?.held_source_prefix,floor:p?.person_floor,vehicle_support:p?.finite_vehicle_support,
+     support:p?.support_unready,ready:p?.r2_ready,
+     fixtures:{bench:p?.bench_wait,bin:p?.bin_support_wait,lamp:p?.lamp_posts_wait,
+       sign:p?.traffic_sign_posts_wait,wire:p?.wire_poles_wait}
    };
    writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
  };
