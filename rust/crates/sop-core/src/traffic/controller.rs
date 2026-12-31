@@ -19,15 +19,27 @@ pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
     }
 }
 
-// Check the outgoing street, including a short intervening link and
-// the two junction connectors. On a narrow road a longer bus preview
-// can cut across the inside kerb.
-fn left_into_wide_road(route: &Route, heading: f64, ahead: f64) -> bool {
-    turn_of(heading, ahead) > 0.6 && route.legs().iter().take(5).any(|leg| {
-        leg.edge().is_some_and(|e| {
-            e.raw().oneway && e.raw().lanes.unwrap_or(1.) >= 2.
-                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.6
-        })
+// A narrow exit does not have room for the bus to cut inside. Check
+// the outgoing road even when a short link separates two connectors.
+fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Option<f64> {
+    let restart = 0.4 * (5. - speed).max(0.);
+    route.legs().iter().take(5).find_map(|leg| {
+        let edge = leg.edge()?;
+        if turn_of(heading, leg.path().at(leg.start()).ang) <= 0.6 {
+            return None;
+        }
+        let across = if edge.raw().oneway && edge.raw().lanes.unwrap_or(1.) >= 2. {
+            0.
+        } else if edge.two_way() && edge.width() >= 12. && edge.raw().source_lane.is_some() {
+            // The outgoing path runs beyond the centre of a wide
+            // two-way street. Look past that offset to start steering
+            // before the nose enters the oncoming lanes.
+            edge.relative_at(leg.start()).clamp(0., 3.5)
+        } else {
+            return None;
+        };
+        let sight = front + across;
+        (turn_of(heading, route.lookahead(sight).p.ang) > 0.6).then_some(sight + restart)
     })
 }
 
@@ -1784,11 +1796,8 @@ fn step(
         {
             let overhang = (length * 0.5 - bus.axles.front).max(0.);
             let front = preview + length * 0.5;
-            if left_into_wide_road(&a.route, p.ang, a.route.lookahead(front).p.ang) {
-                // A stopped bus can straighten its wheels and catch the
-                // far kerb on restart. Look past the whole front overhang
-                // and keep a minimum sight distance through the turn.
-                front + 0.4 * (5.0 - a.speed).max(0.)
+            if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed) {
+                sight
             } else {
                 let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
                 preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
