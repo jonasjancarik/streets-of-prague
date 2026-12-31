@@ -282,6 +282,25 @@ Noční jízda z Řep splnila podmínky a dojela o 20 s dříve. Ranní tramvaj 
 
 Žádná jízda nevynechala zastávku, nepřekročila rychlost ani nevyužila pomoc dispečera. Jedna čistá jízda ze šesti pro převzetí milníku nestačí.
 
+### Sedmá série na jednom sestavení
+
+Šest jízd se shodnou hrou `a33ebb05f8dc`, řízením `63add1f46afc` a mapou `7a03cd482`. Sestavení zahrnuje posun značky na Olšanské, opravu pruhů na mostě u Bertramky a výběr odboček podle poloměru otáčení. Vzájemné čekání na Českobrodské se řešilo až po sestavení hry.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 24104 | Spojovací 08:05 | 1/38 | 149,6 | 149,6 | Kněžská luka | 0 | 1 |
+| 29984 | Řepy 22:30, déšť | 38/38 | 35,6 | 14,4 | Národní třída | 0 | 17 |
+| 29448 | Spojovací 22:30, déšť | 38/38 | 2,4 | 2,4 | Újezd | 0 | 15 |
+| 17140 | Řepy 08:05 | 38/38 | 196,8 | 108,6 | Národní divadlo | 0 | 20 |
+| 20740 | Spojovací 16:30 | 5/38 | 150,8 | 150,4 | Ohrada | 0 | 7 |
+| 2776 | Řepy 16:30 | 23/38 | 189,4 | 151,8 | Jindřišská | 0 | 22 |
+
+Obě noční jízdy v dešti dojely. Z Řep měla tramvaj v cíli náskok 20 s, ze Spojovací zpoždění 10 s. Při výměně cestujících ve spoji 29984 bylo uvnitř na okamžik 17 lidí, při odjezdech nejvýše 16. U dokončených jízd proto tabulka zohledňuje i počítadlo ve voze.
+
+Ranní spoj z Řep přijel o 30 s dříve. Na Újezdě ale dvakrát přes minutu čekal na stejnou kolonu. Ze Spojovací zůstalo na Českobrodské kombi stát kvůli odbočujícímu sedanu za sebou. Odpoledne ze Spojovací uvízlo před Ohradou auto odbočující přes koleje. Čekalo na cyklistu, který stál před jeho výjezdem. V opačném směru zadržela devítku za Václavským náměstím tramvaj linky 6. Před jejím čelem zůstal chodec.
+
+Všech šest jízd mělo do ukončení nulový počet incidentů, vynechaných zastávek, překročení rychlosti i hlášení dispečerovi. Podmínku dokončení tří služeb v každém směru tato série nesplnila.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
