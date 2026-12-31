@@ -6101,6 +6101,25 @@ impl App {
                 let contact_sequence=traffic.step_sequence();
                 #[cfg(feature="rapier-physics")]
                 let contact_sequence=if self.options.rapier_r2{self.physics.r2_contacts_stamp()?.1}else{contact_sequence};
+                // A car seen blocking the next junction can have lost
+                // its driver route long before the cab reached it. Log
+                // the ownership change with both actors at the impact.
+                if tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG) {
+                    for hit in motion.events().iter().filter(|h|
+                        h.detached.is_some() || h.detached_source.is_some())
+                    {
+                        tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
+                            clock=self.progress.clock.t, a=?hit.a, b=?hit.b,
+                            detached=?hit.detached, source=?hit.detached_source,
+                            point=?hit.contact.point, speed=hit.contact.hit, "road contact release");
+                    }
+                    for hit in motion.tram_events().iter().filter(|h| h.detached.is_some()) {
+                        tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
+                            clock=self.progress.clock.t, tram=?hit.tram.id(), car=?hit.car,
+                            point=?hit.contact.point, speed=hit.contact.hit, shove=hit.rigid_shove,
+                            "tram contact release");
+                    }
+                }
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 && let Some(world_step) = traffic.trace_world_step
                     && tracing::enabled!(target:"sop_native::cab",tracing::Level::DEBUG)

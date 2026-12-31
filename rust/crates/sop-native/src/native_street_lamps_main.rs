@@ -247,7 +247,14 @@ impl App {
             let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);
             let result=stream.lamp_posts.update(u64::from(self.scene_epoch),&stream.cache,&self.street_lamps,source,&env,&mut self.physics,&mut gpu.renderer,walker);
             self.physics.hold_lamp_posts(result.is_err()||!self.physics.post_sources_initialized(u64::from(self.scene_epoch))?);
-            stream.lamp_posts.error=result.as_ref().err().map(|e|format!("{e:#}"));
+            let error = result.as_ref().err().map(|e| format!("{e:#}"));
+            if let Some(reason) = error.as_deref()
+                && stream.lamp_posts.error.as_deref() != Some(reason)
+            {
+                tracing::debug!(target:"sop_native::tram_lookout", reason, clock=self.progress.clock.t,
+                    capacity=self.physics.lamp_post_capacity(), "lamp post admission held");
+            }
+            stream.lamp_posts.error = error;
             if result.is_err(){stream.lamp_posts.refresh(u64::from(self.scene_epoch),source,&self.physics,&mut gpu.renderer)?;}
         }
         Ok(())
