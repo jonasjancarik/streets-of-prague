@@ -932,6 +932,16 @@ refuses the step. The regression uses the observed speed and two test
 layouts. The original refusal did not retain the geometry needed to
 prove that this particular vehicle was disconnected.
 
+On the approach to Jindřišská in `1798713458754-18040`, a bin in
+Vodičkova (row 24268, tile 57_61) had a linear speed of 211.63 m/s
+and an angular speed of 47.12 rad/s. Applying the usual 2 m rotation
+radius gave a sweep of 5.782 m. Before refusing the step, the engine
+can use a tighter upper bound for a cuboid, the half diagonal plus
+the distance of its centre from the body's centre of mass. With the
+real bin model this passes the 5 m check at the recorded velocities.
+The test retains both speed terms and rejects a faster translation
+or a large offset. The initiating impulse is still unknown.
+
 In run `1798692855450-21468` the 5 m guard rejected a detached
 traffic sign falling at 282 m/s in Seifertova. The log identified the
 object after it had already left the road. It did not capture the
@@ -1959,6 +1969,17 @@ the turn without damage at three physics handoff points on dry and
 wet roads. It tests admission and departure, independent of the
 cause of the original rollovers.
 
+At Spojovací a bus from Českobrodská slowed for an estate turning
+towards Učňovská, then accelerated when the estate's nose crossed
+the first rail. They collided about 13 s after the start of the
+night service, before departure. Keep a committed path in the
+priority check until the bumper reaches its end, one body length
+and a clearance margin beyond the last rail. A different driver,
+deck, heading away from the turn or departure from the path releases
+the claim. In a reconstruction using line 109 for the observed bus
+movement, arrival order decides who goes first. The replay covers
+the route controller alone and dry and wet handoffs to R2.
+
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between
 the two bogies every ten centimetres of track and checks separating
@@ -1995,6 +2016,17 @@ cyclist and fourteen walkers. The route cursor and queue order are
 inferred from the spacing. With the other walkers held still, the
 pedestrian steps back at up to 1.25 m/s, stays clear of the queue and
 waits at the kerb when the bike occupies the vacated space.
+
+The mini in `1798714370879-5348` waited for a pedestrian about
+5.3 m along the diagonal crossing at Národní třída. The crossing
+node is behind the kerb. A walker already in the road can now look
+back up to 6 m along the footway for that node. Beyond the usual
+search area they must still be within 1.5 m of the crossing axis,
+return along it and reach clear pavement within a 4.5 m walk.
+The test uses the half-metre road mask, the mini and eight nearby
+walkers, with the route cursor estimated by projection. It checks
+both observed positions and keeps the opposing tram path occupied
+for the first 1.5 s. The pedestrian waits, then walks to the kerb.
 
 On Vodičkova a sedan stopped 13.37 m from the nose of a tram and
 obstructed it for more than two minutes before resuming. The car
