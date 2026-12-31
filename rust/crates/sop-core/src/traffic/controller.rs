@@ -1796,6 +1796,29 @@ fn step(
         } else {
             preview
         };
+        // On a sharp left a rigid collection truck can run its nose
+        // into the far kerb before the rear reference reaches the bend.
+        // Look one axle offset farther through that connector, without
+        // changing the reference used for queues or turn speed.
+        let preview = if migrated && retreat == 0. && a.refuse.is_some() && a.kerb.is_none()
+            && let Some(v) = c.four_wheel().filter(|v| v.class == FourWheelClass::Garbage)
+            && let Some(reference) = heavy_reference
+        {
+            let front = preview + reference.centre_offset + v.axles.front;
+            let head = &a.route.legs()[0];
+            if (head.edge().is_none() || head.end() - a.route.station() < front)
+                && a.route.legs().iter().take(2).any(|leg| {
+                    leg.turn().is_some_and(|turn| turn > 1.1)
+                        && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
+                })
+            {
+                front
+            } else {
+                preview
+            }
+        } else {
+            preview
+        };
         let preview = if rider_bend { preview.max(4.5) } else { preview };
         let ahead = a.route.lookahead(preview).p;
         // Oncoming coaches can close the gap before the lateral slew

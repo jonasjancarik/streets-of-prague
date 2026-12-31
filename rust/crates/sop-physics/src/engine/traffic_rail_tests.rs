@@ -481,6 +481,63 @@ fn actual_hartigova_truck_avoids_a_forced_second_turn_across_the_tracks() {
 }
 
 #[test]
+fn actual_garbage_clears_the_forced_left_at_the_end_of_stefanikova() {
+    // At (-4416.39, 1502.37) the front corner stopped at the far kerb
+    // while the rear still covered the outbound track towards Arbesovo.
+    // The only other outgoing link would turn straight back on the rails.
+    use sop_core::{traffic::MotionIntent, vehicle::RoadConditions};
+    for (sample, restart, wet) in [
+        (0.78, false, 0.), (0.78, false, 1.), (0.89, true, 0.), (0.89, true, 1.),
+    ] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(51, 58), "25675064>25675061>0", "garbage", sample);
+        let world = world.as_ref();
+        let _round = traffic.configure_refuse(actor).unwrap();
+        if restart {
+            let c = &mut traffic.vehicle_mut(actor).unwrap().car;
+            (c.vx, c.vy, c.w) = (0., 0., 0.);
+        }
+        let road = RoadConditions { wet, ..Default::default() };
+        let mut closest = f64::INFINITY;
+        let mut passed = false;
+        for i in 0..1200 {
+            let a = &traffic.agents()[0];
+            let request = if restart && i < 90 {
+                let c = &a.vehicle().car;
+                MotionIntent { heading: c.h, target: [c.x, c.y], speed: 0., braking: true }
+            } else {
+                a.motion_intent()
+            };
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
+            update_lone_driver(&mut traffic, &graph, actor, world, &mut || sample);
+            drain(&mut scene);
+            let a = &traffic.agents()[0];
+            let c = &a.vehicle().car;
+            let (s, f) = c.h.sin_cos();
+            let shape = c.dimensions();
+            // The six sign cylinders at the two kerbs, including the
+            // original standing position of the knocked-down 30 sign.
+            for [x, y] in [
+                [-4417.70020, 1499.20862], [-4414.13490, 1499.10061], [-4412.23486, 1499.00061],
+                [-4408.42617, 1499.15046], [-4411.15381, 1507.53564], [-4412.65320, 1509.48322],
+            ] {
+                let (dx, dy) = (x - c.x, y - c.y);
+                let along = (dx * f + dy * s).abs() - shape.length * 0.5;
+                let side = (dy * f - dx * s).abs() - shape.width * 0.5;
+                closest = closest.min(along.max(0.).hypot(side.max(0.)) - 0.5);
+            }
+            assert_ne!(world.road_at(c.x, c.y), Some(false));
+            if c.x > -4395. {
+                passed = a.route().head().raw().id == "25675061>237745342>0";
+                break;
+            }
+        }
+        eprintln!("Stefanikova restart={restart} wet={wet} post clearance={closest:.3}");
+        assert!(passed && closest > 0.25);
+    }
+}
+
+#[test]
 fn actual_garbage_continues_west_on_taboritska_without_a_turning_loop() {
     drive_collection_through(
         TileId(66, 62), "1826208712>305830601>0", 0.65,
