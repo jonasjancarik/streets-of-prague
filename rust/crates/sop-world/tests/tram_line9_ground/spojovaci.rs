@@ -305,6 +305,58 @@ fn line9_projects_rails_and_beds_inside_the_native_budget() -> anyhow::Result<()
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn hartigova_corner_signs_stay_out_of_the_next_tiles_traffic() -> anyhow::Result<()> {
+    let city = City::open()?;
+    let west = city.tile(TileId(71, 66))?;
+    let east = city.tile(TileId(72, 66))?;
+    let worker = west.world.traffic_signs.get().unwrap().worker();
+    let plates = &worker.traffic.as_ref().unwrap().posts;
+    // The zone sign was knocked down in the westbound lane. A taxi
+    // stopped for the fallen post and the queue reached the tram line.
+    for (x, y, sign, old) in [
+        (683.5_f32, 3565.1_f32, 96, [686.69029, 3564.47997]),
+        (683.9_f32, 3567.0_f32, 81, [686.84491, 3566.42757]),
+    ] {
+        assert_eq!(west.world.road_at(old[0], old[1]), None);
+        assert_eq!(east.world.road_at(old[0], old[1]), Some(true));
+        let origin = f64::from(x) * 1e5 + f64::from(y);
+        let (part, plate) = plates.iter().enumerate()
+            .find(|(_, p)| p.from.contains(&origin)).expect("preserve the sign at Na Vápence");
+        assert!(!plate.wall && plate.signs.contains(&sign));
+        assert!((plate.angle - 349_f64.to_radians()).abs() < 1e-6);
+        let pole = worker.posts.iter().find(|p| p.mesh == 0 && p.part == part as i32).unwrap();
+        assert!((pole.x - f64::from(x)).hypot(pole.y - f64::from(y)) < 6.);
+        for [dx, dy] in [[0., 0.], [0.35, 0.], [-0.35, 0.], [0., 0.35], [0., -0.35]] {
+            assert_eq!(west.world.road_at(pole.x + dx, pole.y + dy), Some(false), "{pole:?}");
+        }
+        assert!(pole.y > 3567., "{pole:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn grouped_crossing_and_one_way_signs_keep_the_verge_clearance() -> anyhow::Result<()> {
+    let city = City::open()?;
+    let tile = city.tile(TileId(51, 59))?;
+    let worker = tile.world.traffic_signs.get().unwrap().worker();
+    let posts = &worker.traffic.as_ref().unwrap().posts;
+    // The sign for the one-way street is relocated from the map edge.
+    // The nearby crossing already has a post, but one edge of its
+    // base is too close to the traffic mask.
+    let key = |x: f32, y: f32| f64::from(x) * 1e5 + f64::from(y);
+    let post = posts.iter()
+        .find(|p| p.from.contains(&key(-4399.3, 1925.7)))
+        .expect("one-way sign by the crossing");
+    assert!(post.from.contains(&key(-4404., 1926.3)));
+    for (u, v) in [(0., 0.), (0.35, 0.), (-0.35, 0.), (0., 0.35), (0., -0.35)] {
+        assert_eq!(tile.world.road_at(post.x + u, post.y + v), Some(false), "{post:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn olsanska_crossing_sign_stays_clear_of_both_roads() -> anyhow::Result<()> {
     let city = City::open()?;
     let (path, _, end) = city.line9()?;

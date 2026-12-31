@@ -13,9 +13,14 @@ pub enum ProviderError {
 /// callback stands in for a missing tile, source layer or current revision.
 pub trait Environment {
     fn on_road(&mut self, x: f64, y: f64) -> Result<bool, ProviderError>;
+    /// An alternative mounting site must be clear in the road
+    /// polygons and any additional surface mask used by traffic.
+    fn verge_clear(&mut self, x: f64, y: f64) -> Result<bool, ProviderError> {
+        self.on_road(x, y).map(|road| !road)
+    }
     fn inside(&mut self, x: f64, y: f64) -> Result<bool, ProviderError>;
     fn height(&mut self, x: f64, y: f64) -> Result<f64, ProviderError>;
-    /// A rail detour may only use ground covered by the same road,
+    /// Relocation may only use ground covered by the same road,
     /// building and height queries as the original sign.
     fn covers_relocation(&self, _x: f64, _y: f64) -> bool {
         true
@@ -164,21 +169,105 @@ fn clear_tracks(
     Ok(None)
 }
 
+fn verge_footprint(
+    x: f64,
+    y: f64,
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<bool, Error> {
+    for (px, py) in [
+        (x, y), (x - 0.35, y), (x + 0.35, y), (x, y - 0.35), (x, y + 0.35),
+    ] {
+        if !e.covers_relocation(px, py) {
+            return Ok(false);
+        }
+        query(b)?;
+        if !e.verge_clear(px, py).map_err(Error::Provider)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+// The road mask of a streaming tile ends at its border. If a probe
+// leaves that mask, find the nearest supported verge within 8 m. Stay
+// on the signed side of the road, checking the foot of the post as
+// well as its centre, and keep the original facing when grouping signs.
+fn edge_verge(
+    [x, y]: [f64; 2],
+    [dx, dy]: [f64; 2],
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<Option<(Standing, bool)>, Error> {
+    let z = height(e, x, y, b)?;
+    let mut closest = None;
+    let mut limit = f64::INFINITY;
+    // Scan parallel to the street at quarter-metre intervals, on
+    // strips a little over one post clearance diameter apart.
+    for strip in 0..=10 {
+        let out = f64::from(strip) * 0.75;
+        if out >= limit {
+            break;
+        }
+        let offsets = (1..=32).flat_map(|i| {
+            let d = f64::from(i) * 0.25;
+            [d, -d]
+        });
+        for along in std::iter::once(0_f64).chain(offsets) {
+            let reach = along.hypot(out);
+            if reach > 8. || reach >= limit {
+                break;
+            }
+            b.take(1)?;
+            let u = x + dx * out - dy * along;
+            let v = y + dy * out + dx * along;
+            if verge_footprint(u, v, e, b)?
+                && !inside(e, u, v, b)?
+                && !on_tracks(e, u, v, b)?
+                && (height(e, u, v, b)? - z).abs() <= 0.4 + 0.12 * reach
+            {
+                closest = Some(Standing { x: u, y: v, wall: false });
+                limit = reach;
+                break;
+            }
+        }
+    }
+    Ok(closest.map(|at| (at, true)))
+}
+
 pub(super) fn standing(
+    x: f64,
+    y: f64,
+    angle: f64,
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<Option<Standing>, Error> {
+    Ok(site(x, y, angle, e, b)?.map(|(at, _)| at))
+}
+
+// Keep the extra clearance of an edge relocation when grouping plates.
+fn site(
     mut x: f64,
     mut y: f64,
     angle: f64,
     e: &mut impl Environment,
     b: &mut Budget,
-) -> Result<Option<Standing>, Error> {
+) -> Result<Option<(Standing, bool)>, Error> {
     let dx = angle.cos();
     let dy = angle.sin();
+    if !e.covers_relocation(x, y) {
+        return Ok(None);
+    }
+    let origin = [x, y];
     let mut wall = false;
     if road(e, x, y, b)? {
         let mut moved = 0.;
         while moved < 8. && road(e, x, y, b)? {
             x += dx * 0.25;
             y += dy * 0.25;
+            if !e.covers_relocation(x, y) {
+                return edge_verge(origin, [dx, dy], e, b);
+            }
             moved += 0.25;
         }
         if road(e, x, y, b)? {
@@ -188,7 +277,10 @@ pub(super) fn standing(
         y += dy * 0.5;
     } else {
         let mut moved = 0.;
-        while moved < 4. && !road(e, x - dx * 0.25, y - dy * 0.25, b)? {
+        while moved < 4.
+            && e.covers_relocation(x - dx * 0.25, y - dy * 0.25)
+            && !road(e, x - dx * 0.25, y - dy * 0.25, b)?
+        {
             x -= dx * 0.25;
             y -= dy * 0.25;
             moved += 0.25;
@@ -198,11 +290,17 @@ pub(super) fn standing(
             y += dy * 0.5;
         }
     }
+    if !e.covers_relocation(x, y) {
+        return edge_verge(origin, [dx, dy], e, b);
+    }
     if inside(e, x, y, b)? {
         let mut moved = 0.;
         while moved < 8. && inside(e, x, y, b)? {
             x -= dx * 0.25 / 2.;
             y -= dy * 0.25 / 2.;
+            if !e.covers_relocation(x, y) {
+                return edge_verge(origin, [dx, dy], e, b);
+            }
             moved += 0.25 / 2.;
         }
         if inside(e, x, y, b)? {
@@ -221,7 +319,7 @@ pub(super) fn standing(
         y += dy * lo;
         wall = true;
     }
-    clear_tracks(Standing { x, y, wall }, angle, e, b)
+    Ok(clear_tracks(Standing { x, y, wall }, angle, e, b)?.map(|at| (at, false)))
 }
 pub fn stand(
     x: f64,
@@ -397,14 +495,16 @@ pub(super) fn prepare_ready(
         // Z 4a is anchored at the island nose. Keep its finite source coordinates
         // and explicitly exclude this post from every merge, including plates.
         let alone=catalogue.names()[sign as usize]=="keep right board";
-        let at=if alone{
+        let (at, relocated) = if alone {
             let (x, y) = (p[1] as f64, p[2] as f64);
             // An island marker can't be moved off its traffic island.
             if on_tracks(e, x, y, b)? { continue; }
-            Standing{x,y,wall:false}
-        }
-            else if let Some(at)=standing(p[1] as f64,p[2] as f64,angle,e,b)?{at}
-            else{continue};
+            (Standing { x, y, wall: false }, false)
+        } else if let Some(site) = site(p[1] as f64, p[2] as f64, angle, e, b)? {
+            site
+        } else {
+            continue;
+        };
         let z = height(e, at.x, at.y, b)?;
         if !z.is_finite() {
             continue;
@@ -448,6 +548,11 @@ pub(super) fn prepare_ready(
         b.slots += 1;
         if let Some(k) = found {
             let post = &mut posts[k];
+            // Two signs may share one post. Keep its original site
+            // unless doing so would lose the verified traffic margin.
+            if relocated && !plate && !verge_footprint(post.x, post.y, e, b)? {
+                (post.x, post.y, post.z) = (at.x, at.y, z);
+            }
             b.grow(&mut post.signs, limits.slots)?;
             b.grow(&mut post.from, limits.slots)?;
             post.signs.push(sign);
@@ -543,6 +648,40 @@ mod tests {
         fn on_tracks(&mut self, _: f64, y: f64) -> Result<bool, ProviderError> {
             self.ready.then_some(y.abs() < 2.).ok_or(ProviderError::Unready)
         }
+    }
+
+    #[test]
+    fn end_of_tile_does_not_count_as_the_far_kerb() {
+        struct Corner { exit: bool }
+        impl Environment for Corner {
+            fn covers_relocation(&self, x: f64, _: f64) -> bool {
+                x < 0.
+            }
+            fn on_road(&mut self, x: f64, y: f64) -> Result<bool, ProviderError> {
+                // Both the centreline and the corner are on the road
+                // until we reach the footway beyond the junction.
+                assert!(x < 0., "outside the polygon set");
+                Ok(!self.exit || y.abs() <= 2. || x < -3.)
+            }
+            fn inside(&mut self, x: f64, _: f64) -> Result<bool, ProviderError> {
+                assert!(x < 0.);
+                Ok(false)
+            }
+            fn height(&mut self, x: f64, _: f64) -> Result<f64, ProviderError> {
+                assert!(x < 0.);
+                Ok(0.)
+            }
+            fn on_tracks(&mut self, _: f64, y: f64) -> Result<bool, ProviderError> {
+                Ok(y > 0.)
+            }
+        }
+
+        let mut corner = Corner { exit: true };
+        assert!(stand(1., 0., 0., &mut corner, Limits::default()).unwrap().is_none());
+        let post = stand(-1., 0., 0., &mut corner, Limits::default()).unwrap().unwrap();
+        assert_eq!(post, Standing { x: -1., y: -2.5, wall: false });
+        corner.exit = false;
+        assert!(stand(-1., 0., 0., &mut corner, Limits::default()).unwrap().is_none());
     }
 
     #[test]

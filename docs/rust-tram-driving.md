@@ -2195,6 +2195,35 @@ following control the gap. This leaves crossing and oncoming
 movements, signals, and actual obstacles in force. Both vehicles
 cleared in 28 dry and wet replays with the same or different exits.
 
+In `1798756196930-12068` the zone sign for Na Vápence stood in
+the lane on Hartigova. A taxi stopped behind the fallen post, a
+Mini stopped behind the taxi and an SUV turning left blocked the
+tram. The road polygons used to place the sign ended at a tile
+edge in mid-lane. A search that reaches that edge now looks up
+to 8 m from the source on the signed side for the nearest verge
+clear of buildings and tracks. Both the exact road polygons and
+the traffic mask must leave the centre and 35 cm on each axis
+clear. If no such site exists the worker skips the sign. Here
+both signs keep their direction on the same corner.
+
+The 70 tiles sampled around line 9 contain 1,806 sign records
+apart from island markers. The survey flagged 44 possible edge
+cases. The original worker placed 42, including 35 on the road
+across a tile edge. The new worker kept 30 and recovered one
+missing sign. Eleven of the twelve dropped signs were on the
+road. The remaining one marked a crossing in tile 22,55. All
+31 retained locations passed the clearance check on both the
+beta and December 23 maps.
+
+A blocked exit needs a separate check even when the approach has
+enough space for a vehicle length beyond the last rail. If the route
+turns more than 45° within that distance plus 1.5 m, allow room for
+the tail to line up with the outgoing lane. In 24 wet and dry
+replays the SUV waited before the crossing in all 20 tight queues
+and cleared it in all four with room beyond the turn. All resumed
+after the Mini left. The smallest measured gap to a passing 15T
+section across both tracks while waiting was 2.32 m.
+
 At Ohrada the hatch in `1798740509606-20740` was braking for the
 bicycle on Hartigova. The bicycle yielded to the hatch's reserved
 exit. If a driver on the crossing has stopped for another vehicle's
@@ -2500,6 +2529,14 @@ corner of a bridge footway, extends into the clearance band. Among
 of a neighbouring rail fell from 1,276 to zero. The two line 9
 sites had no such placements in either test. The changes came at
 Kolbenova, Černokostelecká and a bridge footway.
+
+The follow-up run from Sídliště Řepy at 22:30 in rain
+(`1798756728826-17860`) completed all 38 stops six seconds early.
+It recorded no traffic holds, incidents, overspeed or assistance.
+Of 648 walkers in the projected track band only one triggered
+review. The walker followed the upper street at U Bulhara, over
+6 m above the lower line. Check height as well as plan position
+when reviewing a flagged walk.
 
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer

@@ -125,6 +125,11 @@ impl sign::Environment for Environment<'_> {
         blocked(&self.outlines, [x, y], |n| Self::charge(&mut self.work, n))
             .map_err(|_| sign::ProviderError::Limit)
     }
+    fn verge_clear(&mut self, x: f64, y: f64) -> std::result::Result<bool, sign::ProviderError> {
+        // The half-metre mask can include a kerb cell, parking space
+        // or tram bed even if the exact road polygons miss the point.
+        Ok(self.world.road_at(x, y) == Some(false) && !self.on_road(x, y)?)
+    }
     fn covers_relocation(&self, x: f64, y: f64) -> bool {
         // The polygon lists stop at the edge of this streaming tile.
         // A miss across that edge does not establish a clear verge.
