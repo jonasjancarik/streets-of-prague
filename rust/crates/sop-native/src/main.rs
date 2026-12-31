@@ -5146,7 +5146,12 @@ impl App {
         if !tail_resume{
         traffic.taxi_passenger=self.taxi.riding();
         traffic.set_bus_passenger(self.bus_service.owner.as_ref().map(|o|&o.ride))?;
-        if let Some(trams)=&mut self.tram_service.owner{trams.freeze_bodies(at,430.)?;traffic.set_trams(trams.obstacles(),&trams.ride)?;}
+        if let Some(trams) = &mut self.tram_service.owner {
+            trams.freeze_bodies(at, 430.)?;
+            traffic.set_trams(trams.obstacles(), &trams.ride)?;
+            #[cfg(feature = "rapier-physics")]
+            { traffic.tram_return = trams.returning_driver(); }
+        }
         if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),self.funicular.active()||self.ferries.active()||self.boats.active(),at,stream.navigation.drive.budget())?;}
         }
         let initialized=contact_frame.map_or_else(||traffic.initialized(),|f|f.initialized);

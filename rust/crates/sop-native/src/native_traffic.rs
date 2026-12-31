@@ -960,6 +960,7 @@ pub struct NativeTraffic {
     limits: Limits,
     snapshot: Snapshot,
     tram_obstacles: Vec<Obstacle>,
+    pub(crate) tram_return: Option<traffic::rail_crossing::Corridor>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
     pieces:Vec<Obstacle>,
@@ -1122,6 +1123,7 @@ impl NativeTraffic {
             limits,
             snapshot: Snapshot::new(limits, graph),
             tram_obstacles:Vec::new(),
+            tram_return:None,
             tram_memory:None,
             tram_passenger:false,
             pieces:Vec::new(),
@@ -1207,6 +1209,7 @@ impl NativeTraffic {
             if v.kind!=ObstacleKind::Tram||v.car_key.is_some()||v.piece_key.is_some()||v.z.is_some()||v.r!=1.25||![v.x,v.y,v.vx,v.vy].into_iter().all(f64::is_finite){return Err(NetworkError::Invalid("actual tram traffic circle"))}
             cell(v.x,v.y)?;
         }
+        self.tram_return=None;
         self.tram_obstacles.clear();self.tram_obstacles.extend_from_slice(values);self.tram_passenger=ride.vehicle.is_some();Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -2223,8 +2226,11 @@ impl NativeTraffic {
             signal_queries.add(result);
             Ok(result)
         };
+        let returning = self.tram_return;
         let mut rail_queue=|driver:&traffic::Agent, light|{
-            rail_queue::wait_at(driver,light,world,snapshot,parked,trams)
+            let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams)?;
+            let gap = returning.and_then(|strip| rail_queue::return_gap(strip, driver));
+            Ok(rail_queue::with_return(gate, gap))
         };
         let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {

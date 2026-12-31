@@ -238,20 +238,8 @@ impl Corridor {
     }
 }
 
-/// A one-way road may have its centreline surveyed over the whole
-/// double track. Follow the track on the right before an approaching
-/// tram occupies the left one. The two samples are 3.6 m apart, wider
-/// than the 3.3 m band of a single rail. Never infer a lane on a crossing,
-/// another deck, or an edge reserved for parking.
-pub fn paired_street(
-    a: &super::Agent,
-    at: [f64; 2],
-    [fx, fy]: [f64; 2],
-    right: f64,
-    world: &impl Ground,
-) -> Option<f64> {
+fn paired_kerb(edge: &crate::network::RawStreetEdge) -> Option<f64> {
     use crate::network::ParkingOrientation;
-    let edge = a.route().head().raw();
     let lane = edge.source_lane.as_ref()?;
     let [r, l] = lane.kerbs?;
     if !edge.oneway
@@ -268,6 +256,22 @@ pub fn paired_street(
     {
         return None;
     }
+    Some(r)
+}
+
+/// A one-way road may have its centreline surveyed over the whole
+/// double track. Follow the track on the right before an approaching
+/// tram occupies the left one. The two samples are 3.6 m apart, wider
+/// than the 3.3 m band of a single rail. Never infer a lane on a crossing,
+/// another deck, or an edge reserved for parking.
+pub fn paired_street(
+    a: &super::Agent,
+    at: [f64; 2],
+    [fx, fy]: [f64; 2],
+    right: f64,
+    world: &impl Ground,
+) -> Option<f64> {
+    let r = paired_kerb(a.route().head().raw())?;
     let vehicle = a.vehicle();
     let level = vehicle
         .support

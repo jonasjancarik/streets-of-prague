@@ -52,6 +52,7 @@ struct Request {
 pub(crate) struct Neighbours<'a> {
     pub peers: &'a [Option<Prepared<'a>>],
     pub traffic: Option<&'a NativeTraffic>,
+    pub graph: Option<&'a sop_core::network::DriveGraph>,
     pub motion: Option<&'a NativeMotion>,
     pub crowd: Option<&'a NativeCrowd>,
     pub parking: Option<&'a Registry>,
@@ -261,7 +262,8 @@ impl State {
     ) -> anyhow::Result<()> {
         let Some(request) = self.clearance.request else { return Ok(()) };
         let elapsed = stamp.1.saturating_sub(request.since);
-        if request.crossing.is_some() || request.turn.is_some()
+        let reverse = request.pull_aside.filter(|turn| turn.rejoining());
+        if (request.crossing.is_some() && reverse.is_none()) || request.turn.is_some()
             || elapsed < BACKING_DELAY || elapsed % 60 != 0
             || motion.reserved_returns() != 0 || motion.has_external_contacts()
         {
@@ -279,28 +281,42 @@ impl State {
         {
             return Ok(());
         }
-        let Some(tram) = self.service.actors().iter().find(|t| t.id == request.tram) else {
-            return Ok(());
-        };
-        let front = self.service.front(tram);
-        if !tram.waiting_for_road() {
-            return Ok(());
-        }
-        let at = |s| {
-            let p = self.service.path_at(tram, front + s);
-            [p.x, p.y]
-        };
-        let lane = Corridor::new(c);
-        if !shared_lane(lane, at)
-            && !(elapsed >= TURN_DELAY && room_to_pass(lane, at)
-                && vehicle.can_return_right(graph))
-        {
-            return Ok(());
+        if let Some(turn) = reverse {
+            // The waiting tram can leave once its track clears. Only
+            // transfer when the car has stopped in the surveyed lane.
+            if !turn.arrived(c) { return Ok(()); }
+        } else {
+            let Some(tram) = self.service.actors().iter().find(|t| t.id == request.tram) else {
+                return Ok(());
+            };
+            let front = self.service.front(tram);
+            if !tram.waiting_for_road() {
+                return Ok(());
+            }
+            let at = |s| {
+                let p = self.service.path_at(tram, front + s);
+                [p.x, p.y]
+            };
+            let lane = Corridor::new(c);
+            if !shared_lane(lane, at)
+                && !(elapsed >= TURN_DELAY && room_to_pass(lane, at)
+                    && vehicle.can_return_right(graph))
+            {
+                return Ok(());
+            }
         }
         if traffic.resume_shared_lane(graph, motion, id, random)? {
             self.clearance.request = None;
         }
         Ok(())
+    }
+
+    // Freeze the committed manoeuvre with the tram obstacles. An
+    // unaccepted R2 plan cannot hold up an approaching road user.
+    pub(crate) fn returning_driver(&self) -> Option<Corridor> {
+        let request = self.clearance.request?;
+        request.pull_aside.filter(|turn| turn.rejoining())?;
+        request.crossing
     }
 
     fn stopped_behind(&self, lane: Corridor, height: f64) -> Option<TramId> {
@@ -494,19 +510,30 @@ impl State {
                         return (next, None);
                     }
                 }
-                if request.crossing.is_none() && elapsed >= TURN_DELAY
+                if request.crossing.is_none() && elapsed >= BACKING_DELAY
                     && let Some(tram) = self.service.actor(request.tram)
-                    && let Some(turn) = PullAside::new(c, |s| {
+                {
+                    let track = |s| {
                         let p = self.service.path_at(tram, self.service.front(tram) + s);
                         [p.x, p.y]
-                    })
-                    && turn.clear_exit(self.service.lines().iter().map(|line| line.points.as_slice()))
-                    && turn.paved(world)
-                    && !nearby.blocked(id, turn.swept(), 0.)
-                    && !self.approaching(turn.swept(), height, turn.delay())
-                {
-                    request.pull_aside = Some(turn);
-                    request.crossing = Some(turn.swept());
+                    };
+                    let turn = nearby.graph.and_then(|g| PullAside::return_to_lane(c, track, g, world))
+                        .or_else(|| {
+                            let t = PullAside::new(c, track)?;
+                            (elapsed >= TURN_DELAY && t.paved(world)
+                                && t.clear_exit(self.service.lines().iter().map(|l| l.points.as_slice())))
+                                .then_some(t)
+                        });
+                    if let Some(turn) = turn {
+                        let strip = turn.swept();
+                        if !nearby.blocked(id, strip, 0.)
+                            && (!turn.rejoining() || nearby.traffic.is_some_and(|t| t.room_to_return(strip)))
+                            && !self.approaching(strip, height, turn.delay())
+                        {
+                            request.pull_aside = Some(turn);
+                            request.crossing = Some(strip);
+                        }
+                    }
                 }
                 if request.crossing.is_none() {
                     next.request = Some(request);
@@ -514,7 +541,13 @@ impl State {
                 }
             }
             if let Some(turn) = request.pull_aside {
-                let Some(intent) = turn.pedal(c, world) else { continue };
+                let Some(intent) = turn.pedal(c, world) else {
+                    if turn.arrived(c) {
+                        next.request = Some(request);
+                        return (next, None);
+                    }
+                    continue;
+                };
                 let strip = turn.swept();
                 let pedal = (!nearby.blocked(id, strip, 0.) && !self.approaching(strip, height, turn.delay()))
                     .then_some((i, intent));

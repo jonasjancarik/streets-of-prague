@@ -7,8 +7,46 @@ use sop_core::{
     network::NetworkError,
     play::Ground,
     routing::Route,
-    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead, rail_crossing::entry},
+    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead, rail_crossing::{Corridor, entry}},
 };
+
+pub(super) fn return_gap(strip: Corridor, agent: &Agent) -> Option<f64> {
+    let v = agent.vehicle();
+    if v.support.level.or(v.support.road_level).unwrap_or(0) != 0 { return None; }
+    strip.incoming_gap(&v.car)
+}
+
+// Use the controller's stop margin and service braking (2.5 m/s²),
+// plus half a second before it acts on the newly committed strip.
+#[cfg(any(test, feature = "rapier-physics"))]
+fn can_yield(gap: f64, speed: f64) -> bool {
+    gap >= 0.8 + 0.5 * speed + speed * speed / 5.
+}
+
+#[cfg(feature = "rapier-physics")]
+impl super::NativeTraffic {
+    pub(crate) fn room_to_return(&self, strip: Corridor) -> bool {
+        self.agents().iter().all(|a| {
+            return_gap(strip, a).is_none_or(|gap| can_yield(gap, a.vehicle().car.speed()))
+        })
+    }
+}
+
+// A reversing driver occupies the return lane until the normal
+// controller takes over again. Keep the nearer stop of the two, and
+// never replace a request to withdraw a nose from an occupied crossing.
+pub(super) fn with_return(
+    gate: Option<entry::Entry>,
+    gap: Option<f64>,
+) -> Option<entry::Entry> {
+    use entry::Entry::{NoseAcross, Occupied, Open};
+    let Some(distance) = gap else { return gate };
+    Some(match gate {
+        Some(NoseAcross) => NoseAcross,
+        Some(Open { line, .. } | Occupied(line)) => Occupied(line.min(distance)),
+        None => Occupied(distance),
+    })
+}
 
 /// Paired one-way busways sometimes inherit the same surveyed centre
 /// between the kerbs. Keep the two opposing paths on their own tracks.
@@ -426,6 +464,26 @@ pub(super) fn wait_at(
 mod tests {
     use super::*;
     use sop_world::static_tram::Rail;
+
+    #[test]
+    fn accept_a_gap_only_if_approaching_traffic_can_still_stop() {
+        assert!(can_yield(12., 6.));
+        assert!(!can_yield(12., 10.));
+        assert!(!can_yield(25., 10.));
+        assert!(can_yield(26., 10.));
+        assert!(!can_yield(0.5, 0.));
+    }
+
+    #[test]
+    fn returning_driver_cannot_cancel_an_earlier_stop_or_an_occupied_exit() {
+        use entry::Entry::{NoseAcross, Occupied, Open};
+        let open = || Open { line: 12., level: 0, path: [[0., 0.]; 9] };
+        assert!(matches!(with_return(None, Some(7.)), Some(Occupied(7.))));
+        assert!(matches!(with_return(Some(open()), None), Some(Open { .. })));
+        assert!(matches!(with_return(Some(open()), Some(7.)), Some(Occupied(7.))));
+        assert!(matches!(with_return(Some(Occupied(3.)), Some(7.)), Some(Occupied(3.))));
+        assert!(matches!(with_return(Some(NoseAcross), Some(7.)), Some(NoseAcross)));
+    }
 
     struct Street(Vec<Rail>);
     impl Ground for Street {

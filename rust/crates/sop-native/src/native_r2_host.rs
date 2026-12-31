@@ -729,6 +729,7 @@ impl App {
             let (next,action)=fleet.prepare_clearance(
                 sequence,&world,crate::native_tram_service::clearance::Neighbours{
                     peers:&prepared,
+                    graph:self.streaming.as_ref().map(|s|&s.navigation.drive),
                     traffic:self.city_traffic.as_ref(),
                     motion:self.city_motion.as_ref().map(|m|&m.0),
                     crowd:self.city_crowd.as_ref(),
