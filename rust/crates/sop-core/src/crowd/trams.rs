@@ -374,7 +374,7 @@ impl Approaches {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Block {
+pub(super) enum Block {
     Tram,
     StillCar,
     Other,
@@ -383,7 +383,7 @@ pub(super) fn step_free(q: &Queries<'_>, start: [f64; 2], end: [f64; 2], height:
     step_blocker(q, start, end, height).is_none()
 }
 
-fn step_blocker(
+pub(super) fn step_blocker(
     q: &Queries<'_>,
     [x, y]: [f64; 2],
     [nx, ny]: [f64; 2],

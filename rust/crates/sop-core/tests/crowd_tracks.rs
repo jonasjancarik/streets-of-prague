@@ -15,6 +15,7 @@ struct Street {
     signal: Option<(Catalogue, f64)>,
     tram: Option<(f64, f64)>, // nose y and speed, approaching the first track
     post: bool,
+    flank: Option<([Part; 3], f64)>,
 }
 
 impl Environment for Street {
@@ -29,6 +30,12 @@ impl Environment for Street {
 
     fn signals(&self) -> Option<(&Catalogue, f64)> {
         self.signal.as_ref().map(|(c, t)| (c, *t))
+    }
+
+    fn rail_bodies(&self, visit: &mut sop_core::crowd::RailBodyVisitor<'_>) {
+        if let Some((parts, _)) = &self.flank {
+            visit(parts, &[None; 3]);
+        }
     }
 
     fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
@@ -67,6 +74,21 @@ impl Environment for Street {
         _: f64,
         visit: &mut dyn FnMut(Obstruction),
     ) -> Result<(), Error> {
+        if let Some((parts, speed)) = self.flank {
+            for part in parts {
+                for dy in [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85] {
+                    visit(Obstruction {
+                        x: part.x,
+                        y: part.y + dy,
+                        height: None,
+                        radius: 1.25,
+                        vx: 0.,
+                        vy: -speed,
+                        kind: ObstructionKind::Tram,
+                    });
+                }
+            }
+        }
         if let Some((y, speed)) = self.tram {
             visit(Obstruction {
                 x: -1.5,
@@ -311,6 +333,70 @@ fn wait_off_the_rails_if_a_wall_cuts_the_crossing() {
         }
     }
     panic!("failed to cross once the path was clear");
+}
+
+#[test]
+fn retreat_if_a_tram_cuts_off_the_crossing() {
+    // At Hlavní nádraží the second track became occupied while a
+    // walker was already crossing the first. Reapply the same contact
+    // response as the city after each stride. A blocked crossing must
+    // not turn a diagonal stride into a walk along the car.
+    for (slope, speed) in [(0., 0.), (0.5, 0.), (-0.5, 0.), (0.5, 3.5), (-0.5, 3.5)] {
+        for when in [-1.4, -0.6, -0.08] {
+            let mut t = Trip::new(
+                json!([{
+                    "id":"cross","u":"a","v":"b","hw":"footway","width":3,
+                    "pts":[[-12,-12. * slope],[12,12. * slope]]
+                }]),
+                7.,
+                true,
+            );
+            for _ in 0..360 {
+                if t.step(0.5).x >= when {
+                    break;
+                }
+            }
+            assert!(t.person().x >= when);
+            let start = t.person().y;
+            let mut parts = std::array::from_fn(|i| Part {
+                x: 1.5,
+                y: (1. - i as f64) * 10.45 - 4.07 + start,
+                angle: -std::f64::consts::FRAC_PI_2,
+            });
+            let mut pushes = 0;
+            let mut drift = 0_f64;
+            for _ in 0..360 {
+                for part in &mut parts {
+                    part.y -= speed / 60.;
+                }
+                t.street.flank = Some((parts, speed));
+                let p = t.step(0.5);
+                let point = [p.x, p.y];
+                if let Some(hit) =
+                    sop_core::trams::person_hit(&parts, &[None; 3], point, None, 0.3).unwrap()
+                {
+                    let id = t.crowd.people()[0].id();
+                    t.crowd.push_contact(id, hit.target).unwrap();
+                    pushes += 1;
+                }
+                if t.person().x < -3.15 {
+                    break;
+                }
+                drift = drift.max((t.person().y - start).abs());
+            }
+            assert_eq!(pushes, 0, "slope {slope}, speed {speed}, at {when}");
+            assert!(drift < 1., "slid {drift} m along the tram");
+            assert!(t.person().x < -3.15, "waited on the first track");
+
+            t.street.flank = None;
+            for _ in 0..600 {
+                if t.step(0.5).x > 3.15 {
+                    break;
+                }
+            }
+            assert!(t.person().x > 3.15, "never crossed after the tram left");
+        }
+    }
 }
 
 #[test]

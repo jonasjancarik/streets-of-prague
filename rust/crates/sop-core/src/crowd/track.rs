@@ -227,7 +227,11 @@ impl Crowd {
             }
         }
         let normal = |sign: f64| [ty * sign, -tx * sign].map(|v| (v * 127.).round() as i8);
-        if crossing && (!entering || !red) && sign * remembered >= -0.5 {
+        if crossing
+            && (!entering || !red)
+            && sign * remembered >= -0.5
+            && (entering || trams::step_free(q, start, [p.x, p.y], p.support.height))
+        {
             p.journey.across = normal(sign);
             return;
         }
@@ -267,6 +271,18 @@ impl Crowd {
                 track.side.signum()
             };
             let d = (dt * p.speed).min(0.18);
+            // A tram can arrive on the second track after entry. Its
+            // flank would cancel the transverse part of each stride,
+            // leaving the walker sliding along the car. Turn back only
+            // with room behind, then remember the retreat across both
+            // tracks just like the original crossing.
+            let across_at = |s: f64| [start[0] + ty * s, start[1] - tx * s];
+            if trams::step_blocker(q, start, across_at(sign * 0.18), p.support.height)
+                == Some(trams::Block::Tram)
+                && clear(across_at(-sign * 0.35))
+            {
+                sign = -sign;
+            }
             // Pass a waiting neighbour or a post diagonally, still
             // making more progress across the rails than along them.
             for slope in [0_f64, -0.6, 0.6, -0.95, 0.95] {
