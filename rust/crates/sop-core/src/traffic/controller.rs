@@ -1536,6 +1536,11 @@ fn step(
     if let Some(max)=narrow_limit {
         held=true;target=target.min(max);
     }
+    let set_back = a.controller.crossing.set_back(
+        migrated && !held && !app && a.speed < 0.15 && a.route.legs()[0].edge().is_some()
+            && matches!(rail_entry, Some(entry::Entry::NoseAcross)),
+        dt,
+    );
     let rail_queue = rail_entry.and_then(|gate| {
         // A red light, a tram or an obstruction keeps its priority.
         // A driver who cannot proceed should not tie up another approach.
@@ -1638,7 +1643,18 @@ fn step(
         a.controller.around = Some(a.controller.around.unwrap_or(0.).max((around + 3.).min(8.)));
     }
     let mut retreat = 0.;
-    if a.vehicle.car.two_wheel().is_none()
+    if set_back {
+        // Never reverse through the previous junction. Keep the queue
+        // hold throughout, including when a follower removes the gap.
+        let back = (0.55 * dt).min(a.route.station() - a.route.legs()[0].start());
+        if back > 0.001 && work.obstacles.values.iter().all(|o| {
+            o.car_key == Some(key) || apart(o.z, a.vehicle.support.height)
+                || !entry::rear_blocked(&a.vehicle.car, back, o)
+        }) {
+            retreat = back;
+            want = a.off;
+        }
+    } else if a.vehicle.car.two_wheel().is_none()
         && still.is_some_and(|o| o.kind == ObstacleKind::Player)
         && still_gap < 3.2
         && (want - a.off).abs() > 0.3
@@ -1751,7 +1767,7 @@ fn step(
         ang -= v.atan2(a.speed.max(1.5));
     }
     if migrated || birth_step {
-        // Only the existing Source rear-clearance decision authorizes backing.
+        // Only a rear-clearance decision authorizes backing.
         // Keep its route cursor at the actual readback, and preview behind on
         // this same leg rather than steering towards a forward-only target.
         let preview = if retreat > 0. {

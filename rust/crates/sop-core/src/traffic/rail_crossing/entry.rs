@@ -1,9 +1,12 @@
 //! Arbitration before two road users commit to intersecting movements
 //! over a tram track. Occupancy, signals and actual braking take precedence.
 use crate::{
+    driving::Car,
     network::{Point, seg_dist},
-    traffic::CarKey,
+    play::Ground,
+    traffic::{CarKey, Obstacle},
 };
+use super::Corridor;
 
 /// Samples of a driver's own connector from the first rail to the place
 /// at which the whole vehicle could wait clear on the far side.
@@ -11,7 +14,63 @@ pub type Path = [Point; 9];
 
 pub enum Entry {
     Occupied(f64),
+    /// Already yielding at the entry, but a front corner fouls a waiting tram.
+    NoseAcross,
     Open { line: f64, level: i32, path: Path },
+}
+
+impl Entry {
+    /// A queue can form after this driver has begun braking. Check the
+    /// actual body, since the centre of its lane may still be clear.
+    pub fn occupied(
+        line: f64, car: &Car, world: &impl Ground, level: i32, trams: &[Obstacle],
+    ) -> Self {
+        let hold = Self::Occupied(line);
+        if !(0. ..=0.8).contains(&line) || car.speed() > 0.8
+            || !car.four_wheel().is_some_and(|v| v.class.ordinary())
+        {
+            return hold;
+        }
+        let body = Corridor::new(car);
+        let over = |d| [-body.width, 0., body.width].into_iter().any(|side| {
+            let [x, y] = body.at(d, side);
+            world.crossing_rail(x, y, level, [body.c, body.s])
+        });
+        if !over(body.half) || over(0.) || over(body.half - 1.6) || over(-body.half - 0.35) {
+            return hold;
+        }
+        // Only a stopped tram facing the obstruction. The rear section of
+        // a passing tram or an adjacent parallel queue is not a request.
+        let waiting = trams.chunks_exact(21).any(|t| {
+            let (tail, nose) = (t[14], t[20]);
+            let (dx, dy) = (car.x - nose.x, car.y - nose.y);
+            if dx.hypot(dy) > 16. || nose.vx.hypot(nose.vy) > 0.15 {
+                return false;
+            }
+            let (u, v) = (nose.x - tail.x, nose.y - tail.y);
+            let length = u.hypot(v);
+            if length < 0.1 { return false; }
+            let (x, y) = (u / length, v / length);
+            let side = x * dy - y * dx;
+            let across = x * body.s - y * body.c;
+            let extent = body.half * across.abs() + body.width * (x * body.c + y * body.s).abs();
+            dx * x + dy * y > 0. && across.abs() >= 0.5 && side * across < 0.
+                && side.abs() < extent + nose.r + 0.8
+        });
+        if waiting && Corridor::backing(car).paved(world, 0.) {
+            Self::NoseAcross
+        } else {
+            hold
+        }
+    }
+}
+
+/// Check the rear bumper and both corners against the frozen bodies and
+/// their approach over the next second, including walkers and two-wheelers.
+pub(crate) fn rear_blocked(car: &Car, step: f64, o: &Obstacle) -> bool {
+    let mut path = Corridor::backing(car);
+    path.end = step;
+    path.blocked(2. * path.half, [o.x, o.y], [o.vx, o.vy], [o.r + 0.2; 2])
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,11 +140,18 @@ fn overlap(a: Point, b: Point, c: Point, d: Point, r: f64) -> bool {
 pub(crate) struct State {
     previous: Option<Request>,
     current: Option<Request>,
+    yielding_s: f64,
 }
 
 impl State {
     pub(crate) fn begin(&mut self, allowed: bool) {
         self.previous = self.current.take().filter(|_| allowed);
+        if !allowed { self.yielding_s = 0.; }
+    }
+
+    pub(crate) fn set_back(&mut self, yielding: bool, dt: f64) -> bool {
+        self.yielding_s = if yielding { self.yielding_s + dt } else { 0. };
+        self.yielding_s >= 2.5
     }
 
     pub(crate) fn wait<'a>(
@@ -99,6 +165,7 @@ impl State {
     ) -> Option<f64> {
         let (line, level, path) = match entry {
             Entry::Occupied(line) => return Some(line),
+            Entry::NoseAcross => return Some(0.),
             Entry::Open { line, level, path } => (line, level, path),
         };
         let [x, y] = path[0];
@@ -129,6 +196,64 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_waiting_tram_facing_the_overhang_can_request_a_short_reverse() {
+        use crate::{traffic::ObstacleKind, vehicle::{FourWheelClass, profile}};
+        struct Road(bool);
+        impl Ground for Road {
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn road_at(&self, _: f64, _: f64) -> Option<bool> { Some(self.0) }
+            fn crossing_rail(&self, x: f64, _: f64, level: i32, _: Point) -> bool {
+                level == 0 && x.abs() <= 1.65
+            }
+        }
+        let mut c = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(), -3.4, 0., 0.,
+        ).unwrap();
+        let mut tram: [Obstacle; 21] = std::array::from_fn(|i| Obstacle {
+            x: 0., y: i as f64 - 28., z: None, vx: 0., vy: 0., r: 1.25,
+            kind: ObstacleKind::Tram, car_key: None, piece_key: None,
+        });
+        let ask = |line, c: &Car, paved, level, t: &[Obstacle]| {
+            matches!(Entry::occupied(line, c, &Road(paved), level, t), Entry::NoseAcross)
+        };
+        assert!(ask(0., &c, true, 0, &tram));
+        assert!(!ask(0., &c, false, 0, &tram));
+        assert!(!ask(0., &c, true, 1, &tram));
+        assert!(!ask(1., &c, true, 0, &tram));
+        assert!(!ask(0., &c, true, 0, &[]));
+        tram[20].vy = 0.8;
+        assert!(!ask(0., &c, true, 0, &tram));
+        tram[20].vy = 0.;
+        tram.reverse();
+        assert!(!ask(0., &c, true, 0, &tram));
+        tram.reverse();
+        c.x = -1.;
+        assert!(!ask(0., &c, true, 0, &tram));
+        c.x = -4.5;
+        assert!(!ask(0., &c, true, 0, &tram));
+
+        let mut o = Obstacle { x: -9., y: 0., r: 1., kind: ObstacleKind::Car, ..tram[0] };
+        assert!(!rear_blocked(&c, 0.01, &o));
+        o.vx = 2.;
+        assert!(rear_blocked(&c, 0.01, &o));
+        o.vx = 0.;
+        o.x = -8.;
+        assert!(rear_blocked(&c, 0.01, &o));
+    }
+
+    #[test]
+    fn reverse_requires_a_continuous_wait_at_the_gate() {
+        let mut s = State::default();
+        for _ in 0..4 { assert!(!s.set_back(true, 0.5)); }
+        assert!(!s.set_back(false, 0.5));
+        for _ in 0..4 { assert!(!s.set_back(true, 0.5)); }
+        assert!(s.set_back(true, 0.5));
+        s.begin(false);
+        assert!(!s.set_back(true, 0.5));
+    }
 
     fn lane(y: f64, reverse: bool) -> Path {
         std::array::from_fn(|i| {

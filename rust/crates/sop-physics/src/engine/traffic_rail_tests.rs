@@ -721,6 +721,110 @@ fn step_pair(
 }
 
 #[test]
+fn actual_jungmannova_sedan_makes_room_for_the_tram_only_after_the_walker_passes() {
+    use sop_core::{
+        traffic::{CarKey, MotionIntent, Obstacle, ObstacleKind, SpawnKind, SpawnOutcome, SpawnSampler,
+            rail_crossing::entry::Entry},
+        vehicle::RoadConditions,
+    };
+    let (tx, ty, angle) = (-3095.43956, 2194.19254, -2.41432189_f64);
+    let (s, f) = angle.sin_cos();
+    let tram: [Obstacle; 21] = std::array::from_fn(|i| {
+        let d = (i / 7) as f64 * sop_core::trams::STEP - 2. * sop_core::trams::STEP
+            + ((i % 7) as f64 - 3.) * (5.1 - 1.25) / 3.;
+        Obstacle { x: tx + f * d, y: ty + s * d, vx: 0., vy: 0., z: None, r: 1.25,
+            kind: ObstacleKind::Tram, car_key: None, piece_key: None }
+    });
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(56, 61), "290034580>9062547291>0", "sedan", 0.578);
+        let world = world.as_ref();
+        let edge = graph.edges().iter().find(|e| e.raw().id == "9062547291>415004424>0").unwrap();
+        let sampler = SpawnSampler::new(
+            &graph, vec![edge.clone()], SpawnKind::Explicit("suv".into()),
+        ).unwrap();
+        let SpawnOutcome::Spawned(other) = traffic.spawn(
+            &graph, &sampler, &mut || 0.85, &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("second driver") };
+        for (id, x, y, h) in [
+            (actor, -3105.07195, 2189.74994, -1.61708523),
+            (other, -3104.51313, 2196.19858, -1.69647456),
+        ] {
+            let c = &mut traffic.vehicle_mut(id).unwrap().car;
+            (c.x, c.y, c.h, c.vx, c.vy, c.w) = (x, y, h, 0., 0., 0.);
+        }
+        let road = RoadConditions { wet, ..Default::default() };
+        let mut reversed = false;
+        for i in 0..540 {
+            traffic.track_support(world).unwrap();
+            let follower = &traffic.agents()[1].vehicle().car;
+            let rear: Vec<_> = follower.collision_offsets().map(|u| Obstacle {
+                x: follower.x + u * follower.h.cos(), y: follower.y + u * follower.h.sin(),
+                vx: follower.vx, vy: follower.vy, z: None, r: follower.collision_radius(),
+                kind: ObstacleKind::Car, car_key: Some(CarKey(other.encoded())), piece_key: None,
+            }).collect();
+            let brake = MotionIntent {
+                heading: follower.h, target: [follower.x, follower.y], speed: 0., braking: true,
+            };
+            if i == 0 {
+                // Both actors need one physical readback before the
+                // controller takes ownership of their speed requests.
+                let c = &traffic.agents()[0].vehicle().car;
+                let requests = [
+                    (actor, Some(driver::Intent::Traffic(MotionIntent {
+                        heading: c.h, target: [c.x, c.y], speed: 0., braking: true,
+                    }))),
+                    (other, Some(driver::Intent::Traffic(brake))),
+                ];
+                step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+                continue;
+            }
+            let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+                for &o in &tram { buffer.push_rail(o, [f, s])?; }
+                for &o in &rear { buffer.push(o)?; }
+                if i < 240 {
+                    // Cross from the kerb, not yet inside the rear rectangle.
+                    buffer.push(Obstacle {
+                        x: -3107.2, y: 2192.55, vx: 1.45, vy: 0., z: None, r: 0.32,
+                        kind: ObstacleKind::Person, car_key: None, piece_key: None,
+                    })?;
+                }
+                Ok(())
+            };
+            let mut source = ControllerInputs {
+                near: &mut near, parked_cars: None, external_cars: &[], emergencies: &[],
+                signals: SignalProvider::Street {
+                    lights: None,
+                    rail_queue: &mut |a, _| Ok(Some(Entry::occupied(0., &a.vehicle().car, world, 0, &tram))),
+                    rail_aim: &|_, _, _, _| None,
+                },
+            };
+            traffic.update_guarded_with_external(
+                &graph, DT, &mut source, &mut || 0.578,
+                &mut |a| a.vehicle().id() == actor, &mut |_| true,
+            ).unwrap();
+            let request = traffic.agents()[0].motion_intent();
+            if i < 240 { assert!(request.speed >= 0., "walker at {i}"); }
+            reversed |= request.speed < 0.;
+            let requests = [
+                (actor, Some(driver::Intent::Traffic(request))),
+                (other, Some(driver::Intent::Traffic(brake))),
+            ];
+            step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let follower = &traffic.agents()[1].vehicle().car;
+        let (sin, cos) = (c.h - angle).sin_cos();
+        let d = c.dimensions();
+        let gap = ((c.y - ty) * f - (c.x - tx) * s).abs()
+            - 0.5 * (sin.abs() * d.length + cos.abs() * d.width) - 1.25;
+        eprintln!("Jungmannova wet={wet}, gap {gap:.3}, y={:.3}, h={:.3}", c.y, c.h);
+        assert!(reversed && gap > 0.2 && c.speed() < 0.08 && follower.speed() < 0.08);
+        assert_eq!((c.damage, follower.damage), (0., 0.));
+    }
+}
+
+#[test]
 fn actual_spojovaci_estate_backs_clear_of_the_side_of_a_stopped_bus() {
     use sop_core::{
         driving::Car, traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::Corridor},

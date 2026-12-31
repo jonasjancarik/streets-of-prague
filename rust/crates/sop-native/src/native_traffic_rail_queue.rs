@@ -410,7 +410,7 @@ pub(super) fn wait_at(
     })?;
     let line = gate.stop_before(&at, world, level);
     if blocked || gate.meets_tram(&at, world, level, centre.at, trams) {
-        return Ok(Some(entry::Entry::Occupied(line)));
+        return Ok(Some(entry::Entry::occupied(line, c, world, level, trams)));
     }
     let mut path = entry::Path::default();
     let step = (gate.exit - gate.first) / (path.len() - 1) as f64;
