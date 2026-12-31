@@ -487,7 +487,9 @@ node scripts/rust-tram-series.mjs FIRST_RUN LAST_RUN
 Pass the first and last directory names from `docs/evidence/tram-duty`.
 The comparison includes every run in between. Keep short probes outside
 that range. It fails on an unfinished or repeated record, a different
-binary, bank name or timetable, an incident, overspeed or a missed stop.
+binary, driver scripts, bank name or timetable, an incident, overspeed
+or a missed stop. Older runs without a driver digest can be displayed
+but cannot certify a series.
 It requires three clean workings each way, including day and night in
 both directions. The table shows peak occupancy and terminal arrival
 relative to schedule in seconds. If handover fails after service at the
@@ -498,8 +500,9 @@ shown in the cab belongs to the previous stop.
 The driver records the time spent at or below 0.6 m/s under a traffic
 restriction of at most 0.6 m/s or an explicit wait for traffic. The last
 9 m before each stop, exchanges and timetable waits are excluded. Both
-`duty.json` and `incomplete.json` carry the executable SHA-256 and
-`traffic_holds`, including the longest delay and the following stop.
+reports (`duty.json` and `incomplete.json`) include the executable
+and timetable hashes, `pilot_sha256` for the control scripts, and
+`traffic_holds` with the longest delay and the following stop.
 
 Both `--menu-check` runs use ordinary menu actions and the real clock
 with `--mute` and a private test port. They omit `--scripted`. The live

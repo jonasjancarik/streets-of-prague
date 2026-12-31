@@ -8,6 +8,7 @@ import {join,resolve,basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import proj4 from 'proj4';
 import {schedule,dutySession} from './rust-tram-line9.mjs';
+import {pilotDigest} from './rust-tram-series.mjs';
 import {lineClearance} from './rust-tram-clearance.mjs';
 import {stationaryProbes,trafficHolds} from './rust-tram-lookout.mjs';
 import {tramCityArgs} from './rust-tram-play.mjs';
@@ -128,6 +129,7 @@ async function relief({call,step,shot,id,before,out,stops,limits,track}){
 }
 
 const root=resolve(import.meta.dirname,'..');
+const pilot_sha256=pilotDigest();
 const deskOnly=process.argv.includes('--desk');
 const hd=process.argv.includes('--hd');
 const wetNight=process.argv.includes('--wet-night');
@@ -206,7 +208,11 @@ const out=join(root,'docs/evidence/tram-duty',Date.now()+'-'+process.pid);
 const profile=join(out,'profile');
 mkdirSync(profile,{recursive:true});
 const dest=join(profile,'kv-'+Buffer.from('save:'+(slot??'auto')).toString('hex')+'.json');
-const network=card||pilot?JSON.parse(readFileSync(resolve(bank,'praha_now','lines.json'))).lines:null;
+const timetable=card||pilot?readFileSync(resolve(bank,'praha_now','lines.json')):null;
+const loaded=timetable?{
+  bank:basename(resolve(bank)),lines_sha256:createHash('sha256').update(timetable).digest('hex'),
+}:null;
+const network=timetable?JSON.parse(timetable).lines:null;
 let platform,stops,limits,track,working;
 if(card){
  // The optional prior slot is observed for preservation only. No resume,
@@ -569,8 +575,9 @@ try{
  if(report){
    const lines=readFileSync(resolve(bank,'praha_now','lines.json'));
    const sha256=createHash('sha256').update(lines).digest('hex');
+   if(loaded)assert.equal(sha256,loaded.lines_sha256,'tram timetable changed during service');
    writeFileSync(join(out,'duty.json'),JSON.stringify({
-     bank:basename(resolve(bank)),lines_sha256:sha256,binary_sha256,traffic_holds:holds?.summary(),
+     bank:basename(resolve(bank)),lines_sha256:sha256,binary_sha256,pilot_sha256,traffic_holds:holds?.summary(),
      prior_slot:!!prior,auto_unchanged:true,...report
    },null,2)+'\n');
  }
@@ -580,7 +587,8 @@ try{
    // outside the completed duty and paired comparison files.
    try{
      const failure=String(error.message).split('\n')[0].slice(0,240);
-     const timing={incomplete:true,direction,wetNight,afternoon,failure,driving:readClock(),binary_sha256,traffic_holds:holds?.summary()};
+     const timing={incomplete:true,direction,wetNight,afternoon,failure,driving:readClock(),
+       ...loaded,binary_sha256,pilot_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
      if(roadObjects.length && (/preflight|physics/i.test(failure) ||
          ['ECONNREFUSED','ECONNRESET'].includes(error.code))){

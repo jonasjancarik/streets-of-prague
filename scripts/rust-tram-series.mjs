@@ -2,14 +2,27 @@
 // Usage: node scripts/rust-tram-series.mjs FIRST_RUN LAST_RUN
 import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../docs/evidence/tram-duty/',import.meta.url));
 
+// Read the same files that supply the inputs to this Node process
+// before it queues for the game. A later checkout must not relabel a run.
+export function pilotDigest(){
+  const hash=createHash('sha256');
+  for(const name of ['tram-duty','tram-pilot-drive','tram-lookout','tram-line9',
+    'tram-clearance','tram-passenger-check','tram-play','tram-run','fixed-steps','ui-pointer-check']){
+    const source=readFileSync(new URL('./rust-'+name+'.mjs',import.meta.url));
+    hash.update(name+'\0'+source.length+'\0').update(source);
+  }
+  return hash.digest('hex');
+}
+
 export function summary(id,result,events=[]){
   const stops=events.filter(e=>e.kind==='service');
   const end=events.at(-1),last=stops.at(-1);
-  const {traffic_holds:h,binary_sha256:binary,lines_sha256:lines,bank}=result;
+  const {traffic_holds:h,binary_sha256:binary,pilot_sha256:pilot,lines_sha256:lines,bank}=result;
   const direction=result.direction??({to_repy:'back',to_spojovaci:'out'})[result.departure?.direction];
   const night=result.wetNight??(result.daylight==null?undefined:!result.daylight);
   const minute=result.departure?.minute??(night==null?undefined:night?1350:result.afternoon?990:485);
@@ -28,15 +41,16 @@ export function summary(id,result,events=[]){
     result.calls?.length===38 && result.calls.every((c,i)=>c.halt===i+(direction==='back'?38:0) && c.served && !c.missed) &&
     Number.isInteger(arrival_s) && arrival_s===result.last_delta_s &&
     Number.isFinite(h?.total_s) && Number.isFinite(h.longest_s) && h.total_s>=h.longest_s && h.longest_s>=0;
-  return {id,binary,lines,bank,direction,minute,night,served,missed,incidents,overspeed_s,peak,
+  return {id,binary,pilot,lines,bank,direction,minute,night,served,missed,incidents,overspeed_s,peak,
     arrival_s,held_s:h?.total_s,longest_s:h?.longest_s,before:h?.before,ok};
 }
 
 export function passed(rows){
   const first=rows[0];
   return rows.length>=6 && new Set(rows.map(r=>r.id)).size===rows.length &&
-    !!first.binary && !!first.bank && !!first.lines &&
-    rows.every(r=>r.ok && typeof r.night==='boolean' && r.binary===first.binary && r.bank===first.bank && r.lines===first.lines &&
+    !!first.binary && !!first.pilot && !!first.bank && !!first.lines &&
+    rows.every(r=>r.ok && typeof r.night==='boolean' && r.binary===first.binary && r.pilot===first.pilot &&
+      r.bank===first.bank && r.lines===first.lines &&
       ['out','back'].includes(r.direction)) &&
     ['out','back'].every(d=>{
       const runs=rows.filter(r=>r.direction===d);
@@ -62,6 +76,8 @@ if(import.meta.main){
     throw Error('Expected the first and last run IDs from docs/evidence/tram-duty');
   // Do not silently drop a failed start or an unfinished working.
   const rows=names.slice(names.indexOf(first),names.indexOf(last)+1).map(read);
-  console.table(rows.map(({binary,lines,bank,...r})=>({...r,build:binary?.slice(0,12)})));
+  console.table(rows.map(({binary,pilot,lines,bank,...r})=>({
+    ...r,build:binary?.slice(0,12),driver:pilot?.slice(0,12),
+  })));
   if(!passed(rows))process.exitCode=1;
 }

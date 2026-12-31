@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {passed,summary} from './rust-tram-series.mjs';
+import {passed,pilotDigest,summary} from './rust-tram-series.mjs';
+
+const pilot_sha256=pilotDigest();
 
 function run(i,change={}){
   const first=i%2?38:0;
   return summary(String(i),{
-    binary_sha256:'compiled',lines_sha256:'timetable',bank:'city',line:9,
+    binary_sha256:'compiled',pilot_sha256,lines_sha256:'timetable',bank:'city',line:9,
     phase:'complete',daylight:i<4,auto_unchanged:true,
     departure:{direction:first?'to_repy':'to_spojovaci',minute:[485,990,1350][Math.floor(i/2)]},
     calls:Array.from({length:38},(_,k)=>({halt:first+k,served:true,missed:false,arrival_s:12})),
@@ -15,7 +17,10 @@ function run(i,change={}){
 }
 test('require independent completed trips both ways by day and night on one build',()=>{
   const rows=Array.from({length:6},(_,i)=>run(i));
+  assert.match(pilot_sha256,/^[a-f0-9]{64}$/);
   assert(passed(rows));
+  assert(!passed(rows.map(row=>({...row,pilot:undefined}))));
+  assert(!passed([...rows.slice(0,5),run(5,{pilot_sha256:'changed'})]));
   for(const change of [{binary_sha256:'other'},{lines_sha256:'old'},{bank:'elsewhere'},
     {calls:[]},{last_delta_s:10},{incidents:1},{missed:1},{overspeed_s:0.01},{traffic_holds:null},
     {daylight:true},{auto_unchanged:false},{incomplete:true}]){
