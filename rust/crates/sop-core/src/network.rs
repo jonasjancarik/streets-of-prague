@@ -550,6 +550,47 @@ pub(crate) const JUNCTION_POINTS: usize = 29;
 const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
 
+/// Radius between the lane tangents, allowing either the connector
+/// alone or all the space available to swing into a sharp turn.
+pub(crate) enum TurnRoom {
+    Connector,
+    WithApproaches,
+}
+
+pub(crate) fn turn_radius(from: &DriveEdge, to: &DriveEdge, room: TurnRoom) -> Option<f64> {
+    let (end, trim) = junction_stations(from, to, false, 0.);
+    let a = from.path().at(end);
+    let b = to.path().at(trim);
+    let turn = turn_of(a.ang, b.ang);
+    match room {
+        TurnRoom::Connector if turn.abs() < 1.1 => return None,
+        // A genuine hairpin uses a separate turning loop.
+        TurnRoom::WithApproaches if !(std::f64::consts::FRAC_PI_2..=SHARP).contains(&turn.abs()) =>
+            return None,
+        _ => {}
+    }
+    // On a circular bend each end is R*(1-cos(turn)) from the
+    // other end's tangent. The tighter end limits the radius.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let side = turn.signum();
+    let mut approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
+    let mut exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
+    if matches!(room, TurnRoom::WithApproaches) {
+        if approach <= 0. || exit <= 0. { return None; }
+        // Give the driver the benefit of a whole lane of lateral
+        // movement and the available straight on each side. Leave
+        // the adjacent junction its third, as in junction_extent.
+        let lane = |e: &DriveEdge| {
+            let r = e.raw();
+            r.width / r.lanes.unwrap_or(if r.oneway { 1. } else { 2. }).max(1.)
+        };
+        let sin = turn.sin().abs();
+        approach += lane(to) + sin * (end - from.path().length() / 3. - 0.25).max(0.);
+        exit += lane(from) + sin * (to.path().length() * (2. / 3.) - 0.25 - trim).max(0.);
+    }
+    Some(approach.min(exit).max(0.) / (1. - turn.cos()))
+}
+
 /// On offset streets a very short link can end beyond the far lane.
 /// If both tangents point back through their own lanes by more than
 /// a metre, following the connector would require two reversals.

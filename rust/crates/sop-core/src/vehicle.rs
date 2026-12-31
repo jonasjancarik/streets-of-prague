@@ -250,6 +250,12 @@ pub fn profile_with_style(
 pub fn profiles() -> impl Iterator<Item = Profile> {
     CATALOG.iter().map(Record::owned)
 }
+/// Roaming traffic chooses its route before drawing a paint and trim.
+pub(crate) fn traffic_turn_radius(kind: &str) -> f64 {
+    CATALOG.iter().find(|r| r.variant.is_none() && r.class.body_key() == kind)
+        .map_or(0., |r| r.spec.radius)
+}
+
 /// Old saves describe six dents before the constructor picks a variant.
 /// All Source variants of each type share the outline used by Car.uncrush.
 /// Refuse an ambiguous future entry instead of drawing a second variant.

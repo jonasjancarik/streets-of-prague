@@ -182,20 +182,8 @@ impl CityVehicleOwner {
 // flank of a rigid body with the surveyed carriageway at the exit.
 // A long street may have a very short throat (Národní to Mikulandská).
 fn width_deficit(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> f64 {
-    let (end, trim) = junction_stations(from, to, false, 0.);
-    let a = from.path().at(end);
-    let b = to.path().at(trim);
-    let turn = turn_of(a.ang, b.ang);
-    if turn.abs() < 1.1 {
-        return 0.;
-    }
-    // On a circular bend each end is R*(1-cos(turn)) from the
-    // other end's tangent. Use the tighter end of the actual connector.
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let side = turn.signum();
-    let approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
-    let exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
-    let radius = approach.min(exit).max(0.) / (1. - turn.cos());
+    use crate::network::{TurnRoom, turn_radius};
+    let Some(radius) = turn_radius(from, to, TurnRoom::Connector) else { return 0. };
     let outer = (radius + width * 0.5).hypot(length * 0.5);
     // Allow 15 cm at each kerb.
     (outer - (radius - width * 0.5) + 0.3 - to.width()).max(0.)

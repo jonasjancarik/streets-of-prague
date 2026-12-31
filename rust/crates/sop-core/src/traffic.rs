@@ -848,6 +848,8 @@ impl Traffic {
                 lorry::new_route(g,edge.clone(),station,r)?
             } else if kind == "garbage" && !ordinary {
                 refuse::new_route(g, edge.clone(), station, r)?
+            } else if roaming && !bus {
+                Route::cruising(g, edge.clone(), station, r, crate::vehicle::traffic_turn_radius(kind))?
             } else {
                 Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
                     RouteOptions{main:bus,lean:roaming},SearchLimits::default())?

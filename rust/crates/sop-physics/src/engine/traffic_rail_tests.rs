@@ -3085,6 +3085,56 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
     gap
 }
 
+#[test]
+fn actual_jungmannova_roaming_cars_choose_a_turn_their_steering_can_make() {
+    use sop_core::driving::VehicleKind::FourWheel;
+    use sop_core::traffic::SpawnKind;
+    use sop_core::vehicle::FourWheelClass::{Pickup, Sedan, Van};
+    // Same approach, station and route draw. The sedan can turn left into
+    // Vodičkova. The pickup and van used to stall with their tail on the rails.
+    let south = TileId(56, 60);
+    let left = "9062547291>415004424>0";
+    let right = "9062547291>25656668>0";
+    for wet in [0., 1.] {
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        for (draw, kind, exit) in [(0.703, Pickup, right), (0.624, Van, right), (0.27, Sedan, left)] {
+            for handoff in [0, 85, 102, 115, 145] {
+                let mut draws = [0.35, draw, 0.2, 0.01].into_iter();
+                let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                    spawn_with_neighbours(
+                        TileId(56, 61), &[south], "290034580>9062547291>0", SpawnKind::Ordinary,
+                        &mut || draws.next().unwrap_or(0.01), true,
+                    );
+                let next = install_neighbour(&mut scene, south);
+                let world = &RoadTiles([world.as_ref(), next.as_ref()]);
+                _roads.record_shared_lanes(world);
+                let a = &traffic.agents()[0];
+                assert_eq!(a.vehicle().car.kind(), FourWheel(kind));
+                assert_eq!(a.route().legs()[2].edge().unwrap().raw().id, exit);
+                let mut passed = false;
+                for frame in 0..750 {
+                    traffic.track_support(world).unwrap();
+                    let physical = (frame >= handoff).then_some(actor);
+                    if physical.is_some() {
+                        let intent = traffic.agents()[0].motion_intent();
+                        step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                        drain(&mut scene);
+                    }
+                    update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.65, None);
+                    let c = &traffic.agents()[0].vehicle().car;
+                    assert_eq!(c.damage, 0., "{kind:?} handoff={handoff} wet={wet}");
+                    let beyond = if exit == left { c.x > -3085. } else { c.y < 2172. };
+                    if physical.is_some() && beyond && c.speed() > 2. {
+                        passed = true;
+                        break;
+                    }
+                }
+                assert!(passed, "{kind:?} handoff={handoff} wet={wet}");
+            }
+        }
+    }
+}
+
 fn install_traction_pole(
     scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
 ) -> Arc<sop_world::native_wire_poles::Pole> {

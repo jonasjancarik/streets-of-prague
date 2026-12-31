@@ -10,6 +10,47 @@ pub struct RouteChoice<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn a_wide_turning_circle_only_changes_a_free_choice_between_legal_exits() {
+        use crate::vehicle::traffic_turn_radius;
+        let edge = |u: &str, v: &str, pts: [[f64; 2]; 2], hw: &str| {
+            serde_json::from_value::<crate::network::RawStreetEdge>(serde_json::json!({
+                "id": v, "u": u, "v": v, "hw": hw, "oneway": true,
+                "width": 3.75, "lanes": 1, "pts": pts,
+            })).unwrap()
+        };
+        let origin = [0., 0.];
+        for side in [-1., 1.] {
+            for other in ["blocked", "busway", "tight", "through"] {
+                let mut roads = vec![
+                    edge("start", "a", [[-14., 0.], origin], "residential"),
+                    edge("a", "bend", [origin, [-8., 14. * side]], "residential"),
+                ];
+                match other {
+                    "blocked" => {}
+                    "busway" => roads.push(edge("a", "bus", [origin, [30., 0.]], "busway")),
+                    "tight" => roads.push(edge("a", "other", [origin, [-8., -14. * side]], "residential")),
+                    _ => roads.push(edge("a", "through", [origin, [30., 0.]], "residential")),
+                }
+                let mut graph = DriveGraph::default();
+                let batch = graph.add_batch(roads).unwrap();
+                for kind in ["sedan", "van", "pickup"] {
+                    let mut draws = 0;
+                    let mut route = Route::cruising(
+                        &graph, batch.edges()[0].clone(), 0.,
+                        &mut || { draws += 1; 0.01 }, traffic_turn_radius(kind),
+                    ).unwrap();
+                    let expected = if other == "through" && kind != "sedan" { "through" } else { "bend" };
+                    assert_eq!(route.legs()[2].edge().unwrap().raw().id, expected);
+                    assert_eq!(draws, 1);
+                    let mut choice = RouteChoice { random: &mut || panic!("assigned turn"), pick: None };
+                    route.follow(&graph, Some(vec![batch.edges()[1].clone()]), &mut choice).unwrap();
+                    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "bend");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn postovka_extends_the_last_lane_when_the_adjacent_tile_arrives() {
         let road = |a: i32, b: i32, hw: &str| {
             serde_json::from_value::<crate::network::RawStreetEdge>(serde_json::json!({
@@ -120,6 +161,7 @@ mod tests {
                 dead: false,
                 ended: false,
                 options: Default::default(),
+                turn_radius: 0.,
                 plan: None,
                 limits: Default::default(),
                 _allocation: budget.reserve_owned(65_536, 8192).unwrap(),
@@ -208,6 +250,7 @@ pub struct Route {
     dead: bool,
     ended: bool,
     options: RouteOptions,
+    turn_radius: f64,
     plan: Option<VecDeque<Arc<DriveEdge>>>,
     limits: SearchLimits,
     _allocation: crate::network::OwnedAllocation,
@@ -222,14 +265,27 @@ impl Route {
         options: RouteOptions,
         limits: SearchLimits,
     ) -> Result<Self, NetworkError> {
-        Self::new_checked(g,edge,s,choice,options,limits,&mut None)
+        Self::new_checked(g, edge, s, choice, options, limits, &mut None, 0.)
+    }
+    pub(crate) fn cruising(
+        g: &DriveGraph, edge: Arc<DriveEdge>, s: f64, random: &mut dyn FnMut() -> f64,
+        turn_radius: f64,
+    ) -> Result<Self, NetworkError> {
+        Self::new_checked(
+            g, edge, s, &mut RouteChoice { random, pick: None },
+            RouteOptions { main: false, lean: true }, SearchLimits::default(), &mut None, turn_radius,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_checked_pick(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut CheckedPick<'_>)->Result<Self,NetworkError>{
-        Self::new_checked(g,edge,s,choice,options,limits,&mut Some(pick))
+        Self::new_checked(g, edge, s, choice, options, limits, &mut Some(pick), 0.)
     }
     #[allow(clippy::too_many_arguments)]
-    fn new_checked(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut Option<&mut CheckedPick<'_>>)->Result<Self,NetworkError>{
+    fn new_checked(
+        g: &DriveGraph, edge: Arc<DriveEdge>, s: f64, choice: &mut RouteChoice<'_>,
+        options: RouteOptions, limits: SearchLimits, pick: &mut Option<&mut CheckedPick<'_>>,
+        turn_radius: f64,
+    ) -> Result<Self, NetworkError> {
         if !g.owns_edge(&edge) || !s.is_finite() {
             return Err(NetworkError::Invalid("route start"));
         }
@@ -247,6 +303,7 @@ impl Route {
             dead: false,
             ended: false,
             options,
+            turn_radius,
             plan: None,
             limits,
             _allocation: allocation,
@@ -336,6 +393,7 @@ impl Route {
                         (choice.random)(),
                         self.options.main,
                         self.options.lean,
+                        self.turn_radius,
                     )?
                 }
             };

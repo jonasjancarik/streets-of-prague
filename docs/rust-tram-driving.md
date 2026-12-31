@@ -2127,6 +2127,20 @@ Václavské náměstí. The replay now takes Palackého when the rail
 data is available. The patrol still uses police admission and the
 separate handoff for a chase.
 
+In `1798732386751-10412` a pickup trying to turn left from Jungmannova
+stopped with its tail in the path of line 9. On this approach eight
+of thirteen pickup handoffs and eleven of thirteen van handoffs
+stalled. A sedan made the same turn in all thirteen cases.
+
+For a freely chosen sharp turn, estimate the available radius from
+the two lane tangents, allowing an extra lane of lateral movement
+and the straight road between junctions. If that still falls short
+of the vehicle's turning radius, apply the same random draw to the
+legal alternatives that fit. Preserve assigned routes, sole exits
+and turning loops. In the same 39 dry replays the pickup and van
+turned right, the sedan turned left and all three cleared the rails
+without damage.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles
