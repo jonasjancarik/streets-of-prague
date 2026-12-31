@@ -210,7 +210,7 @@ fn collection_turn(
     chosen: Arc<DriveEdge>,
     options: &[Arc<DriveEdge>],
 ) -> Arc<DriveEdge> {
-    if !chosen.raw().oneway || options.len() < 2 {
+    if options.len() < 2 || !chosen.raw().oneway && !graph.turns_on_rails(&chosen) {
         return chosen;
     }
     let Some(body) = crate::vehicle::saved_body_dimensions("garbage") else {
@@ -236,17 +236,24 @@ fn collection_turn(
             && e.path().length() - junction_trim(from, e, false) - junction_trim(e, f, false) < body[0]
             && too_tight(e, f, body)
     };
-    if !impractical(&chosen) {
+    // A forced U-turn across a tram platform is worse than a narrow
+    // exit into a side street. In particular, do not divert a truck
+    // away from a tight bend into a dead end on shared tracks.
+    let penalty = |e: &DriveEdge| {
+        if graph.turns_on_rails(e) { 2 } else { u8::from(impractical(e)) }
+    };
+    let cost = penalty(&chosen);
+    if cost == 0 {
         return chosen;
     }
     let h = from.path().at(from.path().length()).ang;
     options.iter().filter(|e| {
-        e.serial() != chosen.serial() && Some(e.serial()) != from.twin()
-            && allowed(e) && !impractical(e)
-    }).min_by_key(|e| {
+        e.serial() != chosen.serial() && Some(e.serial()) != from.twin() && allowed(e)
+    }).filter_map(|e| {
+        let rank = penalty(e);
         let straight = turn_of(h, e.path().at(0.).ang).abs() < 0.5;
-        (!straight, e.raw().name != from.raw().name)
-    }).cloned().unwrap_or(chosen)
+        (rank < cost).then_some(((rank, !straight, e.raw().name != from.raw().name), e))
+    }).min_by_key(|(key, _)| *key).map(|(_, e)| e.clone()).unwrap_or(chosen)
 }
 
 pub(super) fn new_route(

@@ -1548,6 +1548,18 @@ traffic takes another available exit. The check uses the current
 road graph and two rail samples along the return lane. It keeps
 the sole route available and rechecks the exits as tiles load.
 
+The same check applies to collection rounds. In run
+`1798697165012-4980` a 9.6 m truck stopped at (−2898.98, 2427.67) in
+the middle of a 177° turn across the platform at Václavské náměstí.
+Waiting passengers were directly in front of it. A truck can no longer
+start a round towards that return lane. On the way in, the last legal
+exit into Palackého takes priority over a forced U-turn on the rails,
+even though the entrance is narrow. On the way out, the truck can
+still drive straight on along Vodičkova. Tests cover both directions
+on the real map and check that the left turn clears in dry and wet
+conditions without damage. The route test also checks an existing
+round extended after the rail data loads, a sole way out and a busway.
+
 At Jeseniova a northbound refuse truck met a southbound 133 bus
 on the reserved alignment in run `1798665444250-5132`. Collection
 rounds exclude dedicated busways when starting and extending a route.
@@ -1599,7 +1611,7 @@ rear bumper. The sedan waited for the pedestrian before reversing.
 It left 0.33 m between its front corner and the swept path in dry and wet
 conditions, with no damage to either car.
 
-Near Kotlářka a hatchback held the tram for 332.4 s while waiting
+Near Kotlářka a hatchback held the tram for 325.8 s while waiting
 on a short piece of Plzeňská between two junctions. Its front corner
 initially overlapped the tram by 0.55 m. The route stored this straight
 stretch as a connector with a change of heading of only 0.024 rad.

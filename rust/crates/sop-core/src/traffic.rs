@@ -777,8 +777,8 @@ impl Traffic {
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
-            if ((ordinary || kind == "garbage") && !edge.allows_ordinary(bus))
-                || (ordinary && !bus && g.turns_on_rails(&edge))
+            if (ordinary || kind == "garbage")
+                && (!edge.allows_ordinary(bus) || !bus && g.turns_on_rails(&edge))
             {
                 continue;
             }

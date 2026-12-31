@@ -49,6 +49,49 @@ fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
 }
 
 #[test]
+fn collection_round_checks_the_shared_return_lane_when_extending() {
+    struct Track;
+    impl crate::play::Ground for Track {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn crossing_rail(&self, x: f64, _: f64, _: i32, along: [f64; 2]) -> bool {
+            x > 140. && along[1].abs() > 0.9
+        }
+    }
+
+    let edge = |u: i32, v: i32, end: [i32; 2], hw: &str| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{u}>{v}"), "u":u.to_string(), "v":v.to_string(),
+            "hw":hw, "lanes":2, "width":8., "pts":[[u * 30, 0], end]
+        })).unwrap()
+    };
+    for exit in [None, Some("busway"), Some("residential")] {
+        let mut roads: Vec<_> = (0..5).map(|i| {
+            edge(i, i + 1, [(i + 1) * 30, 0], "residential")
+        }).collect();
+        roads.push(edge(5, 4, [120, 0], "residential"));
+        if let Some(hw) = exit {
+            roads.push(edge(4, 6, [150, 30], hw));
+        }
+        let mut graph = DriveGraph::default();
+        let streets = graph.add_batch(roads).unwrap();
+        for shared in [false, true] {
+            if shared { streets.record_shared_lanes(&Track); }
+            for start in [0, 3] {
+                let mut draw = || 0.1;
+                let mut route = refuse::new_route(&graph, graph.edges()[start].clone(), 0., &mut draw).unwrap();
+                // From edge 0 the fork lies beyond the initial four edges.
+                if start == 0 { refuse::advance(&mut route, &graph, 36., &mut draw).unwrap(); }
+                let exit_leg = route.legs().iter().filter_map(|l| l.edge())
+                    .find(|e| e.raw().u == "4").unwrap();
+                let divert = shared && exit == Some("residential");
+                assert_eq!(exit_leg.raw().id, if divert { "4>6" } else { "4>5" });
+            }
+        }
+    }
+}
+
+#[test]
 fn jana_zelivskeho_collection_round_leaves_the_reserved_tracks_to_buses() {
     // At Jeseniova the northbound collection truck and the southbound
     // 133 met on the adjacent reserved tracks. Use the actual fork.

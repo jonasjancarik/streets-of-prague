@@ -22,7 +22,14 @@ fn spawn_driver(
 }
 
 fn spawn_driver_by(
+    id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, random: &mut dyn FnMut() -> f64,
+) -> StreetDriver {
+    spawn_on_street(id, entry, kind, random, false)
+}
+
+fn spawn_on_street(
     id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, mut random: &mut dyn FnMut() -> f64,
+    tracks_loaded: bool,
 ) -> StreetDriver {
     use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
@@ -40,6 +47,9 @@ fn spawn_driver_by(
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
     let world = tile.world.as_ref();
+    if tracks_loaded {
+        _roads.record_shared_lanes(world);
+    }
     let cooked = Cooked::prepare(
         tile.physics.as_ref().unwrap().as_ref().unwrap(),
         CookLimits::default(),
@@ -1052,8 +1062,43 @@ fn actual_vodickova_through_traffic_avoids_a_turn_at_the_tram_platform() {
             .unwrap().is_some()
     };
     assert!(!spawn(inbound, SpawnKind::Ordinary));
+    let bin_round = || SpawnKind::Explicit("garbage".into());
+    assert!(!spawn(inbound, bin_round()));
+    assert!(spawn(outbound, bin_round()));
     assert!(spawn(outbound, SpawnKind::Ordinary));
     assert!(spawn(inbound, SpawnKind::Explicit("sedan".into())));
+}
+
+#[test]
+fn actual_garbage_avoids_the_platform_loop_from_vodickova() {
+    // The truck stopped at (-2898.98, 2427.67) halfway around a 177°
+    // loop. The exit before the stop goes left into Palackého.
+    for wet in [0., 1.] {
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        let mut random = || 0.25;
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            spawn_on_street(TileId(57, 61), "25655304>25655303>0",
+                sop_core::traffic::SpawnKind::Explicit("garbage".into()), &mut random, true);
+        let world = world.as_ref();
+        let _round = traffic.configure_refuse(actor).unwrap();
+        let route = traffic.agents()[0].route();
+        let turn = route.legs().iter().filter_map(|l| l.edge()).nth(1).unwrap();
+        assert_eq!(turn.raw().id, "25655303>305304117>0");
+        for _ in 0..1200 {
+            let cmd = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
+            update_lone_driver(&mut traffic, &graph, actor, world, &mut random);
+            drain(&mut scene);
+            let car = &traffic.agents()[0].vehicle().car;
+            assert_eq!(car.damage, 0.);
+            assert!(car.external_motion.unwrap().up > 0.98);
+            if car.x < -2992. { break; }
+        }
+        let a = &traffic.agents()[0];
+        let car = &a.vehicle().car;
+        assert_eq!(a.route().head().raw().id, "305304117>25655302>0");
+        assert!(car.x < -2992., "wet {wet}, collection truck at {:.2}, {:.2}", car.x, car.y);
+    }
 }
 
 #[test]
