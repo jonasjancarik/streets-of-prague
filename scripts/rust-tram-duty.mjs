@@ -406,6 +406,12 @@ try{
      support:p?.support_unready,ready:p?.r2_ready,
      fixtures:{bench:p?.bench_wait,bin:p?.bin_support_wait,lamp:p?.lamp_posts_wait,
        lamp_error:s.street_lamps?.posts?.error,lamp_source:s.street_lamps?.source_error,
+       ...(p?.lamp_posts_wait?{lamps:{
+         source_wait:s.street_lamps?.posts?.source_wait,
+         retained:p.lamp_posts?.active?.map(({source,centre,detached,sleeping})=>({
+           origin:source?.origin,centre,detached,sleeping
+         }))
+       }}:{}),
        sign:p?.traffic_sign_posts_wait,wire:p?.wire_poles_wait}
    };
    writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
@@ -597,7 +603,7 @@ try{
      const timing={incomplete:true,direction,wetNight,afternoon,failure,assistance,dispatch_drill:reportObstruction,driving:readClock(),
        ...loaded,binary_sha256,pilot_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
-     if(roadObjects.length && (/preflight|physics/i.test(failure) ||
+     if(roadObjects.length && (/preflight|physics|idle-readiness/i.test(failure) ||
          ['ECONNREFUSED','ECONNRESET'].includes(error.code))){
        writeFileSync(join(out,'road-objects.json'),JSON.stringify(roadObjects)+'\n');
      }

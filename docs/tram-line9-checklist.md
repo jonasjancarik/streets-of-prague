@@ -248,6 +248,21 @@ Z Řep v noci vystoupil na Spojovací poslední ze 49 cestujících. Příjezd b
 
 Ranní jízdu ze Spojovací zastavila kontrola posádky sanitky po požáru. Při cestě z Řep se u odbočení z Masarykova nábřeží převrátila dvě auta. Nočnímu spoji ze Spojovací stál už při odjezdu v cestě kombík po srážce s autobusem. Při opačné jízdě zastavila hru kontrola pohybu odhozeného koše ve Vodičkově. Odpoledne vázl provoz před Národní třídou kvůli frontě lidí na přechodu. Poslední spoj stál v Jindřišské za sedanem, který se při obracení na kolejích potkal s dodávkou přijíždějící z Růžové. Žádný ze šesti spojů nedojel na konečnou. Do ukončení jízdy všechny obsloužily zastávky v pořadí, bez překročení rychlosti a bez zásahu dispečera.
 
+### Pátá série na jednom sestavení
+
+Šest jízd se shodnou hrou `fe8f4d0a54e3`, řízením `083fa6736a84` a mapou `7a03cd482`. Zahrnuje opravy posádky sanitky, odjezdu od Spojovací, přechodu na Národní třídě a volby trasy z Panské. Následné úpravy rozdělených ulic a přednosti při křížení s průběžným pruhem v těchto jízdách ještě nebyly.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 29832 | Spojovací 22:30, déšť | 5/38 | 0,0 | 0,0 | — | 0 | 2 |
+| 30608 | Řepy 16:30 | 38/38 | 457,8 | 114,0 | Národní divadlo | 0 | 22 |
+| 29968 | Spojovací 16:30 | 17/38 | 339,0 | 115,2 | Olšanské náměstí | 0 | 22 |
+| 7776 | Řepy 08:05 | 18/38 | 150,2 | 150,2 | Národní divadlo | 0 | 14 |
+| 8348 | Spojovací 08:05 | 34/38 | 12,6 | 10,2 | Újezd | 0 | 20 |
+| 8440 | Řepy 22:30, déšť | 18/38 | 151,6 | 151,6 | Národní divadlo | 0 | 4 |
+
+Z Řep v 16:30 dojela tramvaj na Spojovací se zpožděním 266 s. Nejdelší čekání způsobila srážka dvou protijedoucích aut na Národní. Ostatní pokusy skončily předčasně. Nočnímu spoji ze Spojovací přestala hra odpovídat u Vozovny Žižkov. Odpoledne zablokovala Vodičkovu auta od Jungmannovy. Ranní jízdu z Řep zastavila kolize u Šeříkové. V opačném směru se před Hlušičkovou zastavila simulace při přípravě fyziky lamp. Noční spoj z Řep čekal proti SUV u semaforu na Národní. Zastavení simulace se do čekání v provozu nepočítá. Žádná jízda nevynechala zastávku, nepřekročila rychlost, nezaznamenala incident řidiče tramvaje ani nevyužila pomoc dispečera.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
