@@ -17,6 +17,9 @@ use std::{
 #[path = "tram_line9_ground/spojovaci.rs"]
 mod spojovaci;
 
+#[path = "tram_line9_ground/walkers.rs"]
+mod walkers;
+
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {

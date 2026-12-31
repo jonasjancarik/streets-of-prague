@@ -34,6 +34,34 @@ pub(crate) fn gravel(roads: &std::collections::BTreeMap<String, Vec<Polygon>>) -
     (bed.map_or(&[], Vec::as_slice), roads.get("raised_gravel").map_or(&[], Vec::as_slice))
 }
 const CROSSING_RADIUS: f64 = 1.65;
+// Keep a walker's shoulders out of the swept path even where the
+// smoothed service route runs slightly off the mapped rail centre.
+const WALKING_RADIUS: f64 = CROSSING_RADIUS + 0.25;
+
+// The portion beyond a tile cut is stored in the neighbour. The
+// native survey also ships its first ten metres with the owning tile,
+// so a walker just inside the boundary need not wait for streaming.
+fn tram_lines<'a>(rails: &'a [Rail], nearby: &'a [Vec<[f64; 2]>]) -> impl Iterator<Item = &'a [[f64; 2]]> {
+    rails.iter().filter(|r| r.kind == "tram").map(|r| r.pts.as_slice())
+        .chain(nearby.iter().map(Vec::as_slice))
+}
+
+impl crate::TileMetadata {
+    fn tram_lines_at(&self, x: f64, y: f64) -> impl Iterator<Item = &[[f64; 2]]> {
+        let [a, b, u, v] = self.r#box;
+        let edge = (x - a).min(u - x).min(y - b).min(v - y);
+        let nearby = if edge <= WALKING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
+        tram_lines(self.rails.as_deref().unwrap_or_default(), nearby)
+    }
+
+    pub(crate) fn tram_axis(&self, x: f64, y: f64) -> Option<sop_core::play::TramTrack> {
+        Rail::track(self.tram_lines_at(x, y), x, y)
+    }
+
+    pub(crate) fn crosses_tram(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
+        self.tram_lines_at(x, y).any(|line| Rail::crosses(line, x, y, along))
+    }
+}
 
 /// Cheap rejection for the many points between road crossings. A
 /// streamed tile is immutable. Mark the *whole* expanded AABB used
@@ -46,9 +74,9 @@ pub(crate) struct LaneCells {
 }
 
 impl LaneCells {
-    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail]) -> Option<Self> {
+    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail], nearby: &[Vec<[f64; 2]>]) -> Option<Self> {
         let [x, y, u, v] = bounds;
-        if rails.is_empty() || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
+        if (rails.is_empty() && nearby.is_empty()) || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
             return None;
         }
         let mut cells = Self {
@@ -56,14 +84,14 @@ impl LaneCells {
             scale: [32. / (u - x), 32. / (v - y)],
             rows: [0; 32],
         };
-        for rail in rails.iter().filter(|r| r.kind == "tram") {
-            for pair in rail.pts.windows(2) {
+        for line in tram_lines(rails, nearby) {
+            for pair in line.windows(2) {
                 let ([a, b], [c, d]) = (pair[0], pair[1]);
                 if ![a, b, c, d].iter().all(|n| n.is_finite()) {
                     return None;
                 }
-                let [left, first] = cells.index(a.min(c) - CROSSING_RADIUS, b.min(d) - CROSSING_RADIUS);
-                let [right, last] = cells.index(a.max(c) + CROSSING_RADIUS, b.max(d) + CROSSING_RADIUS);
+                let [left, first] = cells.index(a.min(c) - WALKING_RADIUS, b.min(d) - WALKING_RADIUS);
+                let [right, last] = cells.index(a.max(c) + WALKING_RADIUS, b.max(d) + WALKING_RADIUS);
                 let mask = (u32::MAX << left) & (u32::MAX >> (31 - right));
                 for row in &mut cells.rows[first..=last] {
                     *row |= mask;
@@ -88,22 +116,53 @@ impl LaneCells {
 impl Rail {
     /// Keep a road junction clear of queues. Cars following a shared
     /// tram lane are ordinary longitudinal traffic, including on bends.
-    pub fn crosses_lane(&self, x:f64, y:f64, along:[f64;2]) -> bool {
-        if self.kind != "tram" { return false; }
-        const R: f64 = CROSSING_RADIUS;
-        self.pts.windows(2).any(|p|{
-            let ([a,b],[u,v])=(p[0],p[1]);
-            if x<a.min(u)-R || x>a.max(u)+R || y<b.min(v)-R || y>b.max(v)+R {
-                return false;
-            }
-            let (dx,dy)=(u-a,v-b);
-            let d2=dx*dx+dy*dy;
-            let cross=along[0]*dy-along[1]*dx;
-            if d2<1e-8 || cross*cross<0.25*d2 { return false; }
-            let t=(((x-a)*dx+(y-b)*dy)/d2).clamp(0.,1.);
-            let (ex,ey)=(x-a-dx*t,y-b-dy*t);
-            ex*ex+ey*ey<=R*R
+    pub fn crosses_lane(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
+        self.kind == "tram" && Self::crosses(&self.pts, x, y, along)
+    }
+
+    fn crosses(pts: &[[f64; 2]], x: f64, y: f64, along: [f64; 2]) -> bool {
+        pts.windows(2).any(|p| Self::project(p, x, y, Some(along)).is_some())
+    }
+
+    fn track<'a>(
+        lines: impl Iterator<Item = &'a [[f64; 2]]>,
+        x: f64,
+        y: f64,
+    ) -> Option<sop_core::play::TramTrack> {
+        let (_, [dx, dy], side) = lines.flat_map(|p| p.windows(2))
+            .filter_map(|p| Self::project(p, x, y, None))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let inv = (dx * dx + dy * dy).sqrt().recip();
+        Some(sop_core::play::TramTrack {
+            along: [dx * inv, dy * inv],
+            side: side * inv,
         })
+    }
+
+    // Use the same axis, inclusive endpoints and degenerate segment
+    // test for drivers and pedestrians. Normalise only the closest hit.
+    #[inline]
+    fn project(
+        p: &[[f64; 2]], x: f64, y: f64, lane: Option<[f64; 2]>,
+    ) -> Option<(f64, [f64; 2], f64)> {
+        let radius = if lane.is_some() { CROSSING_RADIUS } else { WALKING_RADIUS };
+        let ([a, b], [u, v]) = (p[0], p[1]);
+        if x < a.min(u) - radius || x > a.max(u) + radius
+            || y < b.min(v) - radius || y > b.max(v) + radius
+        {
+            return None;
+        }
+        let (dx, dy) = (u - a, v - b);
+        let d2 = dx * dx + dy * dy;
+        if d2 < 1e-8 { return None; }
+        if let Some([fx, fy]) = lane {
+            let cross = fx * dy - fy * dx;
+            if cross * cross < 0.25 * d2 { return None; }
+        }
+        let t = (((x - a) * dx + (y - b) * dy) / d2).clamp(0., 1.);
+        let (ex, ey) = (x - a - dx * t, y - b - dy * t);
+        let distance = ex * ex + ey * ey;
+        (distance <= radius * radius).then_some((distance, [dx, dy], ex * dy - ey * dx))
     }
 }
 #[derive(Clone, Debug, serde::Deserialize)]

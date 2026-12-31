@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {publishedStreet,railProfile} from './rust-tram-line9.mjs';
-import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes,queueDrivers} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,liveDrivers,railLookout,stationaryProbes,queueDrivers,queueObjects} from './rust-tram-lookout.mjs';
 
 export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,limits,track,deskOnly,routeOnly=false,wetNight=false,working=null,retain=null,holds=null}){
  const trace=(kind,data)=>appendFileSync(join(out,'pilot.jsonl'),JSON.stringify({kind,...data})+'\n');
@@ -55,6 +55,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const scan=lookout(track,working?.clearance);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
+ let lastQueueObjects=-Infinity;
  let requested=false;
  const incidents=[];
  // The forward lookout deliberately ignores traffic behind the cab. Retain
@@ -62,8 +63,9 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  // a follower coming into contact with the tail on a bend.
  const alongside=(parts,fleet)=>liveDrivers(fleet)
    .filter(c=>parts.some(p=>(p.x-c.x)**2+(p.y-c.y)**2 < 14**2))
-   .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:car,kind})=>
-     ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind:car??kind}));
+   .map(({id,x,y,h,vx,vy,angular_velocity,braking,class:car,kind,height,level,transform})=>
+     ({id,x,y,h,vx,vy,yaw:angular_velocity,braking,kind:car??kind,height,level,
+       body_z:transform?.origin?.[2],up:transform?.axes?.[2]?.[2]}));
  // Rail reservations, braking and real bodies have separate evidence.
  // Keep near-line IDs so that an approach can be reconstructed from
  // chainage even if it clears before the next screenshot.
@@ -1156,7 +1158,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const separate=working?.clearance?.(front,Math.max(32,a.speed*4))??false;
        const sample={name,distance,speed:a.speed,front,separate,grade,handle,acceleration,effort,ema,load,power:checkPower(),time:s.progress.clock,
          cars:sight.cars,box:box??undefined,roadLimit:sight.limit,emergency:sight.emergency,beside:alongside(a.parts,s.traffic),parts:a.parts,
-         otherDeck:sight.otherDeck.length?sight.otherDeck:undefined,
+         rail_z:lead?.matrix?.[3]?.[1],otherDeck:sight.otherDeck.length?sight.otherDeck:undefined,
          rail,nearby:nearbyTrams(a),waiting:a.wait_for,heat:s.police.heat,overspeed:run().overspeed_s};
        if(!working || k%6===0 || distance<10 || waiting!==a.wait_for || sight.emergency || rail?.emergency || sight.otherDeck.length)trace('drive',sample);
        // Between the two riverbanks on the Újezd – Národní divadlo leg.
@@ -1175,10 +1177,13 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
            if(c.conflicting && !queued.some(q=>q.id===c.id && q.gen===c.gen))
              queued.push({id:c.id,gen:c.gen});
          }
-         if(still===25 || released || still%15===0){
+         const objects=s.progress.clock-lastQueueObjects>=5
+           ?queueObjects(s.physics,drivers,queued):undefined;
+         if(objects)lastQueueObjects=s.progress.clock;
+         if(still===25 || released || still%15===0 || objects){
            const runtime=s.trams.runtime;
            trace('queue',{time:s.progress.clock,front,name,released,
-             drivers:queueDrivers(runtime,drivers,queued,s.crowd?.state?.poses??[]),
+             drivers:queueDrivers(runtime,drivers,queued,s.crowd?.state?.poses??[]),objects,
              clearance:runtime.rail_clearance?.request,
              obstruction:runtime.obstruction??undefined,assistance:runtime.trip?.assistance,
              probes:stationaryProbes(s,working.network,a.parts[1],id)});
@@ -1356,6 +1361,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(working)platforms[i].street=street;
    trace('service',{street,name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      arrival_s:working?s.trams.runtime.trip.calls[i].arrival_s:undefined,
+     trackWalks:working&&profile.stats.route?{...profile.stats.route.trackWalks}:undefined,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;

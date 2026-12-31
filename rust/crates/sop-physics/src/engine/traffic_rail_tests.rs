@@ -38,8 +38,15 @@ fn spawn_on_street(
 // a turn. A missing continuation at the tile boundary forces a U-turn.
 fn spawn_with_neighbours(
     id: TileId, neighbours: &[TileId], entry: &str, kind: sop_core::traffic::SpawnKind,
-    mut random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
+    random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
 ) -> StreetDriver {
+    spawn_with_tile(id, neighbours, entry, kind, random, tracks_loaded).0
+}
+
+fn spawn_with_tile(
+    id: TileId, neighbours: &[TileId], entry: &str, kind: sop_core::traffic::SpawnKind,
+    mut random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
+) -> (StreetDriver, sop_world::tile_job::PreparedTile) {
     use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -57,18 +64,16 @@ fn spawn_with_neighbours(
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
     let world = tile.world.as_ref();
     if tracks_loaded {
         _roads.record_shared_lanes(world);
     }
-    let cooked = Cooked::prepare(
-        tile.physics.as_ref().unwrap().as_ref().unwrap(),
-        CookLimits::default(),
-        || false,
-    )
-    .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::for_source(source), || false).unwrap();
     let mut scene = bus_scene(index, id, cooked);
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
     let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
@@ -96,7 +101,7 @@ fn spawn_with_neighbours(
     assert!(ridden::admitted(&traffic.vehicle_mut(actor).unwrap().car));
     let input = actors::Inputs::default();
     scene.prepare_r2_original(1, None, &input).unwrap();
-    StreetDriver {
+    (StreetDriver {
         scene,
         graph,
         _roads,
@@ -104,7 +109,7 @@ fn spawn_with_neighbours(
         world: tile.world.clone(),
         actor,
         input,
-    }
+    }, tile)
 }
 
 // Let the real driver update its route and aim from the latest R2 readback.
@@ -1550,19 +1555,25 @@ impl StreetDriver {
         &mut self, world: &impl Ground, wet: f64, physical: bool,
         lights: Option<(&sop_core::signals::Catalogue, f64)>,
     ) -> [&sop_core::driving::Car; 2] {
+        self.drive_queue(world, wet, physical, lights, None)
+    }
+    fn drive_queue<const N: usize>(
+        &mut self, world: &impl Ground, wet: f64, physical: bool,
+        lights: Option<(&sop_core::signals::Catalogue, f64)>, tram: Option<&TestTram>,
+    ) -> [&sop_core::driving::Car; N] {
         let traffic = &mut self.traffic;
         traffic.track_support(world).unwrap();
         if physical {
             let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
-            let requests = [0, 1].map(|i| {
+            let requests = std::array::from_fn::<_, N, _>(|i| {
                 let a = &traffic.agents()[i];
                 (a.vehicle().id(), Some(driver::Intent::Traffic(a.motion_intent())))
             });
             step_pair(&mut self.scene, traffic, world, &self.input, &requests, road);
         }
         let cars = pair_obstacles(traffic);
-        update_with_signals(traffic, &self.graph, world, &mut || 0.5, &cars, &[], physical, lights);
-        [0, 1].map(|i| &traffic.agents()[i].vehicle().car)
+        update_with_signals(traffic, &self.graph, world, &mut || 0.5, &cars, &[], physical, lights, tram);
+        std::array::from_fn(|i| &traffic.agents()[i].vehicle().car)
     }
 }
 
@@ -3081,6 +3092,519 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
 }
 
 #[test]
+fn actual_jungmannova_roaming_cars_choose_a_turn_their_steering_can_make() {
+    use sop_core::driving::VehicleKind::FourWheel;
+    use sop_core::traffic::SpawnKind;
+    use sop_core::vehicle::FourWheelClass::{Pickup, Sedan, Van};
+    // Same approach, station and route draw. The sedan can turn left into
+    // Vodičkova. The pickup and van used to stall with their tail on the rails.
+    let south = TileId(56, 60);
+    let left = "9062547291>415004424>0";
+    let right = "9062547291>25656668>0";
+    for wet in [0., 1.] {
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        for (draw, kind, exit) in [(0.703, Pickup, right), (0.624, Van, right), (0.27, Sedan, left)] {
+            for handoff in [0, 85, 102, 115, 145] {
+                let mut draws = [0.35, draw, 0.2, 0.01].into_iter();
+                let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                    spawn_with_neighbours(
+                        TileId(56, 61), &[south], "290034580>9062547291>0", SpawnKind::Ordinary,
+                        &mut || draws.next().unwrap_or(0.01), true,
+                    );
+                let next = install_neighbour(&mut scene, south);
+                let world = &RoadTiles([world.as_ref(), next.as_ref()]);
+                _roads.record_shared_lanes(world);
+                let a = &traffic.agents()[0];
+                assert_eq!(a.vehicle().car.kind(), FourWheel(kind));
+                assert_eq!(a.route().legs()[2].edge().unwrap().raw().id, exit);
+                let mut passed = false;
+                for frame in 0..750 {
+                    traffic.track_support(world).unwrap();
+                    let physical = (frame >= handoff).then_some(actor);
+                    if physical.is_some() {
+                        let intent = traffic.agents()[0].motion_intent();
+                        step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                        drain(&mut scene);
+                    }
+                    update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.65, None);
+                    let c = &traffic.agents()[0].vehicle().car;
+                    assert_eq!(c.damage, 0., "{kind:?} handoff={handoff} wet={wet}");
+                    let beyond = if exit == left { c.x > -3085. } else { c.y < 2172. };
+                    if physical.is_some() && beyond && c.speed() > 2. {
+                        passed = true;
+                        break;
+                    }
+                }
+                assert!(passed, "{kind:?} handoff={handoff} wet={wet}");
+            }
+        }
+    }
+}
+
+#[test]
+fn actual_spojovaci_leader_clears_the_rails_before_the_follower_turns() {
+    use sop_core::traffic::SpawnKind;
+    // The estate keeps to Českobrodská. The sedan behind it can
+    // either follow or take Spojovací. Both have already entered the
+    // crossing when the reservation for the sedan reaches the bend.
+    let street = "318031956>8533550691>0";
+    let through = "257822135>30727076>0";
+    let turn = "257822135>5644343837>0";
+    let data = ready(bus_files().read("signals.json")).unwrap();
+    for wet in [0., 1.] {
+        for (start, gap, handoff) in [(0.92, 0.23, 0), (0.8, 0.25, 120),
+            (0.92, 0.23, 225), (0.92, 0.23, 350)] {
+            for (draw, exit) in [(0.01, through), (0.48, turn)] {
+                let mut draws = [0.35, start].into_iter();
+                let mut pair = spawn_on_street(
+                    TileId(78, 66), street, SpawnKind::Explicit("estate".into()),
+                    &mut || draws.next().unwrap_or(0.01), true,
+                );
+                let tile = pair.world.clone();
+                let signals = sop_world::signals::Source::decode(
+                    pair.scene.map.clone(), &data, pair.graph.budget(),
+                ).unwrap();
+                pair.add_driver("sedan", street, start - gap, draw);
+                for (a, id) in pair.traffic.agents().iter().zip([through, exit]) {
+                    let road = a.route().legs().iter().filter_map(|l| l.edge()).nth(3).unwrap();
+                    assert_eq!(road.raw().id, id);
+                }
+                let mut cleared = false;
+                for frame in 0..1420 {
+                    let lights = (signals.catalogue(), 288294. + frame as f64 * DT);
+                    let [a, b] = pair.drive_pair(tile.as_ref(), wet, frame >= handoff, Some(lights));
+                    assert_eq!((a.damage, b.damage), (0., 0.));
+                    assert!(body_gap(a, b) > 0.3);
+                    if a.x < 2330. && (if exit == turn { b.y > 3598. } else { b.x < 2330. }) {
+                        cleared = true;
+                        break;
+                    }
+                }
+                assert!(cleared, "Spojovací {exit} wet={wet} handoff={handoff}");
+            }
+        }
+    }
+}
+
+#[test]
+fn actual_ujezd_queue_takes_the_right_track_across_the_straight_junction() {
+    // At both recorded stops on Újezd the left rail belongs to
+    // the oncoming tram. The lane graph runs between the tracks.
+    let track = sop_core::network::Polyline::new(vec![
+        [-4355.03, 2241.63], [-4364.32, 2322.43], [-4366.8, 2351.01],
+        [-4368.75, 2370.], [-4368.48, 2376.14],
+    ]).unwrap();
+    let edge = "2100509959>1550175803>0";
+    for wet in [0., 1.] {
+        for front in [8789.357, 8792.276] {
+            let tram = TestTram::along(&track, front - 8709.28881, 0., Some(12.66));
+            for handoff in [0, 60, 130, 200] {
+                let mut queue = street_driver(TileId(51, 61), edge, "estate", 0.9);
+                queue.add_driver("sedan", edge, 0.46, 0.5);
+                queue.add_driver("sedan", edge, 0.02, 0.5);
+                let world = queue.world.clone();
+                let mut cleared = false;
+                for frame in 0..1170 {
+                    let cars = queue.drive_queue::<3>(
+                        world.as_ref(), wet, frame >= handoff, None, Some(&tram),
+                    );
+                    for car in cars {
+                        for section in tram.sections {
+                            assert!(gap_to_section(car, section) > 0.25, "{front} {wet} {handoff}");
+                        }
+                        assert_eq!(car.damage, 0.);
+                    }
+                    assert!(cars.windows(2).all(|p| body_gap(p[0], p[1]) > 0.25));
+                    if cars[2].y < 2315. {
+                        cleared = true;
+                        break;
+                    }
+                }
+                assert!(cleared, "tram at {front}, wet {wet}, takeover {handoff}");
+            }
+        }
+    }
+}
+
+#[test]
+fn actual_ucnovska_small_cars_can_finish_the_sharp_turn_on_wet_pavement() {
+    use sop_core::driving::VehicleKind::FourWheel;
+    use sop_core::traffic::SpawnKind;
+    use sop_core::vehicle::FourWheelClass::{Hatch, Mini};
+    // From Českobrodská the turn into Učňovská is about 115°.
+    // Switch to the tyre model by position, since a slower approach
+    // moves the same part of the bend to a much later step.
+    for wet in [0., 1.] {
+        for (draw, kind) in [(0.1, Hatch), (0.75, Mini)] {
+            for y in [0., 3584.74, 3585.32, 3585.88, 3586.56, 3588.7] {
+                let mut draws = [0.35, draw, 0.92].into_iter();
+                let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                    spawn_on_street(
+                        TileId(78, 66), "318031956>8533550691>0", SpawnKind::Ordinary,
+                        &mut || draws.next().unwrap_or(0.98), true,
+                    );
+                let a = &traffic.agents()[0];
+                assert_eq!(a.vehicle().car.kind(), FourWheel(kind));
+                let turn = a.route().legs().iter().filter_map(|l| l.edge()).nth(3).unwrap();
+                assert_eq!(turn.raw().id, "257822135>4548605903>0");
+                let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+                let world = world.as_ref();
+                let mut physical = false;
+                let mut through = false;
+                for _ in 0..960 {
+                    traffic.track_support(world).unwrap();
+                    physical |= traffic.agents()[0].vehicle().car.y >= y;
+                    if physical {
+                        let intent = traffic.agents()[0].motion_intent();
+                        step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                        drain(&mut scene);
+                    }
+                    update_beside_tram(
+                        &mut traffic, &graph, physical.then_some(actor), world, &mut || 0.65, None,
+                    );
+                    let c = &traffic.agents()[0].vehicle().car;
+                    assert_eq!(c.damage, 0., "wet={wet} {kind:?} y={y}");
+                    if c.x > 2358. && c.y > 3592. && c.speed() > 2. {
+                        through = true;
+                        break;
+                    }
+                }
+                assert!(physical && through, "wet={wet} {kind:?} y={y}");
+            }
+        }
+    }
+}
+
+fn install_traction_pole(
+    scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
+) -> Arc<sop_world::native_wire_poles::Pole> {
+    use sop_world::{
+        native_wire_poles::{LiveSource, Pole},
+        native_wires::{Coverage, Error},
+        streaming::{Budget, Cache, Demand},
+    };
+    let mut cache = Cache::new(Budget {
+        cpu_bytes: 768 * 1024 * 1024,
+        ..Default::default()
+    }).unwrap();
+    let scope = cache.reserve_temporary_cpu(R2_SHAPE_BYTES + R2_OWNER_RECORD_BYTES).unwrap();
+    cache.reconcile([Demand {
+        tile: id, cpu_required: false, gpu_requested: true, priority: 0, required: true,
+    }]).unwrap();
+    let ticket = cache.requests().into_iter().next().unwrap();
+    assert_eq!(ticket, Ticket { tile: id, generation: 1 });
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    let tile = cache.resident(id).unwrap().payload.as_ref().unwrap();
+    let world = &tile.world;
+    // The span can end on a different tile. Lend its real ground to
+    // the same wire recipe the game uses for an already resident tile.
+    let files = bus_files();
+    let index = scene.map.clone();
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
+    let home = Coverage::from_prepared(ticket, tile).unwrap();
+    let mut donors = Vec::new();
+    let receipt = loop {
+        match bytes.prepare_wires_for_existing_world(
+            index.clone(), Some(context.clone()), &home, &donors, || false,
+        ) {
+            Ok(r) => break r,
+            Err(Error::UnreadyCoverage([x, y])) => {
+                let neighbor = index.local_tile_ids(id).find(|&n| {
+                    index.tile_bounds(n).is_some_and(|[l, b, r, t]| {
+                        (l..r).contains(&x) && (b..t).contains(&y)
+                    })
+                }).unwrap();
+                assert!(neighbor != id && donors.iter().all(|d| d.provenance().ticket.tile != neighbor));
+                let support = ready(TileBytes::fetch(&files, &index, neighbor)).unwrap()
+                    .with_source_ground()
+                    .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                    .build(index.clone()).unwrap();
+                donors.push(Coverage::from_prepared(
+                    Ticket { tile: neighbor, generation: 1 }, &support,
+                ).unwrap());
+            }
+            Err(e) => panic!("map wires: {e:?}"),
+        }
+    };
+    let pole = Pole::prepare(ticket, world, &receipt, ordinal).unwrap();
+    let _charge = cache.reserve_temporary_cpu(pole.retained_bytes()).unwrap();
+    let scratch = cache.reserve_temporary_cpu(Scene::wire_pole_construction_bytes()).unwrap();
+    scene.prepare_wire_poles(
+        1, &[LiveSource { ticket, world, receipt: &receipt }], std::slice::from_ref(&pole), None,
+        wire_poles::Work::prepare(&cache, &scope, &scratch).unwrap(),
+    ).unwrap().publish();
+    pole
+}
+
+#[test]
+fn actual_narodni_join_avoids_the_traction_pole_at_the_theatre() {
+    for wet in [0., 1.] {
+        for (kind, start, handoff) in [
+            ("smallvan", 0.01, 0), ("smallvan", 0.2, 15), ("smallvan", 0.2, 50),
+            ("smallvan", 0.6, 0), ("smallvan", 0.99, 0), ("smallvan", 0.2, 100),
+            ("sedan", 0.2, 0), ("sedan", 0.95, 55),
+        ] {
+            narodni_post_pass(kind, start, handoff, wet);
+        }
+    }
+}
+
+fn narodni_post_pass(kind: &str, start: f64, handoff: usize, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let id = TileId(54, 61);
+    let mut draws = [0.35, start, 0.01].into_iter();
+    let (driver, tile) = spawn_with_tile(
+        id, &[], "8810430>1014525982>0", SpawnKind::Explicit(kind.into()),
+        &mut || draws.next().unwrap_or(0.5), true,
+    );
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
+    let world = world.as_ref();
+    let pole = install_traction_pole(&mut scene, id, tile, 15);
+    let [x, y, _] = pole.point();
+    assert!((x + 3747.807).hypot(y - 2414.344) < 0.01);
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let route = traffic.agents()[0].route();
+    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "1014525982>1265637966>0");
+    for frame in 0..600 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            assert_eq!(scene.take_wire_pole_knocks(1).unwrap().records().count(), 0);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.5, None);
+        // Before the handoff the vehicle still has to fit past the
+        // pole. Otherwise it can pass through it without a contact.
+        let c = &traffic.agents()[0].vehicle().car;
+        let (s, f) = c.h.sin_cos();
+        let d = c.dimensions();
+        let (dx, dy) = (x - c.x, y - c.y);
+        let along = (dx * f + dy * s).abs() - d.length * 0.5;
+        let side = (dy * f - dx * s).abs() - d.width * 0.5;
+        let gap = along.max(0.).hypot(side.max(0.)) - 0.18;
+        assert!(gap > 0.3 && c.damage == 0.,
+            "{kind} start={start} wet={wet} handoff={handoff} frame={frame} gap={gap}");
+        if c.x > -3736. && physical.is_some() && c.speed() > 2. { return; }
+    }
+    panic!("blocked by traction pole, {kind} start={start} wet={wet} handoff={handoff}");
+}
+
+#[test]
+fn actual_bertramka_sedan_stays_on_the_deck_above_the_tram() {
+    // The old outer wheel track missed the slab at the handoff.
+    // The control case moves the same tram up onto the road.
+    for wet in [0., 1.] {
+        for handoff in [0, 80, 145, 172, 221] {
+            bertramka_crossing(handoff, wet, false);
+        }
+        for handoff in [0, 80] {
+            bertramka_crossing(handoff, wet, true);
+        }
+    }
+}
+
+fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(TileId(49, 57), "29901182>653434564>0", "sedan", 0.19);
+    let world = world.as_ref();
+    let mut tram = TestTram::pose([
+        (-4846.36, 1382.04, -0.46688), (-4837.03, 1377.33, -0.46688),
+        (-4827.59, 1372.87, -0.40168),
+    ], 0.);
+    for section in &mut tram.circles {
+        section.z = Some(if same_level { 26.77 } else { 19.4 });
+    }
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    for frame in 0..600 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.45, Some(&tram));
+        let v = traffic.agents()[0].vehicle();
+        let c = &v.car;
+        let z = matrix(v, world)[3][1];
+        assert!(z > 25.9 && c.damage == 0., "frame={frame} handoff={handoff} wet={wet} z={z}");
+        if same_level {
+            assert!(c.y > 1378.);
+            if frame == 599 {
+                assert!(c.y < 1383. && c.speed() < 0.1);
+                return;
+            }
+        } else if c.y < 1357. {
+            assert!(physical.is_some() && c.speed() > 5.);
+            return;
+        }
+    }
+    panic!("failed to pass above tram, handoff={handoff} wet={wet}");
+}
+
+#[test]
+fn actual_hartigova_truck_avoids_a_tight_turn_at_the_end_of_the_median() {
+    use sop_core::traffic::SpawnKind;
+    // The short two-way link across the median has only a tight
+    // left at its far end. The other edge is its own reverse.
+    let along = "370685556>25917176>0";
+    let across = "267019191>25917176>0";
+    let through = "25917176>24969860>0";
+    let median = "25917176>25917342>0";
+    for wet in [0., 1.] {
+        // From Na Jarově both turns are narrow. A direct right needs
+        // less extra width than crossing the median and then turning left.
+        for (entry, handoff) in [
+            (along, 0), (along, 390), (along, 580), (along, 630),
+            (across, 0), (across, 100), (across, 260),
+        ] {
+            let mut draws = [0.35, 0.6, 0.84].into_iter();
+            let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                spawn_on_street(TileId(76, 66), entry, SpawnKind::Explicit("garbage".into()),
+                    &mut || draws.next().unwrap_or(0.84), true);
+            let world = world.as_ref();
+            let _round = traffic.configure_refuse(actor).unwrap();
+            let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+            let mut passed = false;
+            for frame in 0..1100 {
+                traffic.track_support(world).unwrap();
+                let physical = (frame >= handoff).then_some(actor);
+                if physical.is_some() {
+                    let intent = traffic.agents()[0].motion_intent();
+                    step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                    drain(&mut scene);
+                }
+                update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.84, None);
+                let a = &traffic.agents()[0];
+                assert_ne!(a.route().head().raw().id, median);
+                let c = &a.vehicle().car;
+                assert_eq!(c.damage, 0.);
+                passed |= a.route().head().raw().id == through;
+                if c.x > 1770. && physical.is_some() {
+                    break;
+                }
+            }
+            let c = &traffic.agents()[0].vehicle().car;
+            assert!(passed && c.x > 1770. && c.speed() > 2., "{entry} handoff={handoff} wet={wet}");
+        }
+    }
+}
+
+#[test]
+fn actual_olsanske_bus_passes_the_person_waiting_on_the_island() {
+    for wet in [0., 1.] {
+        for takeover in [0., 2547., 2550., 2555., 2557., 2560., 2562.] {
+            olsanske_island(takeover, wet);
+        }
+    }
+}
+
+fn olsanske_island(takeover: f64, wet: f64) {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let person = [-467.35730316460933, 2570.683680722578];
+    let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
+        TileId(67, 62), "136", "Horčičkova", |graph, line| {
+            let edge = graph.get("307184496>29527227>0").unwrap().clone();
+            sop_core::buses::Start { line, edge, station: 6.4, along: 11519. }
+        },
+    );
+    let world = world.as_ref();
+    assert_eq!(world.road_at(person[0], person[1]), Some(false));
+    let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+    (c.vx, c.vy) = (8. * c.h.cos(), 8. * c.h.sin());
+    let input = actors::Inputs::default();
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut physical = false;
+    let mut closest = f64::INFINITY;
+    for _ in 0..1100 {
+        traffic.track_support(world).unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        physical |= c.y >= takeover;
+        let (s, f) = c.h.sin_cos();
+        let (dx, dy) = (person[0] - c.x, person[1] - c.y);
+        let d = c.dimensions();
+        let along = (dx * f + dy * s).abs() - d.length * 0.5;
+        let side = (dy * f - dx * s).abs() - d.width * 0.5;
+        let gap = along.max(0.).hypot(side.max(0.)) - 0.4;
+        closest = closest.min(gap);
+        assert_eq!(c.damage, 0.);
+        if c.y > 2580. {
+            eprintln!("Olšanské island wet={wet} takeover={takeover} gap={closest:.3}");
+            assert!(physical && closest > 0.85);
+            assert_eq!(a.route().head().raw().id, "29403188>1483392071>0");
+            return;
+        }
+        if physical {
+            let intent = a.motion_intent();
+            step_driver_on(&mut scene, &mut traffic, bus, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            buffer.push(Obstacle {
+                x: person[0], y: person[1], z: Some(62.36399), vx: 0., vy: 0., r: 0.4,
+                kind: ObstacleKind::Person, car_key: None, piece_key: None,
+            })
+        };
+        let mut source = ControllerInputs {
+            near: &mut near, parked_cars: None, external_cars: &[],
+            emergencies: &[], signals: SignalProvider::Street {
+                lights: None, rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic.update_guarded_with_external(
+            &graph, DT, &mut source, &mut || 0.5, &mut |_| true,
+            &mut |a| physical && a.vehicle().id() == bus,
+        ).unwrap();
+    }
+    panic!("bus stopped for a person on the island, takeover={takeover} wet={wet}");
+}
+
+#[test]
+fn actual_vodickova_patrol_stays_out_of_the_turnaround_on_the_tracks() {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let StreetDriver { graph, _roads, world, mut traffic, .. } = street_driver(
+        TileId(57, 61), "4747985386>25655303>0", "hatch", 0.15,
+    );
+    let edge = |id: &str| graph.edges().iter().find(|e| e.raw().id == id).unwrap();
+    let last = edge("25655303>4747985386>0");
+    let approach = edge("25655304>25655303>0");
+    let patrol = |e: &Arc<sop_core::network::DriveEdge>| {
+        SpawnSampler::new(&graph, vec![e.clone()], SpawnKind::Explicit("police".into())).unwrap()
+    };
+    let end = patrol(last);
+    let at_end = || traffic.prepare_candidate(
+        &graph, &end, &mut || 0.48, &mut |_, _, _| true,
+    ).unwrap().is_some();
+    // Before the rail data arrives this is an ordinary dead end.
+    assert!(at_end());
+    _roads.record_shared_lanes(world.as_ref());
+    let accepts = at_end();
+    let fork = patrol(approach);
+    let mut draws = [0.35, 0.45, 0.01].into_iter();
+    let candidate = traffic.prepare_candidate(
+        &graph, &fork, &mut || draws.next().unwrap_or(0.5), &mut |_, _, _| true,
+    ).unwrap().unwrap();
+    let SpawnOutcome::Spawned(_) = traffic.admit_police(
+        &graph, candidate, &mut || true, &mut || 0.5,
+    ).unwrap() else { panic!("patrol admission") };
+    let assigned = traffic.agents().last().unwrap().route().legs().iter()
+        .filter_map(|l| l.edge()).nth(1).unwrap();
+    assert!(!accepts);
+    assert_eq!(assigned.raw().id, "25655303>305304117>0");
+}
+
+#[test]
 fn actual_olsanska_hatch_clears_the_relocated_sign() {
     for wet in [0., 1.] {
         for handoff in [0, 290, 315, 345, 390, 435, 460] {
@@ -3348,17 +3872,23 @@ fn update_with_queue(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
     cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
 ) {
-    update_with_signals(traffic, graph, world, random, cars, external_cars, physical, None);
+    update_with_signals(traffic, graph, world, random, cars, external_cars, physical, None, None);
 }
 
 fn update_with_signals(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
     cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
-    signals: Option<(&sop_core::signals::Catalogue, f64)>,
+    signals: Option<(&sop_core::signals::Catalogue, f64)>, tram: Option<&TestTram>,
 ) {
     use sop_core::traffic::rail_crossing;
     let mut near = |_, _, buffer: &mut ObstacleBuffer| {
         for &o in cars { buffer.push(o)?; }
+        if let Some(t) = tram {
+            for (i, o) in t.circles.iter().enumerate() {
+                let h = t.sections[i / 7].2;
+                buffer.push_rail(*o, [h.cos(), h.sin()])?;
+            }
+        }
         Ok(())
     };
     let mut light = |route: &sop_core::routing::Route, front, speed, reckless| {
@@ -3370,7 +3900,9 @@ fn update_with_signals(
         signals: SignalProvider::Street {
             lights: if signals.is_some() { Some(&mut light) } else { None },
             rail_queue: &mut |a, light| {
-                rail_crossing::passage::wait_at(a, light, world, &[], &[], |_, _, see| {
+                let bodies = tram.map_or(&[][..], |t| &t.circles[..]);
+                let courses = tram.map_or(&[][..], |t| t.course.as_slice());
+                rail_crossing::passage::wait_at(a, light, world, bodies, courses, |_, _, see| {
                     cars.iter().copied().for_each(see);
                     Ok(())
                 })

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes,queueDrivers} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes,queueDrivers,queueObjects} from './rust-tram-lookout.mjs';
 
 test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
   const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
@@ -15,6 +15,21 @@ test('stopped car probes wrap on their own raw line and identify walkers separat
   assert(Math.abs(rows[0].probe[0]-1.55)<1e-10);
   assert.deepEqual(rows[0].people.map(p=>p.id),[7]);
   assert.deepEqual(stationaryProbes(s,network,{x:200,y:80}),[]);
+});
+
+test('a queue keeps nearby post and tree positions from a full physics reply',()=>{
+  const seen=[{id:3,gen:9}];
+  const cars=[{id:{slot:3,generation:9},x:90.56,y:2682.517}];
+  const post={centre:[89.43,70.98,-2684.69],detached:false,source:{part:22}};
+  const tree={root:[94,73,2682.2],ordinal:17};
+  const frame={traffic_sign_posts:{active:[post,{centre:[102,70,-2684]}]},trunks:{active:[tree]}};
+  assert.deepEqual(queueObjects(frame,cars,seen),[
+    {kind:'traffic_sign_posts',x:89.43,y:2684.69,z:70.98,detached:false,part:22},
+    {kind:'trunks',x:94,y:2682.2,z:73,detached:undefined,part:17},
+  ]);
+  assert.equal(queueObjects({},cars,seen),undefined);
+  assert.equal(queueObjects(frame,cars,[{id:3,gen:10}]),undefined);
+  assert.equal(queueObjects(frame,cars,[]),undefined);
 });
 
 test('long waits record nearby walkers at the nose of a turning bus',()=>{
@@ -804,6 +819,30 @@ test('pedestrian observation uses the moving section in 3D and counts each lifet
   poses[0].id.generation=6;
   observe();
   assert.equal(path.stats.walkersInside,2);
+});
+
+test('track survey separates sustained walking along a rail from crossing and reuse',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[6,16.45,26.9].map(x=>({matrix:[[],[],[],[x,6,0]]}));
+  const tram={halt:2,speed:0,parts:parts.map(p=>({x:p.matrix[3][0],y:0,angle:0}))};
+  for(let i=0;i<=6;i++){
+    const walker=(slot,x,y,extra={})=>({id:{slot,generation:1},x,y,state:'walk',...extra});
+    const poses=[
+      walker(1,23+i*.5,.8),
+      walker(2,20,-1.5+i*.5),
+      walker(3,10+i*.5,1.66),
+      walker(4,10+i*.5,-1,{held:i===3}),
+      walker(5,10+i*.5,0,{id:{slot:5,generation:i<3?1:2}}),
+      walker(6,63,i<3?i*.5+4:i*.5+36),
+      walker(7,31+i*.5,-.4,{state:'flee'}),
+      walker(8,63,33-i*.5),
+    ];
+    for(let n=0;n<2;n++)path.observe({progress:{clock:i*.25},crowd:{state:{poses}}},32,tram,{parts});
+  }
+  assert.deepEqual(flags.map(([k,d])=>[k,d.key,d.along,d.here.time]),
+    [['check-track-walk','1:1',2,1],['check-track-walk','8:1',2,1]]);
+  assert.deepEqual(path.stats.trackWalks,{observed:7,steps:32,maxAlong:3,review:2});
 });
 
 test('a drifting parking row records the first motion for each city lease',()=>{

@@ -656,6 +656,13 @@ and the real city resources are still required. Uploads and completion
 callbacks participate in admitting the next physics step. The device
 submits outstanding writes without drawing a game frame.
 
+On Linux the winit event loop still needs a Wayland or X11 connection.
+On a build host without a desktop, run the same Node command under
+`xvfb-run -a` with a working Vulkan driver. For a container use
+`--init` so that the X server can signal readiness to its parent.
+A software adapter can exercise the simulation. Use a visible hardware
+run for frame timings.
+
 The driver sends normal menu and cab commands. It advances the game's
 fixed clock on demand, without waiting for wall time. The ordinary
 streaming, entity activation, physics, traffic, crowd, transit, passenger
@@ -672,6 +679,16 @@ vehicles, nearby trams, the sealed rigid bodies and the driver's probes.
 Stops, menu interactions, failures, ground waits, recording and replay
 use full observations.
 An older server can always send a full reply.
+
+Each service event includes cumulative `trackWalks` counts. Match moving
+walkers by slot and generation at adjacent observations less than a
+second apart. Within 1.65 m of the published line, follow steps within
+30 degrees of the track axis. Record the longest displacement in metres
+and emit `check-track-walk` once per walker at 2 m, up to 32 examples.
+The count continues after the example limit. Inspect the map and elevation
+at each suspect position. The service path can deviate from the static
+rails, and another road can pass above or below it. The survey sends no
+commands and has no effect on the score.
 
 For a paired comparison under a single `scripts/game-lock.mjs` lease, use
 
@@ -1203,10 +1220,37 @@ from `rust` with the directory containing the tiled map. This enumerates
 neighbouring directed edges before vehicle, access and routing decisions.
 On the Prague test map 14,595 tiles supplied 95,504 distinct lanes and
 155,608 possible connections, excluding immediate returns. Both trim
-settings had zero reversed end segments on forward chords. The regular
-trim still had 749 offset connections without a forward chord, the
-main-road trim 656. These sets overlap. The audit covers possible connections.
-A service uses only the ones selected for its vehicles.
+settings had zero reversed end segments on forward chords.
+
+At Spojovací the turn from Českobrodská into Učňovská went 0.73 m
+backwards along the exit tangent. Extending just the exit moved the
+problem to the other end. When one change cannot work or both ends
+point backwards, balance the forward projections on the two tangents
+and borrow space from both lanes. Keep at least 0.25 m between turns.
+Check the new headings before accepting the join.
+
+On that same map the number of connections without a forward chord
+fell from 749 to 225 with regular trimming and from 656 to 223 with
+main-road trimming. Across the two settings 535 distinct lane pairs
+gained a forward chord and none lost one. Eleven improved regular
+connections had a previous endpoint or midpoint within 20 m of
+line 9. A forward chord alone does not establish that a given vehicle
+has room to make the turn.
+
+When a junction turns back past 90°, estimate its radius from the
+arc length and heading change. Blend from the ordinary 4.5 m/s
+limit at 90° to a nominal yaw rate of 0.75 rad/s at 112.5°.
+The resulting limit stays within 2.4–4.5 m/s before the usual
+driver variation. Hairpins keep their separate path and speed rules.
+The rail check budgets the extra time in the bend, then allows
+acceleration on exit.
+
+On the 115° turn into Učňovská the quicker hatchback's target
+fell from 5.38 to 3.28 m/s. Switching to tyre contact by position
+keeps the comparison on the same piece of road as arrival times
+change. Of 32 trials with the two small cars, eight takeover
+positions and the dry and wet surfaces, seven wet trials stalled
+before the change. All 32 cleared afterwards without damage.
 
 Append `--offsets` to print one JSON line per unresolved connection and
 trim setting. Entry and exit contain map coordinates and heading in
@@ -2059,11 +2103,142 @@ physics handoffs, the closest approach to the passing tram was over
 and both exits without contact. The northern tile supplies the outer
 wheels of the most distant starting position.
 
+Run `1798727835131-24128` recorded a collision on Plzeňská under
+the flyover at Bertramka. The sedan was waiting on a deck at 26.77 m,
+over seven metres above the tram. Two of the recorded sedans rolled
+off in a replay from rest with no tram present. A kerb estimate
+from the outside of the ramp put the nominal lane 3.205 m from the
+axis of a 7.5 m deck.
+
+On a one-way bridge with several lanes and no fitted path, keep
+any inward correction. When shifting outwards, use only the room
+needed on the opposite side. The resulting offset at Bertramka
+is 1.875 m. A narrower left verge on Ústecká still needs a 15 cm
+correction.
+
+On the service map, 180 directed links changed. A geometry check
+compared six points on a 4.8 by 2.0 m rectangle at one-metre
+intervals along the mapped axis. It skipped the first and last
+three metres and required the axis to be on the matching deck.
+The old lanes put at least one point off the deck in 1,101 of
+14,379 samples across 24 links. All six points were on the deck
+in every sample after the change. Junctions, collisions and steering
+require separate driving tests.
+
+For the traffic controller, each group of seven circles now carries
+the frozen height of that tram section. The boarding lane uses the
+middle section. Missing height data keeps the existing conservative
+checks. The source snapshot stays planar.
+
+
+The road replay above the tram covers dry and wet handoffs.
+At the original rail height of 19.4 m the sedan must keep driving
+on the deck without damage. Lifting the same tram to the lane height
+must still stop the sedan.
+
+The same run later spent 102.8 s behind a small van on Národní.
+Its front bumper pivoted about a traction pole at the kerb. Removing
+the pole from a test scene allowed the van through. With the pole
+from the actual tile, eight of ten approaches stalled. Two others
+had already passed through the post before the physics handoff.
+The overwide survey put the end of the approach outside the road.
+When a divided exit returns more than a lane to the left, begin the
+merge earlier on the approach as well. Limit new arrivals to that
+part of the approach where the full body still fits. The test checks
+the actual pole and the whole body at each step, including the part
+before the handoff. This prevents a strike. It does not release a van
+already wedged against the post.
+
+At Olšanské náměstí a bus stopped for a person waiting on the island.
+On a multi-lane approach where the mapped road fits on both sides,
+an extra lane in one kerb estimate can shift the path towards the
+island. Keeping the mapped axis gave at least 1.21 m clearance across
+seven handoffs on both dry and wet roads. Test the connector actually
+driven as well as the lane leading into it.
+
+At Na Jarově a refuse truck remained across the tracks as it tried
+to turn left out of the median. On a two-way link the reverse lane
+does not count as another way out. Look through the link if the
+truck cannot straighten before it turns again. When neither option
+fits, compare the extra width the truck needs. On the two approaches
+to this junction that selects a straight movement from Hartigova and
+a direct right from Na Jarově.
+
+A police patrol also has a choice of route while cruising. In
+`1798730753233-14200` a patrol turned back on shared tracks by
+Václavské náměstí. The replay now takes Palackého when the rail
+data is available. The patrol still uses police admission and the
+separate handoff for a chase.
+
+In `1798732386751-10412` a pickup trying to turn left from Jungmannova
+stopped with its tail in the path of line 9. On this approach eight
+of thirteen pickup handoffs and eleven of thirteen van handoffs
+stalled. A sedan made the same turn in all thirteen cases.
+
+For a freely chosen sharp turn, estimate the available radius from
+the two lane tangents, allowing an extra lane of lateral movement
+and the straight road between junctions. If that still falls short
+of the vehicle's turning radius, apply the same random draw to the
+legal alternatives that fit. Preserve assigned routes, sole exits
+and turning loops. In the same 39 dry replays the pickup and van
+turned right, the sedan turned left and all three cleared the rails
+without damage.
+
+At Spojovací the car in front can still have a rear corner across
+the rails when a follower commits to the crossing. In
+`1798735682449-24104` the estate on Českobrodská stopped for a sedan
+behind it and the sedan braked for the estate. The reservation bent
+towards Spojovací and looked like crossing traffic. Use the holder's
+position from the start of the tick. If it is behind the leader's
+rear bumper and its path follows the same lane here, let ordinary
+following control the gap. This leaves crossing and oncoming
+movements, signals, and actual obstacles in force. Both vehicles
+cleared in 28 dry and wet replays with the same or different exits.
+
+At Ohrada the hatch in `1798740509606-20740` was braking for the
+bicycle on Hartigova. The bicycle yielded to the hatch's reserved
+exit. If a driver on the crossing has stopped for another vehicle's
+body, let that vehicle leave. Keep the reservation for everyone else.
+This uses the previous tick, so reversing the update order gives the
+same result. The test replays the two recorded poses and a reconstructed
+reservation on the actual junction, with and without a red light. The
+gap to the bicycle's forward circle was 1.435 m.
+
+At Újezd the centre of a one-way lane falls between two tracks.
+When both kerbs are measured, and the pavement, parking, vehicle
+overhang and local rail directions allow, follow the right track.
+Keep making that move across a straight connector aligned with the
+outgoing lane. The test replays both positions of the opposing tram
+from `1798738459488-17140`. With four handover times on dry and wet
+roads, the three cars cleared in 16 of 16 trials, up from 2 of 16.
+The smallest gap to the tram was 0.50 m.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles
 count. The earliest conflict along the turn determines the stop
 position, even if it is in the lane before the first track.
+
+A fast car crossing the exit can leave before the turning driver
+arrives. For each crossing circle, compare its clearance time plus
+0.45 s with the earliest arrival of the approaching bumper at the
+conflict or first rail, whichever comes first. The Olšanská case
+allows a clearing car at 6 m/s but holds for its rear seven metres
+farther back. The slow queue check still applies at 3 m/s or less.
+
+At the Pitterova crossing on Olšanská a hatchback stopped against a
+give-way sign in run `1798724749308-14388`. Moving the post clear
+of the rails had put it four metres into a neighbouring tile, on
+a paved crossing outside the road mask used to place the sign.
+Only move a post to a point covered by the mask. Include the first
+two metres back along the kerb in the search. The sign now stays
+beside its original track, over 2.2 m from the centre.
+
+The map test checks the actual post and both tiles. A separate
+driving test measures the swept body against both post positions
+with a 10 cm allowance. It reproduces an overlap at the original
+position and checks at least 1.75 m of clearance at the new one
+for seven handoffs on both dry and wet roads.
 
 Once a vehicle commits, through drivers check their own curved
 route against its path over their braking distance. They see the
@@ -2227,6 +2402,72 @@ the observed shoulder and checks the first outward push. These are game
 collision dimensions shared by all three-part trams. The diagnostic waist
 sample against a rectangular physics box can also flag free space outside
 the rounded skin. It is separate from the game's incident counter.
+
+When a pedestrian steps aside near a tram, check the candidate step
+against that same continuous outline. The seven obstacle circles per
+section leave small gaps at the joints. At Václavské náměstí three people
+tried to walk into those gaps and contact resolution cancelled each step.
+The regression replays the two pairs of trams, including both bends, with
+nine walking directions per person. All 27 walks clear the first probe
+without touching either car. A person already touching the side can
+move away, and a tram on a separate deck does not block the step.
+
+Ambient walkers use the tram centreline even between services. Road
+traffic checks 1.65 m to either side. A walker keeps another 0.25 m
+clear for shoulder width and bends where the service route differs
+slightly from the mapped line. Both queries check the deck and use
+the adjacent rail geometry at tile cuts. The Biskupcova and Ohrada
+tests cover a walker right on the margin and one whose closest rail
+segment was just across the tile boundary.
+
+A kerb on the track bed sends a walker to nearby pavement. Short walk
+edges sometimes end at the last rail. Check both approaches and the
+other pavement before accepting a new walker.
+
+A crossing needs both a transverse route and an actual step across
+the track. Before entering, look for a gap in traffic and a clear
+route past the last rail. Check fixed barriers every 40 cm until
+there is room to land. When two walkers approach from opposite sides,
+check the space to the right of the person waiting on the far side,
+including the gap in traffic on that diagonal.
+
+Keep the chosen direction across opposite map tangents. A pause or a
+change of edge on the crossing cannot turn the rails into a waiting
+area. Pass a neighbour diagonally where possible. If a queue closes
+the way or two people meet head on, each person can take up to 60 cm
+of side steps over the whole crossing, preferring their right. Check
+the gap to other people even on the last step. Someone in front of a
+moving tram less than 2.5 seconds away can jog clear. Traffic lights,
+obstacles, closing doors, collisions and the tram's brake checks still
+apply.
+
+The Spojovací regression uses the paths and lights at Učňovská. A
+separate test covers the short Chmelnice crossing and the Ohrada fork.
+In four dense one-minute trials on the first kilometre, 26 of 1,588
+walkers used to travel at least 2 m along the rails and 84 started
+inside the band. With the new checks both counts were zero and 576
+crossings spanned more than 5 m. Four people waited longer than a
+second in the band, up to 3.47 s. The same test with one walker in
+seven kept 88 crossings and no such waits.
+
+With the wider strip to Ohrada included, all 5,248 walks stayed below
+2 m of consecutive travel along the track. A separate set of 15,420
+starting positions tested both directions and different offsets. None
+started within 1.90 m of the track. The trials use the actual crowd and
+signal simulation with no road or tram traffic. A moving-tram test
+checks both the pace and the jogging animation.
+
+The native crowd reads a cached view of the current streamed tiles
+during a step. Forward the rail query there as well as during spawn.
+A test of the underlying tile alone missed this distinction. In the
+08:05 game from Spojovací a walker on Hartigova stayed within 32 cm
+of the rail axis over a two-metre sample. At both ends the city saw
+the rail while the crowd view returned none. Reproduce this with
+`SOP_ACTUAL_PRAHA` set to the Prague data directory and run
+`cargo test --release -p sop-native --bin sop-native -- streaming::crowd_grid:: --include-ignored`
+from `rust`. The two views must agree on both the tangent and the side,
+and both samples must remain clear one level higher.
+
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

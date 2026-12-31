@@ -32,6 +32,9 @@ impl CacheGround<'_> {
     }
 }
 impl Ground for CacheGround<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.world(x, y)?.tram_track(x, y, level)
+    }
     fn outside_coverage(&self, x: f64, y: f64) -> bool {
         x.is_finite() && y.is_finite() && self.coverage.at([x,y]).is_none()
     }

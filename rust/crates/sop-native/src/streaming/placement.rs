@@ -513,6 +513,12 @@ impl Search<'_> {
 // The crowd may track logical floors here. Never use this view to admit bodies,
 // standing collision, the player or visual tiles.
 impl Ground for Search<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.page_at(x, y).map_or_else(
+            || self.0.tram_track(x, y, level),
+            |p| p.support.world.tram_track(x, y, level),
+        )
+    }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.page_at(x, y)
             .map_or_else(|| self.0.height(x, y), |p| p.support.world.ground(x, y))

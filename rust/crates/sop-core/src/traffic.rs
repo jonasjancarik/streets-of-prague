@@ -795,12 +795,28 @@ impl Traffic {
                         - (edge.speed() * 0.6).powi(2) / 6. - 1.);
                     if last < 4. { continue; }
                 }
+            } else if wide_approach(&edge) {
+                // A shortened through approach merges directly into the
+                // divided street. Don't put a new driver past that merge.
+                let main = matches!(kind, "bus" | "minibus");
+                for exit in g.outgoing(&edge.raw().v).iter().filter(|e| e.raw().oneway && e.twin().is_some()) {
+                    let trim = junction_trim(&edge, exit, main);
+                    let (end, split) = junction_stations(&edge, exit, main, 0.);
+                    if split > trim && end < edge.path().length() - trim {
+                        last = last.min(end - spawn_length(kind)? * 0.5);
+                    }
+                }
+                if last < 4. { continue; }
             }
             let station = 4. + sample(r)? * (last - 4.);
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
-            if (ordinary || kind == "garbage")
+            // A cruising patrol has no assigned destination. Give it
+            // the same lane and turnaround choices as other drivers.
+            // Police admission and dispatched routes stay separate.
+            let roaming = ordinary || kind == "police";
+            if (roaming || kind == "garbage")
                 && (!edge.allows_ordinary(bus) || !bus && g.turns_on_rails(&edge))
             {
                 continue;
@@ -832,9 +848,11 @@ impl Traffic {
                 lorry::new_route(g,edge.clone(),station,r)?
             } else if kind == "garbage" && !ordinary {
                 refuse::new_route(g, edge.clone(), station, r)?
+            } else if roaming && !bus {
+                Route::cruising(g, edge.clone(), station, r, crate::vehicle::traffic_turn_radius(kind))?
             } else {
                 Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
-                    RouteOptions{main:bus,lean:ordinary},SearchLimits::default())?
+                    RouteOptions{main:bus,lean:roaming},SearchLimits::default())?
             };
             let length = spawn_length(kind)?;
             let speed=edge.speed()*0.6;

@@ -764,7 +764,7 @@ impl DriveGraph {
         main: bool,
         lean: bool,
     ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
-        self.next_after(None, e, random, main, lean)
+        self.next_after(None, e, random, main, lean, 0.)
     }
 
     pub(crate) fn next_after(
@@ -774,6 +774,7 @@ impl DriveGraph {
         random: f64,
         main: bool,
         lean: bool,
+        radius: f64,
     ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
         if !Arc::ptr_eq(&self.owner, &e.owner) {
             return Err(NetworkError::Invalid("foreign graph edge"));
@@ -833,22 +834,32 @@ impl DriveGraph {
                 || (!main && !f.raw.oneway && self.turns_on_rails(f))
         };
         let exit = !main && forward > 1 && all.iter().filter(eligible).any(|f| !loop_back(f));
-        let weighted = |f: &&Arc<DriveEdge>| eligible(f) && (!exit || !loop_back(f));
-        let total: f64 = all
-            .iter()
-            .filter(weighted)
-            .map(|f| road_weight(&f.raw.hw).sqrt())
-            .sum();
-        let mut x = random * total;
-        let mut last = None;
-        for f in all.iter().filter(weighted) {
-            last = Some(f);
-            x -= road_weight(&f.raw.hw).sqrt();
-            if x < 0. {
-                return Ok(last.cloned());
+        // Keep the original draw when the car can turn. For an acute
+        // junction where it cannot, apply that same draw to the remaining
+        // legal exits. A sole exit or an assigned route stays available.
+        let fits = |f: &DriveEdge| {
+            turn_radius(e, f, TurnRoom::WithApproaches).is_none_or(|r| r >= radius)
+        };
+        let choose = |check_radius: bool| {
+            let weighted = |f: &&Arc<DriveEdge>| {
+                eligible(f) && (!exit || !loop_back(f)) && (!check_radius || fits(f))
+            };
+            let total: f64 = all.iter().filter(weighted)
+                .map(|f| road_weight(&f.raw.hw).sqrt()).sum();
+            let mut x = random * total;
+            let mut last = None;
+            for f in all.iter().filter(weighted) {
+                last = Some(f);
+                x -= road_weight(&f.raw.hw).sqrt();
+                if x < 0. { break; }
             }
+            last
+        };
+        let first = choose(false);
+        if radius > 0. && forward > 1 && first.is_some_and(|f| !fits(f)) {
+            return Ok(choose(true).or(first).cloned());
         }
-        Ok(last.cloned())
+        Ok(first.cloned())
     }
 }
 /// Small shared owner pin; the capturing receipt charges this value/header.

@@ -70,8 +70,12 @@ fn worker_prices(world: usize, source: usize, country: usize) -> Result<[Option<
     let basic = JOB_BYTES.checked_add(country).context("close country phase overflow")?;
     let full = basic.checked_add(pins).context("close worker quote overflow")?;
     let ceiling = sop_world::tile_job::physics_budget::WORKER_BYTES;
+    // Even the lightest facade holds both inputs while it reserves
+    // the label decoder. If that alone fills the small job, wait for
+    // full credit instead of submitting a worker that cannot finish.
+    let room = JOB_BYTES.saturating_sub(building_close::labels::INPUT_PHASE_BYTES);
     Ok([(full <= ceiling).then_some(full),
-        (pins != 0 && pins < JOB_BYTES && basic <= ceiling).then_some(basic)])
+        (pins != 0 && pins < room && basic <= ceiling).then_some(basic)])
 }
 struct Capped<'a>(
     &'a TrackedAssets,
@@ -1174,6 +1178,18 @@ mod quality_tests{
         assert_eq!(worker_prices(25*mib, 12*mib, 0).unwrap(), [Some(101*mib), Some(64*mib)]);
         assert_eq!(worker_prices(320*mib, mib, 0).unwrap(), [None, None]);
         assert!(worker_prices(usize::MAX, 1, 0).is_err());
+    }
+    #[test]
+    fn hlavni_nadrazi_keeps_room_for_plate_inputs_under_pressure() {
+        // Tile 60_63 with both the station landmarks and facade source.
+        let (world, source) = (50_766_252, 116_774);
+        for country in [0, 32 * 1024 * 1024] {
+            let quotes = worker_prices(world, source, country).unwrap();
+            assert_eq!(quotes, [Some(JOB_BYTES + world + source + country), None]);
+            let boundary = JOB_BYTES - building_close::labels::INPUT_PHASE_BYTES - source;
+            assert_eq!(worker_prices(boundary, source, country).unwrap()[1], None);
+            assert_eq!(worker_prices(boundary - 1, source, country).unwrap()[1], Some(JOB_BYTES + country));
+        }
     }
     #[test]
     fn only_failed_or_cancelled_rows_become_schedulable_again() {

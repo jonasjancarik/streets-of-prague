@@ -147,19 +147,35 @@ pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
     };
     let w = carriageway(e);
     let r = right - parked(0);
-    let middle = if e.oneway && e.lanes.unwrap_or(1.) >= 2. {
+    let multi_lane_oneway = e.oneway && e.lanes.unwrap_or(1.) >= 2.;
+    let middle = if multi_lane_oneway {
         r - w / 2.
     } else {
         let Some(left) = left else {
             return 0.;
         };
         let l = left - parked(1);
-        if r + l > w + 5. {
+        // A wide junction can include another lane beside an island
+        // in one kerb estimate. When the mapped lanes fit on both
+        // sides, don't shift them towards that extra strip.
+        let extra_lane = e.lanes.is_some_and(|n| n >= 3.
+            && r.min(l) >= w / 2. && (r - l).abs() > w / n);
+        if r + l > w + 5. || extra_lane {
             return 0.;
         }
         (r - l) / 2.
     };
-    if middle.abs() > 2.5 { 0. } else { middle }
+    if middle.abs() > 2.5 {
+        return 0.;
+    }
+    // A kerb beyond a shoulder or on a neighbouring ramp need not
+    // belong to this deck. Moving the lanes towards it can put the
+    // outside wheels beyond the parapet at handoff. Shift right only
+    // as far as the left edge of the mapped carriageway requires.
+    if e.bridge && multi_lane_oneway && middle > 0. && let Some(l) = left {
+        return middle.min((w / 2. - (l - parked(1))).max(0.));
+    }
+    middle
 }
 pub fn each_way(lanes: Option<f64>, split: Option<[f64; 2]>) -> [f64; 2] {
     if let Some(s) = split

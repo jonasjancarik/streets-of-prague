@@ -10,6 +10,47 @@ pub struct RouteChoice<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn a_wide_turning_circle_only_changes_a_free_choice_between_legal_exits() {
+        use crate::vehicle::traffic_turn_radius;
+        let edge = |u: &str, v: &str, pts: [[f64; 2]; 2], hw: &str| {
+            serde_json::from_value::<crate::network::RawStreetEdge>(serde_json::json!({
+                "id": v, "u": u, "v": v, "hw": hw, "oneway": true,
+                "width": 3.75, "lanes": 1, "pts": pts,
+            })).unwrap()
+        };
+        let origin = [0., 0.];
+        for side in [-1., 1.] {
+            for other in ["blocked", "busway", "tight", "through"] {
+                let mut roads = vec![
+                    edge("start", "a", [[-14., 0.], origin], "residential"),
+                    edge("a", "bend", [origin, [-8., 14. * side]], "residential"),
+                ];
+                match other {
+                    "blocked" => {}
+                    "busway" => roads.push(edge("a", "bus", [origin, [30., 0.]], "busway")),
+                    "tight" => roads.push(edge("a", "other", [origin, [-8., -14. * side]], "residential")),
+                    _ => roads.push(edge("a", "through", [origin, [30., 0.]], "residential")),
+                }
+                let mut graph = DriveGraph::default();
+                let batch = graph.add_batch(roads).unwrap();
+                for kind in ["sedan", "van", "pickup"] {
+                    let mut draws = 0;
+                    let mut route = Route::cruising(
+                        &graph, batch.edges()[0].clone(), 0.,
+                        &mut || { draws += 1; 0.01 }, traffic_turn_radius(kind),
+                    ).unwrap();
+                    let expected = if other == "through" && kind != "sedan" { "through" } else { "bend" };
+                    assert_eq!(route.legs()[2].edge().unwrap().raw().id, expected);
+                    assert_eq!(draws, 1);
+                    let mut choice = RouteChoice { random: &mut || panic!("assigned turn"), pick: None };
+                    route.follow(&graph, Some(vec![batch.edges()[1].clone()]), &mut choice).unwrap();
+                    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "bend");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn postovka_extends_the_last_lane_when_the_adjacent_tile_arrives() {
         let road = |a: i32, b: i32, hw: &str| {
             serde_json::from_value::<crate::network::RawStreetEdge>(serde_json::json!({
@@ -120,6 +161,7 @@ mod tests {
                 dead: false,
                 ended: false,
                 options: Default::default(),
+                turn_radius: 0.,
                 plan: None,
                 limits: Default::default(),
                 _allocation: budget.reserve_owned(65_536, 8192).unwrap(),
@@ -208,12 +250,18 @@ pub struct Route {
     dead: bool,
     ended: bool,
     options: RouteOptions,
+    turn_radius: f64,
     plan: Option<VecDeque<Arc<DriveEdge>>>,
     limits: SearchLimits,
     _allocation: crate::network::OwnedAllocation,
     plan_allocation: Option<crate::network::OwnedAllocation>,
 }
 impl Route {
+    // Speeds in m/s before each driver's cruise adjustment. Rail
+    // crossings also use these when estimating when the tail clears.
+    pub(crate) const TIGHT_TURN: f64 = 4.5;
+    pub(crate) const MIN_TURN: f64 = 2.4;
+
     pub fn new(
         g: &DriveGraph,
         edge: Arc<DriveEdge>,
@@ -222,14 +270,27 @@ impl Route {
         options: RouteOptions,
         limits: SearchLimits,
     ) -> Result<Self, NetworkError> {
-        Self::new_checked(g,edge,s,choice,options,limits,&mut None)
+        Self::new_checked(g, edge, s, choice, options, limits, &mut None, 0.)
+    }
+    pub(crate) fn cruising(
+        g: &DriveGraph, edge: Arc<DriveEdge>, s: f64, random: &mut dyn FnMut() -> f64,
+        turn_radius: f64,
+    ) -> Result<Self, NetworkError> {
+        Self::new_checked(
+            g, edge, s, &mut RouteChoice { random, pick: None },
+            RouteOptions { main: false, lean: true }, SearchLimits::default(), &mut None, turn_radius,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_checked_pick(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut CheckedPick<'_>)->Result<Self,NetworkError>{
-        Self::new_checked(g,edge,s,choice,options,limits,&mut Some(pick))
+        Self::new_checked(g, edge, s, choice, options, limits, &mut Some(pick), 0.)
     }
     #[allow(clippy::too_many_arguments)]
-    fn new_checked(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut Option<&mut CheckedPick<'_>>)->Result<Self,NetworkError>{
+    fn new_checked(
+        g: &DriveGraph, edge: Arc<DriveEdge>, s: f64, choice: &mut RouteChoice<'_>,
+        options: RouteOptions, limits: SearchLimits, pick: &mut Option<&mut CheckedPick<'_>>,
+        turn_radius: f64,
+    ) -> Result<Self, NetworkError> {
         if !g.owns_edge(&edge) || !s.is_finite() {
             return Err(NetworkError::Invalid("route start"));
         }
@@ -247,6 +308,7 @@ impl Route {
             dead: false,
             ended: false,
             options,
+            turn_radius,
             plan: None,
             limits,
             _allocation: allocation,
@@ -336,6 +398,7 @@ impl Route {
                         (choice.random)(),
                         self.options.main,
                         self.options.lean,
+                        self.turn_radius,
                     )?
                 }
             };
@@ -550,12 +613,20 @@ impl Route {
                     l.edge()
                         .map_or(l.speed.unwrap_or(f64::INFINITY), |e| e.speed_along(s,s+d)),
                 )
-                .min(if l.edge().is_none() && l.turn.unwrap_or(0.) > 1.1 {
-                    4.5
-                } else if l.edge().is_none() && l.turn.unwrap_or(0.) > 0.5 {
-                    7.
-                } else {
-                    f64::INFINITY
+                .min(match l.turn {
+                    Some(a) if a > std::f64::consts::FRAC_PI_2 && a <= SHARP => {
+                        // As a turn starts doubling back, allow time
+                        // for the car to change heading. Blend from
+                        // the normal limit at 90° to a nominal yaw rate
+                        // of 0.75 rad/s at 112.5°.
+                        let radius = l.s1 / a;
+                        let speed = (0.75 * radius).clamp(Self::MIN_TURN, Self::TIGHT_TURN);
+                        let share = ((a - std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_8).min(1.);
+                        Self::TIGHT_TURN + share * (speed - Self::TIGHT_TURN)
+                    }
+                    Some(a) if a > 1.1 => Self::TIGHT_TURN,
+                    Some(a) if a > 0.5 => 7.,
+                    _ => f64::INFINITY,
                 });
             if s + d <= l.s1 {
                 return RouteLook {

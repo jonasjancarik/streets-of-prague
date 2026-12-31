@@ -598,18 +598,9 @@ impl Crowd {
                     p.cap = f64::INFINITY;
                     p.dodge = 0.;
                     p.dodge_to = 0.;
-                    let mut point = self.spot(q, p, 0.);
-                    let station = p.station;
-                    for k in 1..=POSITION_ATTEMPTS {
-                        if !q.blocked(point.0, point.1, 0.) {
-                            break;
-                        }
-                        p.station = retry_station(station, k, p.edge.path().length());
-                        point = self.spot(q, p, 0.);
-                    }
-                    (p.x, p.y, p.heading) = point;
+                    self.position_walker(q, p);
                     if let Some(check) = accept.as_mut()
-                        && (q.blocked(p.x, p.y, 0.) || !check(p)?)
+                        && (!q.standing_room(p, p.x, p.y) || !check(p)?)
                     {
                         return Ok(SpawnProgress::Support([[p.x, p.y]; 2]));
                     }
@@ -672,6 +663,40 @@ impl Crowd {
         Ok(())
     }
 }
+impl Crowd {
+    pub(super) fn position_walker(&mut self, q: &Queries<'_>, p: &mut Person) {
+        let station = p.station;
+        for k in 0..=POSITION_ATTEMPTS {
+            p.station = retry_station(station, k, p.edge.path().length());
+            let mut point = self.spot(q, p, 0.);
+            // The final two retries reach opposite ends of a short
+            // crossing. Either one can lead to a usable approach.
+            if k >= POSITION_ATTEMPTS - 1 {
+                point = q.approach_spot(p, point);
+            }
+            if k == POSITION_ATTEMPTS || q.standing_room(p, point.0, point.1) {
+                (p.x, p.y, p.heading) = point;
+                break;
+            }
+        }
+        // A whole side of a street can be occupied by a junction.
+        // Look for its opposite pavement within the same survey.
+        if p.edge.side() > 0. && q.on_track(p) {
+            let previous = (p.station, p.side);
+            for k in 0..=POSITION_ATTEMPTS {
+                p.station = retry_station(station, k, p.edge.path().length());
+                p.side = -previous.1;
+                let point = self.spot(q, p, 0.);
+                if q.standing_room(p, point.0, point.1) && q.road(point.0, point.1) == Some(false) {
+                    (p.x, p.y, p.heading) = point;
+                    return;
+                }
+            }
+            (p.station, p.side) = previous;
+        }
+    }
+}
+
 const POSITION_ATTEMPTS: usize = 20;
 
 fn retry_station(station: f64, k: usize, length: f64) -> f64 {
@@ -681,8 +706,9 @@ fn retry_station(station: f64, k: usize, length: f64) -> f64 {
 
 // With fresh sides, spot only reads the actual station and the 20
 // alternative positions. Evaluate those same points, including clamping
-// and bend normals. Dodge starts at zero and the lane only shrinks.
-// Keep the two metre query margin around every possible lateral offset.
+// and bend normals. A rail-side correction stays within the measured
+// reach. An approach at the very end uses at most 1.6 m of the two
+// metre query margin around each lateral offset.
 fn retry_bounds(edge: &WalkEdge, station: f64) -> [[f64; 2]; 2] {
     let reach = super::paths::side_measure_reach(edge)
         .max(edge.raw().width / 2.).max(edge.side().abs());

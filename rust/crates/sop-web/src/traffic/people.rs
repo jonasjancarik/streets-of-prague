@@ -43,6 +43,10 @@ impl Arrival{
 // with real ground are ready; anything else is solid255, never sampled.
 struct ConstructorGround<'a,G>{world:&'a G,coverage:&'a Coverage,tiles:&'a [(TileId,[f64;2])]}
 impl<G:Ground> Ground for ConstructorGround<'_,G>{
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        if !self.ready(x, y) { return None; }
+        self.world.tram_track(x, y, level)
+    }
     fn ready(&self,x:f64,y:f64)->bool{self.coverage.at([x,y]).is_some_and(|tile|self.tiles.iter().any(|(t,_)|*t==tile))&&self.world.ready(x,y)}
     fn height(&self,_:f64,_:f64)->f64{f64::NAN}
     fn solid(&self,x:f64,y:f64)->bool{self.base_cell(x,y)!=0}

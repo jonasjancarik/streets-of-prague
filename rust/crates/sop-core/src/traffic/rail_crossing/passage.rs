@@ -60,6 +60,7 @@ pub struct Crossing {
     pub exit: f64,
     pub nose: f64,
     speed: f64,
+    bend_limit: f64,
     length: f64,
     width: f64,
     left_turn: Option<[f64; 2]>,
@@ -148,6 +149,7 @@ impl Crossing {
             exit,
             nose,
             speed,
+            bend_limit: Route::TIGHT_TURN,
             length,
             width,
             left_turn,
@@ -228,6 +230,7 @@ impl Crossing {
                 let out = at(exit)?;
                 return Some(Self {
                     first: (d - 0.5).max(0.), exit, nose, speed, length, width,
+                    bend_limit: Route::TIGHT_TURN,
                     left_turn: (fx * out.tangent[1] - fy * out.tangent[0] > 0.5).then_some([fx, fy]),
                 });
             }
@@ -242,7 +245,7 @@ impl Crossing {
     fn final_straight(self, at: &impl Fn(f64) -> Option<Lane>, shared: bool) -> Option<f64> {
         let [fx, fy] = at(self.exit)?.tangent;
         let [u, v] = at(0.)?.tangent;
-        if !shared && fx * u + fy * v >= 0.86 { return None; }
+        if !shared && self.bend_limit >= Route::TIGHT_TURN && fx * u + fy * v >= 0.86 { return None; }
         let mut end = self.exit;
         while end - 1. >= self.first {
             let Some(p) = at(end - 1.) else { break };
@@ -273,10 +276,10 @@ impl Crossing {
         // Use the ordinary tight-turn and moderate-bend limits from
         // Route::lookahead. Allow time to pull away from a standstill.
         let time = if let Some(end) = straight {
-            let v = self.speed.min(4.5);
+            let v = self.speed.min(self.bend_limit);
             let bend = travel.min(end);
-            let leaving = (v * v + 2. * accel * bend).sqrt().min(4.5);
-            duration(bend, v, 4.5) + duration(travel - bend, leaving, 7.)
+            let leaving = (v * v + 2. * accel * bend).sqrt().min(self.bend_limit);
+            duration(bend, v, self.bend_limit) + duration(travel - bend, leaving, 7.)
         } else {
             duration(travel, self.speed, self.speed.max(2.4))
         };
@@ -383,6 +386,22 @@ impl Crossing {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_tight_turn_needs_time_to_clear_the_last_rail() {
+    let gate = Crossing {
+        first: 5., exit: 18.5, nose: 2.5, speed: 5.4,
+        bend_limit: Route::TIGHT_TURN, length: 5., width: 2., left_turn: None,
+    };
+    let tight = Crossing { bend_limit: 2.7, ..gate };
+    // At 12 m the tail clears after 16 m of progress. The first
+    // 10 m are on the bend and the last 6 m are under acceleration.
+    let time = tight.clearance_time(12., Some(10.));
+    assert!(time > gate.clearance_time(12., Some(10.)) + 1.4);
+    assert!(time < 16. / 2.7 + 0.45);
+    assert!((tight.clearance_time(12., Some(18.)) - (16. / 2.7 + 0.45)).abs() < 1e-8);
+}
+
 pub fn wait_at(
     agent: &Agent,
     light: Option<SignalAhead>,
@@ -403,7 +422,7 @@ pub fn wait_at(
         return Ok(None);
     }
     let point = |d| at(d).map(|p| p.at);
-    let (gate, line, shared) = if let Some(gate) =
+    let (mut gate, line, shared) = if let Some(gate) =
         Crossing::locate(&at, world, level, nose, agent.speed(), shape.length, shape.width)
     {
         (gate, gate.stop_before(&at, world, level), false)
@@ -414,6 +433,7 @@ pub fn wait_at(
         let gate = Crossing {
             first: turn.zone.first, exit: turn.zone.exit, left_turn: turn.zone.left_turn,
             speed: agent.speed(), length: shape.length, width: shape.width, nose,
+            bend_limit: Route::TIGHT_TURN,
         };
         (gate, turn.line, true)
     } else if let Some(gate) = Crossing::joining(agent, &at, world, level, nose, shape.length, shape.width) {
@@ -441,6 +461,12 @@ pub fn wait_at(
     })?;
     let queued = stop.is_some();
     let line = stop.unwrap_or(line);
+    if (!queued || shared) && !trams.is_empty() {
+        // A tight connector can keep the rear in the tram's path
+        // longer than a nominal 4.5 m/s crossing would suggest.
+        gate.bend_limit = agent.route().lookahead(gate.exit).limit
+            .clamp(Route::MIN_TURN, Route::TIGHT_TURN);
+    }
     let tram = (!queued || shared) && gate.meets_tram(&at, world, level, centre, Trams {
         bodies: trams, courses, height: v.support.height, shared,
     });

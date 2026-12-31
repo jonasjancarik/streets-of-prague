@@ -42,8 +42,29 @@ export function queueDrivers(r,drivers,observed,people=[]){
       }
     }
     return {id,gen,kind:car.class??car.kind,x,y,h,vx,vy,braking,broken,loose,
+      height:car.height,level:car.level,body_z:transform?.origin?.[2],
       seated_after_crash,up:transform?.axes?.[2],shoving,...(walkers.length?{walkers}:{})};
   });
+}
+
+// The full physics reply is periodic. Keep its roadside objects only
+// when a vehicle is in the way, without requesting extra game steps.
+// Engine centres use [east, up, -north]. Tree roots use positive north.
+export function queueObjects(physics,drivers,seen){
+  if(!physics?.traffic_sign_posts || !seen.length)return;
+  const near=drivers.filter(c=>seen.some(s=>s.id===c.id?.slot && s.gen===c.id.generation));
+  if(!near.length)return;
+  const objects=[];
+  for(const kind of ['benches','boards','lamp_posts','traffic_sign_posts','wire_poles','trunks']){
+    for(const item of physics[kind]?.active??[]){
+      const pt=kind==='trunks'?item.root:item.centre;
+      if(!pt?.every(Number.isFinite) || pt.length!==3)continue;
+      const [x,z,n]=pt,y=kind==='trunks'?n:-n;
+      if(!near.some(c=>(x-c.x)**2+(y-c.y)**2<=10**2))continue;
+      objects.push({kind,x,y,z,detached:item.detached,part:item.source?.part??item.ordinal});
+    }
+  }
+  return objects;
 }
 
 function centreline(pts){

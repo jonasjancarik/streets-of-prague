@@ -240,17 +240,16 @@ impl Corridor {
     }
 }
 
-fn paired_kerb(edge: &crate::network::RawStreetEdge) -> Option<f64> {
+fn single_unparked_lane(edge: &crate::network::RawStreetEdge) -> bool {
     use crate::network::ParkingOrientation;
+    edge.oneway && edge.lanes.is_none_or(|n| n == 1.)
+        && edge.park.and_then(|k| k[0]).is_none_or(|p| p == ParkingOrientation::No)
+}
+
+fn paired_kerb(edge: &crate::network::RawStreetEdge) -> Option<f64> {
     let lane = edge.source_lane.as_ref()?;
     let [r, l] = lane.kerbs?;
-    if !edge.oneway
-        || edge.hw != "residential"
-        || edge.lanes.is_some_and(|n| n != 1.)
-        || edge
-            .park
-            .and_then(|k| k[0])
-            .is_some_and(|p| p != ParkingOrientation::No)
+    if edge.hw != "residential" || !single_unparked_lane(edge)
         || r < 3.3
         || l < 3.3
         || lane.offset > -0.3
@@ -259,6 +258,23 @@ fn paired_kerb(edge: &crate::network::RawStreetEdge) -> Option<f64> {
         return None;
     }
     Some(r)
+}
+
+// A single marked lane can run between two tracks without a fitted
+// lane. Require measured kerbs on both sides of the actual path.
+// This evidence is only for steering along the street. Reversing
+// across it in reposition::return_to_lane still needs a fitted lane.
+pub(super) fn running_kerb(road: &crate::network::DriveEdge) -> Option<f64> {
+    let edge = road.raw();
+    if edge.source_lane.is_some() {
+        return paired_kerb(edge);
+    }
+    if edge.lanes.is_none() || edge.hw == "busway" || !single_unparked_lane(edge) {
+        return None;
+    }
+    let [Some(right), Some(left)] = edge.kerb? else { return None };
+    let r = right - road.lane_offset();
+    (r >= 3.3 && left + road.lane_offset() >= 3.3).then_some(r)
 }
 
 /// A one-way road may have its centreline surveyed over the whole
@@ -273,7 +289,7 @@ pub fn paired_street(
     right: f64,
     world: &impl Ground,
 ) -> Option<f64> {
-    let r = paired_kerb(a.route().head().raw())?;
+    let r = running_kerb(a.route().head())?;
     let vehicle = a.vehicle();
     let level = vehicle
         .support

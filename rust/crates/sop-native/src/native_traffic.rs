@@ -1228,9 +1228,22 @@ impl NativeTraffic {
     }
     // One prediction per actual frozen tram. Do not feed future
     // positions into the obstacle or contact solver as extra bodies.
-    pub(crate) fn set_tram_courses(&mut self, course: impl FnMut(usize) -> left_turn::Course) {
+    pub(crate) fn set_tram_courses(
+        &mut self, mut course: impl FnMut(usize) -> (left_turn::Course, [Option<f64>; 3]),
+    ) {
         self.tram_courses.clear();
-        self.tram_courses.extend((0..self.tram_obstacles.len() / 21).map(course));
+        for (i, body) in self.tram_obstacles.chunks_exact_mut(21).enumerate() {
+            let (path, heights) = course(i);
+            self.tram_courses.push(path);
+            // The source circles are planar. In the traffic copy each
+            // of the three sections has its own frozen rail support.
+            // A car on a flyover must not swerve for the tram below it.
+            for (part, height) in body.chunks_exact_mut(7).zip(heights) {
+                for circle in part {
+                    circle.z = height.filter(|h| h.is_finite());
+                }
+            }
+        }
     }
 
     fn tram_bytes(&self) -> usize {

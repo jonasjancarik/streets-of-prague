@@ -83,6 +83,34 @@ fn overwide_one_way_fit_needs_a_full_lane_of_drift_before_using_the_mapped_road(
 }
 
 #[test]
+fn shoulder_of_a_parallel_ramp_does_not_move_the_lane_off_its_deck() {
+    // Southbound branch of the flyover at Bertramka. The original
+    // kerb estimate put the lane only 54.5 cm from the outer parapet.
+    let mut e: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29901182>653434564>0","u":"29901182","v":"653434564",
+        "hw":"trunk_link","oneway":true,"lanes":2,"width":7.5,"bridge":true,"level":1,
+        "kerb":[5.08,7.7],"pts":[[-4819.76,1391.63],[-4821.29,1373.92],[-4823.08,1358.66]]
+    })).unwrap();
+    assert_eq!(kerb_middle(&e), 0.);
+    assert_eq!(lane_offset(&e), 1.875);
+    // Keep an inward shift for a narrower shoulder, and honour a
+    // genuine need to make space on the left.
+    e.kerb = Some([Some(3.25), Some(7.7)]);
+    assert_eq!(kerb_middle(&e), -0.5);
+    e.kerb = Some([Some(5.), Some(2.5)]);
+    assert_eq!(kerb_middle(&e), 1.25);
+    // On Ústecká only 15 cm of the apparent 2.31 m surplus is
+    // needed to fit the left lane.
+    e.width = 7.;
+    e.kerb = Some([Some(5.81), Some(3.35)]);
+    assert!((lane_offset(&e) - 1.90).abs() < 1e-6);
+    e.width = 7.5;
+    e.kerb = Some([Some(5.), Some(7.7)]);
+    e.bridge = false;
+    assert_eq!(kerb_middle(&e), 1.25);
+}
+
+#[test]
 fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     let street: RawStreetEdge = serde_json::from_value(json!({
         "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",
@@ -105,19 +133,38 @@ fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     reverse.path = offset_line(&return_way.pts, reverse.offset);
 
     let mut g = DriveGraph::default();
-    let _batch = g.add_batch(vec![street.clone(), return_way]).unwrap();
+    let exit: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29403188>1483392071>0", "u":"29403188", "v":"1483392071", "hw":"tertiary",
+        "width":10.25,"lanes":3,"pts":[[-474.51,2564.71],[-488.53,2588.59]],
+        "sourceLane":{
+            "path":[[-468.50,2568.34],[-470.19,2571.10],[-472.01,2573.90],[-475.46,2579.00],
+                [-477.93,2582.25],[-480.27,2585.33],[-482.53,2588.29],[-484.61,2591.34]],
+            "middle":0.05,"offset":6.13,"speed":12
+        }
+    })).unwrap();
+    let _batch = g.add_batch(vec![street.clone(), return_way, exit]).unwrap();
     let bus = &g.edges()[0];
     let other = &g.edges()[1];
     assert_eq!(bus.middle(), -other.middle());
     assert!((bus.lane_offset() + other.lane_offset() - 10.125).abs() < 1e-6);
-    // Keep room for the bus and both pedestrians waiting on the island.
+    assert_eq!(bus.middle(), 0.);
+    // The bus leaves the lane before its raw endpoint. Check the
+    // driven connector through to the next surveyed lane, including
+    // the third person encountered at the near end of the island.
     let path = bus.path();
-    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49]] {
-        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+    let next = &g.edges()[2];
+    let (end, start) = junction_stations(bus, next, true, 0.);
+    let (a, b) = (path.at(end), next.path().at(start));
+    let curve = junction_curve(a, b).unwrap();
+    for (s, target) in [(0., a), (curve.length(), b)] {
+        let q = curve.at(s);
+        assert!((q.x - target.x).hypot(q.y - target.y) < 1e-6);
+        assert!((q.ang - target.ang).abs() < 0.2);
     }
-    // The following surveyed link starts on the far side of the junction.
-    let end = path.at(path.length());
-    assert!((end.x + 468.50).hypot(end.y - 2568.34) < 0.5);
+    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49], [-467.3573, 2570.6837]] {
+        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+        assert!(project(&curve, x, y, 0., curve.length()).d > 2.5);
+    }
 
     let preserved = |change: fn(&mut RawStreetEdge)| {
         let mut edge = street.clone();
@@ -155,6 +202,54 @@ fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
     ]))).unwrap();
     for draw in [0., 0.5, 0.999] {
         assert_eq!(g.next_edge(&start, draw, false, true).unwrap().unwrap().raw().id, "c");
+    }
+}
+
+#[test]
+fn ceskobrodska_to_ucnovska_can_borrow_space_from_both_approaches() {
+    // At Spojovací the last chord of the short diagonal road goes
+    // 0.73 m past the outgoing tangent. Advancing just the exit by
+    // the usual clearance would turn the first chord backwards.
+    let lane = Polyline::new(vec![
+        [2344.66510, 3581.05522], [2340.85277, 3584.54890], [2335.92769, 3589.19492],
+    ]).unwrap();
+    let exit = Polyline::new(vec![
+        [2333.95422, 3585.96923], [2337.75482, 3587.47383], [2341.55542, 3588.97843],
+        [2345.35602, 3590.48303], [2349.15673, 3591.98768],
+    ]).unwrap();
+    let trim = lane.length() / 3.;
+    let rev = |p: &Polyline| Polyline::new(p.pts().iter().rev().copied().collect()).unwrap();
+    for (a, b) in [(lane.clone(), exit.clone()), (rev(&exit), rev(&lane))] {
+        let (end, start) = junction_extent(&a, &b, trim, 0.);
+        assert!(end < a.length() - trim && start > trim);
+        assert!(end >= a.length() / 3. + 0.25 && start <= b.length() * (2. / 3.) - 0.25);
+        let (p, q) = (a.at(end), b.at(start));
+        let progress = |h: f64| (q.x - p.x) * h.cos() + (q.y - p.y) * h.sin();
+        assert!(progress(p.ang) > 2.8 && progress(q.ang) > 2.8);
+        let arc = junction_curve(p, q).unwrap();
+        let direction = |i: usize| {
+            let (s, t) = (arc.pts()[i], arc.pts()[i + 1]);
+            (t[1] - s[1]).atan2(t[0] - s[0])
+        };
+        assert!(turn_of(p.ang, direction(0)).abs() < 0.2);
+        assert!(turn_of(direction(arc.pts().len() - 2), q.ang).abs() < 0.2);
+    }
+}
+
+#[test]
+fn keep_offset_approaches_forward_when_both_lane_ends_overrun_the_turn() {
+    // At right angles, both trimmed lanes extend a metre beyond
+    // the intersection. Give the preceding connector its space too.
+    let lane = Polyline::new(vec![[-12., 0.], [5., 0.]]).unwrap();
+    for side in [-1., 1.] {
+        let exit = Polyline::new(vec![[0., -5. * side], [0., 12. * side]]).unwrap();
+        let (end, start) = junction_extent(&lane, &exit, 4., 0.);
+        let (a, b) = (lane.at(end), exit.at(start));
+        assert!((a.x + 3.).abs() < 1e-8 && (b.y - 3. * side).abs() < 1e-8);
+        for w in junction_curve(a, b).unwrap().pts().windows(2) {
+            assert!(w[1][0] > w[0][0] && (w[1][1] - w[0][1]) * side > 0.);
+        }
+        assert_eq!(junction_extent(&lane, &exit, 4., 12.5), (13., 4.));
     }
 }
 

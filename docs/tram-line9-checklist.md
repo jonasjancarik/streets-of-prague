@@ -263,6 +263,44 @@ Ranní jízdu ze Spojovací zastavila kontrola posádky sanitky po požáru. Př
 
 Z Řep v 16:30 dojela tramvaj na Spojovací se zpožděním 266 s. Nejdelší čekání způsobila srážka dvou protijedoucích aut na Národní. Ostatní pokusy skončily předčasně. Nočnímu spoji ze Spojovací přestala hra odpovídat u Vozovny Žižkov. Odpoledne zablokovala Vodičkovu auta od Jungmannovy. Ranní jízdu z Řep zastavila kolize u Šeříkové. V opačném směru se před Hlušičkovou zastavila simulace při přípravě fyziky lamp. Noční spoj z Řep čekal proti SUV u semaforu na Národní. Zastavení simulace se do čekání v provozu nepočítá. Žádná jízda nevynechala zastávku, nepřekročila rychlost, nezaznamenala incident řidiče tramvaje ani nevyužila pomoc dispečera.
 
+### Šestá série na jednom sestavení
+
+Šest jízd se shodnou hrou `1355352e6a95`, řízením `5881467f91d9` a mapou `7a03cd482`. Zahrnují úpravy přednosti na křížení, jízdních pruhů na Národní a přípravy lamp pro fyziku. Hra v této sérii ještě obsahuje původní polohu značky u Olšanské.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 14388 | Spojovací 08:05 | 9/38 | 247,2 | 247,0 | Olšanská | 0 | 5 |
+| 10952 | Řepy 22:30, déšť | 38/38 | 0,0 | 0,0 | — | 0 | 23 |
+| 12508 | Spojovací 22:30, déšť | 2/38 | 149,8 | 149,8 | Chmelnice | 0 | 2 |
+| 24128 | Řepy 08:05 | 38/38 | 123,2 | 102,8 | Národní divadlo | 1 | 22 |
+| 14200 | Spojovací 16:30 | 16/38 | 285,8 | 283,0 | Vodičkova | 0 | 13 |
+| 10412 | Řepy 16:30 | 21/38 | 162,6 | 150,6 | Vodičkova | 0 | 24 |
+
+Noční jízda z Řep splnila podmínky a dojela o 20 s dříve. Ranní tramvaj ze stejné konečné dorazila s předstihem 16 s, ale před Andělem zaznamenala střet se sedanem spadlým z mostu u Bertramky. Před Národním divadlem čekala na dodávku, která se nakonec sama rozjela.
+
+Čtyři spoje skončily předčasně. Ráno u Olšanské zůstal hatchback opřený o značku. V noci u Chmelnice zasahoval do trasy zadní převis popelářského vozu odbočujícího z ulice Na Jarově. Oba odpolední spoje uvázly před Vodičkovou, každý na jiném místě. Ze Spojovací bránila v jízdě otáčející se hlídka u Václavského náměstí, z Řep pickup od Jungmannovy.
+
+Žádná jízda nevynechala zastávku, nepřekročila rychlost ani nevyužila pomoc dispečera. Jedna čistá jízda ze šesti pro převzetí milníku nestačí.
+
+### Sedmá série na jednom sestavení
+
+Šest jízd se shodnou hrou `a33ebb05f8dc`, řízením `63add1f46afc` a mapou `7a03cd482`. Sestavení zahrnuje posun značky na Olšanské, opravu pruhů na mostě u Bertramky a výběr odboček podle poloměru otáčení. Vzájemné čekání na Českobrodské se řešilo až po sestavení hry.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 24104 | Spojovací 08:05 | 1/38 | 149,6 | 149,6 | Kněžská luka | 0 | 1 |
+| 29984 | Řepy 22:30, déšť | 38/38 | 35,6 | 14,4 | Národní třída | 0 | 17 |
+| 29448 | Spojovací 22:30, déšť | 38/38 | 2,4 | 2,4 | Újezd | 0 | 15 |
+| 17140 | Řepy 08:05 | 38/38 | 196,8 | 108,6 | Národní divadlo | 0 | 20 |
+| 20740 | Spojovací 16:30 | 5/38 | 150,8 | 150,4 | Ohrada | 0 | 7 |
+| 2776 | Řepy 16:30 | 23/38 | 189,4 | 151,8 | Jindřišská | 0 | 22 |
+
+Obě noční jízdy v dešti dojely. Z Řep měla tramvaj v cíli náskok 20 s, ze Spojovací zpoždění 10 s. Při výměně cestujících ve spoji 29984 bylo uvnitř na okamžik 17 lidí, při odjezdech nejvýše 16. U dokončených jízd proto tabulka zohledňuje i počítadlo ve voze.
+
+Ranní spoj z Řep přijel o 30 s dříve. Na Újezdě ale dvakrát přes minutu čekal na stejnou kolonu. Ze Spojovací zůstalo na Českobrodské kombi stát kvůli odbočujícímu sedanu za sebou. Odpoledne ze Spojovací uvízlo před Ohradou auto odbočující přes koleje. Čekalo na cyklistu, který stál před jeho výjezdem. V opačném směru zadržela devítku za Václavským náměstím tramvaj linky 6. Před jejím čelem zůstal chodec.
+
+Všech šest jízd mělo do ukončení nulový počet incidentů, vynechaných zastávek, překročení rychlosti i hlášení dispečerovi. Podmínku dokončení tří služeb v každém směru tato série nesplnila.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.

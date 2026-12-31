@@ -16,6 +16,12 @@ function run(i,change={}){
     traffic_holds:{total_s:43.1,longest_s:24,before:'Anděl'},...change,
   });
 }
+test('peak includes riders already aboard before other doors finish unloading',()=>{
+  const calls=[{aboard:16},{aboard:14}];
+  assert.equal(run(0,{calls,meters:{peak:17}}).peak,17);
+  assert.equal(run(0,{calls}).peak,16);
+});
+
 test('require independent completed trips both ways by day and night on one build',()=>{
   const rows=Array.from({length:6},(_,i)=>run(i));
   assert.match(pilot_sha256,/^[a-f0-9]{64}$/);

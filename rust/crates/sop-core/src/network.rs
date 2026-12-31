@@ -426,12 +426,34 @@ pub fn junction_stations(
         return (end, next);
     }
     if to.raw().oneway {
-        let split = split_station(to, from.path().at(end), next, false);
-        (end, split.unwrap_or(next))
+        let a = from.path().at(end);
+        let Some(split) = split_station(to, a, next, false) else { return (end, next) };
+        let b = to.path().at(split);
+        // Where a survey included the whole junction the last metres
+        // of the approach can follow the outside kerb around the corner.
+        // If the through lane resumes a full lane to the left, begin the
+        // merge upstream as well. Keep space for the previous junction.
+        let across = (b.y - a.y) * a.ang.cos() - (b.x - a.x) * a.ang.sin();
+        if wide_approach(from) && across > to.raw().width {
+            let at = (end - (split - next)).max(start.max(from.path().length() / 3.) + 0.25);
+            let p = from.path().at(at.min(end));
+            let ahead = |h: f64| (b.x - p.x) * h.cos() + (b.y - p.y) * h.sin() > 0.;
+            if at < end && turn_of(p.ang, b.ang).abs() < 0.6 && ahead(p.ang) && ahead(b.ang) {
+                return (at, split);
+            }
+        }
+        (end, split)
     } else {
         let split = divided_approach_end(from, to, trim);
         (split.filter(|&s| s >= start && s < end).unwrap_or(end), next)
     }
+}
+
+pub(crate) fn wide_approach(edge: &DriveEdge) -> bool {
+    let r = edge.raw();
+    !r.oneway && !r.bridge && !r.tunnel && r.deck.is_none() && r.levels.is_none()
+        && r.source_lane.as_ref().is_some_and(|s| s.levels.is_none()
+            && s.width.is_some_and(|w| w > SurveyLane::width_limit(r.width)))
 }
 
 /// Last lane point before the two halves of a divided road converge.
@@ -503,30 +525,92 @@ pub fn junction_extent(from: &Polyline, to: &Polyline, trim: f64, start: f64) ->
         (b.x - a.x) * h.cos() + (b.y - a.y) * h.sin();
     let enter = progress(a, b, a.ang);
     let leave = progress(a, b, b.ang);
-    if (enter < 0.) == (leave < 0.) {
+    if enter >= 0. && leave >= 0. {
         return (end, trim);
     }
-    // Move only the reversing end. Keep at least a quarter metre of
-    // real lane between neighbouring connectors.
+    // Try moving just the reversing end. Leave at least a quarter
+    // metre of real lane between neighbouring connectors.
     let room = 3.;
-    let earlier = if enter < 0. {
-        (end - (room - enter)).max(start.max(from.length() / 3.) + 0.25).min(end)
-    } else { end };
-    let later = if leave < 0. {
-        (trim + (room - leave)).min(to.length() * (2. / 3.) - 0.25).max(trim)
-    } else { trim };
-    let (a, b) = (from.at(earlier), to.at(later));
-    if progress(a, b, a.ang) > 0. && progress(a, b, b.ang) > 0. && turn_of(a.ang, b.ang).abs() <= SHARP {
-        (earlier, later)
-    } else {
-        (end, trim)
+    let first = start.max(from.length() / 3.) + 0.25;
+    let last = to.length() * (2. / 3.) - 0.25;
+    let usable = |i, j| {
+        let (p, q) = (from.at(i), to.at(j));
+        progress(p, q, p.ang) > 0. && progress(p, q, q.ang) > 0.
+            && turn_of(p.ang, q.ang).abs() <= SHARP
+    };
+    let both = enter < 0. && leave < 0.;
+    if !both {
+        let earlier = if enter < 0. { (end - (room - enter)).max(first).min(end) } else { end };
+        let later = if leave < 0. { (trim + (room - leave)).min(last).max(trim) } else { trim };
+        if usable(earlier, later) {
+            return (earlier, later);
+        }
     }
+    // Past a right angle, extending one side takes room away from the
+    // other. First equalise the two projections along the tangents.
+    // Each extra metre on both sides then adds 1 + cos(turn) to each
+    // projection. Check the actual headings again on curved lanes.
+    let cos = (a.ang - b.ang).cos();
+    if both || cos < 0. {
+        let balance = (enter - leave) / (1. - cos);
+        let back = (-balance).max(0.);
+        let ahead = balance.max(0.);
+        let common = enter.min(leave) + balance.abs();
+        let extra = ((room - common) / (1. + cos)).max(0.)
+            .min(end - first - back).min(last - trim - ahead);
+        if extra >= 0. {
+            let pair = (end - back - extra, trim + ahead + extra);
+            if usable(pair.0, pair.1) { return pair; }
+        }
+    }
+    (end, trim)
 }
 // network.ts SHARP. Two eight-step S bends and at most twelve
 // circular intervals (the longer sweep is below 2π - 2.4).
 pub(crate) const JUNCTION_POINTS: usize = 29;
-const SHARP: f64 = 2.4;
+pub(crate) const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
+
+/// Radius between the lane tangents, allowing either the connector
+/// alone or all the space available to swing into a sharp turn.
+pub(crate) enum TurnRoom {
+    Connector,
+    WithApproaches,
+}
+
+pub(crate) fn turn_radius(from: &DriveEdge, to: &DriveEdge, room: TurnRoom) -> Option<f64> {
+    let (end, trim) = junction_stations(from, to, false, 0.);
+    let a = from.path().at(end);
+    let b = to.path().at(trim);
+    let turn = turn_of(a.ang, b.ang);
+    match room {
+        TurnRoom::Connector if turn.abs() < 1.1 => return None,
+        // A genuine hairpin uses a separate turning loop.
+        TurnRoom::WithApproaches if !(std::f64::consts::FRAC_PI_2..=SHARP).contains(&turn.abs()) =>
+            return None,
+        _ => {}
+    }
+    // On a circular bend each end is R*(1-cos(turn)) from the
+    // other end's tangent. The tighter end limits the radius.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let side = turn.signum();
+    let mut approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
+    let mut exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
+    if matches!(room, TurnRoom::WithApproaches) {
+        if approach <= 0. || exit <= 0. { return None; }
+        // Give the driver the benefit of a whole lane of lateral
+        // movement and the available straight on each side. Leave
+        // the adjacent junction its third, as in junction_extent.
+        let lane = |e: &DriveEdge| {
+            let r = e.raw();
+            r.width / r.lanes.unwrap_or(if r.oneway { 1. } else { 2. }).max(1.)
+        };
+        let sin = turn.sin().abs();
+        approach += lane(to) + sin * (end - from.path().length() / 3. - 0.25).max(0.);
+        exit += lane(from) + sin * (to.path().length() * (2. / 3.) - 0.25 - trim).max(0.);
+    }
+    Some(approach.min(exit).max(0.) / (1. - turn.cos()))
+}
 
 /// On offset streets a very short link can end beyond the far lane.
 /// If both tangents point back through their own lanes by more than

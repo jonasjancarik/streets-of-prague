@@ -288,7 +288,8 @@ pub(super) struct Scratch {
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
     migrated: Vec<bool>,
-    committed: Vec<CarKey>,
+    // Freeze the position before any driver advances this tick.
+    committed: Vec<(CarKey, Point)>,
     pub(super) bus_detour:Option<crate::buses::Detour>,
     pub(super) bus_probe:Option<crate::buses::Run>,
     pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
@@ -308,7 +309,7 @@ impl Scratch {
             .obstacles
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
-            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<CarKey>())?))
+            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<(CarKey, Point)>())?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
@@ -502,7 +503,10 @@ impl Traffic {
                 work.allowed.push(allowed);
                 let key = CarKey(a.vehicle.id().encoded());
                 work.index.insert(key, i);
-                if a.controller.crossing.committed() { work.committed.push(key); }
+                if a.controller.crossing.committed() {
+                    let car = &a.vehicle.car;
+                    work.committed.push((key, [car.x, car.y]));
+                }
                 if a.off.abs() > 0.3 {
                     work.out.insert(key);
                 }
@@ -938,20 +942,33 @@ fn step(
         && {
             let raw = a.route.head().raw();
             (migrated && !carry && raw.hw == "busway")
-                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some()
-                    && (migrated || a.speed >= 1. || a.off > 0.2))
+                || (c.four_wheel().is_some() && (migrated || a.speed >= 1. || a.off > 0.2)
+                    && super::rail_crossing::running_kerb(a.route.head()).is_some())
         }
     {
         // On a surveyed pair of tracks the path follower reaches
         // the tram's braking envelope before the R2 handoff. Take
         // a running line on the right track while still moving.
-        let room = if carry {
-            a.off
-        } else if migrated || a.speed >= 1. {
-            right
-        } else {
-            right.min(a.off)
-        };
+        let e = a.route.head();
+        let mut room = if carry { a.off } else { right.min(a.off) };
+        if (migrated || a.speed >= 1.) && !carry {
+            room = tram_meeting::pass_room(e.raw(), e.lane_offset(), width, right);
+        } else if carry && e.raw().source_lane.is_none()
+            && let Some(next) = a.route.legs().get(1)
+            && next.edge().is_some()
+            && a.route.legs()[0].turn().is_some_and(|t| t < 0.1)
+        {
+            // A long, straight connector can consume the whole approach
+            // to a meeting. Only continue a move already begun, with
+            // the next lane on this same axis and the same kerb limit.
+            let p = next.path().at(next.start());
+            let lateral = (p.x - here.x) * hy - (p.y - here.y) * hx;
+            if lateral.abs() < 0.3 && turn_of(here.ang, p.ang).abs() < 0.1 {
+                let s = next.start();
+                let clear = e.stretch_at(s).width * 0.5 - e.relative_at(s) - width * 0.5;
+                room = room.max(tram_meeting::pass_room(e.raw(), e.lane_offset(), width, clear));
+            }
+        }
         if let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], room) {
             meeting = offset;
         }
@@ -1021,9 +1038,9 @@ fn step(
         if let Some(e)=edge {
             tram_meeting::pass_room(e.raw(),e.lane_offset(),width,right)
         }else{
-            // A connector cannot authorize extra space. The already
-            // occupied offset may be held until the next edge is known.
-            right.max(a.off)
+            // The surveyed running line is checked on the actual
+            // pavement. A tram alone cannot authorize extra space.
+            right.max(a.off).max(running_line)
         }
     }else{right};
     for oi in 0..work.obstacles.values.len() {
@@ -1578,8 +1595,8 @@ fn step(
                 let level = support.level.or(support.road_level).unwrap_or(0);
                 let entry = a.controller.crossing.at_gate(gate, key, &a.vehicle.car, level, dt);
                 rail_entry = entry::with_hold(entry, blocked_turn).or_else(|| {
-                    work.committed.iter().filter_map(|&k| {
-                        other.agent(k)?.controller.crossing.yield_line(a)
+                    work.committed.iter().filter_map(|&(k, position)| {
+                        other.agent(k)?.controller.crossing.yield_line(a, position)
                     }).reduce(f64::min).map(entry::Entry::Occupied)
                 });
             }
@@ -1662,6 +1679,14 @@ fn step(
     a.ignore = (a.ignore - dt).max(0.);
     let front = blocker.and_then(|o| o.car_key).and_then(|k| other.agent(k));
     a.controller.turns.behind=front.map(|f|CarKey(f.vehicle.id().encoded()));
+    // A crossing driver who has come to a stop for another vehicle
+    // must let that vehicle clear the exit. Use the actual following
+    // brake here, before any signal, tram or reservation limits.
+    let stopped_for = a.controller.turns.behind.filter(|_| {
+        a.speed < 0.3 && a.vehicle.car.speed() < 0.3
+            && before_obstacle >= 0.3 && after_obstacle < 0.3
+    });
+    a.controller.crossing.stopped_for(stopped_for);
     let first = blocker.is_some_and(|o| o.kind == ObstacleKind::Player);
     if target < 0.3
         && a.speed < 0.3

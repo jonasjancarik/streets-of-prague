@@ -1,6 +1,114 @@
 use super::*;
 use serde_json::{Value, json};
 use std::cell::Cell;
+
+// Recorded at 318883.017, duty 1798740509606-20740. Replay two
+// decisions on the surveyed approaches with the reconstructed nine
+// reservation samples. Both vehicles have reached the same exit.
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn actual_ohrada_car_stopped_for_a_bicycle_keeps_the_exit_open_for_it() {
+    let dir = std::env::var_os("SOP_ACTUAL_PRAHA").unwrap();
+    let tile: Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(&dir).join("tiles/71_66.json")).unwrap(),
+    ).unwrap();
+    let roads = ["25973396>25973398>0", "21673418>25973398>0", "25973398>29527233>0"]
+        .map(|id| tile["drive"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap());
+    let mut graph = DriveGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!(roads)).unwrap()).unwrap();
+    for reversed in [false, true] {
+        for (blocked, red) in [(false, false), (true, false), (true, true)] {
+            let ids = CityIds::new(graph.budget(), 4).unwrap();
+            let mut traffic = Traffic::new(&graph, ids, TrafficLimits::default()).unwrap();
+            for (edge, s, x, y, h) in [
+                (0, 4.09117267, 680.909747, 3562.550344, -2.895681),
+                (1, 2.05292839, 680.271108, 3558.542843, 1.704178),
+            ] {
+                seed_agent(&mut traffic, &graph, &json!({
+                    "kind":"hatch","edge":edge,"s":0,"speed":0,"plan":[2]
+                }), &mut || 0.5);
+                let a = traffic.agents.last_mut().unwrap();
+                let d = a.route.legs()[0].end() + s;
+                let here = a.route.advance(&graph, d, &mut RouteChoice {
+                    random: &mut || 0.5, pick: None,
+                }).unwrap();
+                assert!((here.ang - [-2.89742150, 1.64260903][edge]).abs() < 1e-6,
+                    "{here:?} {d} {}", a.route.station());
+                if edge == 0 {
+                    a.vehicle.car = Car::from_two_wheel(crate::two_wheel::Kind::Bike, x, y, h).unwrap();
+                } else {
+                    a.vehicle.car.x = x;
+                    a.vehicle.car.y = y;
+                    a.vehicle.car.h = h;
+                }
+            }
+            if reversed { traffic.agents.reverse(); }
+            traffic.prepare_controller(&graph, ControllerLimits::default()).unwrap();
+            let through = traffic.agents[usize::from(reversed)].vehicle.id();
+            let key = CarKey(through.encoded());
+            let mut inputs = ControllerInputs {
+                near: &mut |_, _, buffer| {
+                    if blocked {
+                        buffer.push(Obstacle {
+                            x: 680.201709, y: 3562.372632, z: Some(0.), r: 0.42,
+                            vx: 0., vy: 0., kind: ObstacleKind::Car,
+                            car_key: Some(key), piece_key: None,
+                        })?;
+                    }
+                    Ok(())
+                },
+                parked_cars: None, external_cars: &[], emergencies: &[],
+                signals: SignalProvider::Street {
+                    lights: Some(&mut |route, _, _, _| {
+                        let held = red && route.legs()[0].turn().unwrap() < 0.1;
+                        Ok(SignalAhead {
+                            distance: if held { 0. } else { f64::INFINITY }, held,
+                        })
+                    }),
+                    rail_queue: &mut |a, _| Ok((a.vehicle.id() != through).then(|| {
+                        entry::Entry::Clearing {
+                            level: 0,
+                            path: [
+                                [679.54331, 3550.08435],
+                                [679.47028, 3551.87730],
+                                [679.72317, 3553.65945],
+                                [679.97607, 3555.44159],
+                                [680.31150, 3557.20856],
+                                [680.35711, 3558.99728],
+                                [679.53041, 3560.53728],
+                                [677.91168, 3561.22603],
+                                [676.11928, 3561.23845],
+                            ],
+                        }
+                    })),
+                    rail_aim: &|_, _, _, _| None,
+                },
+            };
+            for tick in 0..2 {
+                let speed = Cell::new(None);
+                traffic.update_observed(
+                    &graph, 1. / 60., &mut inputs, &mut || 0.5,
+                    &mut |_| true, &mut |_| false,
+                    Some(&|a, d| {
+                        if a.vehicle.id() == through {
+                            speed.set(Some((d.target, d.rail_queue)));
+                        } else if blocked {
+                            assert_eq!(d.blocker.and_then(|o| o.car_key), Some(key), "{d:?}");
+                            assert!((d.gap - 1.435).abs() < 0.02, "{d:?}");
+                            assert!(d.before_obstacle > 0.3 && d.after_obstacle < 0.3, "{d:?}");
+                        }
+                    }),
+                ).unwrap();
+                if tick == 1 {
+                    let (target, line) = speed.get().unwrap();
+                    assert_eq!(line, (!blocked).then_some(0.), "blocked {blocked} red {red}");
+                    assert_eq!(target > 0.3, blocked && !red, "target {target}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn guarded_readiness_preserves_every_private_controller_timer_and_route_without_rng() {
     let fixture: Value = serde_json::from_slice(include_bytes!(

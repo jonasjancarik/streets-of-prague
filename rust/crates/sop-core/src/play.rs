@@ -9,7 +9,16 @@ use serde::{Deserialize, Serialize};
 pub struct TramStopLane{
     pub x:f64,pub y:f64,pub ang:f64,pub near:f64,pub far:f64,pub from:f64,pub to:f64,
 }
+/// Unit tangent and signed distance to the right of a tram centreline.
+/// Only available inside the clearance band on the specified deck.
+#[derive(Clone, Copy, Debug)]
+pub struct TramTrack {
+    pub along: [f64; 2],
+    pub side: f64,
+}
+
 pub trait Ground {
+    fn tram_track(&self, _x: f64, _y: f64, _level: i32) -> Option<TramTrack> { None }
     fn tram_level(&self,_x:f64,_y:f64)->Option<i32>{None}
     /// Is this lane sample in the envelope of a transverse tram track
     /// on the same road level? Along is the lane's unit tangent.
@@ -105,6 +114,9 @@ pub trait Ground {
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{(**self).tram_level(x,y)}
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<crate::play::TramTrack> {
+        (**self).tram_track(x, y, level)
+    }
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool{(**self).crossing_rail(x,y,level,along)}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[TramStopLane]{(**self).tram_stop_lanes(x,y)}
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> { (**self).placement_cell(x,y) }
