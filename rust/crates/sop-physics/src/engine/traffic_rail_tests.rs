@@ -434,6 +434,45 @@ fn rejoin_after_contact(driver: &mut StreetDriver, [x, y, h]: [f64; 3], sample: 
 }
 
 #[test]
+fn actual_legii_bridge_turn_from_janackovo_nabrezi() {
+    // At the western end of most Legií a van had missed the short right
+    // turn. Its target was ten metres behind it, back at the junction.
+    // Reconstruct that route from the preceding two links with no queue.
+    for wet in [0., 1.] {
+        for (kind, start) in [("van", 0.05), ("van", 0.95), ("pickup", 0.95), ("sedan", 0.95)] {
+            let mut draws = [0.35, start].into_iter();
+            let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                spawn_driver_by(TileId(52, 61), "298867576>1014525934>0",
+                    sop_core::traffic::SpawnKind::Explicit(kind.into()),
+                    &mut || draws.next().unwrap_or(0.25));
+            let world = world.as_ref();
+            _roads.record_shared_lanes(world);
+            let legs = traffic.agents()[0].route().legs();
+            assert_eq!(legs[4].edge().unwrap().raw().id, "25674704>1225419809>0");
+            assert!((legs[3].turn().unwrap() - 1.5959442556660979).abs() < 1e-6);
+            let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+            for _ in 0..900 {
+                traffic.track_support(world).unwrap();
+                let cmd = traffic.agents()[0].motion_intent();
+                step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
+                update_lone_driver(&mut traffic, &graph, actor, world, &mut || 0.25);
+                drain(&mut scene);
+                let c = &traffic.agents()[0].vehicle().car;
+                assert_eq!(c.damage, 0.);
+                assert!(c.external_motion.unwrap().up > 0.98);
+                if c.x > -4095. { break; }
+            }
+            let a = &traffic.agents()[0];
+            let c = &a.vehicle().car;
+            eprintln!("Legii {kind} {start} wet {wet} {:.2} {:.2} h{:.2} level {:?} {:.1} m/s",
+                c.x, c.y, c.h, a.vehicle().support.level, c.speed());
+            assert_eq!(a.route().head().raw().id, "1225419809>299059749>0");
+            assert!(c.x > -4095. && c.speed() > 5. && (c.h - 0.04).abs() < 0.1);
+        }
+    }
+}
+
+#[test]
 fn actual_held_mini_follows_the_rails_again_on_the_legii_deck() {
     let edge = "1225419809>299059749>0";
     let tram = [

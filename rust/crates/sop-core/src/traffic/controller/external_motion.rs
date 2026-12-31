@@ -124,6 +124,7 @@ fn physical_station(
     heading: f64,
     reach: f64,
     bus: Option<BusBody>,
+    car: Option<[f64; 2]>,
 ) -> f64 {
     let p = on_leg(head, x, y);
     let end = head.path().at(head.end());
@@ -153,6 +154,15 @@ fn physical_station(
             && head.edge().is_some() && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
         {
             bus.half_width * angle.cos()
+        } else if let Some([length, width]) = car
+            && p.s == head.end() && angle < 0.8
+            && head.turn().is_some_and(|t| (1.1..2.4).contains(&t))
+            && next.edge().is_some() && next.end() - next.start() < length
+        {
+            // A wide turn can carry a van's centre past a short exit
+            // while its inner side still overlaps the lane. Compare
+            // the whole projected body only after exhausting the bend.
+            (width * angle.cos() + length * angle.sin()) / 2.
         } else {
             0.
         };
@@ -193,7 +203,11 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
                 half_width: c.dimensions().width / 2.,
                 tail: c.dimensions().length / 2. - offset,
             });
-        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus)
+        let car = c.four_wheel().filter(|v| v.class.ordinary()).map(|_| {
+            let dims = c.dimensions();
+            [dims.length, dims.width]
+        });
+        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus, car)
     } else {
         let p = on_leg(head, x, y);
         if !p.d.is_finite() {
@@ -436,6 +450,29 @@ mod junction_tests {
     }
 
     #[test]
+    fn short_exit_must_overlap_the_body_after_the_turn() {
+        for mirror in [false, true] {
+            let (_graph, _receipt, route) = junction(mirror);
+            let legs = route.legs();
+            let (turn, lane) = (&legs[1], &legs[2]);
+            let p = lane.path().at(lane.start() + 2.6);
+            let side = turn_of(legs[0].path().at(legs[0].end()).ang, p.ang).signum();
+            let at = |d: f64| [p.x + side * d * p.ang.sin(), p.y - side * d * p.ang.cos()];
+            let enters = |d, heading, body| {
+                physical_station(turn, lane, at(d), heading, 2., None, body) > turn.end()
+            };
+            // The centre is outside the 3.2 m corridor. Only an aligned
+            // van spanning the short link can use its projected width.
+            let van = Some([5.2, 2.]);
+            assert!(enters(3.9, p.ang, van));
+            assert!(!enters(3.9, p.ang, None));
+            assert!(!enters(3.9, p.ang, Some([3.6, 2.])));
+            assert!(!enters(3.9, p.ang + PI, van));
+            assert!(!enters(4.3, p.ang, van));
+        }
+    }
+
+    #[test]
     fn short_blocks_keep_the_adjacent_turn_and_refuse_opposite_or_remote_lane() {
         for mirror in [false, true] {
             let (_graph, _receipt, route) = junction(mirror);
@@ -446,23 +483,23 @@ mod junction_tests {
             assert!(lane.end()-lane.start()<4.1 && curve.turn().unwrap()>1.);
             let p = curve.path().at(curve.end()*0.72);
             let at = [p.x,p.y];
-            let s = physical_station(lane, curve, at, p.ang, 2., None);
+            let s = physical_station(lane, curve, at, p.ang, 2., None, None);
             assert!(s > lane.end() + 2. && s <= lane.end() + curve.end());
             let far = [p.x + 12. * p.ang.cos(), p.y + 12. * p.ang.sin()];
             let ahead = lane.path().at(lane.end() - 0.6);
             for side in [None, Some(BusBody { half_width: 1.275, tail: 3.48 })] {
-                assert_eq!(physical_station(lane, curve, at, p.ang + PI, 2., side), lane.end());
-                assert!(physical_station(lane, curve, far, p.ang, 2., side) <= lane.end());
-                assert!(physical_station(lane, curve, [ahead.x, ahead.y], ahead.ang, 2., side) < lane.end());
+                assert_eq!(physical_station(lane, curve, at, p.ang + PI, 2., side, None), lane.end());
+                assert!(physical_station(lane, curve, far, p.ang, 2., side, None) <= lane.end());
+                assert!(physical_station(lane, curve, [ahead.x, ahead.y], ahead.ang, 2., side, None) < lane.end());
             }
             let exit = &legs[4];
             let next = exit.path().at(exit.start() + 3.);
-            assert!(physical_station(curve, exit, [next.x, next.y], next.ang, 2., None) > curve.end());
+            assert!(physical_station(curve, exit, [next.x, next.y], next.ang, 2., None, None) > curve.end());
             if !mirror {
                 // Step 953, already turning down Drtinova outside the former endpoint gate.
                 let at = [-4550.651234757445, 1924.7557072325917];
                 let projected = on_leg(curve, at[0], at[1]);
-                assert!(physical_station(lane, curve, at, projected.ang, 2.11, None) > lane.end());
+                assert!(physical_station(lane, curve, at, projected.ang, 2.11, None, None) > lane.end());
             }
         }
     }

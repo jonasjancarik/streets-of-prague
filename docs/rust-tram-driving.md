@@ -1738,6 +1738,17 @@ Bridge drivers get no reverse manoeuvre, side step or ground hint.
 The dry and wet tests start from the recorded pose on level 1 and
 reject the wrong deck, mismatched road support and wrong heading.
 
+At the other end of most Legií a van turning right from Janáčkovo
+nábřeží kept steering back toward the junction after driving past it.
+A car finishing a sharp turn can now project onto the adjacent exit
+when that link is shorter than its body. The bend must be exhausted,
+the exit closer and ahead, and the vehicle facing along it with its
+body still overlapping the 3.2 m corridor. Only the route position
+changes. Steering, speed and the actual body still come from the
+normal controller and physics. The dry and wet tests include a van,
+pickup and sedan, plus mirrored cases for wrong headings, excessive
+distance and links longer than the vehicle.
+
 A driver approaching a left turn across the opposite tram track checks
 the exit for a stopped, detached vehicle on the same level. While still
 on the approach, ordinary drivers and riders without an assigned route
