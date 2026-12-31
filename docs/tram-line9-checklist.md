@@ -165,6 +165,19 @@ Odpoledne na Lazarské se auto stojící před chodcem rozjelo. Pokus 16120 pře
 
 Následné fyzikální testy využívají zaznamenaná místa a rozměry vozidel. Úspěch jednotlivého manévru se do počtu dokončených služeb nezapočítává.
 
+### Ověření průjezdu po úpravách
+
+| Záznam | Sestavení | Odkud a kdy | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Incidenty | Nejvíc cestujících |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 24184 | `4bd42adceb88` | Spojovací 08:05 | 38/38 | 417,4 | 154,8 | 2 | 22 |
+| 27064 | `e7089da9df10` | Řepy 08:05 | 28/38 | 270,6 | 149,2 | 0 | 27 |
+
+V pokusu 24184 tramvaj dojela na Sídliště Řepy se zpožděním 189 s. Čas 251 s na pultu patří k odjezdu z Blatin. Vůz se podařilo předat, nikde nepřekročil rychlost a po cestě nastoupilo i vystoupilo 56 cestujících. Jízdu vyřadily dva střety. V oblouku za Ohradou zůstala v cestě zadní část pickupu, v Opletalově roh autobusu. Pro další jízdy testovací řidič kontroluje i vybočení článku mezi podvozky a za nimi.
+
+Nejdelší čekání bylo na mostě Legií před Újezdem. Popojíždění o zhruba 1,5 m stačilo k tomu, aby se nespustila pojistka po 150 s bez postupu o metr. Čekání v záznamu zůstává celé. Před Vodičkovou stálo v cestě přes dvě minuty auto po nárazu.
+
+V pokusu 27064 se před Národním divadlem rozjela kolona po 56 s a později po dalších 20 s. Před Olšanskou zůstal stát autobus po nehodě. Jeho zadní část zasahovala do cesty devítce, přední část mířila ke koleji patnáctky. Zkoušku zastavila pojistka po 150 s bez postupu o metr. Součet čistého stání nezahrnuje dojíždění k překážce. Do přerušení jízdy nebylo žádné překročení rychlosti ani vynechaná zastávka. Oba pokusy používaly odlišná sestavení a nemohou potvrdit opakovatelnost.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).
