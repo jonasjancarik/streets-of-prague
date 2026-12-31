@@ -1361,6 +1361,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
    if(working)platforms[i].street=street;
    trace('service',{street,name,platform:stops[i][2],halt:actor().halt,gap:gap(station),time:s.progress.clock,duty:run(),load:checkLoad(),power:checkPower(),trip_m,mileage_m,
      arrival_s:working?s.trams.runtime.trip.calls[i].arrival_s:undefined,
+     trackWalks:working&&profile.stats.route?{...profile.stats.route.trackWalks}:undefined,
      people:s.trams.runtime.passengers,heat:s.police.heat,takeovers:s.trams.runtime.takeovers});
    if(i===0&&!routeOnly){
      const {on,off}=s.trams.runtime.passengers;

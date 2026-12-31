@@ -821,6 +821,30 @@ test('pedestrian observation uses the moving section in 3D and counts each lifet
   assert.equal(path.stats.walkersInside,2);
 });
 
+test('track survey separates sustained walking along a rail from crossing and reuse',()=>{
+  const flags=[];
+  const path=routeSurvey([[0,0],[64,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));
+  const parts=[6,16.45,26.9].map(x=>({matrix:[[],[],[],[x,6,0]]}));
+  const tram={halt:2,speed:0,parts:parts.map(p=>({x:p.matrix[3][0],y:0,angle:0}))};
+  for(let i=0;i<=6;i++){
+    const walker=(slot,x,y,extra={})=>({id:{slot,generation:1},x,y,state:'walk',...extra});
+    const poses=[
+      walker(1,23+i*.5,.8),
+      walker(2,20,-1.5+i*.5),
+      walker(3,10+i*.5,1.66),
+      walker(4,10+i*.5,-1,{held:i===3}),
+      walker(5,10+i*.5,0,{id:{slot:5,generation:i<3?1:2}}),
+      walker(6,63,i<3?i*.5+4:i*.5+36),
+      walker(7,31+i*.5,-.4,{state:'flee'}),
+      walker(8,63,33-i*.5),
+    ];
+    for(let n=0;n<2;n++)path.observe({progress:{clock:i*.25},crowd:{state:{poses}}},32,tram,{parts});
+  }
+  assert.deepEqual(flags.map(([k,d])=>[k,d.key,d.along,d.here.time]),
+    [['check-track-walk','1:1',2,1],['check-track-walk','8:1',2,1]]);
+  assert.deepEqual(path.stats.trackWalks,{observed:7,steps:32,maxAlong:3,review:2});
+});
+
 test('a drifting parking row records the first motion for each city lease',()=>{
   const flags=[];
   const path=routeSurvey([[0,0],[64,0],[64,64],[0,64],[0,0]],(label,d)=>flags.push([label,d]));

@@ -116,6 +116,68 @@ function parkedBikeSurvey(trace,stats) {
   };
 }
 
+// Review ordinary walkers against the published line, even away from
+// the moving car. An overpass or a separate intersecting track still
+// needs a map check, so these are observations only.
+function trackWalks(pts,trace,stats){
+  const grid=new Map(),cell=x=>Math.floor(x/24),band=1.65;
+  for(let i=1;i<pts.length;i++){
+    const [x,y]=pts[i-1],[u,v]=pts[i],dx=u-x,dy=v-y,len=Math.hypot(dx,dy);
+    if(len<.0001)continue;
+    const edge={x,y,fx:dx/len,fy:dy/len,len};
+    for(let a=cell(Math.min(x,u)-band);a<=cell(Math.max(x,u)+band);a++){
+      for(let b=cell(Math.min(y,v)-band);b<=cell(Math.max(y,v)+band);b++){
+        const key=a+','+b;
+        if(!grid.has(key))grid.set(key,[]);
+        grid.get(key).push(edge);
+      }
+    }
+  }
+  function nearest(x,y){
+    let limit=band*band,best;
+    for(const e of grid.get(cell(x)+','+cell(y))??[]){
+      const dx=x-e.x,dy=y-e.y;
+      const t=Math.max(0,Math.min(e.len,dx*e.fx+dy*e.fy));
+      const d=(dx-t*e.fx)**2+(dy-t*e.fy)**2;
+      if(d<=limit){limit=d;best=e}
+    }
+    return best;
+  }
+  const seen=new Set(),review=new Set();
+  const report=stats.trackWalks={observed:0,steps:0,maxAlong:0,review:0};
+  let previous=new Map(),last;
+  return (poses,time,front,halt)=>{
+    if(!Number.isFinite(time)||time===last)return;
+    const next=new Map(),dt=time-last;
+    for(const p of poses??[]){
+      if(p.held||p.state!=='walk'||!p.id)continue;
+      const {x,y,height,level}=p,edge=nearest(x,y);
+      if(!edge)continue;
+      const key=p.id.slot+':'+p.id.generation;
+      seen.add(key);
+      const here={x,y,height,level,time};
+      const walk={here,from:here},before=previous.get(key);
+      next.set(key,walk);
+      if(!before||!(dt>0&&dt<1)||level!==before.here.level)continue;
+      const dx=x-before.here.x,dy=y-before.here.y,run=Math.hypot(dx,dy);
+      if(run<.25*dt||run>3.5*dt+.15)continue;
+      report.steps++;
+      if(Math.abs(dx*edge.fy-dy*edge.fx)>.5*run)continue;
+      walk.from=before.from;
+      const along=Math.hypot(x-walk.from.x,y-walk.from.y);
+      report.maxAlong=Math.max(report.maxAlong,along);
+      if(along>=2&&!review.has(key)){
+        review.add(key);
+        report.review=review.size;
+        if(review.size<=32)trace('check-track-walk',{key,front,halt,along,from:walk.from,here});
+      }
+    }
+    report.observed=seen.size;
+    previous=next;
+    last=time;
+  };
+}
+
 // Re-sample the published polyline at the six bogies independently of
 // the game's track graph. Check the three section centres in the sealed
 // physics snapshot. This also covers the rear on the other side of point
@@ -144,7 +206,9 @@ export function routeSurvey(pts,trace) {
   const stats={maxOffset:0,maxActorOffset:0,mismatch:0,roadHeads:0,walkHeads:0,yieldedTo:0,streamFailures:0,parkedBikesNear:0,parkedBikesInside:0,walkersNear:0,walkersInside:0};
   const parked=parkedBikeSurvey(trace,stats);
   const people=peopleSurvey(trace,stats);
+  const walks=trackWalks(pts,trace,stats);
   const observe=(s,front,vehicle,frame)=>{
+    walks(s.crowd?.state?.poses,s.progress?.clock,front,vehicle.halt);
     // A parked car can be handed to the rigid body solver long before it
     // reaches the tracks. Keep its first moving pose, including which
     // generation actually owned the dormant parking slot.
