@@ -7,10 +7,12 @@ use crate::source_math::hypot2;
 
 const REACH: f64 = 16.;
 const FALL: f64 = 4.;
+const LANE: f64 = 3.25;
 
 pub(super) struct Ramp {
     level: i32,
     cover: bool,
+    outer: f64,
     end: P,
     into: P,
     street: f64,
@@ -20,6 +22,21 @@ pub(super) struct Ramp {
 }
 
 impl Ramp {
+    // An apron can extend by one traffic lane beyond the usual
+    // track blending band. Bound extra TIN work to its neighbourhood.
+    pub(super) fn overlaps(&self, points: &[P]) -> bool {
+        let reach = REACH.hypot(FALL + LANE);
+        (0..2).all(|axis| {
+            points.iter().any(|p| p[axis] >= self.end[axis] - reach)
+                && points.iter().any(|p| p[axis] <= self.end[axis] + reach)
+        })
+    }
+
+    fn across(&self, u: f64, v: f64) -> f64 {
+        let d = u * self.into[1] - v * self.into[0];
+        if d * self.outer > 0. { (d.abs() - LANE).max(0.) } else { d.abs() }
+    }
+
     // The usual deck finish stands a kerb above the slab. Ease that lift
     // in after the join so the street groove and the deck rail touch.
     pub(super) fn lift(&self, x: f64, y: f64, level: i32) -> f64 {
@@ -28,7 +45,7 @@ impl Ramp {
         }
         let (u, v) = (x - self.end[0], y - self.end[1]);
         let along = (u * self.into[0] + v * self.into[1]).abs();
-        let across = (u * self.into[1] - v * self.into[0]).abs();
+        let across = self.across(u, v);
         let fade = if self.cover {
             ease((REACH - along) / 3.)
         } else {
@@ -80,6 +97,7 @@ impl Ramp {
         Some(Self {
             level: world.tiles[0].metadata.structures[level].level,
             cover: true,
+            outer: 0.,
             end,
             into,
             street,
@@ -141,9 +159,39 @@ impl Ramp {
         {
             return None;
         }
+        // At a broad shared bridge mouth the outside traffic lane
+        // also climbs from the street onto the slab. Only carry the
+        // grade outwards from a pair of tracks with a full lane of
+        // deck alongside it. Keep the two rail profiles independent.
+        let tile = &world.tiles[0].metadata;
+        let outer = tile.deck_rails.iter().flatten()
+            .filter(|r| r.level == number)
+            .flat_map(|r| [r.pts.first(), r.pts.last()]).flatten()
+            .find_map(|p| {
+                let (dx, dy) = (p[0] - end[0], p[1] - end[1]);
+                let across = dx * into[1] - dy * into[0];
+                if !(2.5..=4.5).contains(&across.abs()) || (dx * into[0] + dy * into[1]).abs() > 1. {
+                    return None;
+                }
+                let side = -across.signum();
+                let inside = [-REACH, REACH].into_iter().all(|d| {
+                    let [x, y] = at(d);
+                    let x = x + side * (FALL + LANE) * into[1];
+                    let y = y - side * (FALL + LANE) * into[0];
+                    x >= w && x <= e && y >= s && y <= n
+                });
+                let fits = inside && [2., 8., REACH].into_iter().all(|d| {
+                    let [x, y] = at(d);
+                    let x = x + side * (2. * LANE) * into[1];
+                    let y = y - side * (2. * LANE) * into[0];
+                    tile.structures[level].polys.iter().any(|poly| super::in_polygon(poly, x, y))
+                });
+                fits.then_some(side)
+            }).unwrap_or(0.);
         Some(Self {
             level: number,
             cover: false,
+            outer,
             end,
             into,
             street,
@@ -159,7 +207,7 @@ impl Ramp {
         }
         let (u, v) = (x - self.end[0], y - self.end[1]);
         let along = u * self.into[0] + v * self.into[1];
-        let across = (u * self.into[1] - v * self.into[0]).abs();
+        let across = self.across(u, v);
         if along.abs() >= REACH || across >= FALL || (!self.cover && level == 0 && along >= 3.) {
             return None;
         }
@@ -209,6 +257,7 @@ mod tests {
         let ramps = [Ramp {
             level: 1,
             cover: false,
+            outer: 0.,
             end: [0., 0.],
             into: [1., 0.],
             street: 10.,

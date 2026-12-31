@@ -494,6 +494,18 @@ impl World {
         self.after_grade(point, side, h)
     }
 
+    // The clipped road and terrain faces at a street-running tram
+    // landing must meet the same profile as the rails and point probes.
+    // Leave ordinary TIN planes and other bridge types alone.
+    pub(super) fn tin_profile(&self, point: [f64; 2], label: u8, h: f64) -> f64 {
+        let z = self.ground_profile(point, Some(label), || h);
+        if label == 0 && self.tram_parts.near_ramp(&[point]) {
+            self.landing_base(point[0], point[1], Some(label), z)
+        } else {
+            z
+        }
+    }
+
     /// Source heightSampler clamps its genuine retained lattice at the tile
     /// edge, including authored wall/kerb offsets outside that edge. Never use
     /// raw_ground_on's legacy outside-world zero for a captured source face.
@@ -714,7 +726,7 @@ impl World {
             terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
         } else if let Some(tin)=&self.tin {
             tin.terrain_source(self.index.reference(),
-                &|point, label, h| self.ground_profile(point, Some(label), || h), &mut terrain_source)?;
+                &|point, label, h| self.tin_profile(point, label, h), &mut terrain_source)?;
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {

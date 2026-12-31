@@ -21,6 +21,9 @@ impl Parts {
     pub fn grade(&self, x: f64, y: f64, h: f64) -> f64 {
         self.bed.as_ref().map_or(h, |b| b.sample(x, y, h))
     }
+    pub fn near_ramp(&self, points: &[P]) -> bool {
+        self.ramps.iter().any(|r| r.overlaps(points))
+    }
     pub fn no_tips(&self) -> bool {
         self.tips.is_empty() && self.ramps.is_empty()
     }

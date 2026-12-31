@@ -1604,8 +1604,9 @@ impl World {
     ) -> Result<()> {
         if let Some(tin)=&self.tin {
             return tin.surface_source(p, lift, self.index.reference(),
-                !self.tiles[0].metadata.magistrala.is_empty() || self.tiles[0].metadata.bulhar,
-                |point, label, h| self.ground_profile(point, Some(label), || h), emit);
+                !self.tiles[0].metadata.magistrala.is_empty() || self.tiles[0].metadata.bulhar
+                    || self.tram_parts.near_ramp(&p),
+                |point, label, h| self.tin_profile(point, label, h), emit);
         }
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
