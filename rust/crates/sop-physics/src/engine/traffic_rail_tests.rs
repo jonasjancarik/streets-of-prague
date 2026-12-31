@@ -57,18 +57,16 @@ fn spawn_with_neighbours(
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
     let world = tile.world.as_ref();
     if tracks_loaded {
         _roads.record_shared_lanes(world);
     }
-    let cooked = Cooked::prepare(
-        tile.physics.as_ref().unwrap().as_ref().unwrap(),
-        CookLimits::default(),
-        || false,
-    )
-    .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::for_source(source), || false).unwrap();
     let mut scene = bus_scene(index, id, cooked);
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
     let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
@@ -3078,6 +3076,59 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
         }
     }
     gap
+}
+
+#[test]
+fn actual_bertramka_sedan_stays_on_the_deck_above_the_tram() {
+    // The old outer wheel track missed the slab at the handoff.
+    // The control case moves the same tram up onto the road.
+    for wet in [0., 1.] {
+        for handoff in [0, 80, 145, 172, 221] {
+            bertramka_crossing(handoff, wet, false);
+        }
+        for handoff in [0, 80] {
+            bertramka_crossing(handoff, wet, true);
+        }
+    }
+}
+
+fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(TileId(49, 57), "29901182>653434564>0", "sedan", 0.19);
+    let world = world.as_ref();
+    let mut tram = TestTram::pose([
+        (-4846.36, 1382.04, -0.46688), (-4837.03, 1377.33, -0.46688),
+        (-4827.59, 1372.87, -0.40168),
+    ], 0.);
+    for section in &mut tram.circles {
+        section.z = Some(if same_level { 26.77 } else { 19.4 });
+    }
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    for frame in 0..600 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.45, Some(&tram));
+        let v = traffic.agents()[0].vehicle();
+        let c = &v.car;
+        let z = matrix(v, world)[3][1];
+        assert!(z > 25.9 && c.damage == 0., "frame={frame} handoff={handoff} wet={wet} z={z}");
+        if same_level {
+            assert!(c.y > 1378.);
+            if frame == 599 {
+                assert!(c.y < 1383. && c.speed() < 0.1);
+                return;
+            }
+        } else if c.y < 1357. {
+            assert!(physical.is_some() && c.speed() > 5.);
+            return;
+        }
+    }
+    panic!("failed to pass above tram, handoff={handoff} wet={wet}");
 }
 
 #[test]

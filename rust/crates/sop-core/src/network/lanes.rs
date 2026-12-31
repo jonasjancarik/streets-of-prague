@@ -147,7 +147,8 @@ pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
     };
     let w = carriageway(e);
     let r = right - parked(0);
-    let middle = if e.oneway && e.lanes.unwrap_or(1.) >= 2. {
+    let multi_lane_oneway = e.oneway && e.lanes.unwrap_or(1.) >= 2.;
+    let middle = if multi_lane_oneway {
         r - w / 2.
     } else {
         let Some(left) = left else {
@@ -159,7 +160,17 @@ pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
         }
         (r - l) / 2.
     };
-    if middle.abs() > 2.5 { 0. } else { middle }
+    if middle.abs() > 2.5 {
+        return 0.;
+    }
+    // A kerb beyond a shoulder or on a neighbouring ramp need not
+    // belong to this deck. Moving the lanes towards it can put the
+    // outside wheels beyond the parapet at handoff. Shift right only
+    // as far as the left edge of the mapped carriageway requires.
+    if e.bridge && multi_lane_oneway && middle > 0. && let Some(l) = left {
+        return middle.min((w / 2. - (l - parked(1))).max(0.));
+    }
+    middle
 }
 pub fn each_way(lanes: Option<f64>, split: Option<[f64; 2]>) -> [f64; 2] {
     if let Some(s) = split

@@ -83,6 +83,34 @@ fn overwide_one_way_fit_needs_a_full_lane_of_drift_before_using_the_mapped_road(
 }
 
 #[test]
+fn shoulder_of_a_parallel_ramp_does_not_move_the_lane_off_its_deck() {
+    // Southbound branch of the flyover at Bertramka. The original
+    // kerb estimate put the lane only 54.5 cm from the outer parapet.
+    let mut e: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29901182>653434564>0","u":"29901182","v":"653434564",
+        "hw":"trunk_link","oneway":true,"lanes":2,"width":7.5,"bridge":true,"level":1,
+        "kerb":[5.08,7.7],"pts":[[-4819.76,1391.63],[-4821.29,1373.92],[-4823.08,1358.66]]
+    })).unwrap();
+    assert_eq!(kerb_middle(&e), 0.);
+    assert_eq!(lane_offset(&e), 1.875);
+    // Keep an inward shift for a narrower shoulder, and honour a
+    // genuine need to make space on the left.
+    e.kerb = Some([Some(3.25), Some(7.7)]);
+    assert_eq!(kerb_middle(&e), -0.5);
+    e.kerb = Some([Some(5.), Some(2.5)]);
+    assert_eq!(kerb_middle(&e), 1.25);
+    // On Ústecká only 15 cm of the apparent 2.31 m surplus is
+    // needed to fit the left lane.
+    e.width = 7.;
+    e.kerb = Some([Some(5.81), Some(3.35)]);
+    assert!((lane_offset(&e) - 1.90).abs() < 1e-6);
+    e.width = 7.5;
+    e.kerb = Some([Some(5.), Some(7.7)]);
+    e.bridge = false;
+    assert_eq!(kerb_middle(&e), 1.25);
+}
+
+#[test]
 fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     let street: RawStreetEdge = serde_json::from_value(json!({
         "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",
