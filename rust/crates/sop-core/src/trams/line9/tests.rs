@@ -310,6 +310,62 @@ fn preview_comes_from_the_same_diagram_as_the_apex() {
 }
 
 #[test]
+fn dispatch_excuses_only_the_remaining_delay_on_the_same_service() {
+    let (mut service, _, _net) = roster(Direction::ToSpojovaci);
+    let t = service.trip.as_mut().unwrap();
+    let id = t.tram;
+    let report = Intervention::Report { waited_s: 65 };
+    let tow = Intervention::Resolved { further_s: 45, towed: true };
+    service.line9_intervention(id, 0, report); // still boarding
+    let t = service.trip.as_mut().unwrap();
+    t.calls[0].served = true;
+    t.leave(Some(0));
+    let halt = t.halt;
+    service.line9_intervention(id, halt, tow); // no open request
+    service.line9_intervention(id, halt + 1, report);
+    assert_eq!(service.trip().unwrap().assistance, Assistance::default());
+    for event in [report, report, tow, tow] {
+        service.line9_intervention(id, halt, event);
+    }
+    let t = service.trip.as_mut().unwrap();
+    assert_eq!((t.assistance.reports, t.assistance.tows, t.assistance.waiting_s), (1, 1, 110));
+    for (i, delta, scored) in [(1, 175, 65), (2, 39, 0), (3, 92, 53), (4, -35, -35), (5, 65, 65)] {
+        t.calls[i].served = true;
+        t.leave(Some(delta));
+        assert_eq!(t.service_delta(&t.calls[i]), Some(delta));
+        assert_eq!(t.scored_delta(&t.calls[i]), Some(scored));
+        assert_eq!(t.last_delta_s, Some(delta));
+    }
+    assert_eq!(t.punctuality(), (3, 6));
+}
+
+#[test]
+fn assistance_uses_actual_arrival_and_rejects_stale_reports() {
+    let (mut service, _, _net) = roster(Direction::ToRepy);
+    let t = service.trip.as_mut().unwrap();
+    let id = t.tram;
+    let last = t.last;
+    t.halt = last;
+    t.phase = Phase::Terminus;
+    let report = Intervention::Report { waited_s: 73 };
+    service.line9_intervention(TramId(id.0 + 1), last, report);
+    service.line9_intervention(id, last, report);
+    service.line9_intervention(id, last, Intervention::Resolved { further_s: 5, towed: false });
+    let t = service.trip.as_mut().unwrap();
+    let c = &mut t.calls[COUNT - 1];
+    c.arrival_s = Some(125);
+    c.served = true;
+    service.line9_intervention(id, last, report);
+    let t = service.trip.as_mut().unwrap();
+    assert_eq!((t.assistance.reports, t.assistance.tows, t.assistance.waiting_s), (1, 0, 78));
+    t.phase = Phase::Ready;
+    t.finish(true);
+    assert_eq!(t.last_delta_s, Some(125));
+    assert_eq!(t.punctuality(), (1, 1));
+    assert_eq!(t.phase, Phase::Complete);
+}
+
+#[test]
 fn both_diagrams_keep_the_two_zizkov_calls_and_end_on_arrival() {
     for direction in [Direction::ToSpojovaci, Direction::ToRepy] {
         let (mut service, mut ride, net) = roster(direction);

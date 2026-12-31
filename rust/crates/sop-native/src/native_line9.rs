@@ -60,7 +60,7 @@ impl Debrief {
             if c.missed {
                 sheet.missed |= bit;
             }
-            if trip.service_delta(c).is_some_and(|s| !Trip::on_time(s)) {
+            if trip.scored_delta(c).is_some_and(|s| !Trip::on_time(s)) {
                 sheet.late |= bit;
             }
         }
@@ -148,6 +148,12 @@ impl Debrief {
                 t("Incidents", "Incidenty"),
                 trip.incidents
             );
+            let a = trip.assistance;
+            if a.reports > 0 {
+                let _ = write!(rows[12], "* {} {}   {} {}   {} {} s",
+                    t("Reports", "Hlášení"), a.reports, t("Tows", "Odtahy"), a.tows,
+                    t("Excused", "Omluveno"), a.waiting_s);
+            }
         } else if self.page == TOTALS {
             let m = trip.meters;
             let seconds = m.elapsed_s.round() as u64;
@@ -222,6 +228,7 @@ impl Debrief {
                     row.push('-')
                 } else if let Some(dt) = trip.service_delta(c) {
                     let _ = write!(row, "{dt:+} s");
+                    if dt > 0 && c.excused_s > 0 { row.push('*'); }
                 } else {
                     row.push_str(t("SERVED", "ODBAV."))
                 }

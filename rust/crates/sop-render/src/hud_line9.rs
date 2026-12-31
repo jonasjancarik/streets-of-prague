@@ -174,8 +174,9 @@ pub(super) fn paint(
         let accent = if sheet.complete { GOOD } else { LATE };
         p.text(text(3), Font::display(34.), [28., 166., 572.], accent, 0.);
         p.text(text(4), Font::body(18., false), [28., 194., 572.], SUB, 0.);
+        let spacing = if text(12).is_empty() { 43. } else { 39. };
         for row in 6..=11 {
-            let y = 215. + 43. * (row - 6) as f32;
+            let y = 215. + spacing * (row - 6) as f32;
             let (label, value) = split(text(row), 22);
             p.fill([28., y, 572., 1.], RULE, 1.);
             p.text(
@@ -192,6 +193,10 @@ pub(super) fn paint(
                 INK,
                 1.,
             );
+        }
+        if !text(12).is_empty() {
+            p.fill([28., 449., 572., 1.], RULE, 1.);
+            p.text(text(12), Font::body(16., true), [28., 475., 572.], SUB, 0.);
         }
     } else if usize::from(sheet.page) == Line9Sheet::TOTALS {
         // Operating totals. The bars share one scale even on a downhill
@@ -357,6 +362,13 @@ mod tests {
                 };
                 assert!(state.update_line9(&rows, w, h, sheet).unwrap());
                 assert!(!state.update_line9(&rows, w, h, sheet).unwrap());
+                if page == 0 {
+                    let before = state.vertices().len();
+                    rows[12] = "* Hlášení 1   Odtahy 1   Omluveno 106 s".into();
+                    assert!(state.update_line9(&rows, w, h, sheet).unwrap());
+                    assert!(state.vertices().len() > before);
+                    rows[12].clear();
+                }
                 let layout = state.layout().unwrap();
                 for (i, u, col) in [(13, 0.12, 1), (13, 0.86, 23), (15, 0.3, 0), (16, 0.98, 0)] {
                     let [l, t, r, b] = layout.row_rect(i).unwrap();

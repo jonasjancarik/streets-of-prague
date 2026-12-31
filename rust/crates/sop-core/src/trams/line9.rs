@@ -165,6 +165,9 @@ pub struct Call {
     pub minute: u16,
     pub arrival_s: Option<i32>,
     pub departure_s: Option<i32>,
+    /// Verified delay still outstanding on this leg. The arrival and
+    /// departure fields always contain the original timetable deltas.
+    pub excused_s: u16,
     pub served: bool,
     pub missed: bool,
 }
@@ -210,6 +213,23 @@ impl Meters {
     }
 }
 
+/// Dispatch confirms only time spent stationary behind a verified
+/// obstruction. Reporting and a completed tow are separate events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Assistance {
+    pub reports: u16,
+    pub tows: u16,
+    pub waiting_s: u32,
+    #[serde(skip)]
+    pending: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intervention {
+    Report { waited_s: u16 },
+    Resolved { further_s: u16, towed: bool },
+}
+
 #[derive(Debug, Serialize)]
 pub struct Trip {
     pub tram: TramId,
@@ -223,6 +243,7 @@ pub struct Trip {
     pub missed: u32,
     pub overspeed_s: f64,
     pub incidents: u32,
+    pub assistance: Assistance,
     pub meters: Meters,
     pub last_delta_s: Option<i32>,
     #[serde(serialize_with = "serialize_calls")]
@@ -257,6 +278,7 @@ impl Trip {
             missed: 0,
             overspeed_s: 0.,
             incidents: 0,
+            assistance: Assistance::default(),
             meters: Meters::default(),
             last_delta_s: None,
             calls,
@@ -278,6 +300,10 @@ impl Trip {
             c.departure_s
         }
     }
+    /// Keep early departures and unexcused late seconds in the score.
+    pub fn scored_delta(&self, c: &Call) -> Option<i32> {
+        self.service_delta(c).map(|d| d - d.max(0).min(i32::from(c.excused_s)))
+    }
     /// Game scoring tolerance, in seconds against the booked minute.
     pub fn on_time(seconds: i32) -> bool {
         (-30..=60).contains(&seconds)
@@ -286,7 +312,7 @@ impl Trip {
         let mut on_time = 0;
         let mut measured = 0;
         for c in &self.calls {
-            if let Some(delta) = self.service_delta(c) {
+            if let Some(delta) = self.scored_delta(c) {
                 measured += 1;
                 if Self::on_time(delta) {
                     on_time += 1;
@@ -340,7 +366,12 @@ impl Trip {
             c.departure_s = delta;
             self.last_delta_s = delta;
         }
+        // Once the timetable catches up, later delays belong to the
+        // driver again. An early departure never earns a credit.
+        let carried = c.departure_s.unwrap_or(0).clamp(0, i32::from(c.excused_s)) as u16;
+        self.assistance.pending = false;
         self.halt += 1;
+        self.calls[self.halt - self.first].excused_s = carried;
         self.phase = if self.halt == self.last {
             Phase::Terminus
         } else {
@@ -460,6 +491,36 @@ impl Service {
         trip.observe(run, clock.t, true, true);
         self.trip = Some(trip);
         Ok(())
+    }
+
+    /// Called only by the dispatcher for a continuous, measured wait.
+    /// Waits in the ordinary queue never reach the score sheet.
+    pub fn line9_intervention(&mut self, id: TramId, halt: usize, event: Intervention) {
+        let Some(t) = self.trip.as_mut().filter(|t| {
+            t.active_for(id) && t.halt == halt && matches!(t.phase, Phase::Driving | Phase::Terminus)
+        }) else { return };
+        let c = &mut t.calls[halt - t.first];
+        if c.arrival_s.is_some() {
+            return;
+        }
+        let a = &mut t.assistance;
+        let wait = match event {
+            Intervention::Report { waited_s } if !a.pending && t.incidents == 0 => {
+                a.pending = true;
+                a.reports = a.reports.saturating_add(1);
+                waited_s
+            }
+            Intervention::Resolved { further_s, towed } if a.pending => {
+                a.pending = false;
+                if towed {
+                    a.tows = a.tows.saturating_add(1);
+                }
+                further_s
+            }
+            _ => return,
+        };
+        c.excused_s = c.excused_s.saturating_add(wait);
+        a.waiting_s = a.waiting_s.saturating_add(u32::from(wait));
     }
 
     pub fn line9_incident(&mut self, id: TramId) {
