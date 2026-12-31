@@ -337,6 +337,77 @@ impl PullAside {
         Self::plan(car, track, false)
     }
 
+    /// A kerb can cut off the straight exit of a driver stranded
+    /// diagonally across the rails. Try steering slightly onto the
+    /// road. Both axles and the braking overrun must fit, and the
+    /// final rectangle must be beyond every rail with room to spare.
+    pub fn across<'a>(
+        car: &Car,
+        lines: impl Iterator<Item = &'a [[f64; 2]]> + Clone,
+        world: &impl Ground,
+    ) -> Option<Self> {
+        let p = car.four_wheel()?;
+        if !p.class.ordinary() || !still(car) || p.axles.rear >= 0. {
+            return None;
+        }
+        let axis = Corridor::new(car);
+        let straight = axis.crossing(lines.clone())?;
+        let travel = straight.perpendicular_exit + 1.15;
+        if !(4. ..=12.).contains(&travel) || straight.paved_exit(world).is_some() {
+            return None;
+        }
+        for f in [0.08, -0.08, 0.16, -0.16, 0.20, -0.20] {
+            if 2. * f64::abs(f) * p.physical_spec.radius > travel { continue; }
+            let turn = Self {
+                axis, rear: p.axles.rear, initial: 0., shift: f * travel, travel, rejoin: false,
+            };
+            if !turn.paved(world) { continue; }
+            let end = turn.at(travel);
+            let stop = turn.at(travel + 0.35);
+            let clear = lines.clone().flat_map(|l| l.windows(2)).all(|pair| {
+                let (a, b) = (pair[0], pair[1]);
+                end.rail_gap(a, b) > super::RAIL_MARGIN + 0.2
+                    && stop.rail_gap(a, b) > super::RAIL_MARGIN + 0.2
+            });
+            if clear { return Some(turn); }
+        }
+        None
+    }
+
+    /// Drop only road already left behind. The swept strip includes
+    /// the corner overhang and the steering tolerance along both axes.
+    pub fn cleared(self, car: &Car) -> f64 {
+        if self.axis.reverse || self.travel < 4. { return 0.; }
+        (self.axis.local(car.x, car.y)[0] - 0.25).max(0.)
+    }
+
+    /// The bumper of a waiting follower can be inside the margin of
+    /// the swept strip. Allow only an opening longitudinal gap. The
+    /// real cars still collide normally and every step rechecks both.
+    pub fn leaving_follower(self, car: &Car, other: &Car) -> bool {
+        if self.axis.reverse || self.travel < 4. || !still(other)
+            || car.w.abs() > 0.1 || !other.four_wheel().is_some_and(|p| p.class.ordinary())
+        {
+            return false;
+        }
+        let a = self.axis;
+        let (s, c) = car.h.sin_cos();
+        if a.c * c + a.s * s < 0.9 || a.c * car.vx + a.s * car.vy < -0.04
+            || a.c * other.h.cos() + a.s * other.h.sin() < 0.5
+        {
+            return false;
+        }
+        let back = |v: Corridor| {
+            let l = v.half * (v.c * a.c + v.s * a.s).abs() + v.width * (v.s * a.c - v.c * a.s).abs();
+            let [u, _] = a.local(v.x, v.y);
+            (u - l, u + l)
+        };
+        let rear = back(Corridor::new(car)).0;
+        let front = back(Corridor::new(other)).1;
+        rear - front >= -0.025 && front <= -a.half + 0.025
+            && back(self.at(0.25)).0 > -a.half + 0.2
+    }
+
     /// A straight exit can put the nose onto an adjoining track before
     /// the rear clears the first one. Try a shallow arc in either direction
     /// only when both conflicts are real. No change of gear or route.

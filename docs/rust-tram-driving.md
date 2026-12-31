@@ -1641,6 +1641,18 @@ aligned with the body over the entire withdrawal, including the rear
 bumper. The replay starts on that exact connector. The car backed
 less than a metre and left 0.37 m of clearance on both wet and dry roads.
 
+A hatchback on Makovského before Slánská had stopped across the
+tracks with a second car 2 cm behind. A straight exit ran over the
+far kerb. If straight travel and the existing manoeuvres are unavailable,
+an occupied crash car can try a shallow forward curve. It needs paved
+support through the turn and the braking overrun, with clearance
+from all tracks. Only a stationary follower already braking behind the
+rear bumper can overlap the launch margin. Its physical body remains
+in the collision solve. In the two-car replay the hatchback stopped
+2.21 m clear of the nearest track centre on both wet and dry asphalt
+without further damage. The test starts before the queue reaches the
+opposite side of the crossing.
+
 Sometimes the narrow turn is the only exit. At the end of Štefánikova,
 a collection truck has to turn left onto náměstí 14. října. The tram
 tracks continue straight through a pedestrian zone. On sharp left turns

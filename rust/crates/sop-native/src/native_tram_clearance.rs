@@ -67,6 +67,23 @@ impl Neighbours<'_> {
         self.obstructed(id, lane, along, None)
     }
 
+    fn turn_blocked(&self, driver: &CityVehicle, turn: PullAside, strip: Corridor) -> bool {
+        let c = &driver.car;
+        let along = turn.cleared(c);
+        // An approaching vehicle keeps its full clearance. Only a
+        // stationary follower already braking behind the rear bumper
+        // may overlap the launch margin of a forward curve.
+        let opening = self.traffic.and_then(|traffic| {
+            traffic.agents().iter().find_map(|agent| {
+                let v = agent.vehicle();
+                (v.id() != driver.id() && strip.car(along, &v.car)
+                    && agent.motion_intent().braking && turn.leaving_follower(c, &v.car))
+                    .then_some(v.id())
+            })
+        });
+        self.obstructed(driver.id(), strip, along, opening)
+    }
+
     fn straight_blocked(&self, driver: &CityVehicle, lane: Corridor, along: f64) -> bool {
         let id = driver.id();
         if !lane.reversing() {
@@ -554,10 +571,12 @@ impl State {
                             if elapsed < TURN_DELAY { return None; }
                             PullAside::between_tracks(c,
                                 self.service.lines().iter().map(|l| l.points.as_slice()), world)
-                        });
+                        })
+                        .or_else(|| PullAside::across(c,
+                            self.service.lines().iter().map(|l| l.points.as_slice()), world));
                     if let Some(turn) = turn {
                         let strip = turn.swept();
-                        if !nearby.blocked(id, strip, 0.)
+                        if !nearby.turn_blocked(vehicle, turn, strip)
                             && (!turn.rejoining() || nearby.traffic.is_some_and(|t| t.room_to_return(strip)))
                             && !self.approaching(strip, height, turn.delay())
                         {
@@ -580,7 +599,7 @@ impl State {
                     continue;
                 };
                 let strip = turn.swept();
-                let pedal = (!nearby.blocked(id, strip, 0.) && !self.approaching(strip, height, turn.delay()))
+                let pedal = (!nearby.turn_blocked(vehicle, turn, strip) && !self.approaching(strip, height, turn.delay()))
                     .then_some((i, intent));
                 next.next_scan = step + 1;
                 next.request = Some(request);
