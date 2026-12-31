@@ -16,6 +16,10 @@ struct WalkStrip {
 }
 impl WalkStrip {
     fn new(xs: impl IntoIterator<Item = i32>) -> (Self, WalkGraph, WalkBatch) {
+        Self::from_row(xs, 66)
+    }
+
+    fn from_row(xs: impl IntoIterator<Item = i32>, y: i32) -> (Self, WalkGraph, WalkBatch) {
         let files = Files(std::env::var_os("SOP_PRAGUE_DATA").unwrap().into());
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -23,9 +27,9 @@ impl WalkStrip {
         let mut edges = Vec::new();
         let mut tiles = Vec::new();
         for x in xs {
-            let id = TileId(x, 66);
+            let id = TileId(x, y);
             let raw: serde_json::Value =
-                serde_json::from_slice(&ready(files.read(&format!("tiles/{x}_66.json"))).unwrap())
+                serde_json::from_slice(&ready(files.read(&format!("tiles/{x}_{y}.json"))).unwrap())
                     .unwrap();
             edges
                 .extend(serde_json::from_value::<Vec<RawStreetEdge>>(raw["walk"].clone()).unwrap());
@@ -94,6 +98,21 @@ impl Environment for WalkStrip {
         _: &mut dyn FnMut(Obstruction),
     ) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn ohrada_track_continues_across_the_tile_edge() {
+    let (env, _, _) = WalkStrip::from_row([70], 65);
+    // A walker on Hartigova was on the south side of the tile edge
+    // while the centre of the adjacent track continued just north.
+    for [x, y] in [[241.259517, 3429.138896], [243.159889, 3429.850917]] {
+        let t = env.tram_track(x, y, 0).expect("rail across the seam");
+        assert!((1.45..1.65).contains(&t.side), "{t:?}");
+        assert!(t.along[0] > 0.94 && t.along[1] > 0.25);
+        assert!(env.track(x, y));
+        assert!(env.tram_track(x, y, 1).is_none());
     }
 }
 

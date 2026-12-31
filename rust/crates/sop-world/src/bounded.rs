@@ -502,7 +502,7 @@ impl World {
         let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
         let lane_cells = match tiles.as_slice() {
             [tile] => tile.metadata.rails.as_deref().and_then(|rails|
-                crate::static_tram::LaneCells::new(tile.metadata.r#box, rails)),
+                crate::static_tram::LaneCells::new(tile.metadata.r#box, rails, &tile.metadata.nearby_trams)),
             _ => None,
         };
         let mut world = Self {
@@ -2635,10 +2635,7 @@ impl sop_core::play::Ground for World {
             let [a, b, c, d] = t.metadata.r#box;
             x >= a && x < c && y >= b && y < d
         })?;
-        let rails = tile.metadata.rails.as_ref()?;
-        let (_, track) = rails.iter()
-            .filter_map(|r| r.track(x, y))
-            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let track = tile.metadata.tram_axis(x, y)?;
         (self.tram_level(x, y).unwrap_or(0) == level).then_some(track)
     }
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
@@ -2649,8 +2646,7 @@ impl sop_core::play::Ground for World {
             let [a,b,c,d]=t.metadata.r#box;
             x>=a && x<c && y>=b && y<d
         }) else {return false};
-        let m=&tile.metadata;
-        if !m.rails.as_ref().is_some_and(|rails|rails.iter().any(|r|r.crosses_lane(x,y,along))){
+        if !tile.metadata.crosses_tram(x, y, along) {
             return false;
         }
         // Only elevated/underground rails need a separate deck record.

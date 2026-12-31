@@ -35,6 +35,31 @@ pub(crate) fn gravel(roads: &std::collections::BTreeMap<String, Vec<Polygon>>) -
 }
 const CROSSING_RADIUS: f64 = 1.65;
 
+// The portion beyond a tile cut is stored in the neighbour. The
+// native survey also ships its first ten metres with the owning tile,
+// so a walker just inside the boundary need not wait for streaming.
+fn tram_lines<'a>(rails: &'a [Rail], nearby: &'a [Vec<[f64; 2]>]) -> impl Iterator<Item = &'a [[f64; 2]]> {
+    rails.iter().filter(|r| r.kind == "tram").map(|r| r.pts.as_slice())
+        .chain(nearby.iter().map(Vec::as_slice))
+}
+
+impl crate::TileMetadata {
+    fn tram_lines_at(&self, x: f64, y: f64) -> impl Iterator<Item = &[[f64; 2]]> {
+        let [a, b, u, v] = self.r#box;
+        let edge = (x - a).min(u - x).min(y - b).min(v - y);
+        let nearby = if edge <= CROSSING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
+        tram_lines(self.rails.as_deref().unwrap_or_default(), nearby)
+    }
+
+    pub(crate) fn tram_axis(&self, x: f64, y: f64) -> Option<sop_core::play::TramTrack> {
+        Rail::track(self.tram_lines_at(x, y), x, y)
+    }
+
+    pub(crate) fn crosses_tram(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
+        self.tram_lines_at(x, y).any(|line| Rail::crosses(line, x, y, along))
+    }
+}
+
 /// Cheap rejection for the many points between road crossings. A
 /// streamed tile is immutable. Mark the *whole* expanded AABB used
 /// by crosses_lane, including both ends and the seam with a neighbour.
@@ -46,9 +71,9 @@ pub(crate) struct LaneCells {
 }
 
 impl LaneCells {
-    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail]) -> Option<Self> {
+    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail], nearby: &[Vec<[f64; 2]>]) -> Option<Self> {
         let [x, y, u, v] = bounds;
-        if rails.is_empty() || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
+        if (rails.is_empty() && nearby.is_empty()) || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
             return None;
         }
         let mut cells = Self {
@@ -56,8 +81,8 @@ impl LaneCells {
             scale: [32. / (u - x), 32. / (v - y)],
             rows: [0; 32],
         };
-        for rail in rails.iter().filter(|r| r.kind == "tram") {
-            for pair in rail.pts.windows(2) {
+        for line in tram_lines(rails, nearby) {
+            for pair in line.windows(2) {
                 let ([a, b], [c, d]) = (pair[0], pair[1]);
                 if ![a, b, c, d].iter().all(|n| n.is_finite()) {
                     return None;
@@ -89,21 +114,26 @@ impl Rail {
     /// Keep a road junction clear of queues. Cars following a shared
     /// tram lane are ordinary longitudinal traffic, including on bends.
     pub fn crosses_lane(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
-        self.kind == "tram" && self.pts.windows(2).any(|p| {
-            Self::project(p, x, y, Some(along)).is_some()
-        })
+        self.kind == "tram" && Self::crosses(&self.pts, x, y, along)
     }
 
-    pub(crate) fn track(&self, x: f64, y: f64) -> Option<(f64, sop_core::play::TramTrack)> {
-        if self.kind != "tram" { return None; }
-        let (distance, [dx, dy], side) = self.pts.windows(2)
+    fn crosses(pts: &[[f64; 2]], x: f64, y: f64, along: [f64; 2]) -> bool {
+        pts.windows(2).any(|p| Self::project(p, x, y, Some(along)).is_some())
+    }
+
+    fn track<'a>(
+        lines: impl Iterator<Item = &'a [[f64; 2]]>,
+        x: f64,
+        y: f64,
+    ) -> Option<sop_core::play::TramTrack> {
+        let (_, [dx, dy], side) = lines.flat_map(|p| p.windows(2))
             .filter_map(|p| Self::project(p, x, y, None))
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         let inv = (dx * dx + dy * dy).sqrt().recip();
-        Some((distance, sop_core::play::TramTrack {
+        Some(sop_core::play::TramTrack {
             along: [dx * inv, dy * inv],
             side: side * inv,
-        }))
+        })
     }
 
     // Use the same band, inclusive endpoints and degenerate segment

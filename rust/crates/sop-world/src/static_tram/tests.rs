@@ -10,7 +10,7 @@ fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
         track([-375., 2600.], [-375., 2700.]),
         track([-450., 2670.], [-240., 2670.]),
     ];
-    let cells = LaneCells::new(bounds, &rails).unwrap();
+    let cells = LaneCells::new(bounds, &rails, &[]).unwrap();
     let mut skipped = 0;
     for i in 0..=512 {
         for j in 0..=512 {
@@ -38,21 +38,22 @@ fn pedestrians_and_drivers_use_the_same_band_and_local_axis() {
         kind: "tram".into(),
         pts: vec![[0., 0.], [0., 0.], [8., 0.], [8., 10.]],
     };
+    let track_at = |r: &Rail, x, y| Rail::track(tram_lines(std::slice::from_ref(r), &[]), x, y);
     for (x, y, along, side) in [
         (2., -CROSSING_RADIUS, [1., 0.], CROSSING_RADIUS),
         (4., 1., [1., 0.], -1.),
         (7.5, 0.75, [0., 1.], -0.5),
         (9., 7., [0., 1.], 1.),
     ] {
-        let (_, track) = rail.track(x, y).unwrap();
+        let track = track_at(&rail, x, y).unwrap();
         assert_eq!(track.along, along);
         assert_eq!(track.side, side);
         assert!(rail.crosses_lane(x, y, [along[1], -along[0]]));
     }
-    assert!(rail.track(1., CROSSING_RADIUS + 0.01).is_none());
-    assert!(rail.track(-2., 0.).is_none());
+    assert!(track_at(&rail, 1., CROSSING_RADIUS + 0.01).is_none());
+    assert!(track_at(&rail, -2., 0.).is_none());
     rail.kind = "rail".into();
-    assert!(rail.track(2., 0.).is_none());
+    assert!(track_at(&rail, 2., 0.).is_none());
 }
 
 #[test]
