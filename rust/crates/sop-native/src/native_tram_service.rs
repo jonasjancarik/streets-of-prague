@@ -493,10 +493,11 @@ impl State {
             let actor = self.service.actor(body.key.id()).expect("just frozen tram");
             let front = self.service.front(actor);
             let speed = if actor.ghost > 0. { 0. } else { actor.speed };
-            Course::new(body.heights[2], speed, |d| {
+            let course = Course::new(body.heights[2], speed, |d| {
                 let p = self.service.path_at(actor, front + d);
                 [p.x, p.y]
-            })
+            });
+            (course, body.heights)
         });
         #[cfg(feature = "rapier-physics")]
         { traffic.tram_return = self.returning_driver(); }

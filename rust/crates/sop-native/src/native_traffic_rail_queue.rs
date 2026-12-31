@@ -143,9 +143,16 @@ mod tests {
         traffic.set_tram_courses(|i| {
             assert_eq!(seen, i);
             seen += 1;
-            Course::new(None, 5., |d| [d, 1.])
+            let heights = [Some(19.52), None, Some(19.38 + i as f64)];
+            (Course::new(heights[2], 5., |d| [d, 1.]), heights)
         });
         assert_eq!(seen, MAX_TRAMS);
+        for (i, tram) in traffic.tram_obstacles.chunks_exact(21).enumerate() {
+            assert!(tram[..7].iter().all(|v| v.z == Some(19.52)));
+            assert!(tram[7..14].iter().all(|v| v.z.is_none()));
+            assert!(tram[14..].iter().all(|v| v.z == Some(19.38 + i as f64)));
+        }
+        assert!(full.iter().all(|v| v.z.is_none()));
         assert!(traffic.set_trams(&full[..20], &ride).is_err());
         assert_eq!(traffic.tram_courses.len(), MAX_TRAMS);
         assert_eq!(traffic.tram_obstacles.len(), full.len());
@@ -153,9 +160,10 @@ mod tests {
         assert!(traffic.tram_courses.is_empty());
         traffic.set_tram_courses(|i| {
             assert_eq!(i, 0);
-            Course::new(None, 0., |d| [d, 1.])
+            (Course::new(None, 0., |d| [d, 1.]), [None; 3])
         });
         assert_eq!(traffic.tram_courses.len(), 1);
+        assert!(traffic.tram_obstacles.iter().all(|v| v.z.is_none()));
         traffic.set_trams(&[], &ride).unwrap();
         traffic.set_tram_courses(|_| panic!("no stale courses"));
         assert!(traffic.tram_courses.is_empty());

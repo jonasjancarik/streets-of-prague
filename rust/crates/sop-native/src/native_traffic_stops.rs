@@ -35,7 +35,7 @@ fn queue(
         emit(Obstacle {
             x: l.x + fx * s + fy * mid,
             y: l.y + fy * s - fx * mid,
-            z: None,
+            z: t.z,
             r,
             vx: 0.,
             vy: 0.,
@@ -95,6 +95,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(seen.len(), 11);
+        assert!(seen.iter().all(|v| v.z.is_none()));
+        let mut raised = body;
+        raised[10].z = Some(19.45);
+        let mut elevated = Vec::new();
+        queue(&l, &raised, |o| {
+            elevated.push(o);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(elevated.len(), seen.len());
+        assert!(elevated.iter().all(|v| v.z == Some(19.45)));
         assert_eq!([seen[0].x, seen[0].y, seen[0].r], [-0.8, -2.5, 1.]);
         let other = TramStopLane { y: 3., ..l };
         queue(&other, &body, |_| panic!("other track")).unwrap();
