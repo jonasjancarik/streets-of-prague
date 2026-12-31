@@ -139,7 +139,23 @@ impl Crossing {
             }
             probe += 0.5;
         }
-        let exit = far + length + 1.5;
+        // A queue can leave room to get the tail over the rail but
+        // force the driver to stop half way around the corner. On a
+        // sharp exit, require room for the whole body to line up with
+        // the departure lane before the first stopped car.
+        let space = length + 1.5;
+        if let (Some(a), Some(b)) = (at(far), at(far + space)) {
+            let aligned = |p: Lane| {
+                p.tangent[0] * b.tangent[0] + p.tangent[1] * b.tangent[1]
+            };
+            if aligned(a) < std::f64::consts::FRAC_1_SQRT_2 {
+                let end = far + space;
+                while far < end && at(far).is_some_and(|p| aligned(p) < 0.96) {
+                    far = (far + 0.5).min(end);
+                }
+            }
+        }
+        let exit = far + space;
         let [fx, fy] = at(0.)?.tangent;
         let left_turn = at(exit).and_then(|p| {
             (fx * p.tangent[1] - fy * p.tangent[0] > 0.5).then_some([fx, fy])

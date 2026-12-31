@@ -3449,6 +3449,109 @@ fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
 }
 
 #[test]
+fn actual_hartigova_suv_leaves_the_tracks_clear_behind_a_standing_queue() {
+    // The recorded queue, one closer to the corner, and an open exit
+    // with room for this SUV behind the same stationary car.
+    for wet in [0., 1.] {
+        for handoff in [0, 150, 240, 290, 345, 390, 425, 460] {
+            hartigova_queue(handoff, wet, 0.);
+            if handoff == 0 || handoff == 345 {
+                hartigova_queue(handoff, wet, 3.);
+                hartigova_queue(handoff, wet, -8.);
+            }
+        }
+    }
+}
+
+fn hartigova_queue(handoff: usize, wet: f64, setback: f64) {
+    use sop_core::traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind, SpawnKind};
+    let mut draws = [0.35, 0.39, 0.3].into_iter();
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        spawn_with_neighbours(TileId(71, 66), &[TileId(72, 66)], "11570619131>21673418>0",
+            SpawnKind::Explicit("suv".into()), &mut || draws.next().unwrap_or(0.96), true);
+    let world = world.as_ref();
+    let route = traffic.agents()[0].route();
+    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "21673418>25973398>0");
+    assert_eq!(route.legs()[4].edge().unwrap().raw().id, "25973398>29527233>0");
+
+    // Westbound Mini behind a taxi stopped by a fallen sign. The SUV
+    // turns left from Na Vápence. Its heading is still nearly transverse
+    // to the queue when its route preview reaches the Mini's rear.
+    let key = CarKey((7 << 32) + 14);
+    let h = -2.88158_f64;
+    let (s, f) = h.sin_cos();
+    let queue = [ExternalCar { key, mode: CarMode::Traffic, h, length: 3.6,
+        working: false, bin_round: false }];
+    let circles = [-0.955, 0., 0.955].map(|d| Obstacle {
+        x: 671.2594 + (d - setback) * f, y: 3560.0965 + (d - setback) * s,
+        z: Some(79.15), vx: 0., vy: 0., r: 0.845,
+        kind: ObstacleKind::Car, car_key: Some(key), piece_key: None,
+    });
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let mut held = 0;
+    let mut queue_gap = f64::INFINITY;
+    let mut rail_gap = f64::INFINITY;
+    for frame in 0..2000 {
+        traffic.track_support(world).unwrap();
+        let physical = frame >= handoff;
+        if physical {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        let stopped = frame < 1100;
+        update_with_queue(&mut traffic, &graph, world, &mut || 0.96,
+            if stopped { &circles } else { &[] }, &queue, physical);
+        let c = &traffic.agents()[0].vehicle().car;
+        assert_eq!(c.damage, 0.);
+        if stopped {
+            let dim = c.dimensions();
+            let (s, f) = c.h.sin_cos();
+            for p in &circles {
+                let (dx, dy) = (p.x - c.x, p.y - c.y);
+                let u = (dx * f + dy * s).abs() - dim.length * 0.5;
+                let v = (dy * f - dx * s).abs() - dim.width * 0.5;
+                queue_gap = queue_gap.min(u.max(0.).hypot(v.max(0.)) - p.r);
+            }
+            if frame >= 950 {
+                held += usize::from(c.speed() < 0.3);
+                // Sweep a 15T section past the waiting SUV on both
+                // service tracks using the actual bogie positions.
+                for part in [
+                    (675.70088, 3552.42692, 0.19983),
+                    (677.66019, 3552.82375, 0.18266),
+                    (679.62249, 3553.20586, 0.16978),
+                    (681.59373, 3553.54378, 0.16978),
+                    (683.56498, 3553.88171, 0.16978),
+                    (681.49853, 3557.1319, -2.976),
+                    (679.52853, 3556.7882, -2.97192),
+                    (677.56348, 3556.41818, -2.96019),
+                    (675.59844, 3556.04816, -2.94846),
+                    (673.63339, 3555.67815, -2.93673),
+                ] {
+                    rail_gap = rail_gap.min(gap_to_section(c, part));
+                }
+            }
+            if frame == 1099 {
+                assert_eq!(held, 150, "handoff={handoff} wet={wet} setback={setback}");
+                assert!(rail_gap > 1., "fouled the running line by the depot, gap={rail_gap}");
+                assert!(queue_gap > 1., "crowded the back of the Mini, gap={queue_gap}");
+                if setback >= 0. {
+                    assert!(c.y < 3547., "entered with a blocked exit at {},{}", c.x, c.y);
+                } else {
+                    assert!(c.x < 671., "passed up a clear exit at {},{}", c.x, c.y);
+                }
+            }
+        } else if c.x < 662. {
+            assert!(c.speed() > 2.);
+            return;
+        }
+    }
+    let c = &traffic.agents()[0].vehicle().car;
+    panic!("still blocked at {},{} handoff={handoff} wet={wet}", c.x, c.y);
+}
+
+#[test]
 fn actual_hartigova_truck_avoids_a_tight_turn_at_the_end_of_the_median() {
     use sop_core::traffic::SpawnKind;
     // The short two-way link across the median has only a tight
