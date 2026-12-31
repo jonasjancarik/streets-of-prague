@@ -410,15 +410,18 @@ impl State {
                     pull_aside: None,
                 }
             };
-            let available = |lane: Corridor, delay: f64| {
-                let lane = lane
+            let crossing = |lane: Corridor| {
+                lane
                     .crossing(
                         self.service
                             .lines()
                             .iter()
                             .map(|line| line.points.as_slice()),
                     )?
-                    .paved_exit(world)?;
+                    .paved_exit(world)
+            };
+            let available = |lane: Corridor, delay: f64| {
+                let lane = crossing(lane)?;
                 (!self.approaching(lane, height, delay) && !nearby.straight_blocked(vehicle, lane, 0.))
                     .then_some(lane)
             };
@@ -455,6 +458,40 @@ impl State {
                         request.turn = Some((peer.id(), turn));
                         request.crossing = Some(strip);
                         break;
+                    }
+                }
+                // If a side impact pins the driver across the rails,
+                // the other driver may have the only way out. Give them
+                // the existing single clearance request for a short,
+                // independently checked reverse. Reassess the crossing
+                // from rest when their manoeuvre ends.
+                if request.crossing.is_none() && elapsed >= TURN_DELAY
+                    && let Some(exit) = crossing(Corridor::new(c))
+                {
+                    for other in nearby.peers.iter().flatten() {
+                        let peer = other.vehicle;
+                        let car = &peer.car;
+                        if peer.id() == id || other.intent.is_some() || !eligible(peer)
+                            || car.dimensions().length > 6. || car.speed() > 0.15
+                            || car.w.abs() > 0.05 || !exit.car(0., car)
+                        {
+                            continue;
+                        }
+                        let Some(back) = crossing(Corridor::backing(car)) else { continue };
+                        let Some(z) = peer.support.height else { continue };
+                        if (z - height).abs() > 1.4 || !back.opens_exit(car, c, exit)
+                            || self.approaching(back, z, 0.)
+                            || self.approaching(exit, height, back.distance() / back.crawl_speed())
+                            || nearby.obstructed(id, exit, 0., Some(peer.id()))
+                            || nearby.straight_blocked(peer, back, 0.)
+                        {
+                            continue;
+                        }
+                        request.driver = peer.id();
+                        request.crossing = Some(back);
+                        next.next_scan = step + 1;
+                        next.request = Some(request);
+                        return (next, None);
                     }
                 }
                 if request.crossing.is_none() && elapsed >= TURN_DELAY

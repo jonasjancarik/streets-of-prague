@@ -55,6 +55,20 @@ impl Corridor {
                     && now.c * x + now.s * y <= -0.5
             })
     }
+
+    /// A second seated driver may back out of a side impact to free
+    /// the first driver's exit. Use the same margin as the live obstacle
+    /// check. Without room to separate both bodies, neither moves.
+    pub fn opens_exit(self, car: &Car, blocked: &Car, exit: Self) -> bool {
+        if self.end <= 0. || self.end > self.half || !self.backs_away_from(car, blocked)
+            || exit.reversing() || !exit.car(0., car)
+        {
+            return false;
+        }
+        let d = car.dimensions();
+        let size = exit.project(car.h.cos(), car.h.sin(), d.length * 0.5, d.width * 0.5);
+        !exit.blocked(0., self.at(self.end, 0.), [0.; 2], size)
+    }
 }
 
 /// Two stopped cars can be abreast after a glancing impact. Their

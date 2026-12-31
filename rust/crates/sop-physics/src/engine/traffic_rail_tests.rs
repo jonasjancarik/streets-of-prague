@@ -949,27 +949,134 @@ fn actual_spojovaci_estate_backs_clear_of_the_side_of_a_stopped_bus() {
         // The car is facing the tracks after reversing. A forward
         // crossing query would therefore still find them ahead. Test
         // the actual resting rectangle against both tracks instead.
-        let body = Corridor::new(c);
-        let dims = c.dimensions();
-        let mut gap = f64::INFINITY;
-        for rail in tracks {
-            for pair in rail.windows(2) {
-                let [x, y] = pair[0];
-                let (dx, dy) = (pair[1][0] - x, pair[1][1] - y);
-                let n = (dx.hypot(dy) * 20.).ceil() as i32;
-                for i in 0..=n {
-                    let t = f64::from(i) / f64::from(n);
-                    let [u, v] = body.local(x + t * dx, y + t * dy);
-                    let du = (u.abs() - dims.length * 0.5).max(0.);
-                    let dv = (v.abs() - dims.width * 0.5).max(0.);
-                    gap = gap.min(du.hypot(dv));
-                }
-            }
-        }
-        // At most 2.5 cm from a sample to the closest point on a rail.
+        let gap = rail_gap(c, &tracks);
         eprintln!("Spojovaci estate wet={wet}, rail gap {gap:.3} m");
         assert!(gap >= sop_core::traffic::rail_crossing::RAIL_MARGIN + 0.025);
         assert_eq!((c.damage, bus.damage), (2., 1.));
+    }
+}
+
+// Sample the measured rectangle at most 2.5 cm from the closest
+// point on each rail segment.
+fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
+    use sop_core::traffic::rail_crossing::Corridor;
+    let body = Corridor::new(c);
+    let dims = c.dimensions();
+    let mut gap = f64::INFINITY;
+    for rail in tracks {
+        for pair in rail.windows(2) {
+            let [x, y] = pair[0];
+            let (dx, dy) = (pair[1][0] - x, pair[1][1] - y);
+            let n = (dx.hypot(dy) * 20.).ceil() as i32;
+            for i in 0..=n {
+                let t = f64::from(i) / f64::from(n);
+                let [u, v] = body.local(x + t * dx, y + t * dy);
+                let du = (u.abs() - dims.length * 0.5).max(0.);
+                let dv = (v.abs() - dims.width * 0.5).max(0.);
+                gap = gap.min(du.hypot(dv));
+            }
+        }
+    }
+    gap
+}
+
+#[test]
+fn actual_kinskych_van_gives_the_suv_room_to_clear_the_rails() {
+    use sop_core::{
+        driving::Car,
+        traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::{Corridor, RAIL_MARGIN}},
+        vehicle::{FourWheelClass, RoadConditions, profile},
+    };
+    let tracks: [&[[f64; 2]]; 3] = [
+        &[[-4399.59, 2110.69], [-4398.95, 2116.86], [-4397.49, 2124.19], [-4395.1, 2131.79], [-4393.6, 2135.45]],
+        &[[-4399.36, 2113.59], [-4398.43, 2119.95], [-4396.87, 2126.45], [-4395.1, 2131.79], [-4391.84, 2139.12]],
+        &[[-4396.94, 2135.98], [-4398.63, 2131.64], [-4400.38, 2126.01], [-4401.48, 2121.32], [-4402.7, 2112.5]],
+    ];
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(51, 60), "338798772>338798773>0", "suv", 0.6);
+        let world = world.as_ref();
+        let edge = graph.edges().iter().find(|e| e.raw().id == "3896663849>12439698422>0").unwrap();
+        let sampler = SpawnSampler::new(
+            &graph, vec![edge.clone()], SpawnKind::Explicit("smallvan".into()),
+        ).unwrap();
+        let SpawnOutcome::Spawned(other) = traffic.spawn(
+            &graph, &sampler, &mut || 0.38, &mut |_, _, _| true, &mut |_| true,
+        ).unwrap() else { panic!("second driver") };
+        // Both cars have already come to rest after the impact.
+        for (id, x, y, h, damage) in [
+            (actor, -4396.24577388, 2126.43919042, -0.15321534, 3.),
+            (other, -4394.11323871, 2122.85511163, 1.75063485, 2.),
+        ] {
+            let c = &mut traffic.vehicle_mut(id).unwrap().car;
+            (c.x, c.y, c.h, c.damage) = (x, y, h, damage);
+            (c.vx, c.vy, c.w) = (0., 0., 0.);
+        }
+        let bus = Car::from_profile(
+            profile(FourWheelClass::Bus, None).unwrap(), -4407.86, 2127.48, 0.09,
+        ).unwrap();
+        let lane = |c: &Car| Corridor::new(c).crossing(tracks).unwrap().paved_exit(world).unwrap();
+        let reverse = |c: &Car| Corridor::backing(c).crossing(tracks).unwrap().paved_exit(world).unwrap();
+        let brake = |v: &Car| MotionIntent {
+            heading: v.h, target: [v.x, v.y], speed: 0., braking: true,
+        };
+        let road = RoadConditions { wet, ..Default::default() };
+        let mut path = None;
+        let mut exit = None;
+        let mut resting = 0;
+        for i in 0..1100 {
+            traffic.track_support(world).unwrap();
+            let suv = &traffic.agents()[0].vehicle().car;
+            let van = &traffic.agents()[1].vehicle().car;
+            let mut first = brake(suv);
+            let mut second = brake(van);
+            if i == 120 {
+                let back = reverse(van);
+                assert!(reverse(suv).car(0., &bus));
+                assert!(lane(suv).car(0., van));
+                assert!(back.opens_exit(van, suv, lane(suv)));
+                assert!(!back.opens_exit(van, suv, reverse(suv)));
+                path = Some(back);
+            }
+            if let Some(back) = path {
+                let u = back.local(van.x, van.y)[0];
+                if let Some(rev) = back.pedal(van.x, van.y, van.h) {
+                    assert!(back.paved(world, u) && !back.car(u, &bus));
+                    assert!(!back.car(u, suv) || back.backs_away_from(van, suv));
+                    second = rev;
+                } else {
+                    assert!(u >= back.distance());
+                    resting += 1;
+                    if resting == 120 {
+                        exit = Some(lane(suv));
+                        path = None;
+                        resting = 0;
+                    }
+                }
+            } else if let Some(forward) = exit {
+                let u = forward.local(suv.x, suv.y)[0];
+                if let Some(request) = forward.pedal(suv.x, suv.y, suv.h) {
+                    assert!(forward.paved(world, u) && !forward.car(u, &bus) && !forward.car(u, van));
+                    first = request;
+                } else {
+                    assert!(u >= forward.distance());
+                    resting += 1;
+                    if resting == 120 { break; }
+                }
+            }
+            let requests = [
+                (actor, Some(driver::Intent::Traffic(first))),
+                (other, Some(driver::Intent::Traffic(second))),
+            ];
+            step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+        }
+        let suv = &traffic.agents()[0].vehicle().car;
+        let van = &traffic.agents()[1].vehicle().car;
+        assert!(resting >= 120 && suv.speed() < 0.08 && van.speed() < 0.08);
+        let gap = rail_gap(suv, &tracks).min(rail_gap(van, &tracks));
+        eprintln!("Kinskych wet={wet}, rail gap {gap:.3} m");
+        assert!(gap >= RAIL_MARGIN + 0.025);
+        assert_eq!((suv.damage, van.damage), (3., 2.));
     }
 }
 
