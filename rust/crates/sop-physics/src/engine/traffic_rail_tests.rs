@@ -905,6 +905,74 @@ fn ae_opletalova(wet: f64, limit: f64, holds: &[f64]) {
     panic!("AE did not finish turning into Opletalova");
 }
 
+// The last sample of the connector used to point back up the ramp.
+// A rear axle arriving just outside the end circle kept aiming 24 m
+// behind the moving bus and drove over both tracks at Motol.
+#[test]
+fn actual_motol_ramp_bus_turns_right_before_the_tracks() {
+    for wet in [0., 1.] {
+        for takeover in [936., 930., 929., 928., 925.] {
+            motol_ramp(takeover, wet);
+        }
+    }
+}
+
+fn motol_ramp(takeover: f64, wet: f64) {
+    let mut lower = None;
+    let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
+        TileId(31, 56), "174", "Šafránecká", |graph, line| {
+            let raw: serde_json::Value = serde_json::from_slice(
+                &ready(bus_files().read("tiles/31_55.json")).unwrap(),
+            ).unwrap();
+            lower = Some(graph.add_batch(serde_json::from_value(raw["drive"].clone()).unwrap()).unwrap());
+            let starts = Starts::prepare(graph, std::slice::from_ref(&line), graph.edges()).unwrap();
+            let start = starts.at(graph, line, 1913., 1914., &mut |_, _| true).unwrap().unwrap();
+            assert_eq!(start.edge.raw().id, "12296602705>1616804808>0");
+            start
+        },
+    );
+    let south = install_neighbour(&mut scene, TileId(31, 55));
+    let world = &TwoTiles(&world, &south);
+    let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+    (c.vx, c.vy) = (9. * c.h.cos(), 9. * c.h.sin());
+    let input = actors::Inputs::default();
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut physical = false;
+    let mut closest = f64::INFINITY;
+    for frame in 0..1200 {
+        traffic.track_support(world).unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        physical |= c.y < takeover;
+        if physical {
+            // Project the whole body on the normal of the nearer track.
+            let (dx, dy) = (75.05_f64, 3.95_f64);
+            let d = c.dimensions();
+            let (s, f) = c.h.sin_cos();
+            let side = (c.y - 902.49) * dx - (c.x + 9315.5) * dy;
+            let reach = 0.5 * (d.length * (s * dx - f * dy).abs()
+                + d.width * (f * dx + s * dy).abs());
+            closest = closest.min((side - reach) / dx.hypot(dy));
+            assert_eq!(c.damage, 0.);
+            if c.x < -9355. {
+                eprintln!("Motol {takeover} wet {wet} passed after {frame} steps, gap {closest:.3}");
+                assert!(closest > 1.65, "track clearance {closest}");
+                assert_eq!(a.route().head().raw().id, "1616804700>21712141>0");
+                assert!(c.external_motion.is_some());
+                return;
+            }
+            let intent = a.motion_intent();
+            step_driver_on(&mut scene, &mut traffic, bus, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(
+            &mut traffic, &graph, physical.then_some(bus), world, &mut || 0.5, None,
+        );
+    }
+    panic!("Motol ramp handoff {takeover} wet {wet} clearance {closest}");
+}
+
 #[test]
 fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
     use sop_core::traffic::rail_crossing::left_turn;

@@ -195,7 +195,7 @@ fn bus_approach(
 
 fn bus_on_lane(
     id: TileId, reference: &str, first_stop: &str,
-    start: impl FnOnce(&DriveGraph, Arc<sop_core::buses::Line>) -> sop_core::buses::Start,
+    start: impl FnOnce(&mut DriveGraph, Arc<sop_core::buses::Line>) -> sop_core::buses::Start,
 ) -> BusApproach {
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -221,7 +221,7 @@ fn bus_on_lane(
         })
         .expect("missing bus service")
         .clone();
-    let start = start(&graph, line);
+    let start = start(&mut graph, line);
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()

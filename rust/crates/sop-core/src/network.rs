@@ -494,8 +494,12 @@ fn rounded_corner(a: PathPoint, b: PathPoint) -> [Point; 9] {
         mid
     } else {
         let t = ((b.x - a.x) * db[1] - (b.y - a.y) * db[0]) / den;
+        // The intersection must also lie behind the exit along its
+        // tangent. Otherwise the last part of the curve doubles back
+        // and a vehicle can pass the exit while still aimed at the bend.
+        let u = (da[0] * (b.y - a.y) - da[1] * (b.x - a.x)) / den;
         let gap = distance(b.x - a.x, b.y - a.y);
-        if t < 0. || t > gap * 1.5 {
+        if t < 0. || u < 0. || t > gap * 1.5 {
             mid
         } else {
             [a.x + da[0] * t, a.y + da[1] * t]

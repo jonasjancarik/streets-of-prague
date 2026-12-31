@@ -80,6 +80,26 @@ fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
 }
 
 #[test]
+fn the_motol_ramp_does_not_double_back_at_either_end() {
+    // At a shallow junction the tangent intersection lies six metres
+    // beyond the exit. Check forward progress in both directions.
+    let a = PathPoint { x: -9325.533, y: 953.579, ang: -1.449 };
+    let b = PathPoint { x: -9320.875, y: 932.147, ang: -1.793 };
+    let back = |p: PathPoint| PathPoint { ang: p.ang + std::f64::consts::PI, ..p };
+    for (from, to) in [(a, b), (back(b), back(a))] {
+        let path = junction_curve(from, to).unwrap();
+        assert_eq!(path.pts()[0], [from.x, from.y]);
+        assert_eq!(path.pts()[8], [to.x, to.y]);
+        for w in path.pts().windows(2) {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            for h in [from.ang, to.ang] {
+                assert!(dx * h.cos() + dy * h.sin() > 0., "backwards segment {w:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sharp_connectors_mirror_and_do_not_displace_a_wider_bus_exit() {
     let a = PathPoint { x: 0., y: 0., ang: 0. };
     let bend = |side: f64, angle: f64| {
