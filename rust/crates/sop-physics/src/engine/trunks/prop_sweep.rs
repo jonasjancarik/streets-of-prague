@@ -1,11 +1,31 @@
-//! Refine a remote speed contribution only when it would refuse the step.
+//! Refine rotation radius and remote speed only when a step would be refused.
 //! Follow overlapping full sweeps, including chains through stopped vehicles.
 //! Keep one conservative speed for the union of ALL detached props.
 
 use super::{BodyRow, BodyScratch, DT, Error};
 
-pub(super) fn margin(velocity: f64, omega: f64, speed: f64) -> f64 {
-    (velocity + omega * 2. + speed * 2.5) * DT + 0.25
+/// Return the full sweep and the part due to this prop alone. Before
+/// refusing a step, bound the speed of every corner by its actual maximum
+/// distance from the rotation centre. A small bin spinning at the solver
+/// limit cannot reach as far as the generic two-metre lever would imply.
+/// The linear velocity, contact-speed allowance and work limits stay intact.
+pub(super) fn margins(
+    velocity: f64,
+    omega: f64,
+    speed: f64,
+    cuboid_radius: impl FnOnce() -> Option<f64>,
+) -> (f64, f64) {
+    let estimate = |radius| {
+        let own = velocity + omega * radius;
+        ((own + speed * 2.5) * DT + 0.25, own * DT + 0.25)
+    };
+    let wide = estimate(2.);
+    if wide.0 > 5. && wide.0.is_finite() && omega > 0. {
+        if let Some(radius) = cuboid_radius().filter(|r| (0.0..2.0).contains(r)) {
+            return estimate(radius);
+        }
+    }
+    wide
 }
 
 fn charge(work: &mut usize, amount: usize) -> Result<(), Error> {
@@ -76,6 +96,30 @@ mod tests {
     use super::super::Bounds;
     use super::*;
     use glam::DVec3;
+
+    fn margin(v: f64, omega: f64, speed: f64) -> f64 {
+        margins(v, omega, speed, || None).0
+    }
+
+    #[test]
+    fn jindrisska_bin_uses_its_own_swept_radius_before_refusing_the_step() {
+        let model = sop_world::models::furniture_bins::PreparedBins::prepare().unwrap();
+        let assets = super::super::super::bins::Assets::prepare(std::sync::Arc::new(model)).unwrap();
+        let radius = DVec3::from_array(assets.half()).length();
+        let v = 211.6260907366571;
+        let omega = 47.1238898038469;
+        let speed = 10.42884513077922;
+        let wide = margin(v, omega, speed);
+        assert!((wide - 5.782433052854983).abs() < 1e-10);
+        let (extra, own) = margins(v, omega, speed, || Some(radius));
+        assert!(extra <= 5. && own > v * DT + 0.25, "{radius} {extra} {own}");
+        assert!((extra - own - speed * 2.5 * DT).abs() < 1e-10);
+        // Keep the entire box, including any offset from the rigid body's COM.
+        assert!(margins(v, omega, speed, || Some(radius + 0.9)).0 > 5.);
+        assert_eq!(margins(v, omega, speed, || Some(3.)).0, wide);
+        assert!(margins(290., omega, speed, || Some(radius)).1 > 5.);
+        assert_eq!(margins(1., omega, speed, || panic!()).0, margin(1., omega, speed));
+    }
 
     const FAST: f64 = 182.7096197519751;
     fn body(x: f64, radius: f64) -> Bounds {

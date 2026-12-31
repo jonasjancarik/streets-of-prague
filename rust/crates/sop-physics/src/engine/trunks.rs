@@ -1853,12 +1853,16 @@ impl Scene {
             let aabb = c.shape().compute_aabb(&at);
             let velocity = DVec3::from_array(self.backend.velocity(p.body)).length();
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
-            let extra = prop_sweep::margin(velocity, omega, speed);
+            let (extra, own) = prop_sweep::margins(velocity, omega, speed, || {
+                let half = c.shape().as_cuboid()?.half_extents;
+                let centre = self.backend.world.bodies[p.body.body].center_of_mass();
+                Some((at.translation - centre).length() + half.length())
+            });
             let area = Bounds {
                 min: DVec3::from_array(aabb.mins.to_array()),
                 max: DVec3::from_array(aabb.maxs.to_array()),
             };
-            Ok((area.expand(extra), extra, velocity, omega))
+            Ok((area.expand(extra), extra, own, velocity, omega))
         };
         // A speed alone cannot distinguish a hard impact from a body
         // falling out of the road scene. Preserve the offending pose and
@@ -1881,10 +1885,10 @@ impl Scene {
         let mut refine = false;
         for p in props.clone() {
             refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
-            let (area, extra, velocity, omega) = swept(p, primary_speed)?;
+            let (area, extra, own, velocity, omega) = swept(p, primary_speed)?;
             refusal.sweep(extra);
             if !extra.is_finite()
-                || extra > 5. && (original.is_some() || prop_sweep::margin(velocity, omega, 0.) > 5.)
+                || extra > 5. && (original.is_some() || own > 5.)
             {
                 refused_prop(p, extra, velocity, omega, primary_speed);
                 return Err(Error::Limit);
@@ -1900,7 +1904,7 @@ impl Scene {
                 .chain(ridden.iter().flatten().map(|p| p.vehicle.car.speed()));
             let speed = bodies.prop_contact_speed(cars, speeds, &mut work)?;
             for (i, p) in props.enumerate() {
-                let (area, extra, velocity, omega) = swept(p, speed)?;
+                let (area, extra, _, velocity, omega) = swept(p, speed)?;
                 if !extra.is_finite() || extra > 5. {
                     refused_prop(p, extra, velocity, omega, speed);
                     return Err(Error::Limit);
