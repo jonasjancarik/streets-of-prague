@@ -2254,10 +2254,9 @@ impl NativeTraffic {
         let returning = self.tram_return;
         let courses = &self.tram_courses;
         let mut rail_queue=|driver:&traffic::Agent, light|{
-            let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams)?;
+            let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams,courses)?;
             let gap = returning.and_then(|strip| rail_queue::return_gap(strip, driver));
-            let gate = entry::with_hold(gate, gap);
-            Ok(entry::with_hold(gate, left_turn::before_left(driver, courses, trams)))
+            Ok(entry::with_hold(gate, gap))
         };
         let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {
