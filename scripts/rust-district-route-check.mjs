@@ -1,6 +1,7 @@
 // Optional actual-Praha journey in the existing owned-car carrier. Inputs only.
 import assert from 'node:assert/strict';
 import {sourceGpuProfile} from './rust-first-person-check.mjs';
+import {checkCityResidency} from './rust-rapier-r2-local.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -48,8 +49,8 @@ function cacheBill(s){
  const c=s.streaming,a=s.physics?.io?.cpu_admission,p=s.physics?.scene;
  assert(c&&a&&p&&a.limit_bytes>0&&a.gpu_limit_bytes>0,'actual Cache/Scene capacity not reported');
  const profile=sourceGpuProfile(a);
- assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual Cache invoice exceeded its capacity');
- assert(c.wanted<=49&&c.pending_jobs<=2&&p.chunks<=p.chunk_limit&&p.shape_reservation_bytes<=p.shape_limit_bytes&&!p.fault,'unbounded or faulted actual Scene');
+ checkCityResidency(c,a);
+ assert(p.chunks<=p.chunk_limit&&p.shape_reservation_bytes<=p.shape_limit_bytes&&!p.fault,'unbounded or faulted actual Scene');
  return{cpu:c.cpu_bytes,gpu:c.gpu_bytes,external_gpu:c.external_gpu_bytes,cpu_limit:a.limit_bytes,gpu_limit:a.gpu_limit_bytes,source_gpu_profile:profile.tag,source_gpu_limit:profile.bytes,wanted:c.wanted,pending_jobs:c.pending_jobs,required_missing:c.required_missing,chunks:p.chunks,shapes:p.shape_reservation_bytes,shape_limit:p.shape_limit_bytes};
 }
 export function converged(s){const r=s.physics.io.cpu_admission.required_render_gpu;return s.streaming.required_missing===0&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&r?.ready===true&&r.current_packets_ready===true&&!r.scene_cpu_pending&&!r.unknown_packets;}

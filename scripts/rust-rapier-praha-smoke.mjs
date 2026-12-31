@@ -26,7 +26,7 @@ import {checkControlsHelp} from './rust-controls-help-check.mjs';
 import {checkStartScreen,selfTestStartPlaces} from './rust-start-screen-check.mjs';
 import {padStepper} from './rust-gamepad-check.mjs';
 import {requireFullStopMetadata,validateSpec,launcherPrepared,launcherArguments,launchStart,fileIdentity} from './rust-package-windows.mjs';
-import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {checkCityResidency,checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {sceneBudget} from './rust-physics-scene-budget.mjs';
 import {linkedNewStart,linkedStartArguments,startupStockPlan,checkStartupInputs,validateNewFoot} from './rust-startup-stock-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -623,7 +623,11 @@ export function validateProductPackets(s){
 function productFamilies(s,{ready=true}={}){
   validateProductPackets(s);
   for(const name of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air']){const row=s[name];assert.equal(row?.requested,true,'full product family not requested: '+name);assert(!row.error&&!row.gpu_error,'full product family fault: '+name+' '+JSON.stringify({error:row.error,gpu_error:row.gpu_error}));}
-  checkLocalR2(s,{ready});assert(!s.physics.r2_unsupported_trunk,'full product unsupported R2 trunk');sceneBudget(s.physics);const c=s.streaming,a=s.physics.io.cpu_admission;sourceGpuProfile(a);assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual full product Cache credit exceeded');assert(c.wanted<=49&&c.pending_jobs<=2&&Number.isSafeInteger(c.required_missing)&&c.required_missing>=0&&(!ready||c.required_missing===0),'full product required Cache closure');return s;
+  checkLocalR2(s,{ready});assert(!s.physics.r2_unsupported_trunk,'full product unsupported R2 trunk');sceneBudget(s.physics);
+  const c=s.streaming,a=s.physics.io.cpu_admission;
+  sourceGpuProfile(a);
+  checkCityResidency(c,a);
+  assert(Number.isSafeInteger(c.required_missing)&&c.required_missing>=0&&(!ready||c.required_missing===0),'full product required Cache closure');return s;
 }
 // Cold Status observations still validate every fault, family and resource
 // invariant. Readiness is an admission condition, never a successful tick.

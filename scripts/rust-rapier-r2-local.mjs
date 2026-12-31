@@ -24,20 +24,138 @@ export function shapeCredit(p){
 
 // Recompute from the adapter snapshot. Never trust a larger declared ceiling
 // or infer a dedicated pool from shared system memory.
+function elasticMemory({ram, local, shared, charged, max_mib, policy}) {
+  const M = 1024 ** 2, integer = n => Number.isSafeInteger(n) && n >= 0;
+  assert.equal(policy?.version, 3);
+  assert.equal(typeof shared, 'boolean');
+  assert(max_mib === null || max_mib === 2048);
+  assert(Array.isArray(charged) && charged.length === 2 && charged.every(integer));
+  const {caps_mib, mac_normal_pressure, windows_commit_bytes: commit} = policy;
+  assert.equal(typeof mac_normal_pressure, 'boolean');
+  const requested = policy.gpu_request_bytes;
+  if (requested !== undefined) {
+    assert(local === null && ram !== null && integer(requested) && requested > 0);
+    assert(integer(charged[1] + requested));
+  }
+  assert(commit === null || (integer(commit) && ram !== null && !mac_normal_pressure));
+  assert(Array.isArray(caps_mib) && caps_mib.length === 2 &&
+    caps_mib.every(n => n === null || (integer(n) && n > 0 && n < 2 ** (max_mib === null ? 44 : 12))));
+  const [cpuCap, gpuCap] = caps_mib.map(n => Math.min(n ?? Infinity, max_mib ?? Infinity) * M);
+  let cpu = Math.min(cpuCap, 2048 * M), gpu = Math.min(gpuCap, 1280 * M);
+  if (local !== null) {
+    const {budget, usage, dedicated} = local;
+    assert(integer(budget) && budget > 0 && integer(usage) && integer(dedicated) && (shared || dedicated > 0));
+    const room = budget - Math.max(0, usage - charged[1]);
+    const usable = Math.max(0, Math.min(room, shared ? Infinity : dedicated) - 256 * M);
+    gpu = Math.min(usable, shared && ram === null ? gpu : gpuCap);
+  } else assert(shared);
+  if (ram !== null) {
+    const {total, available} = ram;
+    assert(integer(total) && total > 0 && integer(available) && available <= total);
+    const free = shared && commit !== null ? Math.min(available, commit) : available;
+    const reserve = Math.min(Math.max(2048 * M, Math.floor(total / 8)), 3072 * M);
+    const gpuUsed = shared ? Math.min(charged[1], local?.usage ?? 0) : 0;
+    const own = Math.min(total - available, charged[0] + gpuUsed);
+    let pool = Math.max(0, free + own - reserve);
+    if (!shared) {
+      cpu = Math.min(cpuCap, pool, commit === null ? Infinity : Math.max(0, commit + own - 1024 * M));
+    } else {
+      if (mac_normal_pressure && !local?.dedicated) pool = Math.max(pool, Math.floor(total / 4));
+      // Share unused room. Under actual pressure charge both sides in
+      // proportion to their existing claims, respecting adapter/host bounds.
+      let graphics = charged[1];
+      if (local === null) {
+        // Only the outstanding mandatory bill can increase the fallback.
+        // Debit the same pool without adding the request to observed usage.
+        const needed = Math.ceil((graphics + (requested ?? 0)) / M) * M;
+        gpu = Math.min(gpuCap, Math.max(1280 * M, needed));
+        graphics = Math.max(graphics, Math.min(needed, pool - charged[0]));
+      }
+      const c = Math.min(charged[0], cpuCap), g = Math.min(graphics, gpu);
+      const share = pool >= c + g ? c + Math.floor((pool - c - g) * 3 / 5)
+        : Number(BigInt(pool) * BigInt(c) / (BigInt(c) + BigInt(g)));
+      cpu = Math.min(cpuCap, Math.max(pool - gpu, share));
+      gpu = Math.min(gpu, pool - cpu);
+    }
+  }
+  return [cpu, gpu].map(n => Math.floor(n / M) * M);
+}
+
+// The active sample is the authority for live owners. A smaller pending
+// sample can legitimately have no headroom, including a zero target.
+function checkPressure(state, active) {
+  if (!state?.demand) return; // Warm-up or a compact route receipt.
+  const {pending, targets, demand, pressure, pressure_by_resource: flags, resize_wait: wait} = state;
+  for (const resource of ['cpu', 'gpu']) {
+    assert.equal(typeof flags[resource], 'boolean');
+    assert.equal(typeof wait[resource], 'boolean');
+    assert(!wait[resource] || flags[resource]);
+  }
+  assert.equal(pressure, flags.cpu || flags.gpu);
+  assert.equal(pending !== null, wait.cpu || wait.gpu);
+  if (pending !== null) {
+    assert.deepEqual([pending.cpu, pending.gpu], elasticMemory(pending), 'invalid pending plan');
+    assert.equal(pending.max_mib, active.max_mib);
+    if (!active.shared && !pending.shared) {
+      for (const resource of ['cpu', 'gpu']) {
+        if (!wait[resource]) assert.equal(active[resource], pending[resource]);
+      }
+    }
+  }
+  const cap = demand.limit_gib;
+  assert([0, 2, 3, 4, 6].includes(cap));
+  assert(!cap || demand.choice === 'custom');
+  const limit = cap ? cap * 1024 ** 3 : Infinity;
+  const plans = pending ? [active, pending] : [active];
+  assert.deepEqual(targets, [
+    Math.min(limit, ...plans.map(p => p.cpu)),
+    Math.min(limit, ...plans.map(p => p.local === null ? Math.min(p.gpu, 1280 * 1024 ** 2) : p.gpu)),
+  ], 'invalid city targets');
+}
+
 export function adaptiveMemory(a){
   assert.equal(a?.source_gpu_profile,'native_full_city_adaptive_v1');
-  const {ram,local,shared,cpu,gpu,charged=[0,0],max_mib=4096}=a.memory_plan;
+  const {ram,local,shared,cpu,gpu,charged=[0,0],max_mib=4096,policy}=a.memory_plan;
   const M=1024**2,integer=n=>Number.isSafeInteger(n)&&n>=0;
   assert.equal(typeof shared,'boolean');
+  if (policy?.version === 3) {
+    const [expectedCpu, expectedGpu] = elasticMemory(a.memory_plan);
+    assert(cpu > 0 && gpu > 0);
+    assert.equal(cpu, expectedCpu, 'city CPU ceiling differs from the hardware and override sample');
+    assert.equal(gpu, expectedGpu, 'city GPU ceiling differs from the hardware and override sample');
+    assert.equal(a.limit_bytes, cpu);
+    assert.equal(a.source_gpu_profile_bytes, gpu);
+    checkPressure(a.memory_policy, a.memory_plan);
+    return {cpu, gpu};
+  }
   assert([2048,4096,8192].includes(max_mib));
   assert(Array.isArray(charged)&&charged.length===2&&charged.every(n=>integer(n)&&n<=8192*M));
+  // Historical receipts have no platform inputs. Preserve their original
+  // calculation instead of accepting any value below a guessed ceiling.
+  const legacy=policy===undefined;
+  if(!legacy){
+    assert.equal(policy?.version,2,'unknown city memory policy');
+    assert([2048,8192].includes(max_mib));
+    assert(Array.isArray(a.memory_plan.charged),'missing charges at the hardware sample');
+    assert.equal(typeof policy.mac_normal_pressure,'boolean');
+    assert(policy.windows_commit_bytes===null ||
+      (integer(policy.windows_commit_bytes)&&ram!==null&&!policy.mac_normal_pressure));
+    assert(Array.isArray(policy.caps_mib)&&policy.caps_mib.length===2&&
+      policy.caps_mib.every(n=>integer(n)&&n>0&&n<=max_mib));
+  }
+  const commit=policy?.windows_commit_bytes??null;
   let c=2048*M,g=1280*M;
   if(ram!==null){
     const {total,available}=ram;
     assert(integer(total)&&total>0&&integer(available)&&available<=total);
-    const own=Math.min(total-available,charged[0]+(shared?charged[1]:0));
-    const pool=Math.min(Math.floor(total/3),Math.max(0,available+own-Math.max(2048*M,Math.floor(total/8))));
+    const free=shared&&commit!==null?Math.min(available,commit):available;
+    const own=Math.min(total-free,charged[0]+(shared?charged[1]:0));
+    const reserve=Math.min(Math.max(2048*M,Math.floor(total/8)),shared||legacy?Infinity:3072*M);
+    let pool=Math.min(Math.floor(total/3),Math.max(0,free+own-reserve));
+    if(shared&&policy?.mac_normal_pressure&&(local===null||local.dedicated===0))
+      pool=Math.max(pool,Math.min(Math.floor(total/4),8192*M));
     c=shared?Math.floor(pool*3/5):Math.min(pool,Math.floor(total/4));
+    if(!shared&&commit!==null)c=Math.min(c,Math.max(0,commit+own-1024*M));
     g=shared?pool-c:max_mib*M;
   }
   if(local!==null){
@@ -49,13 +167,36 @@ export function adaptiveMemory(a){
     c=Math.min(c,2048*M);
     g=Math.min(g,1280*M);
   }
-  const cap=v=>Math.min(max_mib,Math.floor(v/M))*M;
+  const cap=(v,i)=>Math.min(policy?.caps_mib[i]??max_mib,Math.floor(v/M))*M;
   assert(cpu>0&&gpu>0);
-  assert.equal(cpu,cap(c));
-  assert.equal(gpu,cap(g));
+  assert.equal(cpu,cap(c,0),'city CPU ceiling differs from the hardware and override sample');
+  assert.equal(gpu,cap(g,1),'city GPU ceiling differs from the hardware and override sample');
   assert.equal(a.limit_bytes,cpu);
   assert.equal(a.source_gpu_profile_bytes,gpu);
   return {cpu,gpu};
+}
+
+// CPU-only origin and destination support can outlive an image. The older
+// adaptive profiles held zero or one extra 16-tile region instead of two.
+export function checkCityResidency(c,a){
+  const adaptive=a.source_gpu_profile==='native_full_city_adaptive_v1';
+  const cpu=a.cpu_world_limit??49;
+  const within=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
+  if(adaptive&&[2,3].includes(a.memory_plan?.policy?.version)){
+    assert.equal(a.cpu_world_limit,81);
+    assert.equal(a.render_world_limit,49);
+    // This reading includes the fixed renderer allowance. Queue callbacks
+    // may run between samples, so check both readings against the limits.
+    assert(within(a.charged_now?.[0],a.limit_bytes)&&within(a.charged_now?.[1],a.source_gpu_profile_bytes),
+      'city usage including fixed allowances exceeds the active limits');
+  }else{
+    assert(cpu===49||(adaptive&&[65,81].includes(cpu)));
+    if(a.render_world_limit!==undefined)assert.equal(a.render_world_limit,49);
+  }
+  assert(within(c.wanted,cpu)&&within(c.pending_jobs,2),'city tile or worker limit exceeded');
+  assert(within(c.coarse_ready,Math.min(c.wanted,49)),'city image limit exceeded');
+  assert(within(c.cpu_bytes,a.limit_bytes)&&within(c.gpu_bytes,a.gpu_limit_bytes)&&
+    within(c.external_gpu_bytes,a.source_gpu_profile_bytes-c.gpu_bytes),'city cache byte limit exceeded');
 }
 // Legacy Cache49 receipts fund 128. Only the current native Scene with
 // 160 paid slots has 64 signs. All other family quotas remain independent.

@@ -194,12 +194,7 @@ impl Streaming {
     pub(super) fn donor_room(&self) -> bool {
         self.memory.collision_lookahead().is_some()
             && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
-            && self.memory.below_targets(
-                self.cache.counts(),
-                self.gpu_profile
-                    .bytes()
-                    .saturating_sub(self.cache.gpu_capacity()),
-            )
+            && self.memory.below_cpu_target(self.cache.counts())
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
     }
 

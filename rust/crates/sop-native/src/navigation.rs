@@ -14,7 +14,7 @@ use std::sync::Arc;
 )]
 mod metadata;
 #[path="navigation_memory.rs"]
-mod memory;
+pub(crate) mod memory;
 #[allow(
     unused_imports,
     reason = "Opaque worker/event ABI for application integration"
@@ -50,13 +50,13 @@ struct TileReceipt {
 const CITY_WORLD_RECEIPTS: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 impl Navigation {
     pub(crate) fn metadata_limit(&self) -> usize {
-        if self.budget.limits().bytes > memory::LEGACY_BYTES {metadata::CITY_TILES} else {metadata::MAX_TILES}
+        if self.budget.guaranteed_bytes() > memory::LEGACY_BYTES {metadata::CITY_TILES} else {metadata::MAX_TILES}
     }
     // Each planner and the service list have independent admission. Buy
     // space for their union lazily in reconcile_metadata. Historical
     // profiles keep their original aggregate bound.
     pub(crate) fn combined_metadata_limit(&self)->usize {
-        if self.budget.limits().bytes > memory::LEGACY_BYTES {3*metadata::CITY_TILES}
+        if self.budget.guaranteed_bytes() > memory::LEGACY_BYTES {3*metadata::CITY_TILES}
         else {metadata::MAX_TILES}
     }
     pub(crate) fn built_up_capacity(&self) -> usize {
@@ -99,15 +99,25 @@ impl Navigation {
         self.errors.values().next().map(|e|("navigation.errors",e.as_str()))
             .or_else(||self.metadata.scripted_first_error().map(|e|("navigation.metadata.errors",e)))
     }
-    /// Explicit Native R2 category. Source CPU Cache remains its independent
-    /// bounded payer; each GraphMemory still owns its actual reservation.
-    pub(crate) fn full_city(index:&sop_world::MapIndex)->anyhow::Result<Self>{
-        let map_pin=index.retained_bytes()?.checked_add(2*std::mem::size_of::<usize>()).ok_or_else(||anyhow::anyhow!("Native Graph map pin overflow"))?;
-        let bytes=memory::full_city_bytes(map_pin).ok_or_else(||anyhow::anyhow!("Native Graph profile overflow"))?;
-        Ok(Self::with_byte_limit(bytes))
+    #[cfg(test)]
+    pub(crate) fn full_city(index: &sop_world::MapIndex) -> anyhow::Result<Self> {
+        Ok(Self::with_budget(GraphBudget::new(memory::full_city_limits(index)?)))
+    }
+    pub(crate) fn full_city_cached(index: &sop_world::MapIndex, cache: &Cache<PreparedTile>) -> anyhow::Result<Self> {
+        Ok(Self::with_budget(cache.elastic_graph(memory::full_city_limits(index)?)))
+    }
+    pub(crate) fn idle_graph_credit(&self) -> usize {
+        let used = self.budget.usage().bytes;
+        let borrowed = used.saturating_sub(self.budget.guaranteed_bytes());
+        self.budget.extra_bytes().saturating_sub(borrowed)
+    }
+    pub(crate) fn refresh_memory(&self, cache: &Cache<PreparedTile>, target: usize) -> bool {
+        memory::refresh(&self.budget, cache, target)
     }
     fn with_byte_limit(bytes:usize)->Self{
-        let budget=GraphBudget::new(GraphLimits{bytes,..Default::default()});
+        Self::with_budget(GraphBudget::new(GraphLimits{bytes,..Default::default()}))
+    }
+    fn with_budget(budget: GraphBudget) -> Self {
         let hold_memory=budget.reserve_memory(std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>()).expect("fixed native city hold metadata");
         let city_hold=CityHold{stamp:None,retired:Vec::with_capacity(CITY_WORLD_RECEIPTS),finished:None,_memory:hold_memory};
         Self {
@@ -404,7 +414,6 @@ impl Navigation {
     // An R1 upgrade changes the World ticket even when the street input
     // is identical. Preserve the existing graph positions and edge identities
     // only after the new World is published and authenticated.
-    #[cfg(feature="rapier-physics")]
     pub(crate) fn replace_world(&mut self, old: Ticket, next: Ticket, cache: &Cache<PreparedTile>) {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *ENABLED.get_or_init(|| std::env::var_os("SOP_KEEP_NAVIGATION").as_deref()
@@ -417,7 +426,6 @@ impl Navigation {
         self.retire(old);
         self.queue(next);
     }
-    #[cfg(any(feature="rapier-physics",test))]
     fn transfer_world(&mut self, old: Ticket, next: Ticket, cache: &Cache<PreparedTile>) -> bool {
         if old.tile != next.tile || next.generation <= old.generation
             || self.city_hold.stamp.is_some() || !self.owns_world(old)
@@ -626,7 +634,7 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"city_hold":self.city_hold.stamp,"city_deferred_world_releases":self.city_hold.retired.len(),"city_deferred_metadata":self.city_hold.finished.is_some(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"memory_profile":if self.budget.limits().bytes==memory::LEGACY_BYTES{"native_legacy_graph128"}else{"native_full_city_graph192_rigid_pairs_map"},"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"city_hold":self.city_hold.stamp,"city_deferred_world_releases":self.city_hold.retired.len(),"city_deferred_metadata":self.city_hold.finished.is_some(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"cache_credit_bytes":self.budget.extra_bytes(),"memory_profile":if self.budget.guaranteed_bytes()==memory::LEGACY_BYTES{"native_legacy_graph128"}else{"native_full_city_graph192_rigid_pairs_map"},"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
     }
 }
 

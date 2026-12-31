@@ -1,10 +1,12 @@
 //! Sample at device binding and at bounded pressure checks. Free memory is not a reservation.
 const MIB: u64 = 1024 * 1024;
-const MAX: u64 = if usize::BITS >= 64 {
-    8192 * MIB
-} else {
-    2048 * MIB
-};
+// Only a 32-bit process has a separate address-space constraint. On
+// 64-bit the OS sample / driver budget and explicit overrides set the limits.
+const ADDRESS_MIB: Option<u64> = if usize::BITS < 64 { Some(2048) } else { None };
+const FALLBACK_CPU: u64 = 2048 * MIB;
+const FALLBACK_GPU: u64 = 1280 * MIB;
+// Keep room for uploads and untracked driver allocations between samples.
+const GPU_RESERVE: u64 = 256 * MIB;
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub(crate) struct Ram {
@@ -17,13 +19,70 @@ pub(crate) struct Local {
     budget: u64,
     usage: u64,
 }
+/// Inputs that cannot be recovered from RAM and adapter counters. Keep them
+/// with the sample, including while a smaller plan waits for live owners.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+struct Policy {
+    version: u8,
+    windows_commit_bytes: Option<u64>,
+    mac_normal_pressure: bool,
+    caps_mib: [Option<u64>; 2],
+    // Only for adapters without a budget counter. This is the price
+    // of outstanding required work, never part of measured usage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_request_bytes: Option<u64>,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            version: 3,
+            windows_commit_bytes: None,
+            mac_normal_pressure: false,
+            caps_mib: [None; 2],
+            gpu_request_bytes: None,
+        }
+    }
+}
+impl Policy {
+    fn with_caps(mut self, cpu: Option<&str>, gpu: Option<&str>) -> Self {
+        self.caps_mib = [cpu, gpu].map(|input| {
+            let bytes = sop_world::streaming::capped_bytes(usize::MAX, input);
+            (bytes != usize::MAX).then_some(bytes as u64 / MIB)
+        });
+        self
+    }
+
+    fn caps(self) -> [u64; 2] {
+        self.caps_mib.map(|cap| {
+            cap.into_iter().chain(ADDRESS_MIB).min().map_or(u64::MAX, |mib| mib * MIB)
+        })
+    }
+}
+
+/// A unified adapter borrows from one physical pool. Divide only the
+/// remaining headroom 60/40, returning unused shares to the other side.
+/// When the pool contracts below live claims, reclaim proportionally.
+fn split_pool(pool: u64, charged: [u64; 2], cpu_cap: u64, gpu_cap: u64) -> (u64, u64) {
+    let c = u128::from(charged[0].min(cpu_cap));
+    let g = u128::from(charged[1].min(gpu_cap));
+    let available = u128::from(pool);
+    let preferred = if available >= c + g {
+        c + (available - c - g) * 3 / 5
+    } else {
+        available * c / (c + g)
+    };
+    let cpu = cpu_cap.min((preferred as u64).max(pool.saturating_sub(gpu_cap)));
+    (cpu, gpu_cap.min(pool - cpu))
+}
+
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub(crate) struct Plan {
     ram: Option<Ram>,
     local: Option<Local>,
-    shared: bool,
+    pub(super) shared: bool,
     charged: [u64; 2],
-    max_mib: u64,
+    max_mib: Option<u64>,
+    policy: Policy,
     pub(super) cpu: usize,
     pub(super) gpu: usize,
 }
@@ -33,127 +92,148 @@ impl Plan {
     pub(super) fn fallback() -> Self {
         Self::choose(None, None, false)
     }
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(super) fn discrete(cpu_gib: u64, gpu_gib: u64) -> Self {
+        let gib = 1024 * MIB;
+        Self::choose(
+            Some(Ram { total: 128 * gib, available: (cpu_gib + 3) * gib }),
+            Some(Local { dedicated: 48 * gib, budget: gpu_gib * gib + GPU_RESERVE, usage: 0 }),
+            true,
+        )
+    }
+
     #[cfg(test)]
     fn choose(ram: Option<Ram>, local: Option<Local>, discrete: bool) -> Self {
         Self::refresh(ram, local, discrete, [0, 0])
     }
     #[cfg(test)]
     fn refresh(ram: Option<Ram>, local: Option<Local>, discrete: bool, charged: [u64; 2]) -> Self {
-        Self::budget(ram, local, discrete, charged, false)
+        Self::budget(ram, local, discrete, charged, Policy::default())
     }
     fn budget(
         ram: Option<Ram>, local: Option<Local>, discrete: bool,
-        charged: [u64; 2], mac_normal_pressure: bool,
+        charged: [u64; 2], policy: Policy,
     ) -> Self {
         // Never add advertised shared GPU memory to physical RAM. Even
         // unidentified adapters share one pool until proven discrete.
         let shared = !discrete || local.is_none_or(|l| l.dedicated == 0);
-        let mut cpu = 2048 * MIB;
-        let mut gpu = 1280 * MIB;
-        if let Some(r) = ram {
-            // Dedicated VRAM already has its own margin below. A reserve
-            // proportional to installed RAM can leave a busy desktop with
-            // less than one street worker beyond the active physics set,
-            // repeatedly evicting and rebuilding the same traffic tiles.
-            let reserve = (r.total / 8).max(2048 * MIB);
-            let reserve = if shared { reserve } else { reserve.min(3072 * MIB) };
-            // OS availability already excludes live pages. Add back at most
-            // the charged share of observed usage, before applying total caps.
-            let own = charged[0]
-                .saturating_add(if shared { charged[1] } else { 0 })
-                .min(r.total.saturating_sub(r.available));
-            let pool = (r.total / 3).min(r.available.saturating_add(own).saturating_sub(reserve));
-            if shared {
-                // Free and file-backed pages can fall during shader compilation
-                // even at normal pressure. Give unified Metal one shared floor,
-                // not an extra allowance per device or a new credit per sample.
-                // The Metal working-set limit and user caps still apply below.
-                // Crowd decoding reserves CPU memory before the adapter exists.
-                // Keep the normal-pressure floor there as well, still subject
-                // to the smaller pre-adapter caps below.
-                let pool = if mac_normal_pressure && local.is_none_or(|l| l.dedicated == 0) {
-                    pool.max((r.total / 4).min(8192 * MIB))
-                } else {
-                    pool
-                };
-                cpu = pool * 3 / 5;
-                gpu = pool - cpu;
-            } else {
-                cpu = pool.min(r.total / 4);
-                gpu = MAX;
-            }
-        }
+        let [cpu_cap, gpu_cap] = policy.caps();
+        let mut cpu = cpu_cap.min(FALLBACK_CPU);
+        let mut gpu = gpu_cap.min(FALLBACK_GPU);
         if let Some(l) = local {
+            // The driver's usage already includes resident cache allocations.
+            // Never credit more than the reported usage, even with queued work.
             let free = l.budget.saturating_sub(l.usage.saturating_sub(charged[1]));
             let usable = if shared { free } else { free.min(l.dedicated) };
-            gpu = gpu.min(usable.saturating_sub((l.budget / 4).max(256 * MIB)));
-        } else {
-            gpu = gpu.min(1280 * MIB);
-            cpu = cpu.min(2048 * MIB);
+            let cap = if shared && ram.is_none() { gpu } else { gpu_cap };
+            gpu = cap.min(usable.saturating_sub(GPU_RESERVE));
         }
-        let limit = |n: u64| (n.min(MAX) / MIB * MIB) as usize;
+        if let Some(r) = ram {
+            // Allow the rest of the system, non-cache game data and new work
+            // some room between probes. Bound the reserve itself so a
+            // large installed capacity cannot strand usable free memory.
+            let reserve = (r.total / 8).clamp(2048 * MIB, 3072 * MIB);
+            let mut available = r.available;
+            let mut held = charged[0];
+            if shared {
+                if let Some(commit) = policy.windows_commit_bytes {
+                    available = available.min(commit);
+                }
+                held = held.saturating_add(charged[1].min(local.map_or(0, |l| l.usage)));
+            }
+            // A stable working set must not shrink its own allowance on
+            // every probe. Only count observed usage and never add shared
+            // video memory to the physical total.
+            let own = held.min(r.total.saturating_sub(r.available));
+            let mut pool = available.saturating_add(own).saturating_sub(reserve);
+            if shared {
+                // File-backed pages can depress the free count on Metal
+                // during compilation. This single floor (including cold
+                // startup) disappears when macOS reports memory pressure.
+                if policy.mac_normal_pressure && local.is_none_or(|l| l.dedicated == 0) {
+                    pool = pool.max(r.total / 4);
+                }
+                let mut claims = charged;
+                if local.is_none() {
+                    // Without a driver counter, start small. Let a required
+                    // upload borrow only its actual quote from verified RAM.
+                    // Never assume a fraction of RAM is dedicated VRAM, or
+                    // add an unpaid quote back to the free memory reading.
+                    let quote = charged[1].saturating_add(policy.gpu_request_bytes.unwrap_or(0));
+                    let required = quote.saturating_add(MIB - 1) / MIB * MIB;
+                    gpu = gpu_cap.min(FALLBACK_GPU.max(required));
+                    let spare = pool.saturating_sub(charged[0]);
+                    claims[1] = charged[1].max(required.min(spare));
+                }
+                (cpu, gpu) = split_pool(pool, claims, cpu_cap, gpu);
+            } else {
+                cpu = cpu_cap.min(pool);
+                // Leave commit for two full workers plus 256 MiB.
+                if let Some(commit) = policy.windows_commit_bytes {
+                    cpu = cpu.min(commit.saturating_add(own).saturating_sub(1024 * MIB));
+                }
+            }
+        }
+        let whole_mib = |n: u64| (n / MIB * MIB) as usize;
         Self {
-            ram,
-            local,
-            shared,
-            charged,
-            max_mib: MAX / MIB,
-            cpu: limit(cpu),
-            gpu: limit(gpu),
+            ram, local, shared, charged, policy,
+            max_mib: ADDRESS_MIB,
+            cpu: whole_mib(cpu),
+            gpu: whole_mib(gpu),
         }
     }
-    pub(super) fn detect(adapter: Option<&wgpu::Adapter>) -> Self {
-        Self::sample(adapter, [0, 0])
+
+    /// Keep a replayable active plan while one independent ledger waits
+    /// for a worker or a GPU queue fence. A shared pool must resize as one.
+    pub(super) fn with_discrete_gpu(mut self, other: Self) -> Self {
+        debug_assert!(!self.shared && !other.shared);
+        self.local = other.local;
+        self.charged[1] = other.charged[1];
+        self.policy.caps_mib[1] = other.policy.caps_mib[1];
+        self.gpu = other.gpu;
+        self
     }
-    pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2]) -> Self {
+
+    pub(super) fn graphics_target(self) -> usize {
+        if self.local.is_none() && self.ram.is_some() {
+            self.gpu.min(FALLBACK_GPU as usize)
+        } else {
+            self.gpu
+        }
+    }
+
+    pub(super) fn detect(adapter: Option<&wgpu::Adapter>) -> Self {
+        Self::sample(adapter, [0, 0], 0)
+    }
+    pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2], request: usize) -> Self {
         let info = adapter.map(wgpu::Adapter::get_info);
         #[cfg(windows)]
-        let mut plan = Self::windows_budget(
-            ram(), info.as_ref().and_then(local),
-            info.as_ref().is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
-            charged,
-        );
+        let (physical, windows_commit_bytes) = ram().unzip();
         #[cfg(not(windows))]
-        let mut plan = Self::budget(
-            ram(),
+        let (physical, windows_commit_bytes) = (ram(), None);
+        #[cfg(target_os = "macos")]
+        let local = adapter.and_then(metal_local);
+        #[cfg(not(target_os = "macos"))]
+        let local = info.as_ref().and_then(local);
+        let policy = Policy {
+            windows_commit_bytes,
+            gpu_request_bytes: (physical.is_some() && local.is_none() && request != 0)
+                .then_some(request as u64),
             #[cfg(target_os = "macos")]
-            adapter.and_then(metal_local),
-            #[cfg(not(target_os = "macos"))]
-            info.as_ref().and_then(local),
+            mac_normal_pressure: mac_normal_pressure(),
+            ..Policy::default()
+        }.with_caps(
+            std::env::var("SOP_CITY_CPU_MIB").ok().as_deref(),
+            std::env::var("SOP_CITY_GPU_MIB").ok().as_deref(),
+        );
+        Self::budget(
+            physical,
+            local,
             info.as_ref()
                 .is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
             charged,
-            #[cfg(target_os = "macos")]
-            mac_normal_pressure(),
-            #[cfg(not(target_os = "macos"))]
-            false,
-        );
-        use sop_world::streaming::capped_bytes;
-        plan.cpu = capped_bytes(plan.cpu, std::env::var("SOP_CITY_CPU_MIB").ok().as_deref());
-        plan.gpu = capped_bytes(plan.gpu, std::env::var("SOP_CITY_GPU_MIB").ok().as_deref());
-        plan
-    }
-
-    #[cfg(windows)]
-    fn windows_budget(sample: Option<(Ram, u64)>, local: Option<Local>, discrete: bool,
-                      charged: [u64; 2]) -> Self {
-        let Some((mut physical, commit)) = sample else {
-            return Self::budget(None, local, discrete, charged, false);
-        };
-        if !discrete || local.is_none_or(|gpu| gpu.dedicated == 0) {
-            physical.available = physical.available.min(commit);
-            return Self::budget(Some(physical), local, discrete, charged, false);
-        }
-        // Windows reports remaining commit separately from available RAM.
-        // Retain the physical desktop reserve and the independent VRAM cap.
-        // For commit leave room for two full workers plus 256 MiB. Subtract
-        // a shortfall from existing credit too, so genuine pressure still
-        // shrinks the cache. Neither limit borrows from the other.
-        let mut plan = Self::budget(Some(physical), local, true, charged, false);
-        let own = charged[0].min(physical.total.saturating_sub(physical.available));
-        let limit = commit.saturating_add(own).saturating_sub(1024 * MIB);
-        plan.cpu = plan.cpu.min((limit.min(MAX) / MIB * MIB) as usize);
-        plan
+            policy,
+        )
     }
 }
 
@@ -382,14 +462,68 @@ fn local(_: &wgpu::AdapterInfo) -> Option<Local> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
+
+    // The independent route checker consumes this exact serialized contract.
+    // Exercise every platform on the same host without touching process env.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn city_memory_matches_route_fixtures() {
+        let gib = 1024 * MIB;
+        let ram = Ram { total: 32 * gib, available: 7 * gib };
+        let gpu = Local { dedicated: 16 * gib, budget: 12 * gib, usage: gib };
+        let windows = |commit| Policy { windows_commit_bytes: Some(commit), ..Policy::default() };
+        let sample = |discrete, policy| {
+            Plan::budget(Some(ram), Some(gpu), discrete, [2 * gib, 0], policy)
+        };
+        let mac = Plan::budget(
+            Some(Ram { available: 5 * gib, ..ram }), metal_budget(24 * gib, 0, true),
+            false, [0, 0], Policy { mac_normal_pressure: true, ..Policy::default() },
+        );
+        let cases = serde_json::json!({
+            "cpu_world_limit": sop_world::streaming::NATIVE_CPU_WORLDS,
+            "render_world_limit": crate::native_physics_main::SOURCE_CHUNKS,
+            "plans": {
+                "windows": sample(true, windows(12 * gib).with_caps(Some("bad"), Some("9999"))),
+                "tight": sample(true, windows(1280 * MIB)),
+                "shared": sample(false, windows(5 * gib)),
+                "capped": sample(true, windows(12 * gib).with_caps(Some("3072"), Some("2048"))),
+                "mac": mac,
+                "workstation": Plan::budget(
+                    Some(Ram { total: 192 * gib, available: 104 * gib }),
+                    Some(Local { dedicated: 48 * gib, budget: 42 * gib, usage: 14 * gib }),
+                    true, [12 * gib, 10 * gib], windows(120 * gib).with_caps(Some("98304"), None),
+                ),
+                "shared_busy": Plan::refresh(
+                    Some(Ram { available: 2 * gib, ..ram }), metal_budget(16 * gib, 2 * gib, true),
+                    false, [6 * gib, 2 * gib],
+                ),
+                "shared_capped": Plan::budget(
+                    Some(Ram { available: 16 * gib, ..ram }), Some(gpu), false, [2 * gib, 0],
+                    windows(18 * gib).with_caps(None, Some("2048")),
+                ),
+                "missing_gpu": Plan::refresh(
+                    Some(Ram { available: 16 * gib, ..ram }), None, false, [2 * gib, 0],
+                ),
+                "missing_gpu_turn": Plan::budget(
+                    Some(Ram { available: 16 * gib, ..ram }), None, false,
+                    [2 * gib, 1279 * MIB + 300 * 1024],
+                    Policy { gpu_request_bytes: Some(14_663_796), ..Policy::default() },
+                ),
+            }
+        });
+        let fixture = include_str!("../../../../../tests/fixtures/city-memory.json");
+        assert_eq!(cases, serde_json::from_str::<serde_json::Value>(fixture).unwrap());
+    }
+
+    #[cfg(target_pointer_width = "64")]
     #[test]
     fn windows_commit_and_physical_reserves_are_independent() {
         let gib = 1024 * MIB;
         let gpu = Local { dedicated: 16*gib, budget: 12*gib, usage: gib };
-        let sample = |free, commit, discrete| Plan::windows_budget(
-            Some((Ram { total: 32*gib, available: free }, commit)),
+        let sample = |free, commit, discrete| Plan::budget(
+            Some(Ram { total: 32*gib, available: free }),
             Some(gpu), discrete, [2*gib, 0],
+            Policy { windows_commit_bytes: Some(commit), ..Policy::default() },
         );
         let tight = sample(7*gib, 1280*MIB, true);
         assert_eq!(tight.cpu, (2304*MIB) as usize);
@@ -398,7 +532,9 @@ mod tests {
         assert_eq!(sample(7*gib, 12*gib, true).cpu, (6*gib) as usize);
         assert_eq!(tight.gpu, sample(7*gib, 12*gib, true).gpu);
         let shared = sample(7*gib, 1280*MIB, false);
-        assert_eq!(shared.cpu + shared.gpu, 0);
+        assert_eq!(shared.cpu + shared.gpu, 256 * MIB as usize);
+        let empty = sample(7*gib, 512*MIB, false);
+        assert_eq!(empty.cpu + empty.gpu, 0);
     }
     #[test]
     fn darwin_counts_native_pages_once_and_shares_with_gpu() {
@@ -411,36 +547,75 @@ mod tests {
         assert_eq!(full.gpu, 0);
         assert!(metal_budget(0, 0, false).is_none());
         assert!(plan.shared);
-        assert!(plan.cpu + plan.gpu <= (3 * 1024 * MIB) as usize);
+        assert!(plan.cpu + plan.gpu <= (4 * 1024 * MIB) as usize);
         assert_eq!(darwin_ram(total, 4096, 1024, 0, 2048).unwrap().available, 4*MIB);
         assert!(darwin_ram(total, 0, 0, 0, 0).is_none());
         assert!(darwin_ram(total, 16384, u32::MAX, 1, 1).is_none());
     }
     #[test]
-    fn mac_cold_crowd_reservation_keeps_pre_adapter_caps() {
+    fn missing_adapter_limits_only_graphics_and_preserves_normal_pressure_floor() {
         let gib = 1024 * MIB;
         let ram = Ram { total: 32 * gib, available: 4 * gib };
-        let cold = Plan::budget(Some(ram), None, false, [0, 0], true);
-        assert_eq!((cold.cpu >> 20, cold.gpu >> 20), (2048, 1280));
-        let pressure = Plan::budget(Some(ram), None, false, [0, 0], false);
-        assert_eq!((pressure.cpu, pressure.gpu), (0, 0));
+        let normal = Policy { mac_normal_pressure: true, ..Policy::default() };
+        let cold = Plan::budget(Some(ram), None, false, [0, 0], normal);
+        assert_eq!((cold.cpu >> 20, cold.gpu >> 20), (6912, 1280));
+        let pressure = Plan::choose(Some(ram), None, false);
+        assert!((pressure.cpu + pressure.gpu) as u64 <= gib);
     }
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn unmeasured_graphics_borrows_only_the_required_shortfall_from_ram() {
+        let gib = 1024 * MIB;
+        let cpu = 2 * gib;
+        let held = 1279 * MIB + 300 * 1024;
+        let page = 14_663_796; // Újezd, first turn at 400 m
+        let ram = Ram { total: 32 * gib, available: 16 * gib };
+        let build = |available, used, request, cap| {
+            let policy = Policy { gpu_request_bytes: request, ..Policy::default() };
+            Plan::budget(Some(Ram { available, ..ram }), None, false, [cpu, used],
+                policy.with_caps(None, cap))
+        };
+        let initial = build(ram.available, held, None, None);
+        let turn = build(ram.available, held, Some(page), None);
+        assert!(initial.shared && turn.shared);
+        assert_eq!(initial.gpu, 1280 << 20);
+        assert_eq!(turn.gpu, 1294 << 20);
+        assert_eq!(turn.graphics_target(), initial.gpu);
+        assert_eq!(turn.cpu + turn.gpu, initial.cpu + initial.gpu);
+        assert_eq!(turn.cpu + turn.gpu, 15 << 30);
+        // Keep paid pages, refund when they retire and respect real shortages.
+        assert_eq!(build(ram.available, held + page, None, None).gpu, turn.gpu);
+        assert_eq!(build(ram.available, held - page, None, None).gpu, initial.gpu);
+        assert_eq!(build(ram.available, held, Some(page), Some("1280")).gpu, initial.gpu);
+        let low = build(3 * gib, held, Some(page), None);
+        assert!(low.gpu < initial.gpu && low.cpu + low.gpu <= cpu as usize);
+        // A small remaining balance can fund the complete turn even if
+        // a 40% share of that balance would miss the required page.
+        let tight = build(3 * gib + 1294 * MIB, held, Some(page), None);
+        assert_eq!((tight.cpu as u64, tight.gpu), (cpu, turn.gpu));
+        let unknown = Plan::budget(None, None, false, [cpu, held],
+            Policy { gpu_request_bytes: Some(page), ..Policy::default() });
+        assert_eq!(unknown.gpu, initial.gpu);
+    }
+
     #[test]
     fn unified_mac_floor_tracks_pressure_without_stacking_or_overriding_metal() {
         let gib = 1024 * MIB;
         let ram = Ram { total: 32 * gib, available: 5 * gib };
         let metal = metal_budget(24 * gib, 0, true);
-        let normal = Plan::budget(Some(ram), metal, false, [0, 0], true);
+        let policy = Policy { mac_normal_pressure: true, ..Policy::default() };
+        let normal = Plan::budget(Some(ram), metal, false, [0, 0], policy);
         assert_eq!((normal.cpu >> 20, normal.gpu >> 20), (4915, 3276));
-        let live = Plan::budget(Some(ram), metal, false, [3 * gib, gib], true);
-        assert_eq!((live.cpu, live.gpu), (normal.cpu, normal.gpu));
-        let pressure = Plan::budget(Some(ram), metal, false, [0, 0], false);
-        assert!(pressure.cpu + pressure.gpu <= gib as usize);
+        let live = Plan::budget(Some(ram), metal, false, [3 * gib, gib], policy);
+        assert_eq!((live.cpu >> 20, live.gpu >> 20), (5529, 2662));
+        assert_eq!(live.cpu + live.gpu, normal.cpu + normal.gpu);
+        let pressure = Plan::choose(Some(ram), metal, false);
+        assert!(pressure.cpu + pressure.gpu <= (2 * gib) as usize);
         let busy = metal_budget(8 * gib, 5 * gib, true);
-        assert_eq!(Plan::budget(Some(ram), busy, false, [0, 0], true).gpu, gib as usize);
+        assert_eq!(Plan::budget(Some(ram), busy, false, [0, 0], policy).gpu, (3 * gib - GPU_RESERVE) as usize);
         for size in [8, 16] {
             let small = Ram { total: size * gib, available: gib };
-            let plan = Plan::budget(Some(small), metal, false, [0, 0], true);
+            let plan = Plan::budget(Some(small), metal, false, [0, 0], policy);
             assert!((plan.cpu + plan.gpu) as u64 <= small.total / 4);
         }
     }
@@ -473,7 +648,7 @@ mod tests {
             usage: 3 * 1024 * MIB,
         };
         let d = Plan::choose(Some(r), Some(l), true);
-        assert_eq!((d.cpu, d.gpu), (4096 << 20, 3072 << 20));
+        assert_eq!((d.cpu, d.gpu), (5120 << 20, 4864 << 20));
         let i = Plan::choose(Some(r), Some(l), false);
         assert!(i.shared);
         assert_eq!((i.cpu, i.gpu), (3072 << 20, 2048 << 20));
@@ -514,9 +689,10 @@ mod tests {
             usage: 4 * gib,
         };
         let discrete = Plan::refresh(Some(ram), Some(local), true, [3 * gib, 2 * gib]);
-        assert_eq!((discrete.cpu, discrete.gpu), (8 << 30, 7 << 30));
+        assert_eq!((discrete.cpu, discrete.gpu), (16 << 30, 9984 << 20));
         let shared = Plan::refresh(Some(ram), Some(local), false, [3 * gib, 2 * gib]);
-        assert!((shared.cpu + shared.gpu) as u64 <= ram.total / 3);
+        assert!((shared.cpu + shared.gpu) as u64 <= ram.available + 5 * gib - 3072 * MIB);
+        assert!(shared.cpu + shared.gpu > (ram.total / 3) as usize);
         let tight = Plan::refresh(
             Some(Ram {
                 available: 3 * gib,
@@ -530,16 +706,16 @@ mod tests {
             [3 * gib, 2 * gib],
         );
         // With 3 GiB free, the existing charge fits but cannot grow.
-        assert_eq!((tight.cpu, tight.gpu), (3 << 30, 0));
+        assert_eq!((tight.cpu, tight.gpu), (3 << 30, 2816 << 20));
         let busy = Ram { available: 4 * gib, ..ram };
         let live = Plan::refresh(Some(busy), Some(local), true, [2 * gib, 0]);
         assert_eq!(live.cpu, 3 << 30);
         let unified = Plan::refresh(Some(busy), Some(local), false, [2 * gib, 0]);
-        assert!(unified.cpu + unified.gpu <= 2 << 30);
+        assert!(unified.cpu + unified.gpu <= 3 << 30);
         let depleted = Plan::refresh(Some(Ram { available: gib, ..ram }), Some(local), true, [2 * gib, 0]);
         assert_eq!(depleted.cpu, 0);
         let missing = Plan::choose(None, Some(local), true);
-        assert_eq!((missing.cpu, missing.gpu), (2048 << 20, 1280 << 20));
+        assert_eq!((missing.cpu, missing.gpu), (2048 << 20, 7936 << 20));
         for plan in [discrete, shared, tight, missing, Plan::fallback()] {
             for (tier, choice) in [
                 (Tier::Lowest, Choice::Lowest),
@@ -559,7 +735,7 @@ mod tests {
                     } else {
                         assert_eq!(targets(1), targets(0));
                     }
-                    eprintln!("{mode:?} {tier:?} {cpu} {gpu}");
+                    assert_eq!(targets(0), [plan.cpu, plan.gpu]);
                 }
             }
         }
@@ -573,8 +749,61 @@ mod tests {
             auto(Tier::Ultra),
             Demand::accepted(Choice::Ultra, &Tier::Ultra.settings(), false, 0).targets(discrete)
         );
-        assert!(auto(Tier::Ultra)[1] > auto(Tier::Lowest)[1]);
+        assert_eq!(auto(Tier::Ultra), auto(Tier::Lowest));
     }
+    #[test]
+    fn unified_headroom_follows_use_and_obeys_both_caps() {
+        // With spare room, neither a CPU-heavy nor a GPU-heavy working
+        // set needs to evict just because it has crossed a fixed share.
+        assert_eq!(split_pool(100, [84, 6], 100, 100), (90, 10));
+        assert_eq!(split_pool(100, [4, 86], 100, 100), (10, 90));
+        assert_eq!(split_pool(100, [4, 6], 10, 100), (10, 90));
+        assert_eq!(split_pool(100, [4, 6], 100, 10), (90, 10));
+        assert_eq!(split_pool(100, [84, 6], 10, 10), (10, 10));
+        assert_eq!(split_pool(45, [20, 70], 100, 100), (10, 35));
+        for n in [0, 1, 41, 128, u64::MAX] {
+            for c in [0, 41, u64::MAX] {
+                for g in [0, 17, u64::MAX] {
+                    let (cpu, gpu) = split_pool(n, [u64::MAX, u64::MAX], c, g);
+                    assert!(cpu <= c && gpu <= g);
+                    assert_eq!(cpu + gpu, n.min(c.saturating_add(g)));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn stable_usage_does_not_eat_its_own_headroom_or_multiply_credit() {
+        let gib = 1024 * MIB;
+        let ram = Ram { total: 128 * gib, available: 80 * gib };
+        let local = Local { dedicated: 48 * gib, budget: 40 * gib, usage: 2 * gib };
+        let first = Plan::choose(Some(ram), Some(local), true);
+        let live = Plan::refresh(
+            Some(Ram { available: ram.available - 32 * gib, ..ram }),
+            Some(Local { usage: local.usage + 14 * gib, ..local }), true, [32 * gib, 14 * gib],
+        );
+        assert_eq!((live.cpu, live.gpu), (first.cpu, first.gpu));
+        assert!(live.cpu > 64 << 30 && live.gpu > 32 << 30);
+        let over = Plan::refresh(Some(ram), Some(local), true, [u64::MAX; 2]);
+        assert_eq!(over.cpu as u64, ram.total - 3072 * MIB);
+        assert_eq!(over.gpu as u64, local.budget - GPU_RESERVE);
+        for bad in ["", "-1", "0", "9999999999999999999", "2.5"] {
+            assert_eq!(Policy::default().with_caps(Some(bad), None).caps_mib, [None; 2]);
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn large_shared_host_uses_free_ram_even_when_one_eighth_exceeds_it() {
+        let gib = 1024 * MIB;
+        let ram = Ram { total: 256 * gib, available: 20 * gib };
+        let local = metal_budget(60 * gib, 0, true);
+        let plan = Plan::choose(Some(ram), local, false);
+        assert!(plan.cpu > 8 << 30);
+        assert!((plan.cpu + plan.gpu) as u64 <= 17 * gib);
+    }
+
     #[test]
     fn live_memory_probe() {
         let p = Plan::detect(None);

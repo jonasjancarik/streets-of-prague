@@ -1,0 +1,76 @@
+{
+  "cpu_world_limit": 81,
+  "render_world_limit": 49,
+  "plans": {
+    "windows": {
+      "ram": {"total":34359738368,"available":7516192768},
+      "local": {"dedicated":17179869184,"budget":12884901888,"usage":1073741824},
+      "shared": false, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":12884901888,"mac_normal_pressure":false,"caps_mib":[null,9999]},
+      "cpu": 6442450944, "gpu": 10484711424
+    },
+    "tight": {
+      "ram": {"total":34359738368,"available":7516192768},
+      "local": {"dedicated":17179869184,"budget":12884901888,"usage":1073741824},
+      "shared": false, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":1342177280,"mac_normal_pressure":false,"caps_mib":[null,null]},
+      "cpu": 2415919104, "gpu": 11542724608
+    },
+    "shared": {
+      "ram": {"total":34359738368,"available":7516192768},
+      "local": {"dedicated":17179869184,"budget":12884901888,"usage":1073741824},
+      "shared": true, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":5368709120,"mac_normal_pressure":false,"caps_mib":[null,null]},
+      "cpu": 3435134976, "gpu": 858783744
+    },
+    "capped": {
+      "ram": {"total":34359738368,"available":7516192768},
+      "local": {"dedicated":17179869184,"budget":12884901888,"usage":1073741824},
+      "shared": false, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":12884901888,"mac_normal_pressure":false,"caps_mib":[3072,2048]},
+      "cpu": 3221225472, "gpu": 2147483648
+    },
+    "mac": {
+      "ram": {"total":34359738368,"available":5368709120},
+      "local": {"dedicated":0,"budget":25769803776,"usage":0},
+      "shared": true, "charged": [0,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":null,"mac_normal_pressure":true,"caps_mib":[null,null]},
+      "cpu": 5153751040, "gpu": 3435134976
+    },
+    "workstation": {
+      "ram": {"total":206158430208,"available":111669149696},
+      "local": {"dedicated":51539607552,"budget":45097156608,"usage":15032385536},
+      "shared": false, "charged": [12884901888,10737418240], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":128849018880,"mac_normal_pressure":false,"caps_mib":[98304,null]},
+      "cpu": 103079215104, "gpu": 40533753856
+    },
+    "shared_busy": {
+      "ram": {"total":34359738368,"available":2147483648},
+      "local": {"dedicated":0,"budget":17179869184,"usage":2147483648},
+      "shared": true, "charged": [6442450944,2147483648], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":null,"mac_normal_pressure":false,"caps_mib":[null,null]},
+      "cpu": 5637144576, "gpu": 1879048192
+    },
+    "shared_capped": {
+      "ram": {"total":34359738368,"available":17179869184},
+      "local": {"dedicated":17179869184,"budget":12884901888,"usage":1073741824},
+      "shared": true, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":19327352832,"mac_normal_pressure":false,"caps_mib":[null,2048]},
+      "cpu": 13958643712, "gpu": 2147483648
+    },
+    "missing_gpu": {
+      "ram": {"total":34359738368,"available":17179869184},
+      "local": null,
+      "shared": true, "charged": [2147483648,0], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":null,"mac_normal_pressure":false,"caps_mib":[null,null]},
+      "cpu": 14763950080, "gpu": 1342177280
+    },
+    "missing_gpu_turn": {
+      "ram": {"total":34359738368,"available":17179869184},
+      "local": null,
+      "shared": true, "charged": [2147483648,1341435904], "max_mib": null,
+      "policy": {"version":3,"windows_commit_bytes":null,"mac_normal_pressure":false,"caps_mib":[null,null],"gpu_request_bytes":14663796},
+      "cpu": 14749270016, "gpu": 1356857344
+    }
+  }
+}

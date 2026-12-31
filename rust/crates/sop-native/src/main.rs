@@ -4861,6 +4861,12 @@ impl App {
         self.notice_crash(dt);
         Ok(true)
     }
+    fn city_step_held(&self) -> bool {
+        #[cfg(feature = "rapier-physics")]
+        if self.r2_prefix.is_some() { return true; }
+        self.city_continuation.is_some()
+    }
+
     // Resume and presentation authenticate the same retained Source payload.
     // A held owner may have changed Cars after the solve while the published
     // bridge picture still belongs to the preceding complete Traffic tail.
@@ -12126,7 +12132,7 @@ impl App {
                 let mut hex = String::with_capacity(64);
                 for byte in digest { write!(&mut hex, "{byte:02x}").unwrap(); }
                 let pending = self.tram_service.frame_pending() || self.frame_edges.any()
-                    || self.r2_prefix.is_some() || self.city_continuation.is_some()
+                    || self.city_step_held()
                     || value["pointer_ui"]["pressed"] != false;
                 let owner = if !self.input_focused { "unfocused" }
                     else if self.pad.using_pad() { "pad" }
@@ -14917,6 +14923,7 @@ impl ApplicationHandler<Event> for App {
                 };
                 let retained_display=self.graphics_settings.manual_display();
                 let metro_look = (self.metro_reference(), &self.metro_day(), self.game.view, self.photo_overlays());
+                let city_step_held = self.city_step_held();
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
@@ -15007,14 +15014,14 @@ impl ApplicationHandler<Event> for App {
                                     sample.physics_remainder_ms = Some(self.physics.realtime_remainder_ms());
                                 }
                                 sample.reused_ground_fits = self.city_traffic.as_ref().map_or(0, |t| t.reused_ground_fits);
-                                sample.consumer_wait = self.physics.consumer_wait_reason(self.r2_prefix.is_some() || self.city_continuation.is_some());
+                                sample.consumer_wait = self.physics.consumer_wait_reason(city_step_held);
                             }
                             if self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries {
                                 sample.completed_world_steps = Some(self.tram_service.completed_world_steps());
                             }
                             sample.graphics_choice = self.audio_preferences.graphics().choice.as_str();
                             sample.graphics_tier = self.graphics_settings.inputs().tier.as_str();
-                            sample.fixed_step_held = self.r2_prefix.is_some() || self.city_continuation.is_some();
+                            sample.fixed_step_held = city_step_held;
                             sample.required_tiles_missing = self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing);
                         }
                         sample.cpu_work_ms = sample.driver_ms
@@ -15124,8 +15131,7 @@ impl ApplicationHandler<Event> for App {
                     ));
                     #[cfg(feature="rapier-physics")]
                     let wait = self.physics.consumer_wait_reason(
-                        self.r2_prefix.is_some() || self.city_continuation.is_some()
-                            || self.contact_prefix.is_some() || self.tram_service.frame_pending()
+                        city_step_held || self.contact_prefix.is_some() || self.tram_service.frame_pending()
                     );
                     #[cfg(not(feature="rapier-physics"))]
                     let wait: Option<&str> = None;
@@ -15352,7 +15358,7 @@ impl ApplicationHandler<Event> for App {
                     self.initializing || self.menu_loading || self.startup_pending()
                         // A retained real fixed credit still needs required
                         // preparation even after the menu/Cache gates clear.
-                        || self.r2_prefix.is_some() || self.city_continuation.is_some()
+                        || self.city_step_held()
                         // The resident page can still be drawable while its
                         // mandatory successor needs actual per-frame uploads.
                         || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),

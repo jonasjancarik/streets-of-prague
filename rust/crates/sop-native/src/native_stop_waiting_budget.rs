@@ -82,8 +82,7 @@ pub(crate) fn fund(current:&mut Option<GraphMemory>,owner:&mut Option<GraphBudge
     *owner=Some(budget.clone());let old=current.replace(credit);drop(old);Ok(())
 }
 #[cfg(test)]
-#[path="navigation_memory.rs"]
-mod navigation_memory;
+use crate::navigation::memory as navigation_memory;
 #[cfg(test)]
 mod tests {
  use super::*;

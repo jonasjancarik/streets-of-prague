@@ -5,6 +5,7 @@ use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
 pub enum Error{Foreign,Exceeds,Overflow,Grow}
 impl std::fmt::Display for Error{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str(match self{Self::Foreign=>"foreign CPU reservation transfer",Self::Exceeds=>"CPU transfer exceeds current owner",Self::Overflow=>"CPU transfer overflow",Self::Grow=>"temporary CPU credit cannot grow during phase transfer"})}}
 impl std::error::Error for Error{}
+#[derive(Debug)]
 pub struct CpuLease{used:Arc<AtomicUsize>,bytes:usize}
 impl CpuLease{
  /// Debit before construction. World supplies its existing actual ledger and

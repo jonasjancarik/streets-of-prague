@@ -87,7 +87,7 @@ impl Streaming {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let tile = self.index.tile;
         let mut pages = [None; MAX_SLOTS];
-        if driving && self.private_search_active() && !self.memory.pressure()
+        if driving && self.private_search_active() && !self.memory.cpu_pressure()
             && self.view_distance.candidate.is_none() && self.view_distance.error.is_none()
             && let Some(view) = self.view_distance.current
             && *ENABLED.get_or_init(|| std::env::var("SOP_PRIVATE_POSES").as_deref() == Ok("1"))
@@ -152,7 +152,7 @@ impl Streaming {
             let Some(s) = slot else { continue };
             if clear
                 || room == 0
-                || self.memory.pressure()
+                || self.memory.cpu_pressure()
                 // Actor interest can create an empty public queue row for a
                 // single frame. Keep the paid floor until its replacement has
                 // actually joined, and transfer graph ownership without a gap.
@@ -196,7 +196,7 @@ impl Streaming {
             && self.placement.slot(ticket.tile).is_none()
             && self.cache.residents().count() + self.placement.slots.iter().flatten().count()
                 <= self.cache.tile_limit()
-            && !self.memory.pressure()
+            && !self.memory.cpu_pressure()
             && self.parking_wire_priority().is_none()
             && self.map_scope.is_some()
             && self.sources.is_some()
@@ -315,7 +315,7 @@ impl Streaming {
             && self.placement.target == Some(bounds)
             && self.placement.eligible(id)
             && self.constructor_source_bounds() == Some(bounds)
-            && !self.memory.pressure()
+            && !self.memory.cpu_pressure()
             && self.cache.resident(id).is_none()
             && !physics.capture_required(id);
         if current && let Err(error) = &result && self.placement.reject_build(id)
@@ -440,7 +440,7 @@ impl Streaming {
                 s.landmark_entries(id)
                     .is_ok_and(|mut it| it.next().is_none())
             })
-            && !self.memory.pressure()
+            && !self.memory.cpu_pressure()
             && self.parking_wire_priority().is_none()
             && physics.is_some_and(|p| p.requested() && !p.capture_required(id))
             && (remote(player) || drive.is_some_and(|velocity| {
