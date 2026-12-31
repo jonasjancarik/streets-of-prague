@@ -795,6 +795,18 @@ impl Traffic {
                         - (edge.speed() * 0.6).powi(2) / 6. - 1.);
                     if last < 4. { continue; }
                 }
+            } else if wide_approach(&edge) {
+                // A shortened through approach merges directly into the
+                // divided street. Don't put a new driver past that merge.
+                let main = matches!(kind, "bus" | "minibus");
+                for exit in g.outgoing(&edge.raw().v).iter().filter(|e| e.raw().oneway && e.twin().is_some()) {
+                    let trim = junction_trim(&edge, exit, main);
+                    let (end, split) = junction_stations(&edge, exit, main, 0.);
+                    if split > trim && end < edge.path().length() - trim {
+                        last = last.min(end - spawn_length(kind)? * 0.5);
+                    }
+                }
+                if last < 4. { continue; }
             }
             let station = 4. + sample(r)? * (last - 4.);
             (edge, station, kind, ordinary)

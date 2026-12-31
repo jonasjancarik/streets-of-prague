@@ -426,12 +426,34 @@ pub fn junction_stations(
         return (end, next);
     }
     if to.raw().oneway {
-        let split = split_station(to, from.path().at(end), next, false);
-        (end, split.unwrap_or(next))
+        let a = from.path().at(end);
+        let Some(split) = split_station(to, a, next, false) else { return (end, next) };
+        let b = to.path().at(split);
+        // Where a survey included the whole junction the last metres
+        // of the approach can follow the outside kerb around the corner.
+        // If the through lane resumes a full lane to the left, begin the
+        // merge upstream as well. Keep space for the previous junction.
+        let across = (b.y - a.y) * a.ang.cos() - (b.x - a.x) * a.ang.sin();
+        if wide_approach(from) && across > to.raw().width {
+            let at = (end - (split - next)).max(start.max(from.path().length() / 3.) + 0.25);
+            let p = from.path().at(at.min(end));
+            let ahead = |h: f64| (b.x - p.x) * h.cos() + (b.y - p.y) * h.sin() > 0.;
+            if at < end && turn_of(p.ang, b.ang).abs() < 0.6 && ahead(p.ang) && ahead(b.ang) {
+                return (at, split);
+            }
+        }
+        (end, split)
     } else {
         let split = divided_approach_end(from, to, trim);
         (split.filter(|&s| s >= start && s < end).unwrap_or(end), next)
     }
+}
+
+pub(crate) fn wide_approach(edge: &DriveEdge) -> bool {
+    let r = edge.raw();
+    !r.oneway && !r.bridge && !r.tunnel && r.deck.is_none() && r.levels.is_none()
+        && r.source_lane.as_ref().is_some_and(|s| s.levels.is_none()
+            && s.width.is_some_and(|w| w > SurveyLane::width_limit(r.width)))
 }
 
 /// Last lane point before the two halves of a divided road converge.

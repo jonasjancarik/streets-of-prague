@@ -38,8 +38,15 @@ fn spawn_on_street(
 // a turn. A missing continuation at the tile boundary forces a U-turn.
 fn spawn_with_neighbours(
     id: TileId, neighbours: &[TileId], entry: &str, kind: sop_core::traffic::SpawnKind,
-    mut random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
+    random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
 ) -> StreetDriver {
+    spawn_with_tile(id, neighbours, entry, kind, random, tracks_loaded).0
+}
+
+fn spawn_with_tile(
+    id: TileId, neighbours: &[TileId], entry: &str, kind: sop_core::traffic::SpawnKind,
+    mut random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
+) -> (StreetDriver, sop_world::tile_job::PreparedTile) {
     use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -94,7 +101,7 @@ fn spawn_with_neighbours(
     assert!(ridden::admitted(&traffic.vehicle_mut(actor).unwrap().car));
     let input = actors::Inputs::default();
     scene.prepare_r2_original(1, None, &input).unwrap();
-    StreetDriver {
+    (StreetDriver {
         scene,
         graph,
         _roads,
@@ -102,7 +109,7 @@ fn spawn_with_neighbours(
         world: tile.world.clone(),
         actor,
         input,
-    }
+    }, tile)
 }
 
 // Let the real driver update its route and aim from the latest R2 readback.
@@ -3076,6 +3083,126 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
         }
     }
     gap
+}
+
+fn install_traction_pole(
+    scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
+) -> Arc<sop_world::native_wire_poles::Pole> {
+    use sop_world::{
+        native_wire_poles::{LiveSource, Pole},
+        native_wires::{Coverage, Error},
+        streaming::{Budget, Cache, Demand},
+    };
+    let mut cache = Cache::new(Budget {
+        cpu_bytes: 768 * 1024 * 1024,
+        ..Default::default()
+    }).unwrap();
+    let scope = cache.reserve_temporary_cpu(R2_SHAPE_BYTES + R2_OWNER_RECORD_BYTES).unwrap();
+    cache.reconcile([Demand {
+        tile: id, cpu_required: false, gpu_requested: true, priority: 0, required: true,
+    }]).unwrap();
+    let ticket = cache.requests().into_iter().next().unwrap();
+    assert_eq!(ticket, Ticket { tile: id, generation: 1 });
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    let tile = cache.resident(id).unwrap().payload.as_ref().unwrap();
+    let world = &tile.world;
+    // The span can end on a different tile. Lend its real ground to
+    // the same wire recipe the game uses for an already resident tile.
+    let files = bus_files();
+    let index = scene.map.clone();
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
+    let home = Coverage::from_prepared(ticket, tile).unwrap();
+    let mut donors = Vec::new();
+    let receipt = loop {
+        match bytes.prepare_wires_for_existing_world(
+            index.clone(), Some(context.clone()), &home, &donors, || false,
+        ) {
+            Ok(r) => break r,
+            Err(Error::UnreadyCoverage([x, y])) => {
+                let neighbor = index.local_tile_ids(id).find(|&n| {
+                    index.tile_bounds(n).is_some_and(|[l, b, r, t]| {
+                        (l..r).contains(&x) && (b..t).contains(&y)
+                    })
+                }).unwrap();
+                assert!(neighbor != id && donors.iter().all(|d| d.provenance().ticket.tile != neighbor));
+                let support = ready(TileBytes::fetch(&files, &index, neighbor)).unwrap()
+                    .with_source_ground()
+                    .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                    .build(index.clone()).unwrap();
+                donors.push(Coverage::from_prepared(
+                    Ticket { tile: neighbor, generation: 1 }, &support,
+                ).unwrap());
+            }
+            Err(e) => panic!("map wires: {e:?}"),
+        }
+    };
+    let pole = Pole::prepare(ticket, world, &receipt, ordinal).unwrap();
+    let _charge = cache.reserve_temporary_cpu(pole.retained_bytes()).unwrap();
+    let scratch = cache.reserve_temporary_cpu(Scene::wire_pole_construction_bytes()).unwrap();
+    scene.prepare_wire_poles(
+        1, &[LiveSource { ticket, world, receipt: &receipt }], std::slice::from_ref(&pole), None,
+        wire_poles::Work::prepare(&cache, &scope, &scratch).unwrap(),
+    ).unwrap().publish();
+    pole
+}
+
+#[test]
+fn actual_narodni_join_avoids_the_traction_pole_at_the_theatre() {
+    for wet in [0., 1.] {
+        for (kind, start, handoff) in [
+            ("smallvan", 0.01, 0), ("smallvan", 0.2, 15), ("smallvan", 0.2, 50),
+            ("smallvan", 0.6, 0), ("smallvan", 0.99, 0), ("smallvan", 0.2, 100),
+            ("sedan", 0.2, 0), ("sedan", 0.95, 55),
+        ] {
+            narodni_post_pass(kind, start, handoff, wet);
+        }
+    }
+}
+
+fn narodni_post_pass(kind: &str, start: f64, handoff: usize, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let id = TileId(54, 61);
+    let mut draws = [0.35, start, 0.01].into_iter();
+    let (driver, tile) = spawn_with_tile(
+        id, &[], "8810430>1014525982>0", SpawnKind::Explicit(kind.into()),
+        &mut || draws.next().unwrap_or(0.5), true,
+    );
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
+    let world = world.as_ref();
+    let pole = install_traction_pole(&mut scene, id, tile, 15);
+    let [x, y, _] = pole.point();
+    assert!((x + 3747.807).hypot(y - 2414.344) < 0.01);
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let route = traffic.agents()[0].route();
+    assert_eq!(route.legs()[2].edge().unwrap().raw().id, "1014525982>1265637966>0");
+    for frame in 0..600 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            assert_eq!(scene.take_wire_pole_knocks(1).unwrap().records().count(), 0);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.5, None);
+        // Before the handoff the vehicle still has to fit past the
+        // pole. Otherwise it can pass through it without a contact.
+        let c = &traffic.agents()[0].vehicle().car;
+        let (s, f) = c.h.sin_cos();
+        let d = c.dimensions();
+        let (dx, dy) = (x - c.x, y - c.y);
+        let along = (dx * f + dy * s).abs() - d.length * 0.5;
+        let side = (dy * f - dx * s).abs() - d.width * 0.5;
+        let gap = along.max(0.).hypot(side.max(0.)) - 0.18;
+        assert!(gap > 0.3 && c.damage == 0.,
+            "{kind} start={start} wet={wet} handoff={handoff} frame={frame} gap={gap}");
+        if c.x > -3736. && physical.is_some() && c.speed() > 2. { return; }
+    }
+    panic!("blocked by traction pole, {kind} start={start} wet={wet} handoff={handoff}");
 }
 
 #[test]
