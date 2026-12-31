@@ -133,6 +133,56 @@ fn actual_ambulance_factory_keeps_city_crew_capacity_and_real_profile() {
     assert_eq!(ids.available(), before);
 }
 #[test]
+fn an_ambulance_burn_can_retain_only_its_own_seated_crew() {
+    use sop_core::fire::{BURNING, Blaze, Body, Key};
+    let budget = GraphBudget::new(Default::default());
+    let mut drive = DriveGraph::with_budget(budget.clone());
+    let data: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/praha_now/tiles/52_60.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let _tile = drive
+        .add_batch(serde_json::from_value(data["drive"].clone()).unwrap())
+        .unwrap();
+    let edge = drive.edges().iter().find(|e| e.raw().id == "25674997>25674996>0").unwrap();
+    let ids = CityIds::new(&budget, 8).unwrap();
+    let pair = [ids.allocate().unwrap(), ids.allocate().unwrap()];
+    for (aboard, own) in [(true, true), (true, false), (false, true)] {
+        let c = AmbulanceConstructor::on_source_edge(&drive, edge, 5., 0.3, &mut || 0.5).unwrap();
+        let mut support = Support::default();
+        support.track(&Plane, c.car().x, c.car().y);
+        let (mut rig, mut crew) = c.adopt(&drive, &ids, support).unwrap();
+        if !aboard {
+            crew.release(&mut rig, [&pair[0], &pair[1]]).unwrap();
+        }
+        // A flag without the real fire transition never suffices.
+        rig.car.burnt = Some(true);
+        assert!(crew.board(&mut rig).is_err());
+        rig.car.burnt = None;
+        rig.car.damage = BURNING;
+        let mut blaze = Blaze::default();
+        let body = Body { damage: BURNING, burnt: false, pedal_bike: false, driven: true };
+        for _ in 0..120 {
+            if blaze.advance(body, 0.05, 10., true, false, &mut || 0.5).unwrap().explode {
+                break;
+            }
+        }
+        let owner = if own { rig.id() } else { pair[0].id() };
+        let burn = blaze.take_burn(1, Key::City(owner), 42).unwrap();
+        rig.car.burn_from_source(burn).unwrap();
+        for _ in 0..2 {
+            assert_eq!(crew.board(&mut rig).is_ok(), aboard && own);
+        }
+        assert!(!CityVehicle::supported_ambulance_body(&rig.car));
+        assert!(!rig.empty_source_ambulance());
+        assert!(crew.release(&mut rig, [&pair[0], &pair[1]]).is_err());
+    }
+}
+#[test]
 fn actual_ambulance_care_weights_two_medics_and_carries_same_grave_patient() {
     let budget = GraphBudget::new(Default::default());
     let mut drive = DriveGraph::with_budget(budget.clone());
