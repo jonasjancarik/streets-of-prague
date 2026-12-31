@@ -122,6 +122,26 @@ pub struct State {
     constructor_clock: f64,
     _memory: GraphMemory,
 }
+impl crate::native_crowd::TramView for State {
+    fn rail_doors(&self) -> Option<([Part; 6], u8)> {
+        self.passengers.door_warning(&self.service, self.ride.vehicle)
+    }
+
+    fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
+        for body in self.bodies() {
+            let Some(actor) = self.service.actor(body.key.id()) else {
+                continue;
+            };
+            let front = self.service.front(actor);
+            // Match Service::clear even on a switch or a detached manual route.
+            visit(
+                std::array::from_fn(|i| self.service.path_at(actor, front + 1. + i as f64 * 3.5)),
+                actor.speed,
+            );
+        }
+    }
+}
+
 impl State {
     pub(crate) fn scripted_fault(&self)->Option<&str>{self.fault.as_deref()}
     /// A rostered duty starts already seated, before the first gameplay
