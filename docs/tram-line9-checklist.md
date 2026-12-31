@@ -232,6 +232,15 @@ V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. S
 
 Z každého záznamu `service` v `pilot.jsonl` se bere `people.queued_on`, rozdíl `people.on - people.queued_on` a stav `load.aboard` po výměně. V každé jízdě vystoupilo právě tolik lidí, kolik nastoupilo. Osm cestujících mimo frontu nastoupilo najednou jen v jednom ze 185 zastavení s možností nástupu. [Výběr cestujících](../rust/crates/sop-native/src/native_tram_passengers.rs) ale losuje i menší počty. Před změnou limitu má smysl měřit, kolik lidí skutečně čeká na spoj a kolik jich zbude u dveří. [Fronta na nástupišti](../rust/crates/sop-native/src/native_stop_waiting.rs) je společná pro víc linek a cílový počet čekajících je nejvýše deset.
 
+Pro srovnání začátku ranní služby posloužilo 25 jízd s odjezdem v 8.05, které dokončily aspoň deset zastavení. Započítáno je prvních deset výměn z konečné včetně. Jde o místní záznamy od `1798641807703-2428` do `1798702197267-18064` z různých sestavení.
+
+| Směr | Jízd | Z fronty | Mimo frontu | Zastavení bez nástupu | Průměr ve voze po desátém zastavení |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ze Spojovací | 11 | 68 | 20 | 52 ze 110 | 4,7 |
+| Z Řep | 14 | 83 | 29 | 55 ze 140 | 4,4 |
+
+Při ranních blokacích se ve 32 uložených scénách `blocked-*.json` objevilo 81 front, které obsluhuje i devítka. V `stop_waiting.queues` bylo napříč oběma směry celkem 390 čekajících. Devítku mělo vybranou 54 z nich a ve 41 frontách ji nečekal nikdo. Vzorek pochází z míst zdržení a nezachycuje každé nástupiště při příjezdu. Při dalším ladění má smysl zaměřit se na počet čekajících na jednotlivé linky. Zvýšení limitu pro nástup u dveří samo o sobě nezaplní prázdné nástupiště.
+
 Při převzetí rozjeté služby ve městě vychází počáteční [zatížení](../rust/crates/sop-core/src/trams/t15/load.rs) z hmotnosti vozu řízeného hrou. Výchozích 56 lidí proto nelze srovnávat s počtem skutečných nástupů při jízdě z konečné.
 
 ### Krátké zkoušky služby
