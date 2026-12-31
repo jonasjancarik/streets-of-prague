@@ -1190,6 +1190,79 @@ fn body_gap(c: &sop_core::driving::Car, car: &sop_core::driving::Car) -> f64 {
 }
 
 #[test]
+fn actual_arbesovo_turn_yields_to_the_van_before_crossing_its_track() {
+    for wet in [0., 1.] {
+        arbesovo_yield(wet);
+    }
+}
+
+fn arbesovo_yield(wet: f64) {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor: van, input } =
+        street_driver(TileId(51, 59), "317872847>3373766175>0", "van", 0.65);
+    let world = world.as_ref();
+    // The stretch approaching Arbesovo has a narrow section and
+    // disallows spawning. Follow the actual route into it first.
+    for _ in 0..1800 {
+        let c = &traffic.agents()[0].vehicle().car;
+        if c.y >= 1846. { break; }
+        let mut source = ControllerInputs {
+            near: &mut |_, _, _| Ok(()), parked_cars: None, external_cars: &[],
+            emergencies: &[], signals: SignalProvider::Absent,
+        };
+        traffic.update_guarded_with_external(
+            &graph, DT, &mut source, &mut || 0.99, &mut |_| true, &mut |_| false,
+        ).unwrap();
+    }
+    let a = &traffic.agents()[0];
+    assert_eq!(a.route().head().raw().id, "3373766175>25675035>0");
+    assert_eq!(a.route().legs().iter().filter_map(|l| l.edge()).nth(1).unwrap().raw().id, "25675035>109901443>0");
+    let edge = graph.edges().iter().find(|e| e.raw().id == "109901443>25675035>0").unwrap();
+    let sampler = SpawnSampler::new(
+        &graph, vec![edge.clone()], SpawnKind::Explicit("taxi".into()),
+    ).unwrap();
+    let mut draw = 0;
+    let mut seed = || { draw += 1; if draw < 3 { 0.75 } else { 0.01 } };
+    let SpawnOutcome::Spawned(taxi) = traffic.spawn(
+        &graph, &sampler, &mut seed, &mut |_, _, _| true, &mut |_| true,
+    ).unwrap() else { panic!("no taxi") };
+    assert_eq!(traffic.agents()[1].route().legs().iter().filter_map(|l| l.edge()).nth(1).unwrap().raw().id, "25675035>25675009>0");
+    for (id, x, y, h, vx, vy) in [
+        (taxi, -4401.299, 1873.016, 4.624, -0.222, -2.568),
+        (van, -4401.072, 1846.033, 1.459, 0.754, 6.636),
+    ] {
+        let c = &mut traffic.vehicle_mut(id).unwrap().car;
+        (c.x, c.y, c.h, c.vx, c.vy) = (x, y, h, vx, vy);
+        assert!(ridden::admitted(c));
+    }
+    let mut random = || 0.5;
+    let mut min = f64::INFINITY;
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    for frame in 0..960 {
+        traffic.track_support(world).unwrap();
+        if frame > 0 { update_pair(&mut traffic, &graph, world, &mut random); }
+        assert_eq!(traffic.agents().len(), 2);
+        let requests: Vec<_> = traffic.agents().iter().map(|a|
+            (a.vehicle().id(), Some(driver::Intent::Traffic(a.motion_intent())))).collect();
+        step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+        let a = traffic.agents();
+        let c = &a[1].vehicle().car;
+        let car = &a[0].vehicle().car;
+        let gap = body_gap(c, car);
+        min = min.min(gap);
+        if car.y < 1865. {
+            assert!(c.y > 1868., "entered before the van at frame {frame}");
+        }
+        assert!(gap > 0.25, "contact at frame {frame}");
+        if c.x > -4384. && car.y > 1875. {
+            eprintln!("Arbesovo wet {wet} passed at {frame} with clearance {min:.3}");
+            return;
+        }
+    }
+    panic!("pair did not clear, minimum {min}");
+}
+
+#[test]
 fn actual_vodickova_pair_restarts_across_the_lateral_shift() {
     use sop_core::traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler};
     let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =

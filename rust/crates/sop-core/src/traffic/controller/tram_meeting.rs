@@ -91,6 +91,19 @@ impl Approach {
         self.wait
     }
 
+    /// A left turn also crosses drivers going straight on the other
+    /// track. Look through the turn before the driver's nose points into
+    /// that stream. Use each moving vehicle's actual velocity and width.
+    pub(super) fn yield_to_oncoming(&self, o: Obstacle, speed: f64) -> bool {
+        let Some(path) = self.path.as_ref() else { return false };
+        if path.turn < 0.35 || speed < 1.
+            || o.vx * self.lane[0] + o.vy * self.lane[1] > -0.87 * speed
+        {
+            return false;
+        }
+        path.conflict(o, [o.vx / speed, o.vy / speed], self.half_length, self.half_width)
+    }
+
     pub(super) fn observe(&mut self, o: Obstacle, tangent: Point) {
         let [fx, fy] = self.lane;
         let [tx, ty] = tangent;
@@ -382,6 +395,27 @@ mod tests {
         road.park = None;
         road.oneway = false;
         assert_eq!(pass_room(&road, 0., width, old), old);
+    }
+
+    #[test]
+    fn left_turn_across_the_arbesovo_tracks_waits_for_the_oncoming_van() {
+        let (s, c) = (-1.65_f64).sin_cos();
+        let car = [-4401.41, 1871.51];
+        let mut p = Approach::new(car, [c, s], 4.6, 1.82, 21.);
+        let mut van = circle(-4400.69, 1849.62);
+        van.kind = ObstacleKind::Car;
+        van.r = 1.02;
+        van.vx = 0.74;
+        van.vy = 7.27;
+        let speed = van.vx.hypot(van.vy);
+        p.preview(car, 3.3, [-4402.2, 1861.6], -1.65);
+        assert!(!p.yield_to_oncoming(van, speed));
+        p.preview(car, 3.3, [-4396.6, 1863.5], -0.28);
+        assert!(p.yield_to_oncoming(van, speed));
+        assert!(!p.yield_to_oncoming(Obstacle { x: -4387., ..van }, speed));
+        assert!(!p.yield_to_oncoming(Obstacle { vy: -van.vy, ..van }, speed));
+        assert!(!p.yield_to_oncoming(Obstacle { vx: 0., vy: 0., ..van }, 0.));
+        assert!(!p.yield_to_oncoming(Obstacle { x: -4399., y: 1890., ..van }, speed));
     }
 
     #[test]

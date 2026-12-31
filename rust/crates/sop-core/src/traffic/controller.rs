@@ -1038,6 +1038,12 @@ fn step(
         {
             crossing_brake = true;
         }
+        if migrated && !crossing_brake && o.kind == ObstacleKind::Car && ov > 1.
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && work.obstacles.rails.as_ref().is_some_and(|p| p.yield_to_oncoming(o, ov))
+        {
+            crossing_brake = true;
+        }
         if migrated && a.controller.taxi.is_some() && !crossing_brake
             && o.kind == ObstacleKind::Car && ov > 1.
             && dx * fx + dy * fy > 0. && (o.vx * fy - o.vy * fx).abs() > 1.
