@@ -16,6 +16,21 @@ const PREDICTION: f64 = 24.;
 const HORIZON: f64 = 2.5;
 pub(super) const APPROACH: f64 = PREDICTION + NEAR_LANE;
 
+/// Kinematics at the current route reference. Use the fastest ordinary
+/// acceleration for all vehicle types when checking a gap in traffic.
+#[derive(Clone, Copy)]
+pub(super) struct Approach {
+    pub tangent: Point,
+    pub nose: f64,
+    pub speed: f64,
+}
+
+impl Approach {
+    fn reaches(self, station: f64, seconds: f64) -> bool {
+        self.nose + self.speed.max(0.) * seconds + 0.5 * 3. * seconds * seconds >= station
+    }
+}
+
 /// From a driver's first possible conflict to the place where the whole
 /// vehicle can wait clear. The same test applies to a crossing and to a
 /// turn from a shared lane into an intersecting street.
@@ -70,7 +85,7 @@ impl Exit {
         own: CarKey,
         world: &impl Ground,
         level: i32,
-        approach: Point,
+        approach: Approach,
         o: Obstacle,
     ) -> Option<f64> {
         if !matches!(
@@ -83,7 +98,7 @@ impl Exit {
         let speed2 = o.vx * o.vx + o.vy * o.vy;
         let slow = speed2 <= 9.;
         let moving = o.kind != ObstacleKind::Person && speed2 > 1.;
-        let along = o.vx * approach[0] + o.vy * approach[1];
+        let along = o.vx * approach.tangent[0] + o.vy * approach.tangent[1];
         // Do not turn normal following or a parallel lane into an
         // obstacle. An opposing lane matters on a left turn.
         let across = moving && along * along < 0.85 * 0.85 * speed2;
@@ -105,6 +120,13 @@ impl Exit {
                 let t = -(dx * o.vx + dy * o.vy) / speed2;
                 t > 0. && t <= HORIZON && speed2 * t * t <= PREDICTION * PREDICTION
                     && (dx + t * o.vx).powi(2) + (dy + t * o.vy).powi(2) <= r * r
+                    // A moving circle can be clear long before we
+                    // reach even the first rail. Allow for its radius,
+                    // the vehicle width and the same 0.45 s as for a
+                    // tram. Every tail circle must clear separately.
+                    && (slow || !across || approach.reaches(
+                        d.min(self.first), t + r / speed2.sqrt() + 0.45,
+                    ))
             };
             if (slow && d >= self.first && dx * dx + dy * dy <= r * r) || arriving {
                 if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
@@ -468,7 +490,14 @@ mod tests {
             x: 10., y: -15., z: Some(4.), vx: 0., vy: 9., r: 0.9,
             kind: ObstacleKind::Car, car_key: Some(CarKey(2)), piece_key: None,
         };
-        let crossing = |o| zone.conflict(&|d| Some([d, 0.]), CarKey(1), &Road, 0, [1., 0.], o);
+        let approach = Approach { tangent: [1., 0.], nose: 2.4, speed: 5. };
+        let crossing = |o| zone.conflict(&|d| Some([d, 0.]), CarKey(1), &Road, 0, approach, o);
+        // A fast front already leaving the exit is clear before
+        // entry, but its tail or a nearer conflict can still matter.
+        let front = Obstacle { x: 24., y: 2., vy: -9., ..car };
+        assert_eq!(crossing(front), None);
+        assert!(crossing(Obstacle { x: 8., ..front }).is_some());
+        assert!(crossing(Obstacle { y: 8., ..front }).is_some());
         // Wait short of the near lane even when the rails themselves
         // are empty. The same applies to a merge on the far side.
         assert!(crossing(car).is_some_and(|s| s < 10.));

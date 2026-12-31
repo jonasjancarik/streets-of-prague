@@ -366,6 +366,10 @@ impl Crossing {
         }
     }
 
+    fn approach(self, here: Lane) -> entry::Approach {
+        entry::Approach { tangent: here.tangent, nose: self.nose, speed: self.speed }
+    }
+
     pub fn contains(
         self,
         at: &impl Fn(f64) -> Option<Lane>,
@@ -375,7 +379,7 @@ impl Crossing {
         o: Obstacle,
     ) -> bool {
         let Some(here) = at(0.) else { return false };
-        self.zone().conflict(&|d| at(d).map(|p| p.at), own, world, level, here.tangent, o).is_some()
+        self.zone().conflict(&|d| at(d).map(|p| p.at), own, world, level, self.approach(here), o).is_some()
     }
 }
 
@@ -428,7 +432,7 @@ pub fn wait_at(
     let mut stop = None::<f64>;
     visit(centre, radius, &mut |o| {
         if stop == Some(0.) || !zone.nearby(centre, o) { return; }
-        if let Some(d) = zone.conflict(&point, CarKey(v.id().encoded()), world, level, here.tangent, o) {
+        if let Some(d) = zone.conflict(&point, CarKey(v.id().encoded()), world, level, gate.approach(here), o) {
             // A side road can meet the through lane a few metres
             // before the rail. Leave that lane clear too.
             let gap = (d - nose).max(0.).min(line);

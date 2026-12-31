@@ -531,6 +531,9 @@ mod tests {
         car.z = None;
         car.vx = 6.;
         assert!(!hold(car));
+        // At the same speed an approaching rear circle reaches
+        // the lane while our front can already be on the tracks.
+        assert!(hold(Obstacle { x: car.x - 7., ..car }));
         car.vx = 0.;
         car.kind = ObstacleKind::Player;
         assert!(hold(car));
