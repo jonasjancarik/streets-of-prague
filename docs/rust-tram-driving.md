@@ -2187,6 +2187,15 @@ same result. The test replays the two recorded poses and a reconstructed
 reservation on the actual junction, with and without a red light. The
 gap to the bicycle's forward circle was 1.435 m.
 
+At Újezd the centre of a one-way lane falls between two tracks.
+When both kerbs are measured, and the pavement, parking, vehicle
+overhang and local rail directions allow, follow the right track.
+Keep making that move across a straight connector aligned with the
+outgoing lane. The test replays both positions of the opposing tram
+from `1798738459488-17140`. With four handover times on dry and wet
+roads, the three cars cleared in 16 of 16 trials, up from 2 of 16.
+The smallest gap to the tram was 0.50 m.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles

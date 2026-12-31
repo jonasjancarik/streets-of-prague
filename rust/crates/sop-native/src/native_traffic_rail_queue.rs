@@ -44,7 +44,7 @@ pub(super) fn running_line(
     right: f64,
     world: &impl Ground,
 ) -> Option<f64> {
-    if agent.route().head().raw().oneway && agent.route().head().raw().hw == "residential" {
+    if agent.route().head().raw().oneway && agent.route().head().raw().hw != "busway" {
         return sop_core::traffic::rail_crossing::paired_street(agent, at, tangent, right, world);
     }
     let edge = agent.route().legs().front()?.edge()?;

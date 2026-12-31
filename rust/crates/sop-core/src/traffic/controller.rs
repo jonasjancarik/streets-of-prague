@@ -942,20 +942,33 @@ fn step(
         && {
             let raw = a.route.head().raw();
             (migrated && !carry && raw.hw == "busway")
-                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some()
-                    && (migrated || a.speed >= 1. || a.off > 0.2))
+                || (c.four_wheel().is_some() && (migrated || a.speed >= 1. || a.off > 0.2)
+                    && super::rail_crossing::running_kerb(a.route.head()).is_some())
         }
     {
         // On a surveyed pair of tracks the path follower reaches
         // the tram's braking envelope before the R2 handoff. Take
         // a running line on the right track while still moving.
-        let room = if carry {
-            a.off
-        } else if migrated || a.speed >= 1. {
-            right
-        } else {
-            right.min(a.off)
-        };
+        let e = a.route.head();
+        let mut room = if carry { a.off } else { right.min(a.off) };
+        if (migrated || a.speed >= 1.) && !carry {
+            room = tram_meeting::pass_room(e.raw(), e.lane_offset(), width, right);
+        } else if carry && e.raw().source_lane.is_none()
+            && let Some(next) = a.route.legs().get(1)
+            && next.edge().is_some()
+            && a.route.legs()[0].turn().is_some_and(|t| t < 0.1)
+        {
+            // A long, straight connector can consume the whole approach
+            // to a meeting. Only continue a move already begun, with
+            // the next lane on this same axis and the same kerb limit.
+            let p = next.path().at(next.start());
+            let lateral = (p.x - here.x) * hy - (p.y - here.y) * hx;
+            if lateral.abs() < 0.3 && turn_of(here.ang, p.ang).abs() < 0.1 {
+                let s = next.start();
+                let clear = e.stretch_at(s).width * 0.5 - e.relative_at(s) - width * 0.5;
+                room = room.max(tram_meeting::pass_room(e.raw(), e.lane_offset(), width, clear));
+            }
+        }
         if let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], room) {
             meeting = offset;
         }
@@ -1025,9 +1038,9 @@ fn step(
         if let Some(e)=edge {
             tram_meeting::pass_room(e.raw(),e.lane_offset(),width,right)
         }else{
-            // A connector cannot authorize extra space. The already
-            // occupied offset may be held until the next edge is known.
-            right.max(a.off)
+            // The surveyed running line is checked on the actual
+            // pavement. A tram alone cannot authorize extra space.
+            right.max(a.off).max(running_line)
         }
     }else{right};
     for oi in 0..work.obstacles.values.len() {

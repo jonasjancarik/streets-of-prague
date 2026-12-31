@@ -1555,19 +1555,25 @@ impl StreetDriver {
         &mut self, world: &impl Ground, wet: f64, physical: bool,
         lights: Option<(&sop_core::signals::Catalogue, f64)>,
     ) -> [&sop_core::driving::Car; 2] {
+        self.drive_queue(world, wet, physical, lights, None)
+    }
+    fn drive_queue<const N: usize>(
+        &mut self, world: &impl Ground, wet: f64, physical: bool,
+        lights: Option<(&sop_core::signals::Catalogue, f64)>, tram: Option<&TestTram>,
+    ) -> [&sop_core::driving::Car; N] {
         let traffic = &mut self.traffic;
         traffic.track_support(world).unwrap();
         if physical {
             let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
-            let requests = [0, 1].map(|i| {
+            let requests = std::array::from_fn::<_, N, _>(|i| {
                 let a = &traffic.agents()[i];
                 (a.vehicle().id(), Some(driver::Intent::Traffic(a.motion_intent())))
             });
             step_pair(&mut self.scene, traffic, world, &self.input, &requests, road);
         }
         let cars = pair_obstacles(traffic);
-        update_with_signals(traffic, &self.graph, world, &mut || 0.5, &cars, &[], physical, lights);
-        [0, 1].map(|i| &traffic.agents()[i].vehicle().car)
+        update_with_signals(traffic, &self.graph, world, &mut || 0.5, &cars, &[], physical, lights, tram);
+        std::array::from_fn(|i| &traffic.agents()[i].vehicle().car)
     }
 }
 
@@ -3181,6 +3187,46 @@ fn actual_spojovaci_leader_clears_the_rails_before_the_follower_turns() {
 }
 
 #[test]
+fn actual_ujezd_queue_takes_the_right_track_across_the_straight_junction() {
+    // At both recorded stops on Újezd the left rail belongs to
+    // the oncoming tram. The lane graph runs between the tracks.
+    let track = sop_core::network::Polyline::new(vec![
+        [-4355.03, 2241.63], [-4364.32, 2322.43], [-4366.8, 2351.01],
+        [-4368.75, 2370.], [-4368.48, 2376.14],
+    ]).unwrap();
+    let edge = "2100509959>1550175803>0";
+    for wet in [0., 1.] {
+        for front in [8789.357, 8792.276] {
+            let tram = TestTram::along(&track, front - 8709.28881, 0., Some(12.66));
+            for handoff in [0, 60, 130, 200] {
+                let mut queue = street_driver(TileId(51, 61), edge, "estate", 0.9);
+                queue.add_driver("sedan", edge, 0.46, 0.5);
+                queue.add_driver("sedan", edge, 0.02, 0.5);
+                let world = queue.world.clone();
+                let mut cleared = false;
+                for frame in 0..1170 {
+                    let cars = queue.drive_queue::<3>(
+                        world.as_ref(), wet, frame >= handoff, None, Some(&tram),
+                    );
+                    for car in cars {
+                        for section in tram.sections {
+                            assert!(gap_to_section(car, section) > 0.25, "{front} {wet} {handoff}");
+                        }
+                        assert_eq!(car.damage, 0.);
+                    }
+                    assert!(cars.windows(2).all(|p| body_gap(p[0], p[1]) > 0.25));
+                    if cars[2].y < 2315. {
+                        cleared = true;
+                        break;
+                    }
+                }
+                assert!(cleared, "tram at {front}, wet {wet}, takeover {handoff}");
+            }
+        }
+    }
+}
+
+#[test]
 fn actual_ucnovska_small_cars_can_finish_the_sharp_turn_on_wet_pavement() {
     use sop_core::driving::VehicleKind::FourWheel;
     use sop_core::traffic::SpawnKind;
@@ -3826,17 +3872,23 @@ fn update_with_queue(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
     cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
 ) {
-    update_with_signals(traffic, graph, world, random, cars, external_cars, physical, None);
+    update_with_signals(traffic, graph, world, random, cars, external_cars, physical, None, None);
 }
 
 fn update_with_signals(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
     cars: &[sop_core::traffic::Obstacle], external_cars: &[sop_core::traffic::ExternalCar], physical: bool,
-    signals: Option<(&sop_core::signals::Catalogue, f64)>,
+    signals: Option<(&sop_core::signals::Catalogue, f64)>, tram: Option<&TestTram>,
 ) {
     use sop_core::traffic::rail_crossing;
     let mut near = |_, _, buffer: &mut ObstacleBuffer| {
         for &o in cars { buffer.push(o)?; }
+        if let Some(t) = tram {
+            for (i, o) in t.circles.iter().enumerate() {
+                let h = t.sections[i / 7].2;
+                buffer.push_rail(*o, [h.cos(), h.sin()])?;
+            }
+        }
         Ok(())
     };
     let mut light = |route: &sop_core::routing::Route, front, speed, reckless| {
@@ -3848,7 +3900,9 @@ fn update_with_signals(
         signals: SignalProvider::Street {
             lights: if signals.is_some() { Some(&mut light) } else { None },
             rail_queue: &mut |a, light| {
-                rail_crossing::passage::wait_at(a, light, world, &[], &[], |_, _, see| {
+                let bodies = tram.map_or(&[][..], |t| &t.circles[..]);
+                let courses = tram.map_or(&[][..], |t| t.course.as_slice());
+                rail_crossing::passage::wait_at(a, light, world, bodies, courses, |_, _, see| {
                     cars.iter().copied().for_each(see);
                     Ok(())
                 })
