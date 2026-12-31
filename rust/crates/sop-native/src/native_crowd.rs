@@ -83,9 +83,15 @@ struct Velocity {
     vx: f64,
     vy: f64,
 }
+/// The browser and standalone crowd simulations have no tram service.
+/// Borrow the live warnings and paths only when the host runs one.
+pub(crate) trait TramView {
+    fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)>;
+    fn rail_paths(&self, visit: &mut dyn FnMut([sop_core::trams::Part; 4], f64));
+}
 #[derive(Clone, Copy)]
 struct HostVelocities<'a> {
-    trams:Option<&'a crate::native_tram_service::State>,
+    trams: Option<&'a dyn TramView>,
     turn_pull: Option<&'a crowd::TurnPull<'a>>,
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
@@ -180,23 +186,17 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
 }
 /// The street with the metro stairs in it, which the map does not know.
 struct Walled<'a, E> {
-    trams:Option<&'a crate::native_tram_service::State>,
+    trams: Option<&'a dyn TramView>,
     street: E,
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
     fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)> {
-        let trams = self.trams?;
-        trams.passengers.door_warning(&trams.service, trams.ride.vehicle)
+        self.trams?.rail_doors()
     }
-    fn rail_paths(&self,visit:&mut dyn FnMut([sop_core::trams::Part;4],f64)) {
-        let Some(trams)=self.trams else{return;};
-        for body in trams.bodies(){
-            let Some(actor)=trams.service.actor(body.key.id()) else {continue;};
-            let front=trams.service.front(actor);
-            // Match the probes used by Service::clear, also on a switch
-            // or on the player's actual detached route.
-            visit(std::array::from_fn(|i|trams.service.path_at(actor,front+1.+i as f64*3.5)),actor.speed);
+    fn rail_paths(&self, visit: &mut dyn FnMut([sop_core::trams::Part; 4], f64)) {
+        if let Some(trams) = self.trams {
+            trams.rail_paths(visit);
         }
     }
     fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.street.rail_level(x,y)}
@@ -822,7 +822,7 @@ impl NativeCrowd {
         &mut self,
         graph: &WalkGraph,
         turn_pull: Option<&crowd::TurnPull<'_>>,
-        trams:Option<&crate::native_tram_service::State>,
+        trams: Option<&dyn TramView>,
         ground: &impl Ground,
         host: &impl crate::native_motion::HostBodies,
         traffic: &NativeTraffic,

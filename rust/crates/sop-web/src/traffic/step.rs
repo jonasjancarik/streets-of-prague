@@ -487,6 +487,7 @@ impl City {
             self.crowd.update_owned_before_contacts(
                 &self.roads.walk,
                 Some(&|edge|super::people::pull(field,edge)),
+                None,
                 world,
                 &bodies,
                 &self.runtime.traffic,

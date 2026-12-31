@@ -5822,7 +5822,7 @@ impl App {
                     crowd.update_owned_before_contacts(
                         &stream.navigation.walk,
                         if weighted {Some(&turn_density)} else {None},
-                        self.tram_service.owner.as_ref(),
+                        self.tram_service.owner.as_ref().map(|t| t as &dyn native_crowd::TramView),
                         $ground,
                         &bodies,
                         traffic,
