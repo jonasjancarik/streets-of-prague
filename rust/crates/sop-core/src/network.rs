@@ -568,7 +568,7 @@ pub fn junction_extent(from: &Polyline, to: &Polyline, trim: f64, start: f64) ->
 // network.ts SHARP. Two eight-step S bends and at most twelve
 // circular intervals (the longer sweep is below 2π - 2.4).
 pub(crate) const JUNCTION_POINTS: usize = 29;
-const SHARP: f64 = 2.4;
+pub(crate) const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
 
 /// Radius between the lane tangents, allowing either the connector

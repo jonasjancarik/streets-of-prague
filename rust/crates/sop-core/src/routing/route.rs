@@ -257,6 +257,11 @@ pub struct Route {
     plan_allocation: Option<crate::network::OwnedAllocation>,
 }
 impl Route {
+    // Speeds in m/s before each driver's cruise adjustment. Rail
+    // crossings also use these when estimating when the tail clears.
+    pub(crate) const TIGHT_TURN: f64 = 4.5;
+    pub(crate) const MIN_TURN: f64 = 2.4;
+
     pub fn new(
         g: &DriveGraph,
         edge: Arc<DriveEdge>,
@@ -608,12 +613,20 @@ impl Route {
                     l.edge()
                         .map_or(l.speed.unwrap_or(f64::INFINITY), |e| e.speed_along(s,s+d)),
                 )
-                .min(if l.edge().is_none() && l.turn.unwrap_or(0.) > 1.1 {
-                    4.5
-                } else if l.edge().is_none() && l.turn.unwrap_or(0.) > 0.5 {
-                    7.
-                } else {
-                    f64::INFINITY
+                .min(match l.turn {
+                    Some(a) if a > std::f64::consts::FRAC_PI_2 && a <= SHARP => {
+                        // As a turn starts doubling back, allow time
+                        // for the car to change heading. Blend from
+                        // the normal limit at 90° to a nominal yaw rate
+                        // of 0.75 rad/s at 112.5°.
+                        let radius = l.s1 / a;
+                        let speed = (0.75 * radius).clamp(Self::MIN_TURN, Self::TIGHT_TURN);
+                        let share = ((a - std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_8).min(1.);
+                        Self::TIGHT_TURN + share * (speed - Self::TIGHT_TURN)
+                    }
+                    Some(a) if a > 1.1 => Self::TIGHT_TURN,
+                    Some(a) if a > 0.5 => 7.,
+                    _ => f64::INFINITY,
                 });
             if s + d <= l.s1 {
                 return RouteLook {

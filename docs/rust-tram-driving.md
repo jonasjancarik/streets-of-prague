@@ -1220,6 +1220,21 @@ connections had a previous endpoint or midpoint within 20 m of
 line 9. A forward chord alone does not establish that a given vehicle
 has room to make the turn.
 
+When a junction turns back past 90°, estimate its radius from the
+arc length and heading change. Blend from the ordinary 4.5 m/s
+limit at 90° to a nominal yaw rate of 0.75 rad/s at 112.5°.
+The resulting limit stays within 2.4–4.5 m/s before the usual
+driver variation. Hairpins keep their separate path and speed rules.
+The rail check budgets the extra time in the bend, then allows
+acceleration on exit.
+
+On the 115° turn into Učňovská the quicker hatchback's target
+fell from 5.38 to 3.28 m/s. Switching to tyre contact by position
+keeps the comparison on the same piece of road as arrival times
+change. Of 32 trials with the two small cars, eight takeover
+positions and the dry and wet surfaces, seven wet trials stalled
+before the change. All 32 cleared afterwards without damage.
+
 Append `--offsets` to print one JSON line per unresolved connection and
 trim setting. Entry and exit contain map coordinates and heading in
 radians. The totals go to standard error. The audit keeps the complete

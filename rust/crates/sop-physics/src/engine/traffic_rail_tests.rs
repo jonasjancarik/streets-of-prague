@@ -3180,6 +3180,55 @@ fn actual_spojovaci_leader_clears_the_rails_before_the_follower_turns() {
     }
 }
 
+#[test]
+fn actual_ucnovska_small_cars_can_finish_the_sharp_turn_on_wet_pavement() {
+    use sop_core::driving::VehicleKind::FourWheel;
+    use sop_core::traffic::SpawnKind;
+    use sop_core::vehicle::FourWheelClass::{Hatch, Mini};
+    // From Českobrodská the turn into Učňovská is about 115°.
+    // Switch to the tyre model by position, since a slower approach
+    // moves the same part of the bend to a much later step.
+    for wet in [0., 1.] {
+        for (draw, kind) in [(0.1, Hatch), (0.75, Mini)] {
+            for y in [0., 3584.74, 3585.32, 3585.88, 3586.56, 3588.7] {
+                let mut draws = [0.35, draw, 0.92].into_iter();
+                let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                    spawn_on_street(
+                        TileId(78, 66), "318031956>8533550691>0", SpawnKind::Ordinary,
+                        &mut || draws.next().unwrap_or(0.98), true,
+                    );
+                let a = &traffic.agents()[0];
+                assert_eq!(a.vehicle().car.kind(), FourWheel(kind));
+                let turn = a.route().legs().iter().filter_map(|l| l.edge()).nth(3).unwrap();
+                assert_eq!(turn.raw().id, "257822135>4548605903>0");
+                let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+                let world = world.as_ref();
+                let mut physical = false;
+                let mut through = false;
+                for _ in 0..960 {
+                    traffic.track_support(world).unwrap();
+                    physical |= traffic.agents()[0].vehicle().car.y >= y;
+                    if physical {
+                        let intent = traffic.agents()[0].motion_intent();
+                        step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                        drain(&mut scene);
+                    }
+                    update_beside_tram(
+                        &mut traffic, &graph, physical.then_some(actor), world, &mut || 0.65, None,
+                    );
+                    let c = &traffic.agents()[0].vehicle().car;
+                    assert_eq!(c.damage, 0., "wet={wet} {kind:?} y={y}");
+                    if c.x > 2358. && c.y > 3592. && c.speed() > 2. {
+                        through = true;
+                        break;
+                    }
+                }
+                assert!(physical && through, "wet={wet} {kind:?} y={y}");
+            }
+        }
+    }
+}
+
 fn install_traction_pole(
     scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
 ) -> Arc<sop_world::native_wire_poles::Pole> {
