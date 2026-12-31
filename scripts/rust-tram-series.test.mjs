@@ -36,3 +36,15 @@ test('a failed handover keeps the delay evidence without using the previous depa
     [undefined,6,1,5,167,150,'Biskupcova']);
   assert.equal(summary('unfinished',{incomplete:true}).minute,undefined);
 });
+test('an incident after reaching the terminus keeps the actual arrival and fails the run',()=>{
+  const record={incomplete:true,direction:'out',afternoon:true};
+  const terminal={kind:'service',halt:37,arrival_s:116,duty:{served:38,timing:{last_delta_s:131}}};
+  const r=summary('handover',record,[{kind:'notice',crime:'wreck'},terminal,{kind:'handed-back'}]);
+  assert.equal(r.arrival_s,116);
+  assert.equal(r.incidents,1);
+  assert.equal(r.ok,false);
+  assert.equal(summary('short',record,[{...terminal,halt:36}]).arrival_s,undefined);
+  assert.equal(summary('old',record,[{...terminal,arrival_s:undefined}]).arrival_s,undefined);
+  assert.equal(summary('opposite',{...record,direction:'back'},[terminal]).arrival_s,undefined);
+  assert.equal(summary('opposite',{...record,direction:'back'},[{...terminal,halt:75}]).arrival_s,116);
+});

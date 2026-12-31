@@ -490,9 +490,10 @@ that range. It fails on an unfinished or repeated record, a different
 binary, bank name or timetable, an incident, overspeed or a missed stop.
 It requires three clean workings each way, including day and night in
 both directions. The table shows peak occupancy and terminal arrival
-relative to schedule in seconds. A blank arrival on a failed run means
-the final trip report is missing. The last departure shown in the cab
-belongs to the previous stop.
+relative to schedule in seconds. If handover fails after service at the
+terminus, the comparison keeps the recorded arrival from the last
+`service` event. Older failures can lack this field. The last departure
+shown in the cab belongs to the previous stop.
 
 The driver records the time spent at or below 0.6 m/s under a traffic
 restriction of at most 0.6 m/s or an explicit wait for traffic. The last

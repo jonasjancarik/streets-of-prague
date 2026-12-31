@@ -129,6 +129,23 @@ Při [opakování těchto situací ve fyzice](rust-tram-driving.md#reproducing-t
 
 V [jízdě v reálném čase](rust-tram-driving.md#reproducing-the-pilot) z Anděla na Národní třídu obsloužil vůz 413 všech šest zastávek bez překročení rychlosti a incidentu. Hra při převzetí rozjeté 15T počítá s 56 lidmi kvůli odhadu hmotnosti. Na Andělu po výměně cestujících odjelo 58 lidí. Celá služba přes nabídku začíná prázdným vozem. Špičky obsazenosti z těchto dvou režimů proto nelze přímo srovnávat.
 
+Další čtyři jízdy na `b409f2785547` měly stejnou verzi hry. Časy jsou v herních sekundách a zahrnují i krátké pauzy. Do konce měření neměla žádná jízda vynechanou zastávku ani překročení rychlosti.
+
+| Záznam | Odkud a kdy | Obslouženo | Čekání celkem | Nejdelší | Před zastávkou s nejdelším čekáním | Nejvíc cestujících |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 26628 | Spojovací 08:05 | 14/38 | 151,2 | 151,2 | Jindřišská | 12 |
+| 25716 | Řepy 08:05 | 16/38 | 149,8 | 149,8 | Švandovo divadlo | 24 |
+| 19460 | Řepy 16:30 | 17/38 | 7,8 | 3,4 | Blatiny | 17 |
+| 28720 | Řepy 16:30 | 38/38 | 379,8 | 123,4 | Václavské náměstí | 30 |
+
+Ráno zůstala v obou směrech tramvaj déle než 150 s bez metru postupu. Při měření čekání záleží i na tom, kdy rychlost klesla na 0,6 m/s. Proto může být naměřená doba o něco kratší. Na Senovážném náměstí se autobus po dlouhé pauze rozjel ze zatáčky a zastavil podruhé proti tramvaji. Na Arbesově náměstí odbočilo taxi doleva před protijedoucí dodávkou. Střet obou aut nastal dřív, než k nim tramvaj dojela.
+
+První odpolední spoj dojel za Švandovo divadlo. Asi 179 m před Újezdem ukončila jízdu kontrola fyziky. Jeden uvolněný předmět měl rychlost 281,91 m/s. V tomto záznamu chybí druh předmětu i směr jeho pohybu.
+
+Při opakování vůz dojel až na Spojovací a řidič ho předal. Celkem nastoupilo i vystoupilo 76 cestujících, nejvíc jich jelo za Lipanskou. Před Hlavním nádražím hra zaznamenala jeden incident. Tramvaj stála na stejném místě přinejmenším 69 s. Při průjezdu protijedoucí linky 26 se před kabinou posunul svozový vůz, jízdní kolo a motorka. Jízda tak neprošla závěrečnou kontrolou. Odchylka 131 s na pultu patří k odjezdu z Kněžské luky. Výsledný čas příjezdu na Spojovací se v tomto záznamu neuložil.
+
+Po úpravách [samostatné zkoušky](rust-tram-driving.md#reproducing-the-pilot) ověřují vyhýbání autobusu na Senovážném náměstí, přednost dodávky na Arbesově náměstí a větší odstup před havarovaným svozem v Opletalově. U posledního případu se zatím podařilo zopakovat rozhodnutí o brzdění. Další průběh nehody zůstává neověřený.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).

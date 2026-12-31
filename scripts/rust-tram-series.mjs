@@ -15,7 +15,9 @@ export function summary(id,result,events=[]){
   const minute=result.departure?.minute??(night==null?undefined:night?1350:result.afternoon?990:485);
   // The desk still shows the previous departure when the doors close
   // at the terminus. Only the actual trip records terminal arrival.
-  const arrival_s=result.calls?.at(-1)?.arrival_s;
+  const terminal=direction==='back'?75:direction==='out'?37:null;
+  const arrival_s=result.calls?.at(-1)?.arrival_s ??
+    (result.incomplete && terminal!=null && last?.halt===terminal ? last.arrival_s : undefined);
   const served=result.served??last?.duty?.served;
   const missed=result.missed??last?.duty?.missed;
   const incidents=result.incidents??(events.length?events.filter(e=>e.kind==='notice').length:undefined);
