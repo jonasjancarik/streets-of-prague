@@ -379,7 +379,11 @@ export function lookout(pts,clearance=null){
         (yielding || restarting) && Math.abs(left)<radius+.12;
       const advance=diagonal || turnRoom ?
         -parallel*Math.max(0,radius+.12-through*left)/sin+(turnRoom?nose:0) : 0;
-      const buffer=headOn||facingCab?11:2.7+Math.min(10.2,advance);
+      // A detached bus or lorry across the track can pivot around a
+      // second vehicle when an oncoming tram moves up. Leave the part
+      // of the overhang still pointing across the rails free to swing.
+      const swing=junction && heavy && c.loose ? nose*sin : 0;
+      const buffer=headOn||facingCab?11:2.7+Math.min(10.2,Math.max(advance,swing));
         const remaining=Math.max(0,gap-buffer-.5*speed+extra);
         // An oncoming driver turning broadside gradually ceases to
         // close head-on. A binary heading threshold pumps the brake.

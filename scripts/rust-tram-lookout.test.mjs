@@ -191,6 +191,27 @@ test('before Újezd a yielding sedan can turn back towards a stationary cab',()=
   assert(read(7.2,{y:-4.6}).limit>0);
 });
 
+test('Opletalova keeps the cab clear of a displaced truck and the bike beside it',()=>{
+  const path=[[-2243.78,2949.19],[-2236.61,2949.97],[-2225.38,2950.07],
+    [-2215.11,2948.69],[-2206.81,2946.46],[-2198.33,2943.04],[-2190.15,2938.94]];
+  const scan=lookout(path);
+  const truck={id:{slot:66,generation:39},class:'garbage',x:-2212.33,y:2946.1,
+    h:1.378,vx:0,vy:0,braking:true,loose:true};
+  const bike={id:{slot:17,generation:19},class:'bike',x:-2214.2,y:2949.1,
+    h:-.19,vx:0,vy:0,braking:true};
+  const check=(front,speed,vehicles,wet=0)=>scan(front,speed,vehicles,
+    .004,wet,45000,[],true,null,{clock:0,last:null});
+  const stop=25.75-3.5; // 3.5 m short of the observed halt
+  for(const wet of [0,1]){
+    assert.equal(check(stop,0,[truck,bike],wet).limit,0);
+    assert.equal(check(stop,2,[truck],wet).limit,0);
+    assert(check(stop-4,0,[truck],wet).limit>0);
+    assert(check(stop,0,[{...truck,loose:false},bike],wet).limit>0);
+    assert(check(stop,0,[{...truck,y:2961}],wet).limit>0);
+    assert(check(stop,0,[bike],wet).limit>0);
+  }
+});
+
 test('before Kněžská luka a crossing bus needs room beyond its parked nose',()=>{
   const scan=lookout([[2407.41,3569.79],[2350.26,3580.67],[2338.77,3582.4],
     [2331.63,3583.21],[2025.42,3610.21]]);

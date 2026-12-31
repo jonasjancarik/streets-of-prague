@@ -1633,6 +1633,39 @@ now keeps its side within the available road width. It cannot start a
 new lateral move over the turnout. A sedan restarting opposite a hatch
 cleared it by 0.38 m in the paired physics test.
 
+A long vehicle leaving a side street can reach the same pair of tracks
+while its rear axle still follows the connector. As the bus straightens,
+it starts following the right-hand track within the surveyed kerbs.
+The clearance check projects both axes of the body and allows for the
+front overhang during steering. The Senovážné test keeps all three
+sections of the opposing 15T at their recorded poses. In four approaches
+(dry and wet, with and without a queue stop), the bus cleared the tram
+by at least 0.77 m and its right front corner stayed at least 0.32 m
+inside the road. Starting instead at the later, blocked pose, the driver
+stays put for ten seconds and leaves only once the gap opens.
+
+At Arbesovo náměstí a taxi turned across an oncoming van. Physical drivers
+now check the left-turn path against oncoming traffic before pointing
+the nose into the other lane. The test starts both vehicles with their
+recorded positions and velocities. They collided after 1.97 seconds
+before this check. On dry and wet roads, the taxi now waits for the van
+and both leave the crossing within ten seconds.
+
+In run `1798681831191-28720`, the cab was stationary before Hlavní
+nádraží. A refuse truck across Opletalova shifted as the opposing line 26
+tram advanced. A bicycle and motorcycle moved towards the cab. The game
+reported a wreck at simulation time 320936.87. The front section still
+had exactly the same pose as at 320933.87. This counts as an incident.
+
+The test driver now leaves space for the overhang of a displaced bus or
+truck to swing across the track. Against the initial truck and bicycle
+poses, the stationary limit on the actual line changes from 11660.63 m
+to 11656.94 m. This measures the braking decision. The subsequent impact was not replayed.
+Physical contacts and incident reporting remain enabled. Long stops also
+record the drivers, the active clearance request and any automated tram
+pushing those vehicles in the `queue` samples of `pilot.jsonl`. A missing
+vehicle on release does not establish how the queue cleared.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through
