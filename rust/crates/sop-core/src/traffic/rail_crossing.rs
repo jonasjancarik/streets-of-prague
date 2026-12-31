@@ -304,6 +304,21 @@ pub fn paired_street(
     // Allow the nose of a long vehicle to turn a further 0.1 rad
     // while the steering follows this target.
     let margin = (d.length * 0.05).clamp(0.42, 0.65);
+    if car.external_motion.is_none() && right > 1.25 && a.route().legs().front()?.edge().is_some() {
+        // Stay near the centre of the right-hand track before the tyre
+        // controller takes over. A bend can move both tracks relative to
+        // the road centreline by more than a metre. Probe the outside of
+        // the 1.65 m rail band to follow that shift while still rolling.
+        let mut running = 1.25;
+        for side in [3.05, 3.55] {
+            let [x, y] = point(side);
+            if !world.crossing_rail(x, y, level, [fy, -fx]) {
+                break;
+            }
+            running += 0.5;
+        }
+        limit = limit.min(running);
+    }
     let shift = limit.min(r - reach.max(half) - margin).min(2.7);
     if shift < 0.2 {
         return None;

@@ -941,13 +941,10 @@ fn step(
         // On a surveyed pair of tracks the path follower reaches
         // the tram's braking envelope before the R2 handoff. Take
         // a running line on the right track while still moving.
-        // Leave the remaining shoulder for the tyre controller.
         let room = if carry {
             a.off
-        } else if migrated {
+        } else if migrated || a.speed >= 1. {
             right
-        } else if a.speed >= 1. {
-            right.min(1.25)
         } else {
             right.min(a.off)
         };

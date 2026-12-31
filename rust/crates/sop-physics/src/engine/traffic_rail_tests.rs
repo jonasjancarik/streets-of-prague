@@ -102,14 +102,39 @@ fn update_lone_driver(
     world: &impl Ground,
     random: &mut dyn FnMut() -> f64,
 ) {
+    update_beside_tram(traffic, graph, Some(actor), world, random, None);
+}
+
+fn update_beside_tram(
+    traffic: &mut Traffic,
+    graph: &DriveGraph,
+    physical: Option<sop_core::city_identity::CityActorId>,
+    world: &impl Ground,
+    random: &mut dyn FnMut() -> f64,
+    tram: Option<&TestTram>,
+) {
+    use sop_core::traffic::rail_crossing::{entry, left_turn};
+    let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+        if let Some(t) = tram {
+            for (i, o) in t.circles.iter().enumerate() {
+                let h = t.sections[i / 7].2;
+                buffer.push_rail(*o, [h.cos(), h.sin()])?;
+            }
+        }
+        Ok(())
+    };
     let mut source = ControllerInputs {
-        near: &mut |_, _, _| Ok(()),
+        near: &mut near,
         parked_cars: None,
         external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Street {
             lights: None,
-            rail_queue: &mut |_, _| Ok(None),
+            rail_queue: &mut |a, _| {
+                let Some(t) = tram else { return Ok(None) };
+                Ok(left_turn::before_left(a, t.course.as_slice(), &t.circles)
+                    .map(entry::Entry::Occupied))
+            },
             rail_aim: &|a, at, tangent, right| {
                 sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
             },
@@ -117,7 +142,7 @@ fn update_lone_driver(
     };
     traffic.update_guarded_with_external(
         graph, DT, &mut source, random, &mut |_| true,
-        &mut |a| a.vehicle().id() == actor,
+        &mut |a| Some(a.vehicle().id()) == physical,
     ).unwrap();
 }
 
@@ -126,7 +151,6 @@ fn update_lone_driver(
 // sections at the observed Senovážné stop beyond the next seam.
 #[test]
 fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
-    use sop_core::traffic::{Obstacle, ObstacleKind};
     let StreetDriver { graph, _roads, mut traffic, world, actor, .. } =
         street_driver(TileId(59, 63), "25655163>25655180>0", "sedan", 0.26);
     let world = world.as_ref();
@@ -135,55 +159,11 @@ fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
         (-2290.37599, 2939.29220, -2.80568542),
         (-2300.24195, 2935.84761, -2.80568542),
     ];
+    let sensed = TestTram::pose(tram, 0.);
     let mut random = || 0.26;
     let mut previous = None::<f64>;
     for _ in 0..780 {
-        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
-            for (x, y, h) in tram {
-                let (s, f) = h.sin_cos();
-                for i in -3..=3 {
-                    let u = i as f64 * (5.1 - 1.25) / 3.;
-                    buffer.push_rail(
-                        Obstacle {
-                            x: x + f * u,
-                            y: y + s * u,
-                            z: None,
-                            r: 1.25,
-                            vx: 0.,
-                            vy: 0.,
-                            kind: ObstacleKind::Tram,
-                            car_key: None,
-                            piece_key: None,
-                        },
-                        [f, s],
-                    )?;
-                }
-            }
-            Ok(())
-        };
-        let mut source = ControllerInputs {
-            near: &mut near,
-            parked_cars: None,
-            external_cars: &[],
-            emergencies: &[],
-            signals: SignalProvider::Street {
-                lights: None,
-                rail_queue: &mut |_, _| Ok(None),
-                rail_aim: &|a, at, tangent, right| {
-                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
-                },
-            },
-        };
-        traffic
-            .update_guarded_with_external(
-                &graph,
-                DT,
-                &mut source,
-                &mut random,
-                &mut |_| true,
-                &mut |_| false,
-            )
-            .unwrap();
+        update_beside_tram(&mut traffic, &graph, None, world, &mut random, Some(&sensed));
         let a = &traffic.agents()[0];
         let c = &a.vehicle().car;
         assert_eq!(a.vehicle().id(), actor);
@@ -204,6 +184,121 @@ fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
     }
     let c = &traffic.vehicle_mut(actor).unwrap().car;
     panic!("approach held {} {} {previous:?}", c.x, c.y);
+}
+
+struct TestTram {
+    sections: [(f64, f64, f64); 3],
+    circles: [sop_core::traffic::Obstacle; 21],
+    course: Option<sop_core::traffic::rail_crossing::left_turn::Course>,
+}
+
+impl TestTram {
+    // All 21 circles use the velocity of the middle section, as in
+    // NativeTramService::freeze_bodies, even on a tight curve.
+    fn pose(sections: [(f64, f64, f64); 3], speed: f64) -> Self {
+        use sop_core::traffic::{Obstacle, ObstacleKind};
+        let (s, c) = sections[1].2.sin_cos();
+        let circles = std::array::from_fn(|i| {
+            let (x, y, h) = sections[i / 7];
+            let d = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85][i % 7];
+            Obstacle {
+                x: x + d * h.cos(), y: y + d * h.sin(), z: None, r: 1.25,
+                vx: speed * c, vy: speed * s,
+                kind: ObstacleKind::Tram, car_key: None, piece_key: None,
+            }
+        });
+        Self { sections, circles, course: None }
+    }
+
+    fn along(track: &sop_core::network::Polyline, front: f64, speed: f64, z: Option<f64>) -> Self {
+        use sop_core::{traffic::rail_crossing::left_turn::Course, trams::STEP};
+        let sections = std::array::from_fn(|i| {
+            let s = front - 5.1 - (2 - i) as f64 * STEP;
+            let (a, b) = (track.at(s - 3.5), track.at(s + 3.5));
+            (0.5 * (a.x + b.x), 0.5 * (a.y + b.y), (b.y - a.y).atan2(b.x - a.x))
+        });
+        let mut tram = Self::pose(sections, speed);
+        tram.course = Some(Course::new(z, speed, |d| {
+            let p = track.at(front + d);
+            [p.x, p.y]
+        }));
+        tram
+    }
+}
+
+fn senovazne_track() -> sop_core::network::Polyline {
+    sop_core::network::Polyline::new(vec![
+        [-2121.03, 2905.71], [-2195.54, 2945.30], [-2205.59, 2949.43],
+        [-2212.70, 2951.43], [-2225.17, 2953.27], [-2236.76, 2953.15],
+        [-2244.85, 2952.34], [-2252.38, 2951.21], [-2260.43, 2949.41],
+        [-2266.81, 2947.52], [-2329.40, 2925.68],
+    ]).unwrap()
+}
+
+// The road bends towards the opposing track. The recorded hatchback
+// stopped with its left corner a few centimetres from the cab. Replaying
+// only the final tram pose makes the car brake much too early.
+#[test]
+fn actual_senovazne_hatch_moves_right_before_the_braking_tram() {
+    for wet in [0., 1.] {
+        for takeover in [2.8, 3.6, 4.2] {
+            senovazne_meeting(takeover, wet);
+        }
+    }
+}
+
+fn senovazne_meeting(takeover: f64, wet: f64) {
+    use sop_core::vehicle::RoadConditions;
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        street_driver(TileId(60, 64), "25655163>25655180>0", "hatch", 0.65);
+    let south = install_neighbour(&mut scene, TileId(60, 63));
+    let world = &TwoTiles(&world, &south);
+    let road = RoadConditions { wet, ..Default::default() };
+    // Elapsed seconds, front station on this track and speed in duty
+    // 1798704385623-3648, starting when the car reached x = -2298.13.
+    let track = senovazne_track();
+    let path = [
+        (0., 144.808, 7.30), (1.8, 158.377, 7.76), (2.8, 165.468, 6.38),
+        (3.2, 167.757, 5.12), (3.7, 169.906, 3.53), (4.1, 171.054, 2.26),
+        (4.4, 171.582, 1.31), (4.9, 171.968, 0.40), (5.2, 172.018, 0.),
+    ];
+    let mut start = None;
+    let mut minimum = f64::INFINITY;
+    for frame in 0..1080 {
+        traffic.track_support(world).unwrap();
+        let car = &traffic.agents()[0].vehicle().car;
+        if car.x >= -2298.13 {
+            start.get_or_insert(frame);
+        }
+        let t = (frame - start.unwrap_or(frame)) as f64 * DT;
+        let i = path.partition_point(|p| p.0 < t).clamp(1, path.len() - 1);
+        let (p0, p1) = (&path[i - 1], &path[i]);
+        let k = ((t - p0.0) / (p1.0 - p0.0)).clamp(0., 1.);
+        let interp = |a: f64, b: f64| a + (b - a) * k;
+        let tram = TestTram::along(&track, interp(p0.1, p1.1), interp(p0.2, p1.2), None);
+        let physical = (t >= takeover).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(
+            &mut traffic, &graph, physical, world, &mut || 0.69, Some(&tram),
+        );
+        let c = &traffic.agents()[0].vehicle().car;
+        for section in tram.sections {
+            minimum = minimum.min(gap_to_section(c, section));
+        }
+        assert_eq!(c.damage, 0.);
+        if c.x > -2253. {
+            assert!(physical.is_some() && c.external_motion.is_some());
+            eprintln!("Senovazne hatch {wet} {takeover} passed in {t:.2}s gap {minimum:.3}");
+            assert!(minimum > 0.25, "wet {wet} handoff {takeover} clearance {minimum}");
+            return;
+        }
+    }
+    let c = &traffic.agents()[0].vehicle().car;
+    panic!("wet {wet} handoff {takeover} stopped at {}, {} gap {minimum}", c.x, c.y);
 }
 
 // The stopped 15T at Senovážné náměstí. Follow its actual three
@@ -614,61 +709,18 @@ fn drive_near_tram_on(
     mut command: impl FnMut(&sop_core::traffic::Agent) -> sop_core::traffic::MotionIntent,
     mut passed: impl FnMut(&sop_core::traffic::Agent) -> bool,
 ) {
-    use sop_core::traffic::{Obstacle, ObstacleKind};
     let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
     let world = world.as_ref();
+    let sensed = TestTram::pose(tram, 0.);
     let mut random = || sample;
     let mut minimum = f64::INFINITY;
     for frame in 0..3600 {
         let request = command(&traffic.agents()[0]);
         step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
         let sections = if frame < present_frames { &tram[..] } else { &[] };
-        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
-            for &(x, y, h) in sections {
-                let (s, f) = h.sin_cos();
-                for i in -3..=3 {
-                    let u = i as f64 * (5.1 - 1.25) / 3.;
-                    buffer.push_rail(
-                        Obstacle {
-                            x: x + f * u,
-                            y: y + s * u,
-                            z: None,
-                            r: 1.25,
-                            vx: 0.,
-                            vy: 0.,
-                            kind: ObstacleKind::Tram,
-                            car_key: None,
-                            piece_key: None,
-                        },
-                        [f, s],
-                    )?;
-                }
-            }
-            Ok(())
-        };
-        let mut source = ControllerInputs {
-            near: &mut near,
-            parked_cars: None,
-            external_cars: &[],
-            emergencies: &[],
-            signals: SignalProvider::Street {
-                lights: None,
-                rail_queue: &mut |_, _| Ok(None),
-                rail_aim: &|a, at, tangent, right| {
-                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
-                },
-            },
-        };
-        traffic
-            .update_guarded_with_external(
-                &graph,
-                DT,
-                &mut source,
-                &mut random,
-                &mut |_| true,
-                &mut |a| a.vehicle().id() == actor,
-            )
-            .unwrap();
+        update_beside_tram(&mut traffic, &graph, Some(actor), world, &mut random,
+            (frame < present_frames).then_some(&sensed),
+        );
         let a = &traffic.agents()[0];
         let c = &a.vehicle().car;
         drain(&mut scene);
@@ -855,15 +907,10 @@ fn ae_opletalova(wet: f64, limit: f64, holds: &[f64]) {
 
 #[test]
 fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
-    use sop_core::{network::Polyline, traffic::{Obstacle, ObstacleKind, rail_crossing::left_turn}, trams::STEP};
+    use sop_core::traffic::rail_crossing::left_turn;
     // The front reached 23189.10 m at 4.93 m/s when first observed
     // opposite the eastbound bus. Let the tram continue through the bend.
-    let track = Polyline::new(vec![
-        [-2121.03, 2905.71], [-2195.54, 2945.30], [-2205.59, 2949.43],
-        [-2212.70, 2951.43], [-2225.17, 2953.27], [-2236.76, 2953.15],
-        [-2244.85, 2952.34], [-2252.38, 2951.21], [-2260.43, 2949.41],
-        [-2266.81, 2947.52], [-2329.40, 2925.68],
-    ]).unwrap();
+    let track = senovazne_track();
     for (wet, starting) in [(0., false), (1., false), (0., true), (1., true)] {
         let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
             TileId(60, 64), "AE", "Náměstí Republiky", |graph, line| {
@@ -893,24 +940,9 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
             } else {
                 (72. + t * 5., 5.)
             };
-            let sections: [_; 3] = std::array::from_fn(|i| {
-                let s = front - 5.1 - (2 - i) as f64 * STEP;
-                let (a, b) = (track.at(s - 3.5), track.at(s + 3.5));
-                (0.5 * (a.x + b.x), 0.5 * (a.y + b.y), (b.y - a.y).atan2(b.x - a.x))
-            });
-            let circles: [Obstacle; 21] = std::array::from_fn(|i| {
-                let (x, y, h) = sections[i / 7];
-                let d = ((i % 7) as f64 - 3.) * (5.1 - 1.25) / 3.;
-                Obstacle { x: x + d * h.cos(), y: y + d * h.sin(), z: None, r: 1.25,
-                    vx: speed * sections[1].2.cos(), vy: speed * sections[1].2.sin(),
-                    kind: ObstacleKind::Tram, car_key: None, piece_key: None }
-            });
-            let forecast = left_turn::Course::new(Some(16.1), speed, |d| {
-                let p = track.at(front + d);
-                [p.x, p.y]
-            });
+            let tram = TestTram::along(&track, front, speed, Some(16.1));
             let current = traffic.bus_agent(bus).unwrap();
-            let check = |t| left_turn::before_left(current, std::slice::from_ref(&t), &circles);
+            let check = |t| left_turn::before_left(current, std::slice::from_ref(&t), &tram.circles);
             if frame == 110 {
                 // A stopped tram short of the intersection, a tram on
                 // another deck and one turning away present no conflict.
@@ -926,33 +958,12 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
             }
             let request = current.motion_intent();
             step_driver_on(&mut scene, &mut traffic, bus, world, &input, request, road);
-            let mut source = ControllerInputs {
-                near: &mut |_, _, buffer: &mut ObstacleBuffer| {
-                    for (i, o) in circles.iter().enumerate() {
-                        let h = sections[i / 7].2;
-                        buffer.push_rail(*o, [h.cos(), h.sin()])?;
-                    }
-                    Ok(())
-                },
-                parked_cars: None, external_cars: &[], emergencies: &[],
-                signals: SignalProvider::Street {
-                    lights: None,
-                    rail_queue: &mut |a, _| Ok(left_turn::before_left(a, std::slice::from_ref(&forecast), &circles)
-                        .map(sop_core::traffic::rail_crossing::entry::Entry::Occupied)),
-                    rail_aim: &|a, at, tangent, right| {
-                        sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
-                    },
-                },
-            };
-            traffic.update_guarded_with_external(
-                &graph, DT, &mut source, &mut || 0.5, &mut |_| true,
-                &mut |a| a.vehicle().id() == bus,
-            ).unwrap();
+            update_beside_tram(&mut traffic, &graph, Some(bus), world, &mut || 0.5, Some(&tram));
             drain(&mut scene);
             let a = traffic.bus_agent(bus).unwrap();
             let c = &a.vehicle().car;
             if c.speed() < 0.2 { held += 1; }
-            let g = sections.iter().map(|&p| gap_to_section(c, p)).fold(f64::INFINITY, f64::min);
+            let g = tram.sections.iter().map(|&p| gap_to_section(c, p)).fold(f64::INFINITY, f64::min);
             min_gap = min_gap.min(g);
             if c.y > 2962. { passed = true; break; }
         }
