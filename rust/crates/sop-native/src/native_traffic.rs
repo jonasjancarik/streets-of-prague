@@ -2285,11 +2285,18 @@ impl NativeTraffic {
             let vehicle = a.vehicle();
             let c = &vehicle.car;
             let range = (c.x-px).hypot(c.y-py);
-            if road_trace && range <= 30. && (decision.target < 1. || c.speed() < 1.) {
+            // The actor is near the middle of a staffed 15T. A driver
+            // leaving one section free beyond the cab can already be
+            // outside 30 m. Sample that second ring less often so the
+            // whole service still fits in the diagnostic log.
+            if road_trace && (range <= 30. || (range <= 56. && sequence.is_multiple_of(180)))
+                && (decision.target < 1. || c.speed() < 1.)
+            {
                 tracing::debug!(target:"sop_native::tram_lookout", sequence, clock=frame.clock,
                     slot=vehicle.id().slot(), id=?vehicle.id(), x=c.x, y=c.y, h=c.h, speed=c.speed(),
                     edge=%a.route().head().raw().id, station=a.route().station(),
-                    queue=?a.queue_observation(), ?decision, "slow road user");
+                    turn=?a.route().legs()[0].turn(), kind=?c.kind(), scheduled_bus=a.bus().is_some(),
+                    intent=?a.motion_intent(), queue=?a.queue_observation(), ?decision, "slow road user");
             }
             if world_step.is_some() && (a.taxi_order().is_some() || range <= 12.) {
                 tracing::debug!(target:"sop_native::queue", ?world_step, sequence, id=?vehicle.id(),

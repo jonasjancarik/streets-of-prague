@@ -1641,13 +1641,16 @@ door closes. At Biskupcova the passenger exchange had ended while
 two people were still standing in the rear beam. They can now step
 clear during a reversal. The beam and traction interlock stay active.
 
-Add `--decisions` to include slow or stopping road users within 30 m
-in `run.log`. Filter the JSON lines on `target == "sop_native::tram_lookout"`
-and compare the simulation clock and vehicle ID with `pilot.jsonl`. Once
-per 60 controller updates this reports the chosen blocker, speed request
-before and after the traffic signal, the remaining distance to a queue
-stop on the approach to a track (`rail_queue`) and any crossing brake. This is a
-sample of the live solve and cannot steer or move a car.
+Add `--decisions` to include slow or stopping road users in `run.log`.
+Filter the JSON lines on `target == "sop_native::tram_lookout"` and compare
+the simulation clock and vehicle ID with `pilot.jsonl`. Drivers within 30 m
+of the player are sampled every 60 controller updates, those 30–56 m away
+every 180 updates. The second band covers a queue beyond the front of a
+long tram. Each record includes the vehicle kind, whether it is running
+a bus service, the current connector turn, the incoming steering target, the chosen
+blocker, speed requests before and after the traffic signal, the distance
+to a queue stop on approach to rails (`rail_queue`) and any crossing brake.
+This samples the live decision and cannot steer or move a car.
 
 At rail crossings, nearby automated trams look for the path of a
 moving staffed car up to 36 m ahead of its nose and through its rear
