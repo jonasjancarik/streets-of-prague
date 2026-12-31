@@ -175,6 +175,57 @@ function roomBesideCar(c,lead,p,along,parallel,sin,nearest,previous){
     a.braking && Math.hypot(a.forward,a.across)<.01 && Math.abs(a.yaw)<.002);
 }
 
+// The conservative upright traffic proxy is wider across the rails
+// than a lorry lying on its side with its roof pointing away. Only
+// consider the two rigid lorry profiles from vehicle_heavy_profiles.rs.
+// Keep the full box from the tyre contact plane up to the roof.
+const rigidLorries=new Map([['truck',[8,2.5,3.6]],['garbage',[9.6,2.5,3.3]]]);
+function restingLorry(c,junction,previous){
+  const {origin,axes}=c.transform??{};
+  if(!Array.isArray(junction?.actors) || !Number.isFinite(junction.clock) || !rigidLorries.has(c.class) ||
+    !c.loose || !c.braking || !(Math.hypot(c.vx,c.vy)<.005 && Math.abs(c.angular_velocity)<.001) ||
+    !(origin?.length===3 && axes?.length===3 && Math.abs(axes[2]?.[2])<.1) ||
+    !(Math.hypot(origin[0]-c.x,origin[1]-c.y)<.02))return;
+  const key=c.id.generation*2**32+c.id.slot+3;
+  if(!Number.isSafeInteger(key) ||
+    junction.actors.some(a=>a.shove?.slice(0,a.shove_count).includes(key)))return;
+  // A small yaw rate alone does not rule out a body which is still rolling.
+  if(!axes.every((a,i)=>a?.length===3 && Math.abs(Math.hypot(...a)-1)<1e-4 &&
+    axes.slice(0,i).every(b=>Math.abs(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])<1e-4)))return;
+  const pose=[...origin,...axes.flat()];
+  if(!pose.every(Number.isFinite))return;
+  const old=previous.find(a=>a.id===c.id.slot && a.gen===c.id.generation && a.kind===c.class)?.rest;
+  const stable=old && pose.every((v,i)=>Math.abs(v-old.pose[i])<(i<3 ? .01 : .001));
+  return stable ? old : {since:junction.clock,pose};
+}
+
+function roomByLorry(c,p,left,station,segments,lead){
+  const box=lead?.primitive?.Box;
+  if(!(box?.half?.[0]===5.1 && box.half[2]===1.25 && box.offset?.[0]===0 && box.offset[2]===0))return false;
+  const [length,width,height]=rigidLorries.get(c.class);
+  const [x,y,z]=c.transform.axes;
+  const across=a=>Math.sign(left)*(p.fx*a[1]-p.fy*a[0]);
+  const gap=Math.abs(left)-Math.abs(across(x))*length/2-Math.abs(across(y))*width/2+
+    Math.min(0,across(z)*height)-box.half[2];
+  // Bound pitch by the section diagonal. Its centre is the midpoint
+  // of the two bogies. Both bogies and the chord heading stay inside
+  // the lateral and angular bounds of the track segments they span.
+  const extent=Math.hypot(box.half[0],box.half[1]+Math.abs(box.offset[1]));
+  const span=(Math.hypot(length/2,width/2,height)+Math.hypot(extent,box.half[2])+.3)/.99+3.5;
+  if(!(gap>.25 && station>span && segments.at(-1).start+segments.at(-1).d>station+span))return false;
+  let toward=0,turn=0;
+  for(const s of segments){
+    if(s.start+s.d<station-span || s.start>station+span)continue;
+    if(s.fx*p.fx+s.fy*p.fy<.99)return false;
+    const change=across([s.fx,s.fy]);
+    const lateral=across([s.x-p.x,s.y-p.y]);
+    turn=Math.max(turn,Math.abs(change));
+    toward=Math.max(toward,lateral+change*Math.max(0,station-span-s.start),
+      lateral+change*Math.min(s.d,station+span-s.start));
+  }
+  return gap-toward-turn*extent>=.25;
+}
+
 // A bus making a tight U-turn can leave the track, face away and
 // enter it a second time before our cab has passed. Integrate the
 // measured centre velocity and yaw through at most half a turn.
@@ -281,8 +332,10 @@ export function lookout(pts,clearance=null){
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
       const close=nearest<radius+.12 && (enters||Math.abs(left)<radius+3);
-      const walking=close && !sweep && lineDuty && speed<1.1 &&
-        roomBesideCar(c,lead,p,front+ahead-p.start,parallel,sin,nearest,previous);
+      const rest=heavy && lineDuty ? restingLorry(c,junction,previous) : undefined;
+      const walking=close && !sweep && lineDuty && speed<1.1 && (
+        roomBesideCar(c,lead,p,front+ahead-p.start,parallel,sin,nearest,previous) ||
+        (rest && junction.clock-rest.since>=2 && roomByLorry(c,p,left,front+ahead,segments,lead)));
       if(walking)limit=Math.min(limit,.75);
       const conflicting=sweep || (close && !walking);
       // A queue high above the cab cannot trap us at the advance
@@ -426,7 +479,8 @@ export function lookout(pts,clearance=null){
       }
       if(conflicting || caution || Math.abs(left)<radius+(rider?2.45:1.16)){
         cars.push({id:c.id.slot,gen:c.id.generation,kind,
-          ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow});
+          ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow,
+          ...(rest?{rest}:{})});
       }
     }
     const box=junction && keepClear(front,junction.clock,crossing,junction.last);

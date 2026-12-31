@@ -1148,7 +1148,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
        const lead=s.trams.runtime.physics?.frozen?.find(v=>v.id===a.id)?.parts?.[2];
        const drivers=liveDrivers(s.traffic,s.motion);
        const sight=scan(front,a.speed,drivers,grade,manual().t15.wet,load.mass_kg,previous,!!working,lead,
-         working?{clock:s.progress.clock,last:box}:null);
+         working?{clock:s.progress.clock,last:box,actors:s.trams.runtime.actors}:null);
        box=sight.box;
        previous=sight.cars;
        const rail=rails?.(front,a,s.trams.runtime.actors,grade,manual().t15.wet,load.mass_kg);
