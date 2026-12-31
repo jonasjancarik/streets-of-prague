@@ -1,9 +1,26 @@
-//! Direct Source choices on the retained start card. A single expanded row
-//! owns up to three extra lines. Keep button ids outside both roster ranges.
+//! Direct Source choices on the retained start card. The camera cards always
+//! have one line below their row. One more expanded row owns up to three.
+//! Keep button ids outside both roster ranges.
 use super::*;
 
 const BASE: usize = 32;
-const _: () = assert!(ITEM_ROW + MAX_ITEMS + 3 <= ROWS - 2 && character::COUNT + 1 < BASE);
+const CARD_BASE: usize = 48;
+const _: () = assert!(ITEM_ROW + MAX_ITEMS + 1 + 3 <= ROWS - 3 && character::COUNT + 1 < BASE);
+
+/// The choices written out below one item.
+#[derive(Clone, Copy)]
+struct Grid {
+    item: Item,
+    top: usize,
+    count: usize,
+    cols: usize,
+    base: usize,
+}
+impl Grid {
+    fn rows(self) -> usize {
+        self.count.div_ceil(self.cols)
+    }
+}
 impl Screen {
     fn chip_live(&self) -> Option<Kind> {
         self.report
@@ -16,7 +33,7 @@ impl Screen {
             Item::Departure => (line9::TIMES.len(),3),
             Item::Place => (self.place_chips().1, 1),
             Item::Character => (2, 1),
-            Item::View => (VIEWS.len(), 2),
+            Item::View => (VIEWS.len(), 3),
             Item::Season => (SEASONS.len(), 2),
             Item::Time => (TIMES.len(), 2),
             Item::Weather => (KINDS.len() + usize::from(self.chip_live().is_some()), 3),
@@ -24,33 +41,48 @@ impl Screen {
             _ => (0, 1),
         }
     }
-    fn expanded_grid(&self) -> Option<(Item, usize, usize, usize)> {
-        let item = self.expanded?;
+    /// Whether an item's choices are written out below it.
+    pub(super) fn spread(&self, item: Item) -> bool {
+        item == Item::View || self.expanded == Some(item)
+    }
+    fn grids(&self) -> impl Iterator<Item = Grid> {
         let (items, n) = self.items_visible();
-        let top = ITEM_ROW + items[..n].iter().position(|v| *v == item)? + 1;
-        let (count, cols) = self.grid(item);
-        Some((item, top, count, cols))
+        let mut row = ITEM_ROW;
+        items.into_iter().take(n).filter_map(move |item| {
+            row += 1;
+            self.spread(item).then(|| {
+                let (count, cols) = self.grid(item);
+                let base = if item == Item::View { CARD_BASE } else { BASE };
+                let grid = Grid { item, top: row, count, cols, base };
+                row += grid.rows();
+                grid
+            })
+        })
+    }
+    fn expanded_grid(&self) -> Option<Grid> {
+        self.grids().find(|g| self.expanded == Some(g.item))
     }
     pub(super) fn choice_row(&self, row: usize) -> Option<usize> {
         let mut i = row.checked_sub(ITEM_ROW)?;
-        if let Some((_, top, count, cols)) = self.expanded_grid()
-            && row >= top
-        {
-            let len = count.div_ceil(cols);
-            if row - top < len {
+        for grid in self.grids() {
+            if row >= grid.top + grid.rows() {
+                i -= grid.rows();
+            } else if row >= grid.top {
                 return None;
             }
-            i -= len;
         }
         (i < self.items_visible().1).then_some(i)
     }
+    /// The rows of the choices someone opened. The camera cards don't count.
     pub fn choice_rows(&self) -> Option<std::ops::Range<usize>> {
-        let (_,top,count,cols)=self.expanded_grid()?;
-        (self.open && self.cache.is_some_and(|k|k.revision==self.state)).then_some(top..top+count.div_ceil(cols))
+        let grid=self.expanded_grid()?;
+        (self.open && self.cache.is_some_and(|k|k.revision==self.state)).then_some(grid.top..grid.top+grid.rows())
     }
     pub fn pointer_chip(&self, row: usize, col: usize) -> Option<usize> {
-        let (_, top, count, cols) = self.expanded_grid()?;
         if !self.open
+            || self.phase != Phase::Choosing
+            || self.picker.is_open()
+            || self.beta_note().is_some()
             || self.graphics_pending()
             || self.cache.is_none_or(|k| k.revision != self.state)
             || col >= self.lines.get(row)?.chars().count()
@@ -58,12 +90,19 @@ impl Screen {
         {
             return None;
         }
-        let i = row.checked_sub(top)? * cols + col / (WIDTH / cols);
-        (i < count).then_some(BASE + i)
+        let grid = self.grids().find(|g| (g.top..g.top + g.rows()).contains(&row))?;
+        let i = (row - grid.top) * grid.cols + col / (WIDTH / grid.cols);
+        (i < grid.count).then_some(grid.base + i)
+    }
+    /// The item and the choice behind a button.
+    fn chip(&self, id: usize) -> Option<(Item, usize)> {
+        self.grids()
+            .find(|g| (g.base..g.base + g.count).contains(&id))
+            .map(|g| (g.item, id - g.base))
     }
     pub(super) fn chip_identity(&self, id: usize) -> Option<u64> {
-        let (_, _, count, _) = self.expanded_grid()?;
-        (id.checked_sub(BASE)? < count).then_some(self.state.rotate_left(8) ^ id as u64)
+        self.chip(id)?;
+        Some(self.state.rotate_left(8) ^ id as u64)
     }
     /// Called only on a matched press/release. Recheck the weather before
     /// indexing so a midnight change cannot turn Live into another kind.
@@ -80,10 +119,9 @@ impl Screen {
             self.beta_focus(id);
             return Some(self.input(Key::Activate,today));
         }
-        if let Some(index) = id.checked_sub(BASE) {
-            let (item, _, count, _) = self.expanded_grid()?;
+        if id >= BASE {
+            let (item, index) = self.chip(id)?;
             if !self.editable(item)
-                || index >= count
                 || self.cache.is_none_or(|k| k.revision != self.state)
             {
                 return Some(Action::Consumed);
@@ -108,7 +146,7 @@ impl Screen {
         }
         let (items, n) = self.items_visible();
         let item = *items[..n].get(id)?;
-        if self.grid(item).0 == 0 || !self.editable(item) {
+        if self.grid(item).0 == 0 || item == Item::View || !self.editable(item) {
             return None;
         }
         self.selected = id as u8;
@@ -189,7 +227,7 @@ impl Screen {
                 (t(name) + &suffix, !self.using_live && kind == self.weather)
             }
             Item::View => (
-                t(["From above", "First person", "Third person"][i]),
+                t(["From above", "Third person", "First person"][i]),
                 self.view == VIEWS[i],
             ),
             Item::Character => {

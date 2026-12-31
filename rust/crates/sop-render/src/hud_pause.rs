@@ -2,15 +2,22 @@
 //! one set of controls. Panels publish semantic text rows. This file decides
 //! how they look, and the same rectangles answer pointer hits.
 //!
+//! The frame is the dark wedge of the title poster: it comes in from the left
+//! edge of the window and leaves the street in view on the right. Rows end
+//! along the wedge's slanted edge, so each one is a little shorter than the
+//! row above it.
+//!
 //! All sizes below are design units at 720p. `Panel::s` scales the complete
 //! frame, so the menu keeps its proportions from a small window to 4K.
-use super::{MAX_COLUMNS, MAX_ROWS, Vertex, board::{Painter, INK, PAPER}, typeface::Font};
+use super::{MAX_COLUMNS, MAX_ROWS, Vertex, board::{Painter, INK, PAPER}, slant::{self, Ends}, typeface::Font};
 
 const ACCENT: [f32;3] = [0.57758,0.01764,0.01229];
 const BRIGHT: [f32;3] = [0.85,0.047,0.03];
 const TEXT: [f32;3] = [0.56,0.505,0.435];
 const DIM: [f32;3] = [0.40,0.36,0.31];
 const FAINT: [f32;3] = [0.20,0.18,0.155];
+/// The red strip and the thin line along the wedge.
+const TRIM: f32 = 15.;
 
 /// What the last characters of a menu row say about its control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,12 +70,16 @@ const TABS: [Kind;5] = [Kind::Game, Kind::Display, Kind::Controls, Kind::Audio, 
 
 #[derive(Clone, Copy, Debug)]
 pub struct Panel {
-    /// Physical left and top edges.
+    /// Physical position of the design origin. The wedge itself always
+    /// covers the full height of the window.
     left: f32,
     top: f32,
-    /// Design units.
+    /// Design units. The width is that of the wedge at the design origin.
     width: f32,
     height: f32,
+    lean: f32,
+    /// Physical window height.
+    window: f32,
     s: f32,
     kind: Kind,
     cs: bool,
@@ -87,16 +98,17 @@ enum Region { Title, Status, Item(usize), Text(usize), About, Extra, Footer, Hid
 
 /// Vertical design positions. A small window drops to the second column.
 struct Metrics {
-    /// Text starts at the margin. The focused row's plate reaches `pad` past it.
-    margin: f32, pad: f32, heading: f32, baseline: f32, tabs: f32, tab_size: f32, rule: f32,
+    /// Text starts at the margin. Rows end `edge` short of the wedge, and
+    /// their text another `pad` before that.
+    margin: f32, edge: f32, pad: f32, heading: f32, baseline: f32, tabs: f32, tab_size: f32, rule: f32,
     section: f32, about: f32, footer: f32, label: f32, note: f32,
 }
 const ROOMY: Metrics = Metrics {
-    margin: 52., pad: 16., heading: 36., baseline: 58., tabs: 74., tab_size: 21., rule: 112.,
-    section: 46., about: 108., footer: 54., label: 16., note: 14.,
+    margin: 48., edge: 34., pad: 16., heading: 46., baseline: 66., tabs: 86., tab_size: 21., rule: 120.,
+    section: 46., about: 130., footer: 62., label: 16., note: 14.,
 };
 const TIGHT: Metrics = Metrics {
-    margin: 18., pad: 10., heading: 25., baseline: 30., tabs: 36., tab_size: 16., rule: 60.,
+    margin: 16., edge: 12., pad: 10., heading: 25., baseline: 30., tabs: 36., tab_size: 16., rule: 60.,
     section: 25., about: 72., footer: 30., label: 13., note: 11.5,
 };
 
@@ -170,9 +182,8 @@ impl Panel {
             _ => return None,
         };
         let s = (h as f32/720.).min(w as f32/900.).clamp(1.,4.);
-        let edge = if w<700 || h<560 {24.} else {48.};
-        let width = 800_f32.min(w as f32/s-edge).floor();
-        let height = 668_f32.min(h as f32/s-edge).floor();
+        let height = 720_f32.min(h as f32/s).floor();
+        let top = ((h as f32-height*s)*0.5).floor();
         let cs = ["Hra ","Nastavení","OVLÁDÁNÍ","Více","Uložené","KAMERA","POČASÍ"].iter()
             .any(|prefix| title.starts_with(prefix));
         let sub = match kind {
@@ -187,12 +198,22 @@ impl Panel {
                 if split_mark(line).1!=Mark::None {list|=1<<i;} else if list==0 && !line.is_empty() {text=i as u8;}
             }
         }
-        Some(Self {list,text,left:((w as f32-width*s)*0.5).floor(),top:((h as f32-height*s)*0.5).floor(),
-            width,height,s,kind,cs,sub,compact:width<560. || height<540.})
+        // Lists of keys and sources need the room. Everything else leaves
+        // about half of the picture free.
+        let wanted: f32=if kind==Kind::Controls || kind==Kind::More && sub {850.} else {680.};
+        let lean=if w<700 {0.03} else {slant::LEAN};
+        // The wedge is widest at the top of the window, and its trim is part of it.
+        let width=wanted.min(w as f32/s-TRIM-lean*top/s).floor();
+        Some(Self {list,text,left:0.,top,width,height,lean,window:h as f32,s,kind,cs,sub,
+            compact:width<560. || height<540.})
     }
     pub(super) fn bounds(self)->[f32;4] {
-        [self.left,self.top,self.left+(self.width*self.s).round(),self.top+(self.height*self.s).round()]
+        [0.,0.,(self.edge(-self.top/self.s)+TRIM)*self.s,self.window]
     }
+    /// Where the wedge ends at this height.
+    fn edge(self,y:f32)->f32 {self.width-self.lean*y}
+    /// Where rows at this height end.
+    fn right(self,y:f32)->f32 {self.edge(y)-self.m().edge}
     /// A design rectangle [left, top, right, bottom] in physical pixels.
     fn physical(self, [l,t,r,b]:[f32;4]) -> [f64;4] {
         [self.left+(l*self.s).round(),self.top+(t*self.s).round(),
@@ -204,14 +225,14 @@ impl Panel {
     }
     fn close(self) -> [f32;4] {
         let size=if self.compact {28.} else {36.};
-        let right=self.width-self.m().margin+8.;
-        let top=if self.compact {5.} else {27.};
+        let top=if self.compact {5.} else {32.};
+        let right=self.right(top+size)+if self.compact {4.} else {0.};
         [right-size,top,right,top+size]
     }
     pub(super) fn close_hit(self, x:f64, y:f64) -> bool { self.hit(self.close(),x,y) }
     fn back(self) -> [f32;4] {
         let m=self.m();
-        [m.margin-8.,m.rule+4.,self.width*0.6,m.rule+m.section]
+        [0.,m.rule+4.,self.width*0.6,m.rule+m.section]
     }
     /// The first item line and the bottom edge of the list.
     fn list(self) -> (f32,f32) {
@@ -233,16 +254,19 @@ impl Panel {
     fn group(self) -> f32 {
         match (self.kind,self.compact) {(Kind::Game,false)=>14.,(Kind::Game,true)=>5.,_=>0.}
     }
-    /// One row in design units: left, top, right, bottom.
+    /// One row in design units: left, top, right, bottom. A row that can be
+    /// chosen reaches the left edge of the window, like its plate.
     fn area(self, row:usize) -> [f32;4] {
         let m=self.m();
-        let (left,right)=(m.margin,self.width-m.margin);
+        let left=m.margin;
         let (top,bottom)=self.list();
         let step=self.step();
         let gap=if self.compact {2.} else {4.};
+        let item=|y:f32,b:f32| [0.,y,self.right((y+b)*0.5),b];
+        let text=|y:f32,b:f32| [left,y,self.right(b)-m.pad,b];
         match self.region(row) {
             Region::Title => [left,m.baseline-m.heading*0.9,self.width*0.45,m.baseline+4.],
-            Region::Status => [self.width*0.45,m.baseline-m.heading*0.9,self.close()[0]-6.,m.baseline+4.],
+            Region::Status => [self.width*0.4,m.baseline-m.heading*0.9,self.close()[0]-6.,m.baseline+4.],
             Region::Text(_) | Region::Item(_) if self.kind==Kind::More && self.sub => {
                 // A short text, then the list, then air.
                 let line=self.line();
@@ -251,11 +275,11 @@ impl Panel {
                     Region::Item(i) => {
                         let step=(line*1.7).min(46.);
                         let y=top+rows+i as f32*step;
-                        [left-m.pad,y,right+m.pad,y+step-gap]
+                        item(y,y+step-gap)
                     }
                     Region::Text(i) => {
                         let y=(top+i as f32*line).min(self.height-m.footer-line);
-                        [left,y,right,y+line]
+                        text(y,y+line)
                     }
                     _ => unreachable!(),
                 }
@@ -264,28 +288,29 @@ impl Panel {
                 // Two semantic rows share one card.
                 let y=top+(i/2) as f32*step;
                 let half=(step-gap)*0.5;
+                let [l,_,r,_]=item(y,y+step-gap);
                 let y=y+(i%2) as f32*half;
-                [left-m.pad,y,right+m.pad,y+half]
+                [l,y,r,y+half]
             }
             Region::Item(i) => {
                 let y=top+i as f32*step+self.group()*f32::from(u8::from(i>2)+u8::from(i>6));
-                [left-m.pad,y,right+m.pad,y+step-gap]
+                item(y,y+step-gap)
             }
             Region::Text(_) => [left,bottom,left,bottom],
             Region::Extra if self.kind==Kind::Camera => {
                 let y=top+4.*step;
-                [left,y,right,y+step-gap]
+                text(y,y+step-gap)
             }
-            Region::About | Region::Extra => [left,bottom+8.,right,self.height-m.footer],
-            Region::Footer => [left,self.height-m.footer,right,self.height-if self.compact {4.} else {12.}],
+            Region::About | Region::Extra => text(bottom+10.,self.height-m.footer),
+            Region::Footer => text(self.height-m.footer,self.height-if self.compact {4.} else {14.}),
             Region::Hidden => [left,bottom,left,bottom],
         }
     }
     pub(super) fn row(self, i:usize)->[f64;4] { self.physical(self.area(i)) }
     /// The value side of an item row: both arrow buttons and the space between.
-    fn control(self, [x,y,r,b]:[f32;4]) -> [f32;4] {
-        let wide=if self.compact {0.5} else {0.44};
-        [r-((r-x)*wide).min(310.),y,r-6.,b]
+    fn control(self, [_,y,r,b]:[f32;4]) -> [f32;4] {
+        let wide=if self.compact {0.56} else {0.47};
+        [r-((r-self.m().margin)*wide).min(280.),y,r-6.,b]
     }
     fn arrows(self, rect:[f32;4]) -> [[f32;4];2] {
         let [l,y,r,b]=self.control(rect);
@@ -294,7 +319,7 @@ impl Panel {
     }
     fn track(self, rect:[f32;4]) -> [f32;4] {
         let [left,right]=self.arrows(rect);
-        let value=if self.compact {50.} else {70.};
+        let value=if self.compact {60.} else {70.};
         [left[2]+10.,rect[1],right[0]-value,rect[3]]
     }
     fn tabs(self) -> [(&'static str,Font,[f32;4]);5] {
@@ -302,7 +327,7 @@ impl Panel {
             else {["Game","Display","Controls","Sound","More"]};
         let m=self.m();
         // The first label starts at the margin, like every other text.
-        let room=self.width-2.*m.margin;
+        let room=self.right(m.rule)-m.margin;
         let measure=|size:f32| labels.iter().map(|s|Font::chip(size).width(s)).sum::<f32>();
         let mut pad=if self.compact {14_f32} else {36.};
         let size=m.tab_size.min(m.tab_size*(room-5.*8.)/measure(m.tab_size));
@@ -325,29 +350,41 @@ impl Panel {
     }
 
     pub(super) fn paint(self,out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],
-        advances:&mut [[u8;MAX_COLUMNS];MAX_ROWS]) {
+        advances:&mut [[u8;MAX_COLUMNS];MAX_ROWS], entrance:f32) {
         out.clear();
         advances.fill([0;MAX_COLUMNS]);
         let m=self.m();
+        // The wedge comes in first, then the header and the rows one after
+        // another. Pointer hits always use the final places.
+        let late=|order:f32|{
+            let t=slant::settle((entrance*1.9-0.12*order.min(7.5)).clamp(0.,1.));
+            -(1.-t)*self.width*self.s
+        };
+        let wedge=late(0.);
         let mut c=Canvas{p:Painter{out,extent},panel:self};
-        c.p.rect([0.,0.,extent.0 as f32,extent.1 as f32],[0.;3],0.45);
-        c.rect([6.,6.,self.width+6.,self.height+6.],[0.;3],0.4);
-        c.rect([0.,0.,self.width,self.height],PAPER,0.97);
-        c.rect([0.,0.,self.width,if self.compact {3.} else {4.}],ACCENT,1.);
+        c.p.rect([0.,0.,extent.0 as f32,extent.1 as f32],[0.;3],0.3*slant::settle(entrance*2.));
+        c.panel.left=wedge;
+        let whole=[-self.top/self.s,(self.window-self.top)/self.s];
+        let middle=self.edge((whole[0]+whole[1])*0.5);
+        c.slant([0.,whole[0],middle,whole[1]],Ends::Right,PAPER,0.94);
+        c.slant([middle,whole[0],middle+7.,whole[1]],Ends::Both,ACCENT,1.);
+        c.slant([middle+11.,whole[0],middle+12.5,whole[1]],Ends::Both,INK,0.8);
 
-        // Frame: the same title, tabs and way out on every page.
-        c.text(if self.cs {"Pozastaveno"} else {"Paused"},Font::display(m.heading),m.margin,m.baseline,INK);
+        // Frame: the same title, tabs and way out on every page. The title
+        // has the red print offset of the wordmark.
+        c.panel.left=late(1.);
+        let heading=if self.cs {"Pozastaveno"} else {"Paused"};
+        let font=Font::display(m.heading);
+        let offset=m.heading*0.055;
+        c.text(heading,font,m.margin+offset,m.baseline+offset,ACCENT);
+        c.text(heading,font,m.margin,m.baseline,INK);
         let [l,t,r,b]=self.close();
         c.centred("×",Font::body(if self.compact {22.} else {28.},false),[l,t,r,b],INK);
-        c.rect([m.margin,m.rule-1.,self.width-m.margin,m.rule],INK,0.16);
+        c.slant([0.,m.rule-1.,self.right(m.rule),m.rule],Ends::Right,INK,0.16);
         for (i,(label,font,rect)) in self.tabs().into_iter().enumerate() {
             let on=self.active()==TABS[i];
+            if on {c.slant([rect[0]+2.,rect[1],rect[2]-2.,rect[3]],Ends::Both,ACCENT,1.);}
             c.centred(label,font,rect,if on {INK} else {DIM});
-            if on {
-                let half=font.width(label)*0.5;
-                let mid=(rect[0]+rect[2])*0.5;
-                c.rect([mid-half,m.rule-if self.compact {2.} else {3.},mid+half,m.rule],BRIGHT,1.);
-            }
         }
         let title=lines[0].as_ref();
         if self.sub {
@@ -359,9 +396,11 @@ impl Panel {
             };
             let [l,t,_,b]=self.back();
             let size=m.tab_size*1.05;
-            c.text("<",Font::body(size*0.9,true),l+8.,(t+b)*0.5+size*0.34,BRIGHT);
-            c.words(name,Font::chip(size),l+8.+size,(t+b)*0.5+size*0.37,INK,self.width*0.55);
+            let l=l+m.margin;
+            c.text("<",Font::body(size*0.9,true),l,(t+b)*0.5+size*0.34,BRIGHT);
+            c.words(name,Font::chip(size),l+size,(t+b)*0.5+size*0.37,INK,self.width*0.55);
         }
+        c.panel.left=late(3.);
 
         if self.kind==Kind::Controls {
             self.chart(&mut c,lines);
@@ -376,6 +415,12 @@ impl Panel {
             let text=line.as_ref();
             if text.is_empty() {continue;}
             let rect=self.area(i);
+            c.panel.left=match self.region(i) {
+                Region::Item(i) if self.kind==Kind::Saves => late(2.+(i/2) as f32),
+                Region::Item(i) => late(2.+0.6*i as f32),
+                Region::Status => late(1.),
+                _ => late(3.),
+            };
             match self.region(i) {
                 Region::Title | Region::About | Region::Hidden => {}
                 Region::Status => {
@@ -412,6 +457,7 @@ impl Panel {
                 Region::Footer => self.footer(&mut c,rect,text,&mut advances[i]),
             }
         }
+        c.panel.left=late(3.);
         if self.items()>0 {self.about(&mut c,lines);}
         if self.kind==Kind::Audio {self.scrollbar(&mut c,lines[2].as_ref());}
     }
@@ -457,10 +503,14 @@ impl Panel {
         if count<=last-first+1 {return;}
         let (top,bottom)=self.list();
         let bottom=(top+self.step()*self.items() as f32-4.).min(bottom);
-        let x=self.width-self.m().margin+self.m().pad+if self.compact {2.} else {8.};
+        // Between the rows and the wedge, and just as slanted.
+        let mut bar=|t:f32,b:f32,alpha:f32| {
+            let x=self.right((t+b)*0.5)+if self.compact {3.} else {14.};
+            c.slant([x,t,x+4.,b],Ends::Both,INK,alpha);
+        };
         let h=bottom-top;
-        c.rect([x,top,x+4.,bottom],INK,0.12);
-        c.rect([x,top+h*(first-1) as f32/count as f32,x+4.,top+h*last as f32/count as f32],INK,0.75);
+        bar(top,bottom,0.12);
+        bar(top+h*(first-1) as f32/count as f32,top+h*last as f32/count as f32,0.75);
     }
     fn save_card(self,c:&mut Canvas<'_>,lines:&[impl AsRef<str>],row:usize) {
         let text=lines[row].as_ref();
@@ -468,28 +518,31 @@ impl Panel {
         let head=row%2==0;
         let selected=lines[row & !1].as_ref().starts_with("- ");
         let slot=selected || lines[row & !1].as_ref().starts_with("  ");
-        if head && slot {self.plate(c,[x,t,r,b+(b-t)],selected);}
+        if head && slot {self.plate(c,[0.,t,r,b+(b-t)],selected);}
+        let x=x+self.m().margin;
         let label=text.strip_prefix("- ").unwrap_or(text).trim_start();
         let size=(if head {if self.compact {16.} else {20.}} else {self.m().note}).min((b-t)*0.8);
         let font=if head {Font::chip(size)} else {Font::body(size,false)};
-        c.words(label,font,x+self.m().pad,(t+b)*0.5+size*0.36+if head {2.} else {-3.},
-            if selected {PAPER} else if head {INK} else {DIM},r-x-2.*self.m().pad);
+        c.words(label,font,x,(t+b)*0.5+size*0.36+if head {2.} else {-3.},
+            if selected {PAPER} else if head {INK} else {DIM},r-x-self.m().pad);
     }
     fn plate(self,c:&mut Canvas<'_>,[x,y,r,b]:[f32;4],selected:bool) {
-        // Only the focused row is filled. The others need just a line to follow
-        // from the name to its value.
+        // Only the focused row is filled, with the red print offset of the
+        // wordmark. The others need just a line to follow from the name to
+        // its value.
         if selected {
-            c.rect([x,y,r,b],INK,1.);
-            c.rect([x,y,x+4.,b],BRIGHT,1.);
+            let (out,offset)=if self.compact {(2.,2.)} else {(8.,4.)};
+            c.slant([x,y+offset,r+out+offset,b+offset],Ends::Right,ACCENT,1.);
+            c.slant([x,y,r+out,b],Ends::Right,INK,1.);
         } else {
-            let pad=self.m().pad;
-            c.rect([x+pad,b+1.,r-pad,b+2.],INK,0.045);
+            let m=self.m();
+            c.rect([x+m.margin,b+1.,r-m.pad,b+2.],INK,0.06);
         }
     }
 
     fn option(self,c:&mut Canvas<'_>,rect:[f32;4],text:&str,advances:&mut [u8;MAX_COLUMNS]) {
         let m=self.m();
-        let [x,y,r,b]=rect;
+        let [_,y,r,b]=rect;
         let mid=(y+b)*0.5;
         let selected=text.starts_with(" - ");
         let (core,mark)=split_mark(text);
@@ -502,9 +555,10 @@ impl Panel {
         let ink=match (selected,off) {(true,false)=>PAPER,(true,true)=>[0.33,0.30,0.26],(false,true)=>FAINT,_=>INK};
         if mark==Mark::Action {
             // The one button on a page that starts work stands apart.
-            let button=[x+m.pad,y+if self.compact {3.} else {8.},r-m.pad,b+if self.compact {2.} else {4.}];
-            c.rect(button,if selected {BRIGHT} else {ACCENT},if selected {1.} else {0.55});
-            c.centred_words(label,Font::chip(m.tab_size),button,INK);
+            let button=[0.,y+if self.compact {3.} else {8.},r,b+if self.compact {2.} else {4.}];
+            if selected {self.plate(c,button,true);} else {c.slant(button,Ends::Right,ACCENT,0.75);}
+            c.words(label,Font::chip(m.tab_size),m.margin,(button[1]+button[3])*0.5+m.tab_size*0.37,
+                if selected {PAPER} else {INK},r-m.margin-m.pad);
             return;
         }
         self.plate(c,rect,selected);
@@ -513,7 +567,7 @@ impl Panel {
         let size=if big {m.tab_size} else {m.label}.min((b-y)*0.72);
         let font=if big {Font::chip(size)} else {Font::body(size,false)};
         let base=mid+size*if big {0.37} else {0.355};
-        let mut left=x+m.pad;
+        let mut left=m.margin;
         if let Mark::Radio(on)=mark {
             let radius=if self.compact {6.5} else {8.};
             c.disc([left+radius,mid],radius,ink);
@@ -550,7 +604,7 @@ impl Panel {
         }
         let [before,after]=self.arrows(rect);
         for (area,sign) in [(before,"<"),(after,">")] {
-            if selected {c.rect([area[0],area[1]+4.,area[2],area[3]-4.],ink,0.12);}
+            if selected {c.slant([area[0],area[1]+4.,area[2],area[3]-4.],Ends::Both,ink,0.12);}
             c.centred(sign,Font::body(m.label,true),area,if selected {ink} else {DIM});
         }
         if let Some(part)=self.fraction(value) {
@@ -596,7 +650,7 @@ impl Panel {
         let (top,_)=self.list();
         let step=((self.height-m.footer-top)/rows as f32).min(34.);
         let gutter=if self.compact {14.} else {36.};
-        let wide=(self.width-2.*m.margin-gutter)*0.5;
+        let wide=(self.right(self.height-m.footer)-m.margin-gutter)*0.5;
         let size=m.note.min(step*0.6);
         let cap=Font::body(size*0.86,true);
         let width=|word:&str| (cap.width(word)+size*0.9).max(size*1.7);
@@ -850,6 +904,14 @@ impl Canvas<'_> {
     fn rect(&mut self,rect:[f32;4],rgb:[f32;3],alpha:f32) {
         let [l,t,r,b]=self.panel.physical(rect).map(|v|v as f32);
         self.p.rect([l,t,(r-l).max(1.),(b-t).max(1.)],rgb,alpha);
+    }
+    /// A plate of the poster. Its ends lean with the wedge.
+    fn slant(&mut self,rect:[f32;4],ends:Ends,rgb:[f32;3],alpha:f32) {
+        let [l,t,r,b]=rect;
+        let p=self.panel;
+        // Rows and fills stay on whole pixels. The slanted ends are smoothed.
+        let y=|y:f32|p.top+(y*p.s).round();
+        slant::plate(&mut self.p,[p.left+l*p.s,y(t),p.left+r*p.s,y(b).max(y(t)+1.)],p.lean,ends,rgb,alpha);
     }
     fn chars(&mut self,text:&[char],font:Font,mut x:f32,baseline:f32,color:[f32;3])->f32 {
         let s=self.panel.s;

@@ -102,6 +102,12 @@ Explicit per-effect launch overrides still take precedence for comparisons.
 See [Native lighting and reflections](graphics-reflections.md) for the
 Újezd × Vítězná scenes and current limits.
 
+The native start screen asks how you want to play. **Continue** loads the last save.
+**Free roam** opens the choices of a new game: three pictures for the camera (from
+above, third person, first person), then the place, time, season, weather and
+character. **Missions** has the [line 9 duties](rust-tram-driving.md). Escape goes back
+to the first page.
+
 Escape opens the menu. Its tabs hold the game, display, controls and sound settings;
 Display > Graphics level picks a level and changes it once, on Apply. See the
 [native menu notes](rust-native-menu.md).
@@ -3115,7 +3121,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   [tram driving guide](rust-tram-driving.md). A worktree with a prepared
   native city bank can open the interactive menu with
   `node scripts/rust-tram-play.mjs`. In the streamed city with trams
-  and crowds, choose **Drive a tram** from the main menu to start a 15T
+  and crowds, choose **Missions** on the start screen to start a 15T
   at either end of line 9. The 38-stop duty keeps the normal autosave
   intact. The [15T reference index](tram-15t-references.md)
   links the in-service photos, the control diagrams and sources for the cab layout.

@@ -206,6 +206,46 @@ const CAST: [Asset; 22] = [
     },
 ];
 
+/// One street from the three cameras, in the order of the cards on the free
+/// roam page: from above, third person, first person.
+const CAMERAS: [Asset; 3] = [
+    Asset {
+        path: "start/camera-above.webp",
+        size: (600, 1000),
+        length: 119908,
+        sha: digest(b"6b7991e458d2225d2213b5efcc99746474fdc511546ed2b2ee4c4763957b921a"),
+        mark: None,
+    },
+    Asset {
+        path: "start/camera-third.webp",
+        size: (600, 1000),
+        length: 99130,
+        sha: digest(b"c30fe38b49c9bacf24085d19af259e6b279dc261693f27421f0c860c55bff351"),
+        mark: None,
+    },
+    Asset {
+        path: "start/camera-first.webp",
+        size: (600, 1000),
+        length: 97466,
+        sha: digest(b"4885fbb5bb17f646a180d80cdc6f4ed1eb3b6dfde4598da8aa5ca0603325164f"),
+        mark: None,
+    },
+];
+/// The skyline, three people and three cameras.
+pub const FILES: usize = 7;
+/// People in the upper row, camera pictures in the lower one.
+const ATLAS: (u32, u32) = (1800, 2000);
+
+/// What stands on the open half of the poster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    People,
+    /// The printed timetable of a mission, drawn by the menu itself.
+    Timetable,
+    /// The camera cards, with the chosen one.
+    Cameras(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {
     sky: usize,
@@ -232,15 +272,16 @@ impl Pick {
         });
         Self { sky, faces }
     }
-    fn assets(self) -> [Asset; 4] {
+    fn assets(self) -> [Asset; FILES] {
         let [a, b, c] = self.faces;
-        [SKIES[self.sky], CAST[a], CAST[b], CAST[c]]
+        let [above, third, first] = CAMERAS;
+        [SKIES[self.sky], CAST[a], CAST[b], CAST[c], above, third, first]
     }
-    pub fn files(self) -> [(&'static str, usize); 4] {
+    pub fn files(self) -> [(&'static str, usize); FILES] {
         self.assets().map(|a| (a.path, a.length))
     }
-    pub fn decode(self, files: &[Vec<u8>; 4]) -> Result<Sheet> {
-        let mut levels = Vec::with_capacity(4);
+    pub fn decode(self, files: &[Vec<u8>; FILES]) -> Result<Sheet> {
+        let mut levels = Vec::with_capacity(FILES);
         for (i, (a, bytes)) in self.assets().into_iter().zip(files).enumerate() {
             ensure!(
                 a.length == bytes.len() && sha256(bytes) == a.sha,
@@ -251,7 +292,7 @@ impl Pick {
                 bytes,
                 a.size,
                 a.length,
-                i != 0,
+                (1..4).contains(&i),
             )?);
         }
         Ok(Sheet { pick: self, levels })
@@ -351,6 +392,42 @@ impl Motion {
         }
     }
 }
+/// A picture in the atlas, half a texel inside its edges.
+fn slot_uv(x: f32, y: f32, [w, h]: [f32; 2]) -> [f32; 4] {
+    let (aw, ah) = (ATLAS.0 as f32, ATLAS.1 as f32);
+    [(x + 0.5) / aw, (y + 0.5) / ah, (x + w - 0.5) / aw, (y + h - 0.5) / ah]
+}
+/// Three slanted pictures over the skyline. The chosen one is in full colour.
+fn camera_rows(extent: [u32; 2], chosen: usize, entrance: f32) -> Option<[Instance; 3]> {
+    let [w, h] = extent.map(|n| n.max(1) as f32);
+    let cards = crate::hud::slant::camera_cards(extent, chosen)?;
+    Some(std::array::from_fn(|i| {
+        let [l, t, r, b] = cards[i].rect;
+        let shift = cards[i].lean * (b - t);
+        // The quad holds the whole slanted card.
+        let (l, r) = (l - shift * 0.5, r + shift * 0.5);
+        let come = crate::hud::slant::settle(entrance * 1.5 - 0.18 * i as f32);
+        let off = (1. - come) * 0.6 * w;
+        // Cut the picture to the shape of the card, from its middle.
+        let (cw, ch) = (r - l, b - t);
+        let (iw, ih) = (CAMERAS[i].size.0 as f32, CAMERAS[i].size.1 as f32);
+        let scale = (cw / iw).max(ch / ih);
+        let (uw, uh) = (cw / scale, ch / scale);
+        let mut row = Instance {
+            rect: [2. * (l + off) / w - 1., 1. - 2. * t / h, 2. * (r + off) / w - 1., 1. - 2. * b / h],
+            uv: slot_uv(i as f32 * 600. + (iw - uw) * 0.5, 1000. + (ih - uh) * 0.5, [uw, uh]),
+            color: [cw, ch, shift, if i == chosen { 1. } else { 0. }],
+            mode: 3,
+            slope: 0.,
+            shear: 0.,
+            pad: 0,
+        };
+        if come <= 0. {
+            row.rect = [0.; 4];
+        }
+        row
+    }))
+}
 impl Pick {
     fn sky_rect(self, w: f32, h: f32, pan: f32) -> [f32; 4] {
         let sw = 1.08 * w;
@@ -444,12 +521,7 @@ impl Pick {
                 1. - 2. * bottom / h,
             ];
             let x = i as f32 * 600.;
-            r.uv = [
-                (x + 0.5) / 1800.,
-                0.0005,
-                (x + iw as f32 - 0.5) / 1800.,
-                (ih as f32 - 0.5) / 1000.,
-            ];
+            r.uv = slot_uv(x, 0., [iw, ih].map(|n| n as f32));
             r.color = [
                 fw,
                 fh,
@@ -478,13 +550,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 const SHADER: &str = include_str!("../../../shaders/start_poster.wgsl");
-const TEXTURES: usize = 4 * (2560 * 1440 + 1800 * 1000);
+const TEXTURES: usize = 4 * (2560 * 1440 + (ATLAS.0 * ATLAS.1) as usize);
 pub(crate) const RESIDENT: usize = TEXTURES + crate::portraits::INSTANCE_BYTES as usize;
 const STAGING: usize = 2 * 1024 * 1024;
 pub const GPU_BYTES: usize = RESIDENT + STAGING;
 // Includes bounded encoded files, the largest sequential decoder and all
-// four decoded pictures. Refunded after the last stripe reaches the queue.
-pub const WORKER_BYTES: usize = 48 * 1024 * 1024;
+// decoded pictures. Refunded after the last stripe reaches the queue.
+pub const WORKER_BYTES: usize = 56 * 1024 * 1024;
 pub const CPU_BYTES: usize =
     std::mem::size_of::<Bank>() + crate::mission_portraits_gpu::CPU_BYTES + 2048;
 
@@ -501,6 +573,8 @@ pub(crate) struct Bank {
     ready: Arc<AtomicBool>,
     last: Option<([Instance; 5],Look)>,
     motion: Motion,
+    /// When the camera cards came up.
+    cards: Option<f32>,
     queue: wgpu::Queue,
     loan: Arc<Loan>,
 }
@@ -536,11 +610,11 @@ impl Bank {
         // Cold stage snapshots start at the age of the loading page.
         // Continue the same motion clock on the interactive menu.
         self.motion.start.get_or_insert(0.);
-        self.update(Some(picture), false);
+        self.update(Some(picture), Side::People);
         self.inner.status().quads != 0
     }
 
-    fn update(&mut self, picture: Option<Picture>, timetable: bool) {
+    fn update(&mut self, picture: Option<Picture>, side: Side) {
         if picture.is_none() {
             self.inner.hide();
         }
@@ -553,12 +627,13 @@ impl Bank {
             let lines =
                 (level.height - self.line).min((STAGING / (stride.next_multiple_of(256))) as u32);
             let start = stride * self.line as usize;
-            let x = self.image.saturating_sub(1) as u32 * 600;
+            let slot = self.image.saturating_sub(1) as u32;
+            let (x, y) = (slot % 3 * 600, slot / 3 * 1000);
             portraits_gpu::write(
                 &self.queue,
                 self.inner.poster_texture(self.image == 0),
                 0,
-                (x, self.line),
+                (x, y + self.line),
                 level.width,
                 lines,
                 &level.pixels[start..start + stride * lines as usize],
@@ -568,7 +643,7 @@ impl Bank {
             if self.line == level.height {
                 self.line = 0;
                 self.image += 1;
-                if self.image == 4 {
+                if self.image == FILES {
                     self.source = None;
                 }
             }
@@ -578,10 +653,27 @@ impl Bank {
         let Some(picture) = picture else { return };
         let mut rows = self.motion.frame(self.pick, picture);
         // Keep the Prague skyline, weather and printed red footer. The
-        // working slip occupies the cast's space on the landscape poster.
-        if timetable && picture.extent[0] as f32 > 0.8 * picture.extent[1] as f32 {
-            for portrait in &mut rows[1..4] {
-                portrait.rect = [0.; 4];
+        // timetable or the cards take the place of the people.
+        if !matches!(side, Side::Cameras(_)) {
+            self.cards = None;
+        }
+        match side {
+            Side::People => {}
+            Side::Timetable => {
+                if picture.extent[0] as f32 > 0.8 * picture.extent[1] as f32 {
+                    for portrait in &mut rows[1..4] {
+                        portrait.rect = [0.; 4];
+                    }
+                }
+            }
+            Side::Cameras(chosen) => {
+                let from = *self.cards.get_or_insert(picture.seconds);
+                let entrance = if picture.reduced_motion { 1. } else { (picture.seconds - from) / 0.45 };
+                if let Some(cards) = camera_rows(picture.extent, chosen, entrance.min(1.)) {
+                    // The people stand behind the footer, the cards in front.
+                    rows[1] = rows[4];
+                    rows[2..].copy_from_slice(&cards);
+                }
             }
         }
         let frame=(rows,self.motion.shown);
@@ -606,14 +698,14 @@ impl crate::Renderer {
     // before reusing its staging credit. No waits in the window event loop.
     #[cfg(not(target_arch="wasm32"))]
     pub async fn upload_loading_poster(&mut self) -> Result<()> {
-        for _ in 0..16 {
+        for _ in 0..24 {
             let Some(bank) = self.start_poster.as_mut() else {
                 return Ok(());
             };
             if bank.source.is_none() {
                 return Ok(());
             }
-            bank.update(None, false);
+            bank.update(None, Side::People);
             self.wait_source_preparation().await?;
         }
         ensure!(
@@ -643,7 +735,7 @@ impl crate::Renderer {
             &self.device,
             self.format,
             (2560, 1440),
-            (1800, 1000),
+            ATLAS,
             RESIDENT as u64,
             Some(SHADER),
         )?;
@@ -660,6 +752,7 @@ impl crate::Renderer {
             ready: Arc::new(AtomicBool::new(true)),
             last: None,
             motion: Motion::default(),
+            cards: None,
             queue: self.queue.clone(),
             loan: Arc::new(Loan {
                 _cpu: cpu,
@@ -671,12 +764,9 @@ impl crate::Renderer {
     pub fn start_poster_status(&self) -> Option<crate::portraits::Status> {
         self.start_poster.as_ref().map(|b| b.inner.status())
     }
-    pub fn update_start_poster(&mut self, picture: Option<Picture>) {
-        self.update_start_poster_with_timetable(picture, false);
-    }
-    pub fn update_start_poster_with_timetable(&mut self, picture: Option<Picture>, timetable: bool) {
+    pub fn update_start_poster(&mut self, picture: Option<Picture>, side: Side) {
         if let Some(bank) = &mut self.start_poster {
-            bank.update(picture, timetable);
+            bank.update(picture, side);
         }
     }
     pub fn release_start_poster(&mut self) {

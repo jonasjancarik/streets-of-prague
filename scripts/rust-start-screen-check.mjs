@@ -50,8 +50,8 @@ const dressed = (s, label) => {
 };
 const PICKER = {en: {title: 'Who do you want to be?', random: 'Random'}, cs: {title: 'Za koho chcete hrát?', random: 'Náhodná'}};
 const LABELS = {
-  en: {go: 'Continue', fresh: 'New game', start: 'Start new game', saved: 'Saved game', night: 'Night', cloudy: 'Cloudy'},
-  cs: {go: 'Pokračovat', fresh: 'Nová hra', start: 'Začít novou hru', saved: 'Uložená hra', night: 'Noc', cloudy: 'Oblačno'},
+  en: {go: 'Continue', fresh: 'New game', roam: 'Free roam', start: 'Start new game', saved: 'Saved game', night: 'Night', cloudy: 'Cloudy'},
+  cs: {go: 'Pokračovat', fresh: 'Nová hra', roam: 'Volná hra', start: 'Začít novou hru', saved: 'Uložená hra', night: 'Noc', cloudy: 'Oblačno'},
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Source main.ts STARTS names and the Place / startmap.ts strings (cs.ts).
@@ -134,6 +134,14 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   async function select(s, item) {
     for (let i = 0; i < 12 && s.start_screen.selected !== item; i++) s = await act('down');
     assert.equal(s.start_screen.selected, item);
+    return s;
+  }
+  // The choices of a new game are on the free roam page.
+  async function roam(s) {
+    s = await select(s, 'fresh');
+    s = await act('activate');
+    assert.equal(s.start_screen.screen.page, 'free_roam');
+    assert(!s.start_screen.resuming && s.start_screen.selected === 'go');
     return s;
   }
   // Up to the world being ready under the screen, which keeps the pause throughout.
@@ -281,7 +289,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   if(freshFirst){
     assert(!existsSync(autoPath(profile)),'first product launch requires an absent auto slot');
     await start(['--start-screen','on']);let s=await held('first-start-held');
-    assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);assert.equal(s.start_screen.selected,'go');
+    assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);assert.equal(s.start_screen.screen.page,'home');assert.equal(s.start_screen.selected,'fresh');
+    s=await roam(s);
     const firstPlace=initialStartPlace(s,linkedPoint);
     receipt.first_start={place:firstPlace,saved:s.start_screen.saved,clock:s.progress.clock,capture:(await shot('start-screen-first-run')).capture_samples??null};
     s=await pressGo(s);assert.equal(s.start_screen.phase,'starting');assert(!s.start_screen.pending?.resume);s=await live('first-started');
@@ -301,7 +310,9 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert.equal(t.saved, 'found');
   assert(t.resuming && t.selected === 'go');
   assert.equal(t.screen.card[0], L.saved);
-  assert.deepEqual(t.screen.items.slice(0, 2).map(i => i.value), [L.go, L.fresh]);
+  assert.equal(t.screen.page, 'home');
+  assert.equal(t.screen.items[0].value, L.go);
+  assert.equal(t.screen.items[1].label, L.roam);
   assert(!t.screen.items.some(i => i.item === 'season'), 'game rows show while resuming');
   assert(s.restoring, 'the fresh startup scene published under the start screen');
   // The clock and Game stay held: fixed steps and the test pause change nothing.
@@ -324,25 +335,24 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert.equal(s.start_screen.screen.card[0], LABELS[other].saved);
   s = await act('language');
   assert.equal(s.pause_menu.state.language, lang);
-  // New game brings the choices back; Back returns to the saved game it left.
-  s = await act('down');
-  assert.equal(s.start_screen.selected, 'fresh');
-  s = await act('activate');
-  assert(!s.start_screen.resuming);
+  assert(s.start_screen.screen.items.some(i => i.item === 'graphics' && !i.editable), 'graphics gate missing');
+  // Free roam has the choices of a new game. Back leads home, to Continue.
+  s = await roam(s);
   assert.equal(s.start_screen.screen.items[0].value, L.start);
   for (const item of ['place', 'season', 'time', 'weather', 'view', 'character'])
     assert(s.start_screen.screen.items.some(i => i.item === item && i.editable), `${item} is not live`);
-  for (const item of ['graphics'])
-    assert(s.start_screen.screen.items.some(i => i.item === item && !i.editable), `${item} gate missing`);
   // New game restores this launch's Source choice: link when supplied, random otherwise.
   receipt.launch_place=initialStartPlace(s,linkedPoint);
   receipt.random_street=receipt.launch_place.random;
   s = await act('back');
-  assert(s.start_screen.resuming && s.start_screen.selected === 'go');
-  // Character: the Source picker over the start screen.
+  assert(s.start_screen.resuming && s.start_screen.selected === 'fresh');
+  assert.equal(s.start_screen.screen.page, 'home');
+  // Character: the Source picker over the start screen. The pick is for the
+  // player, so Continue wears it too.
   const previousDressed = s.start_screen.character.dressed;
   const target = continueCharacter ?? (s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04');
   const storedBefore = stored(characterPath(profile));
+  s = await roam(s);
   s = await select(s, 'character');
   // Nothing is allocated for pictures until the picker opens (Source builds
   // the dialog on first use).
@@ -356,10 +366,10 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert.equal(picker.tiles[9].id, 'male-adult-04');
   ({s} = await pictures('picker-open'));
   const generation = s.start_screen.portraits.generation;
-  // Esc/B closes it without a change, and without leaving the saved game.
+  // Esc/B closes it without a change, and without leaving the page.
   s = await act('down');
   s = await act('back');
-  assert(!s.start_screen.screen.picker && s.start_screen.resuming);
+  assert(!s.start_screen.screen.picker && s.start_screen.screen.page === 'free_roam');
   assert.equal(stored(characterPath(profile)), storedBefore, 'closing the picker wrote a character');
   s = await act('activate');
   // Reopened: the heads stayed with the screen (no reload, same generation).
@@ -406,6 +416,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   dressed(s, 'picker install');
   receipt.character = {target, requested_target:continueCharacter, previous_dressed:previousDressed, actual_body_change:previousDressed!==target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps,
     outfit: s.detailed_avatar.outfit, source_outfit: SELF_OUTFIT[target]};
+  s = await act('back');
+  assert(s.start_screen.resuming);
   s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;
   assert.equal(readFileSync(autoPath(profile), 'utf8'), autoBefore, 'the held start screen wrote the auto slot');
@@ -455,6 +467,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   pictureless();
   // The pick was kept for this launch: shown on its row, then dressed at launch.
   assert.equal(s.start_screen.character.chosen, target);
+  s = await roam(s);
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
   // Random: someone new each game, the key removed (Source removeItem).
   s = await select(s, 'character');
@@ -462,10 +475,6 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert.equal(s.start_screen.character.chosen, null);
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, PICKER[lang].random);
   assert.equal(stored(characterPath(profile)), null, 'Random kept a stored character');
-  s = await select(s, 'go');
-  s = await act('down');
-  s = await act('activate');
-  assert(!s.start_screen.resuming);
   // Place (startscreen.ts / startmap.ts pickStart): the map over the held
   // screen; Esc changes nothing; then a spot picked with the same keys a
   // keyboard or controller sends, named from the real map, and the held,
@@ -545,7 +554,6 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'weather').value, L.cloudy);
   s = await select(s, 'view');
   s = await act('left');
-  s = await act('left');
   assert.equal(s.start_screen.view, 'overhead');
   s = await select(s, 'go');
   receipt.new_game_picker_unopened = pictureless();
@@ -609,7 +617,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert(!s.game.driving&&!s.game.boarding.play);
     assert.equal(s.physics.scene,null,'fresh held start retained the old Rapier Scene');assert.equal(s.player_vehicle.id,null);
     assert.equal(stored(autoPath(profile)),null,'confirmed New did not clear auto');assert.deepEqual(manuals(),manualBefore);
-    const freshPlace=initialStartPlace(s,linkedPoint);
+    s=await roam(s);const freshPlace=initialStartPlace(s,linkedPoint);
     if(!coreNew){
     s=await select(s,'place');if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
     await act('activate');s=await map('open','live-new-map');

@@ -166,8 +166,8 @@ test('full Native catalogue includes all admitted body portraits, roles and inst
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('rocketbox/')).length,14);
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('portraits/')).length,28);
   const source=readFileSync(join(repo,'rust/crates/sop-render/src/start_poster.rs'),'utf8');
-  const posters=[...source.matchAll(/path: "((?:portraits|skylines)[/][^"]+[.]webp)"/g)].map(m=>m[1]);
-  assert.equal(posters.length,26);
+  const posters=[...source.matchAll(/path: "((?:portraits|skylines|start)[/][^"]+[.]webp)"/g)].map(m=>m[1]);
+  assert.equal(posters.length,29);
   const nativeSites=JSON.parse(readFileSync(join(repo,'rust/assets/landmark-sites-native.json')));
   const infrastructure=JSON.parse(readFileSync(join(repo,'assets/infrastructure/placements.json')));
   nativeSites.models.push(...infrastructure.models);

@@ -757,20 +757,31 @@ impl ReadySourceTarget {
 }
 #[cfg(not(target_arch="wasm32"))]
 impl Renderer {
-    /// The panels alone, over a picture that is already in `output`.
+    /// The panels and their pictures, over a picture that is already in `output`.
     pub fn draw_hud_over(&self,output:OutputAttachment<'_>,minimap:bool)->Result<()>{
         let source=self.source_scene().context("Source scene absent")?;
         let index=output.format.index();
         let mut encoder=self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("HUD over another scene")});
+        let (poster,mission,portraits);
         {
             let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("HUD over another scene"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:output.view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
             if minimap&&let Some(map)=&self.minimap{map.draw(&mut pass,output.format.format());}
             if let Some(hud)=&self.hud{
                 hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);
+            }
+            // The title poster, too: a game can start beside a metro entrance.
+            let (format,shown)=(output.format.format(),crate::portraits::Output::Source);
+            poster=self.start_poster.as_ref().and_then(|b|b.draw(&mut pass,format,shown));
+            mission=self.mission_portraits.as_ref().and_then(|p|p.draw(&mut pass,format,shown));
+            portraits=self.portraits.as_ref().and_then(|p|p.draw(&mut pass,format,shown));
+            if let Some(hud)=&self.hud{
                 pass.set_pipeline(&source.hud[index]);pass.set_bind_group(0,&hud.fonts,&[]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);
             }
         }
         self.queue.submit([encoder.finish()]);
+        if let(Some(b),Some(drawn))=(&self.start_poster,poster){b.submitted(drawn);}
+        if let(Some(p),Some(drawn))=(&self.mission_portraits,mission){p.submitted(drawn);}
+        if let(Some(p),Some(drawn))=(&self.portraits,portraits){p.submitted(drawn);}
         Ok(())
     }
     pub fn check_retained_source_display(&self,target:&ReadySourceTarget,held:&RetainedSourceDisplay)->Result<()> {

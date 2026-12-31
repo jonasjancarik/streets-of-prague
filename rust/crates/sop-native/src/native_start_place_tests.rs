@@ -11,7 +11,7 @@ fn held_start_map_commands_stay_on_actual_choosing_new_source_owner(){
     let map:Command=serde_json::from_str(r#"{"op":"map","action":"zoom_in"}"#).unwrap();
     assert!(screen.resuming());assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"Continue is still held by its save owner");
     screen.input(Key::Down,342.);assert_eq!(screen.selected(),Item::Fresh);screen.input(Key::Activate,342.);assert!(!screen.resuming());assert_eq!(screen.phase(),Phase::Choosing);
-    screen.input(Key::Down,342.);assert_eq!(screen.selected(),Item::Place);
+    for _ in 0..2 {screen.input(Key::Down,342.);}assert_eq!(screen.selected(),Item::Place);
     assert_eq!(screen.input(Key::Activate,342.),sop_app::start::Action::Place(sop_app::start::PlaceAction::OpenMap));
     let before=place.target(Place::Link);
     for raw in [r#"{"op":"map","action":"zoom_in"}"#,r#"{"op":"map","action":"close"}"#,r#"{"op":"map_pointer","x":480,"y":320}"#,r#"{"op":"wheel","delta_y":-120}"#]{
@@ -21,7 +21,7 @@ fn held_start_map_commands_stay_on_actual_choosing_new_source_owner(){
     for raw in [r#"{"op":"step","dt":0.016666666666666666}"#,r#"{"op":"save"}"#,r#"{"op":"drive_route","x":1,"y":2}"#,r#"{"op":"map_search","action":"open"}"#]{let command:Command=serde_json::from_str(raw).unwrap();assert!(!place.owns_map_command(&screen,true,true,true,true,&command),"unrelated restore input {raw}");}
     assert_eq!(place.target(Place::Link),before,"admission never retargets or publishes a Scene");
     place.set_map(Map::Waiting);assert!(!place.owns_map_command(&screen,true,true,true,true,&map));place.set_map(Map::Closed);assert!(!place.owns_map_command(&screen,true,true,true,true,&map));place.set_map(Map::Open);
-    screen.input(Key::Up,342.);assert_eq!(screen.selected(),Item::Go);assert!(matches!(screen.input(Key::Activate,342.),sop_app::start::Action::Start(_)));assert_eq!(screen.phase(),Phase::Starting);assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"a pressed Start belongs to its real publication owner");
+    for _ in 0..2 {screen.input(Key::Up,342.);}assert_eq!(screen.selected(),Item::Go);assert!(matches!(screen.input(Key::Activate,342.),sop_app::start::Action::Start(_)));assert_eq!(screen.phase(),Phase::Starting);assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"a pressed Start belongs to its real publication owner");
 }
 
 /// Source startmap.ts inPrague over src/prague.json (the same outline the
