@@ -16,7 +16,7 @@ pub(super) fn avoid_closed_exit(
     near: &mut super::Near<'_>,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<Option<f64>, super::NetworkError> {
-    use super::{CarKey, CarMode, FourWheelClass, ObstacleKind};
+    use super::{CarKey, CarMode, ObstacleKind};
     use crate::network::{DriveEdge, JUNCTION_POINTS, junction_samples, junction_trim, project, seg_dist, turn_of};
     if other.external.is_empty() || !a.route.can_choose_exit() || a.hired
         || a.bus.is_some() || a.refuse.is_some() || a.controller.taxi.is_some()
@@ -26,7 +26,9 @@ pub(super) fn avoid_closed_exit(
     }
     match a.vehicle.car.kind() {
         crate::driving::VehicleKind::TwoWheel(_) => {}
-        crate::driving::VehicleKind::FourWheel(c) if c.ordinary() && c != FourWheelClass::Taxi => {}
+        // A cruising cab has the same choice of exit as a private car.
+        // Hired, ordered and planned routes were excluded above.
+        crate::driving::VehicleKind::FourWheel(c) if c.ordinary() => {}
         _ => return Ok(None),
     }
     let legs = a.route.legs();

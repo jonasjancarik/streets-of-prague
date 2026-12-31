@@ -907,13 +907,14 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
 
 #[test]
 fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
-    for (kind, draw) in [("smallvan", 0.85), ("bike", 0.90), ("moto", 0.98)] {
+    for (kind, draw) in [("smallvan", 0.85), ("bike", 0.90), ("moto", 0.98), ("taxi", 0.67)] {
         panska_exit(kind, draw);
     }
 }
 
 // Use the reported obstructions with a reconstructed approach. The van
-// faced an overturned refuse truck. The cyclist came up behind a taxi.
+// faced an overturned refuse truck. The cyclist and the unbooked cab
+// came up behind disabled taxis on different runs.
 fn panska_exit(kind: &str, draw: f64) {
     use sop_core::traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind, SpawnKind};
 
@@ -935,6 +936,11 @@ fn panska_exit(kind: &str, draw: f64) {
         let (x, y, h, length, r, roof, key, required_gap) = if kind == "smallvan" {
             assert_eq!(c.four_wheel().unwrap().class.body_key(), kind);
             (-2683.78204, 2672.76073, 1.6010997_f64, 9.6, 1.27, 3.3, (33 << 32) + 13, 4.)
+        } else if kind == "taxi" {
+            let a = &traffic.agents()[0];
+            assert_eq!(c.four_wheel().unwrap().class.body_key(), kind);
+            assert!(!a.hired() && a.taxi_order().is_none());
+            (-2683.26223, 2679.46820, -1.84051, 4.60, 0.93, 1.6, (21 << 32) + 50, 1.5)
         } else {
             let wheels = match kind {
                 "bike" => sop_core::two_wheel::Kind::Bike,

@@ -1780,7 +1780,8 @@ the actual rounded connector and the exit needed for the full body.
 The raw arms meet in the centre of the crossing and can both appear
 blocked even when the right turn is clear. If both exits are blocked,
 the driver holds before the turn and checks again. Signals, pedestrians
-and closer stops still apply. Buses, taxis and assigned routes keep
+and closer stops still apply. A cruising taxi can take the same free
+turn as a private car. Buses, booked cabs and assigned routes keep
 their destinations. In the Jindřišská replay a small van originally
 turned towards a toppled refuse truck in Politických vězňů. From a
 reconstructed approach the van waits for a pedestrian in Panská, then
@@ -1789,7 +1790,12 @@ in both dry and wet conditions. The recording starts after the truck
 overturned and does not establish how it got there. A second replay
 puts a disabled taxi at the mouth of Politických vězňů. A cyclist and
 a motorcyclist both wait for the pedestrian before turning right, with
-at least 1.9 m clearance in both conditions.
+at least 1.9 m clearance in both conditions. The third case follows
+a free cab turning left towards a disabled taxi at the same junction
+in run `1798696179283-14900`. It waits at the entrance while a person
+crosses Panská, then takes the open right turn. This test reproduces
+the choice available to the following driver. It does not establish
+why the first taxi crashed.
 
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between
