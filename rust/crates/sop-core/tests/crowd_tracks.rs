@@ -217,10 +217,31 @@ fn finish_crossing_at_a_jog_if_a_tram_closes_in() {
 }
 
 #[test]
-fn a_blocked_exit_cannot_push_walkers_through_a_wall() {
+fn wait_off_the_rails_if_a_wall_cuts_the_crossing() {
     let mut t = crossing();
     t.street.post = true;
     for _ in 0..540 {
+        let p = t.step(0.5);
+        assert!(p.x < -3.15, "entered the obstructed crossing at {}", p.x);
+    }
+    t.street.post = false;
+    for _ in 0..420 {
+        if t.step(0.5).x > 3.15 {
+            return;
+        }
+    }
+    panic!("failed to cross once the path was clear");
+}
+
+#[test]
+fn a_new_barrier_cannot_push_walkers_through_a_wall() {
+    let mut t = crossing();
+    for _ in 0..180 {
+        t.step(0.5);
+    }
+    assert!((-2. ..0.).contains(&t.person().x));
+    t.street.post = true;
+    for _ in 0..360 {
         assert!(t.step(0.5).x < 1.);
     }
 }

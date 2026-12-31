@@ -123,18 +123,24 @@ impl Crowd {
     // can be diagonal or split into several unrelated walk edges.
     fn rail_gap(&self, q: &Queries<'_>, p: &Person, from: Point, dir: Point) -> bool {
         let at = |d: f64| [from[0] + dir[0] * d, from[1] + dir[1] * d];
-        let outside = |[x, y]: Point| q.track(x, y, floor(p)).is_none();
-        let mut length = 10.;
-        for i in 1..=24 {
+        // A wall or fence partway across would stop a walker on the
+        // tracks. Check the same cells as a stride, through two clear
+        // samples beyond the last track. Allow for diagonal crossings.
+        let mut outside = false;
+        for i in 1..=40 {
             let d = 0.4 * i as f64;
-            if outside(at(d)) && outside(at(d + 0.4)) {
-                length = d + 0.4;
-                break;
+            let [x, y] = at(d);
+            if q.blocked(x, y, 0.) {
+                return false;
             }
+            let clear = q.track(x, y, floor(p)).is_none();
+            if outside && clear {
+                return self.local_crowding(q, p, at(d - 0.8), [x, y]) == Some(false)
+                    && journeys::gap(q, p, from, [x, y], true);
+            }
+            outside = clear;
         }
-        let exit = at(length);
-        self.local_crowding(q, p, at(length - 0.8), exit) == Some(false)
-            && journeys::gap(q, p, from, exit, true)
+        false
     }
 
     pub(super) fn cross_tracks(
