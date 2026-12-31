@@ -1980,6 +1980,24 @@ the claim. In a reconstruction using line 109 for the observed bus
 movement, arrival order decides who goes first. The replay covers
 the route controller alone and dry and wet handoffs to R2.
 
+The live 22:30 start in rain confirms the difference. With
+`73bf62a18e28` the two vehicles were both in post-impact motion
+13.15 s into the service. With `cdc4216a794d` their initial paths
+matched. The bus slowed below 0.3 m/s for about a second and
+accelerated again once the estate had passed. Neither entered
+post-impact motion during the observed encounter.
+
+In Jindřišská the turn back at Růžová was visible one lane too
+late. On the way from Panská, Nekázanka splits the shared street
+but only supplies incoming traffic. When an ordinary driver has a
+choice, look along the next four consecutive shared lanes for a
+forced turn back on the tracks. Recheck the exits of the loaded
+graph at each choice. A new through route makes the street usable
+again. A service route and a driver already on the last street can
+still take the turn. On tile 58_63 the old rule selected that dead
+end in 34 of 100 evenly spaced routing draws. The replay also tests
+ordinary vehicle creation on both approaches.
+
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between
 the two bogies every ten centimetres of track and checks separating

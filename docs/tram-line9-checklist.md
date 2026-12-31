@@ -233,6 +233,21 @@ Z Řep v noci vystoupil na Spojovací poslední ze 49 cestujících. Příjezd b
 
 Čtyři spoje zastavilo vozidlo u mostu Legií. Na levém břehu odbočoval svozový vůz z Vítězné do úzké ulice a dodávka z Janáčkova nábřeží po odbočení mířila zpět do křižovatky. Na pravém břehu narazil taxík při vjezdu na most. SUV při odbočování z mostu zůstalo v cestě tramvaji. Incident při noční jízdě ze Spojovací nastal už dřív, když se v Jungmannově zařadilo malé auto před tramvaj. U Sladkovského náměstí čekal taxík na odbočení za dvěma vozy v cílové ulici. Kontrola této série proto neprošla.
 
+### Čtvrtá série na jednom sestavení
+
+Šest jízd se shodnou hrou `73bf62a18e28`, řízením `083fa6736a84` a mapou `7a03cd482`. Zahrnuje nové spojovací oblouky a vjezd na most Legií. Pozdější opravy křižovatek a fronty na přechodu v ní ještě nebyly.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 29704 | Spojovací 08:05 | 13/38 | 4,6 | 4,6 | Biskupcova | 0 | 13 |
+| 20344 | Řepy 08:05 | 18/38 | 451,8 | 255,8 | Národní divadlo | 0 | 18 |
+| 16304 | Spojovací 22:30, déšť | 1/38 | 149,6 | 149,4 | Kněžská luka | 0 | 1 |
+| 18040 | Řepy 22:30, déšť | 23/38 | 36,8 | 36,8 | Národní divadlo | 0 | 16 |
+| 5348 | Spojovací 16:30 | 18/38 | 152,0 | 151,0 | Národní třída | 0 | 10 |
+| 26544 | Řepy 16:30 | 23/38 | 205,8 | 201,2 | Jindřišská | 0 | 24 |
+
+Ranní jízdu ze Spojovací zastavila kontrola posádky sanitky po požáru. Při cestě z Řep se u odbočení z Masarykova nábřeží převrátila dvě auta. Nočnímu spoji ze Spojovací stál už při odjezdu v cestě kombík po srážce s autobusem. Při opačné jízdě zastavila hru kontrola pohybu odhozeného koše ve Vodičkově. Odpoledne vázl provoz před Národní třídou kvůli frontě lidí na přechodu. Poslední spoj stál v Jindřišské za sedanem, který se při obracení na kolejích potkal s dodávkou přijíždějící z Růžové. Žádný ze šesti spojů nedojel na konečnou. Do ukončení jízdy všechny obsloužily zastávky v pořadí, bez překročení rychlosti a bez zásahu dispečera.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
