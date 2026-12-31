@@ -10,7 +10,10 @@ fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
         track([-375., 2600.], [-375., 2700.]),
         track([-450., 2670.], [-240., 2670.]),
     ];
-    let cells = LaneCells::new(bounds, &rails, &[]).unwrap();
+    let decks = [DeckRail { level: -1, pts: vec![[-466., 2715.], [-424., 2716.]] }];
+    let cells = LaneCells::new(bounds, &rails, &[], &decks).unwrap();
+    let tunnel = LaneCells::new(bounds, &[], &[], &decks).unwrap();
+    assert!(tunnel.near(-440., 2715.));
     let mut skipped = 0;
     for i in 0..=512 {
         for j in 0..=512 {
@@ -18,7 +21,8 @@ fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
             let y = bounds[1] + f64::from(j) * 250. / 512.;
             if !cells.near(x, y) {
                 skipped += 1;
-                assert!(Rail::track(tram_lines(&rails, &[]), x, y).is_none());
+                let axes = tram_lines(&rails, &[]).chain(decks.iter().map(|r| r.pts.as_slice()));
+                assert!(Rail::track(axes, x, y).is_none());
                 for heading in [[1., 0.], [0., 1.], [-0.508, 0.861]] {
                     assert!(!rails.iter().any(|r| r.crosses_lane(x, y, heading)));
                 }

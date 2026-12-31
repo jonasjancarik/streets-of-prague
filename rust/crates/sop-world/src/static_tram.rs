@@ -47,19 +47,24 @@ fn tram_lines<'a>(rails: &'a [Rail], nearby: &'a [Vec<[f64; 2]>]) -> impl Iterat
 }
 
 impl crate::TileMetadata {
-    fn tram_lines_at(&self, x: f64, y: f64) -> impl Iterator<Item = &[[f64; 2]]> {
+    fn tram_lines_at(&self, x: f64, y: f64, level: i32) -> impl Iterator<Item = &[[f64; 2]]> {
         let [a, b, u, v] = self.r#box;
         let edge = (x - a).min(u - x).min(y - b).min(v - y);
-        let nearby = if edge <= WALKING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
-        tram_lines(self.rails.as_deref().unwrap_or_default(), nearby)
+        // Some underpasses exist only in the deck survey. Conversely,
+        // a bridge can also appear in the plan view. Use its own axis
+        // at height, leaving the level check to exclude the street below.
+        let rails = if level == 0 { self.rails.as_deref().unwrap_or_default() } else { &[] };
+        let nearby = if level == 0 && edge <= WALKING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
+        tram_lines(rails, nearby).chain(self.deck_rails.iter().flatten()
+            .filter(move |r| r.level == level).map(|r| r.pts.as_slice()))
     }
 
-    pub(crate) fn tram_axis(&self, x: f64, y: f64) -> Option<sop_core::play::TramTrack> {
-        Rail::track(self.tram_lines_at(x, y), x, y)
+    pub(crate) fn tram_axis(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        Rail::track(self.tram_lines_at(x, y, level), x, y)
     }
 
-    pub(crate) fn crosses_tram(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
-        self.tram_lines_at(x, y).any(|line| Rail::crosses(line, x, y, along))
+    pub(crate) fn crosses_tram(&self, x: f64, y: f64, level: i32, along: [f64; 2]) -> bool {
+        self.tram_lines_at(x, y, level).any(|line| Rail::crosses(line, x, y, along))
     }
 }
 
@@ -74,9 +79,11 @@ pub(crate) struct LaneCells {
 }
 
 impl LaneCells {
-    pub(crate) fn new(bounds: [f64; 4], rails: &[Rail], nearby: &[Vec<[f64; 2]>]) -> Option<Self> {
+    pub(crate) fn new(
+        bounds: [f64; 4], rails: &[Rail], nearby: &[Vec<[f64; 2]>], decks: &[DeckRail],
+    ) -> Option<Self> {
         let [x, y, u, v] = bounds;
-        if (rails.is_empty() && nearby.is_empty()) || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
+        if (rails.is_empty() && nearby.is_empty() && decks.is_empty()) || !(x < u && y < v) || !bounds.iter().all(|n| n.is_finite()) {
             return None;
         }
         let mut cells = Self {
@@ -84,7 +91,7 @@ impl LaneCells {
             scale: [32. / (u - x), 32. / (v - y)],
             rows: [0; 32],
         };
-        for line in tram_lines(rails, nearby) {
+        for line in tram_lines(rails, nearby).chain(decks.iter().map(|r| r.pts.as_slice())) {
             for pair in line.windows(2) {
                 let ([a, b], [c, d]) = (pair[0], pair[1]);
                 if ![a, b, c, d].iter().all(|n| n.is_finite()) {

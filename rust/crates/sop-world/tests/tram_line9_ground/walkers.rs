@@ -215,6 +215,37 @@ fn spojovaci_walk_on_the_pavement_and_cross_both_tracks() {
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn walkers_observe_the_rails_on_their_own_deck() {
+    // Two passages along the westbound track, including the seam of
+    // the two underpass tiles. The surface road above must stay open.
+    let (env, _, _) = WalkStrip::from_row([60, 61], 63);
+    for (x, y) in [
+        (-2080.164930, 2895.807543),
+        (-2082.359168, 2895.872088),
+        (-2064.645509, 2897.177456),
+        (-2062.411645, 2897.639375),
+    ] {
+        let city = env.at(x, y).unwrap();
+        assert_eq!(city.tram_level(x, y), Some(-1));
+        let axis = city.tram_track(x, y, -1).expect("rail in the underpass");
+        assert!(axis.along[0].abs() > 0.9);
+        assert!(axis.side.abs() <= 1.65);
+        assert!(city.crossing_rail(x, y, -1, [0., 1.]));
+        assert!(city.tram_track(x, y, 0).is_none());
+        assert!(!city.crossing_rail(x, y, 0, [0., 1.]));
+    }
+    // The converse on most Legií. Both source lines describe this
+    // elevated track, neither of them may close the ground below.
+    let (env, _, _) = WalkStrip::from_row([53], 61);
+    let (x, y) = (-3938.85, 2411.65);
+    let city = env.at(x, y).unwrap();
+    assert_eq!(city.tram_level(x, y), Some(1));
+    assert!(city.tram_track(x, y, 1).is_some());
+    assert!(city.tram_track(x, y, 0).is_none());
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn chmelnice_crossing_and_ohrada_fork_have_safe_spawn_positions() {
     let (env, graph, _batch) = WalkStrip::new([70, 71, 72, 74, 75]);
     let ids = CityIds::new(graph.budget(), 1).unwrap();
