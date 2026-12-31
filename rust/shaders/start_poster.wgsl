@@ -114,6 +114,26 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
         let shadow=.55*face(p-.012*t/size,i.uv,size).a;
         return output(mix(mix(ink,paper,edge),encode(tex.rgb),tex.a),i.info.w*max(max(tex.a,edge),shadow));
     }
+    // A camera card. info.z is how far its slanted sides lean over its height.
+    if i.mode==3u {
+        let lean=i.info.z;
+        let x=p.x*size.x-lean*(1.-p.y);
+        let side=min(x,size.x-lean-x)/length(vec2(1.,lean/size.y));
+        let shown=coverage(side);
+        if shown==0. {discard;}
+        let uv=mix(i.uv.xy,i.uv.zw,p);
+        let step_uv=(i.uv.zw-i.uv.xy)/size;
+        var sum=vec3(0.);
+        for(var k=0u;k<4u;k++){
+            let q=uv+(vec2f(f32(k&1u),f32(k>>1u))-.5)*step_uv*.5;
+            sum+=textureSampleLevel(faces,filtered,clamp(q,i.uv.xy,i.uv.zw),0.).rgb;
+        }
+        let picture=encode(sum*.25);
+        // The other two wait in the dark, almost without colour.
+        let grey=vec3(dot(picture,vec3(.213,.715,.072)));
+        let waiting=mix(ink,mix(grey,picture,.35),.55);
+        return output(mix(waiting,picture,i.info.w),shown);
+    }
     if i.mode==2u {
         let top=.78+t-.0699268*(p.x-.5)*size.x/size.y;
         let stripe=.783-.0699268*p.x*size.x/size.y;

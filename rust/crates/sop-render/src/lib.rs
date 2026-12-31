@@ -1171,6 +1171,14 @@ impl Renderer {
     pub fn hud(&mut self, lines: &[String], width: u32, height: u32) {
         let _ = self.update_hud(lines,width,height);
     }
+    /// Menus come in from the left. Off for a device that asks for less motion.
+    pub fn slide_menus(&mut self, on: bool) {
+        if let Some(hud) = &mut self.hud { hud.state.slide_menus(on); }
+    }
+    /// The open menu is still on its way in and needs another frame.
+    pub fn menu_sliding(&self) -> bool {
+        self.hud.as_ref().is_some_and(|hud| hud.state.sliding())
+    }
     /// Same prepaid HUD geometry; explicit dialog placement has no legacy row hit map.
     pub fn hud_at(&mut self,lines:&[String],width:u32,height:u32,placement:HudPlacement)->bool{
         let Some(hud)=&mut self.hud else{return false;};

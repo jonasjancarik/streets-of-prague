@@ -1,6 +1,6 @@
-//! The tram card is opt-in. The normal place, view and saved-game card stay
-//! available on Back. No game or save is touched by browsing departures.
-use super::{Departure, Item, Lang, Notice, Phase, Saved, Screen, cycle};
+//! The missions page. Line 9 is the first duty on it, and a host opts in. No
+//! game or save is touched by browsing departures.
+use super::{Departure, Item, Lang, Notice, Phase, Screen, cycle};
 use sop_core::trams::line9::{Direction, Unavailable};
 
 /// Selected in-game workings in the daytime service window. The city owns
@@ -11,8 +11,13 @@ pub(super) const TIMES: [u16; 9] = [320, 395, 485, 630, 785, 990, 1095, 1215, 13
 pub(super) struct Roster {
     pub(super) offered: bool,
     pub(super) departure: Option<Departure>,
-    return_to_save: bool,
     error: Option<Unavailable>,
+}
+impl Roster {
+    pub(super) fn close(&mut self) {
+        self.departure = None;
+        self.error = None;
+    }
 }
 
 pub(super) fn clock(minute: u16) -> String {
@@ -34,24 +39,16 @@ impl Screen {
         if !self.roster.offered {
             return;
         }
-        self.roster.return_to_save = self.resuming;
         self.roster.departure = Some(departure.unwrap_or(Departure {
             direction: Direction::ToSpojovaci,
             minute: TIMES[2],
         }));
         self.roster.error = None;
         self.resuming = false;
+        self.free = false;
         self.notice = Notice::None;
         self.selected = 1;
         self.highlighted = None;
-        self.expanded = None;
-        self.touch();
-    }
-    pub(super) fn close_line9(&mut self) {
-        self.resuming = self.roster.return_to_save && matches!(self.saved, Saved::Found(_));
-        self.roster.departure = None;
-        self.roster.error = None;
-        self.selected = 0;
         self.expanded = None;
         self.touch();
     }
@@ -64,14 +61,6 @@ impl Screen {
         self.selected = 2;
         self.expanded = None;
         self.touch();
-    }
-    pub(super) fn saved_during_selection(&mut self, found: bool) -> bool {
-        if self.departure().is_some() {
-            self.roster.return_to_save = found;
-            true
-        } else {
-            false
-        }
     }
     pub(super) fn change_service(&mut self, item: Item, step: i8, chip: Option<usize>) {
         let Some(d) = &mut self.roster.departure else {

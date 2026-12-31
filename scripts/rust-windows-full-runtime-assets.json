@@ -229,6 +229,9 @@
         "skylines/stare-mesto.webp",
         "skylines/zizkov.webp",
         "skylines/jizni-mesto.webp",
+        "start/camera-above.webp",
+        "start/camera-third.webp",
+        "start/camera-first.webp",
         "portraits/marek.webp",
         "portraits/courier.webp",
         "portraits/veteran.webp",
@@ -1241,6 +1244,18 @@
     "skylines/jizni-mesto.webp": {
       "bytes": 793974,
       "sha256": "09c1138b8425fc843320047780d89314b06ed7d2a6feaca8b11e7df5af4ee2e9"
+    },
+    "start/camera-above.webp": {
+      "bytes": 119908,
+      "sha256": "6b7991e458d2225d2213b5efcc99746474fdc511546ed2b2ee4c4763957b921a"
+    },
+    "start/camera-third.webp": {
+      "bytes": 99130,
+      "sha256": "c30fe38b49c9bacf24085d19af259e6b279dc261693f27421f0c860c55bff351"
+    },
+    "start/camera-first.webp": {
+      "bytes": 97466,
+      "sha256": "4885fbb5bb17f646a180d80cdc6f4ed1eb3b6dfde4598da8aa5ca0603325164f"
     },
     "portraits/marek.webp": {
       "bytes": 89522,

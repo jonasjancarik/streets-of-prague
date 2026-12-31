@@ -445,7 +445,7 @@ impl Gpu {
         };
         let total = bytes(&self.atlas) + bytes(&self.large);
         let expected = match ((self.atlas.width(), self.atlas.height()), (self.large.width(), self.large.height())) {
-            ((2560, 1440), (1800, 1000)) => crate::start_poster::RESIDENT as u64,
+            ((2560, 1440), (1800, 2000)) => crate::start_poster::RESIDENT as u64,
             _ if self.mission_bank() => crate::mission_portraits::GPU_BYTES,
             _ => GPU_BYTES,
         };

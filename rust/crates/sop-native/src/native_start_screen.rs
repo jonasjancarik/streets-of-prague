@@ -45,6 +45,8 @@ pub struct Flow {
     pub next_departure: Option<sop_core::trams::line9::Departure>,
     pub poster: crate::native_start_poster::State,
     pub screen: Screen,
+    /// Quit was chosen on the home page.
+    pub quit: bool,
     pub weather_requested: bool,
     /// The pressed choice, until the host has applied it.
     pub pending: Option<Choice>,
@@ -74,6 +76,15 @@ impl Flow {
     /// The screen owns the pause and holds the unpublished startup scene.
     pub fn holds(&self) -> bool {
         self.screen.is_open() && !self.released
+    }
+    /// What the poster shows beside the menu.
+    pub fn poster_side(&self) -> sop_render::start_poster::Side {
+        use sop_render::start_poster::Side;
+        if self.screen.departure().is_some() {
+            Side::Timetable
+        } else {
+            self.screen.camera_cards().map_or(Side::People, Side::Cameras)
+        }
     }
 }
 

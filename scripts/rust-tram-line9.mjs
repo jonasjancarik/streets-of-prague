@@ -337,6 +337,7 @@ export function dutySession({call,out,profile,first,stops,wetNight,afternoon=fal
     s=await waitFor('poster',s=>s.start_screen?.poster?.quads>0&&s.pointer_ui.layout?.start_card);
     await sleep(1100);
     if(!repeat){
+      if(first)await choose('language',/^English$/);
       await select('tram');
       await shot('menu');
       s=await action('activate');
@@ -349,7 +350,6 @@ export function dutySession({call,out,profile,first,stops,wetNight,afternoon=fal
       s=menuCheck?await action('activate'):await ui.item('start',index);
     }
     assert(s.start_screen.departure);
-    if(first)await choose('language',/^English$/);
     await choose('direction',first?/^Sídliště Řepy$/:/^Spojovací$/);
     await choose('departure',wetNight?/^22:30$/:afternoon?/^16:30$/:/^08:05$/);
     await choose('season',/^(Summer|Léto)$/);

@@ -50,7 +50,7 @@ fn dx12_start_poster_upload_display_and_release() {
     assert_eq!(cache.counts().cpu_bytes, CPU_BYTES);
     assert_eq!(
         r.start_poster_status().unwrap().upload_bytes,
-        4 * (2560 * 1440 + 520 * 904 + 559 * 972 + 567 * 986)
+        4 * (2560 * 1440 + 520 * 904 + 559 * 972 + 567 * 986 + 3 * 600 * 1000)
     );
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     r.hud = Some(crate::Hud {
@@ -132,10 +132,10 @@ fn dx12_start_poster_upload_display_and_release() {
             r.update_start_poster(Some(Picture {
                 seconds: seconds.floor(),
                 ..frame
-            }));
+            }), Side::People);
             wait(&r);
         }
-        r.update_start_poster(Some(frame));
+        r.update_start_poster(Some(frame), Side::People);
         let menu = matches!(name, "day" | "rain");
         if menu {
             let cs = name == "rain";
@@ -230,7 +230,7 @@ fn dx12_start_poster_upload_display_and_release() {
         }
     }
     assert_eq!(r.start_poster_status().unwrap().drawn_source, 5);
-    r.update_start_poster(None);
+    r.update_start_poster(None, Side::People);
     assert_eq!(r.start_poster_status().unwrap().quads, 0);
     r.release_start_poster();
     wait(&r);
@@ -273,6 +273,29 @@ fn cast_with_source_exclusion_and_responsive_poster() {
             }
         }
     }
+}
+
+#[test]
+fn camera_pictures_fill_their_cards_and_come_in_one_after_another() {
+    for extent in [[1920, 1080], [2560, 1080], [960, 640], [800, 450]] {
+        for chosen in 0..3 {
+            let rows = camera_rows(extent, chosen, 1.).unwrap();
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!((row.mode, row.color[3]), (3, if i == chosen { 1. } else { 0. }));
+                let [u, v, s, t] = row.uv;
+                let (wide, high) = ((s - u) * ATLAS.0 as f32, (t - v) * ATLAS.1 as f32);
+                // The picture keeps its proportions and stays in its slot.
+                assert!((wide / high - row.color[0] / row.color[1]).abs() < 0.01);
+                assert!(u * 1800. >= i as f32 * 600. && s * 1800. <= (i + 1) as f32 * 600.);
+                assert!(v * 2000. >= 1000. && t <= 1.);
+                assert!(row.rect[2] <= 1. && row.rect[1] < 1. && row.rect[3] > -1.);
+            }
+        }
+        let early = camera_rows(extent, 1, 0.3).unwrap();
+        assert!(early[0].rect[0] > camera_rows(extent, 1, 1.).unwrap()[0].rect[0]);
+        assert_eq!(camera_rows(extent, 1, 0.).unwrap()[2].rect, [0.; 4]);
+    }
+    assert!(camera_rows([400, 900], 1, 1.).is_none(), "an upright window lists the cameras");
 }
 
 #[test]
@@ -365,12 +388,12 @@ fn launch_shader_is_valid() {
 #[ignore = "requires authored public skylines and portraits"]
 fn actual_source_poster_assets() {
     let root = std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap());
-    for a in SKIES.into_iter().chain(CAST) {
+    for a in SKIES.into_iter().chain(CAST).chain(CAMERAS) {
         let bytes = std::fs::read(root.join(a.path)).unwrap();
         assert_eq!(bytes.len(), a.length);
         assert_eq!(sha256(&bytes), a.sha);
         let level =
-            crate::portraits::decode_picture(&bytes, a.size, a.length, a.size.0 != 2560).unwrap();
+            crate::portraits::decode_picture(&bytes, a.size, a.length, a.path.starts_with("portraits/")).unwrap();
         assert_eq!(
             level.pixels.len(),
             a.size.0 as usize * a.size.1 as usize * 4

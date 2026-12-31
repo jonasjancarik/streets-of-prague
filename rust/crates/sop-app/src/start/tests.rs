@@ -27,9 +27,93 @@ fn open(saved: Saved, supports: Supports) -> Screen {
     );
     s
 }
+/// Free roam, with the focus on its button.
+fn roam(saved: Saved, supports: Supports) -> Screen {
+    let mut s = open(saved, supports);
+    enter(&mut s);
+    s
+}
+fn enter(s: &mut Screen) {
+    select(s, Item::Fresh);
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
+    assert_eq!((s.page(), s.selected()), (Page::FreeRoam, Item::Go));
+}
+#[test]
+fn home_offers_ways_to_play_and_back_returns_to_the_one_you_left() {
+    use Item::*;
+    let list = |s: &Screen| s.items(true).items.iter().map(|i| i.item).collect::<Vec<_>>();
+    for (saved, first) in [(found(), Go), (Saved::None, Fresh)] {
+        let mut s = open(saved, ALL);
+        assert!(!list(&s).contains(&Tram), "a host without trams has no missions");
+        s.offer_line9();
+        assert_eq!(s.page(), Page::Home);
+        assert_eq!(s.selected(), first);
+        assert_eq!(list(&s)[list(&s).len() - 6..], [Fresh, Tram, Graphics, Sound, Language, Quit]);
+        for (item, page) in [(Fresh, Page::FreeRoam), (Tram, Page::Missions)] {
+            for leave in [None, Some(Back)] {
+                select(&mut s, item);
+                s.input(Key::Activate, TODAY);
+                assert_eq!(s.page(), page);
+                assert!(!s.resuming());
+                assert_eq!(s.portrait_rows(true)[1], page.heading());
+                if let Some(back) = leave {
+                    select(&mut s, back);
+                    s.input(Key::Activate, TODAY);
+                } else {
+                    s.input(Key::Back, TODAY);
+                }
+                assert_eq!((s.page(), s.selected()), (Page::Home, item));
+                assert_eq!(s.resuming(), first == Go);
+            }
+        }
+        select(&mut s, Quit);
+        assert_eq!(s.input(Key::Right, TODAY), Action::Consumed);
+        assert_eq!(s.input(Key::Activate, TODAY), Action::Quit);
+    }
+}
+#[test]
+fn a_late_save_puts_continue_first_and_keeps_the_focus() {
+    for item in [Item::Fresh, Item::Graphics] {
+        let mut s = open(Saved::Reading, ALL);
+        select(&mut s, item);
+        s.saved_read(found());
+        // Untouched, the page opens on Continue. A row someone chose stays.
+        assert_eq!(s.selected(), if item == Item::Fresh { Item::Go } else { item });
+    }
+    let mut s = open(Saved::Reading, ALL);
+    enter(&mut s);
+    select(&mut s, Item::Season);
+    s.saved_read(found());
+    assert_eq!((s.page(), s.selected()), (Page::FreeRoam, Item::Season));
+    s.input(Key::Back, TODAY);
+    assert!(s.resuming());
+}
+#[test]
+fn camera_cards_answer_the_pointer_and_the_arrows_on_the_button() {
+    for lang in [Lang::En, Lang::Cs] {
+        let mut s = roam(found(), ALL);
+        s.set_language(lang);
+        assert_eq!(s.camera_cards(), Some(1), "third person is in the middle");
+        let row = s.portrait_rows(true).iter().position(|l| l.contains('[')).unwrap();
+        assert_eq!(row, ITEM_ROW + 2);
+        assert_eq!(s.portrait_rows(true)[row].chars().count(), WIDTH);
+        for (i, view) in VIEWS.into_iter().enumerate() {
+            s.portrait_rows(true);
+            let id = s.pointer_chip(row, i * 16 + 3).unwrap();
+            assert!(s.pointer_identity(id).is_some());
+            assert_eq!(s.pointer_choice(id, TODAY), Some(Action::Consumed));
+            assert_eq!((s.view(), s.camera_cards()), (view, Some(i)));
+        }
+        select(&mut s, Item::Go);
+        assert_eq!(s.input(Key::Left, TODAY), Action::Consumed);
+        assert_eq!((s.view(), s.selected()), (SourceView::Third, Item::Go));
+        assert!(matches!(s.input(Key::Activate, TODAY), Action::Start(c) if c.view == SourceView::Third && !c.resume));
+        assert_eq!(s.camera_cards(), None);
+    }
+}
 #[test]
 fn beta_note_holds_start_through_language_link_failure_and_midnight(){
-    let mut s=open(Saved::None,ALL);
+    let mut s=roam(Saved::None,ALL);
     s.offer_beta();
     s.offer_live(Kind::Snow,TODAY);
     select(&mut s,Item::Weather);
@@ -75,7 +159,7 @@ fn beta_continue_waits_for_dismissal_and_does_not_repeat_on_failed_read(){
 
 #[test]
 fn live_is_an_offer_and_manual_selection_is_independent_even_for_the_same_kind(){
-    let mut s=open(Saved::Off,ALL);
+    let mut s=roam(Saved::Off,ALL);
     select(&mut s,Item::Weather);
     s.offer_live(Kind::Mist,TODAY);
     s.offer_live(Kind::Rain,TODAY);
@@ -95,7 +179,7 @@ fn live_is_an_offer_and_manual_selection_is_independent_even_for_the_same_kind()
 #[test]
 fn reports_do_not_cross_midnight_seasons_or_continue(){
     for change_season in [true,false] {
-        let mut s=open(Saved::Off,ALL);
+        let mut s=roam(Saved::Off,ALL);
         s.offer_live(Kind::Snow,TODAY);
         select(&mut s,Item::Weather);
         s.input(Key::Activate,TODAY);
@@ -192,6 +276,7 @@ fn line9_is_optional_and_back_restores_the_original_save_card() {
         assert_eq!(s.departure().unwrap().direction.first(),0);
         s.input(Key::Back,TODAY);
         assert!(s.departure().is_none());
+        assert_eq!(s.selected(),Item::Tram);
         if reading {assert!(s.resuming())}else{assert_eq!(s.card(),card)}
     }
 }
@@ -235,27 +320,30 @@ fn line9_chips_keep_both_directions_and_weather_on_the_same_start() {
 }
 
 #[test]
-fn line9_extra_row_leaves_both_pointer_footers_in_place() {
-    let mut s=open(Saved::None,Supports{place:true,..ALL});
-    s.offer_line9();
+fn open_choices_leave_the_way_back_and_both_pointer_footers_in_place() {
+    let mut s=roam(Saved::None,Supports{place:true,..ALL});
     s.offer_live(Kind::Mist,TODAY);
-    for id in [2,3,4,5] {
+    for id in 2..=6 {
         s.rows(false);
         s.pointer_choice(id,TODAY);
         s.rows(false);
-        let row=ITEM_ROW+10+s.choice_rows().unwrap().len();
-        assert_eq!(s.pointer_item(row),Some(10));
-        assert!(s.lines[row].trim().ends_with("Čeština"));
+        // One line of camera cards, then the open choices.
+        let row=ITEM_ROW+7+1+s.choice_rows().unwrap().len();
+        assert_eq!(s.pointer_item(row),Some(7));
+        assert_eq!(s.lines[row],"   Back");
+        assert!(row<ROWS-3);
         assert!(s.pointer_footer(ROWS-2).unwrap().contains("ESC"));
         s.input(Key::Back,TODAY);
+        assert_eq!(s.page(),Page::FreeRoam);
     }
 }
 
 #[test]
 fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
     for lang in [Lang::En, Lang::Cs] {
-        for saved in [found(), Saved::None] {
-            let mut s = open(saved, Supports{place:true,..ALL});
+        for page in [Page::Home, Page::FreeRoam] {
+            let mut s = open(found(), Supports{place:true,..ALL});
+            if page==Page::FreeRoam {enter(&mut s);}
             s.graphics_status(Preset::Auto, Tier::High, false);
             s.set_language(lang);
             s.offer_live(Kind::Rain,TODAY);
@@ -264,7 +352,7 @@ fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
                 s.portrait_rows(true);
                 let expected=match item{
                     Item::Place|Item::Character=>2, Item::Season=>4, Item::Time=>5,
-                    Item::Weather=>7,Item::Graphics=>6,Item::View=>3,_=>0,
+                    Item::Weather=>7,Item::Graphics=>6,_=>0,
                 };
                 let action=s.pointer_choice(i,TODAY);
                 if expected==0 {assert!(action.is_none());continue;}
@@ -281,7 +369,7 @@ fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
                 for row in 0..ROWS {
                     if let Some(id)=s.pointer_item(row){rows.push(id);}
                     for col in 0..WIDTH {
-                        if let Some(id)=s.pointer_chip(row,col){
+                        if let Some(id)=s.pointer_chip(row,col).filter(|id|*id<48){
                             assert!(s.pointer_identity(id).is_some());
                             assert_eq!(s.pointer_item(row),None);
                             ids.insert(id);
@@ -299,18 +387,18 @@ fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
 
 #[test]
 fn direct_button_selection_preserves_pending_owners_and_rejects_stale_weather() {
-    let mut s=open(Saved::None, Supports{place:true,..ALL});
+    let mut s=roam(Saved::None, Supports{place:true,..ALL});
     s.graphics_status(Preset::Auto,Tier::High,false);
     let button=|s:&mut Screen,item:Item,index:usize|{
         let (items,n)=s.items_visible();
         let i=items[..n].iter().position(|v|*v==item).unwrap();
         s.portrait_rows(true);
-        assert_eq!(s.pointer_choice(i,TODAY),Some(Action::Consumed));
+        assert_eq!(s.pointer_choice(i,TODAY),(item!=Item::View).then_some(Action::Consumed));
         s.portrait_rows(true);
         let mut hits=Vec::new();
         for row in 0..ROWS {
             for col in 0..WIDTH {
-                if let Some(id)=s.pointer_chip(row,col) && !hits.contains(&id){hits.push(id);}
+                if let Some(id)=s.pointer_chip(row,col) && (id>=48)==(item==Item::View) && !hits.contains(&id){hits.push(id);}
             }
         }
         hits[index]
@@ -320,7 +408,7 @@ fn direct_button_selection_preserves_pending_owners_and_rejects_stale_weather() 
     let id=button(&mut s,Item::Time,4);
     s.pointer_choice(id,TODAY);
     assert_eq!(s.time,Time::Night);
-    let id=button(&mut s,Item::View,1);
+    let id=button(&mut s,Item::View,2);
     s.pointer_choice(id,TODAY);
     assert_eq!(s.view,SourceView::First);
     let id=button(&mut s,Item::Character,0);
@@ -337,6 +425,7 @@ fn direct_button_selection_preserves_pending_owners_and_rejects_stale_weather() 
     let id=button(&mut s,Item::Season,3);
     s.pointer_choice(id,TODAY);
     assert_eq!(season_of_day(s.day),Season::Winter);
+    s.input(Key::Back,TODAY);
     let id=button(&mut s,Item::Graphics,5);
     assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Graphics(Preset::Lowest)));
     assert_eq!(s.graphics.unwrap().0,Preset::Auto);
@@ -383,12 +472,12 @@ fn saved_game_continues_and_new_game_brings_the_choices_back() {
     assert_eq!(poster[3], "Újezd");
     assert_eq!(poster[ITEM_ROW], " - Continue");
     assert!(rows.iter().any(|r| r == " - Continue"));
-    assert!(rows.iter().any(|r| r == "   New game"));
+    assert!(rows.iter().any(|r| r == "   Free roam     Go anywhere, on foot or by car"));
     assert!(
         !rows.iter().any(|r| r.contains("Season")),
         "game rows hide while resuming"
     );
-    // Source "New game", then Back returns to the saved game it left.
+    // Free roam brings the choices of a new game. Back returns home.
     select(&mut s, Item::Fresh);
     assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
     assert!(!s.resuming());
@@ -397,6 +486,8 @@ fn saved_game_continues_and_new_game_brings_the_choices_back() {
     assert!(shown(&mut s).iter().any(|r| r.contains("ESC BACK")));
     assert_eq!(s.input(Key::Back, TODAY), Action::Consumed);
     assert!(s.resuming());
+    assert_eq!(s.selected(), Item::Fresh);
+    select(&mut s, Item::Go);
     let Action::Start(choice) = s.input(Key::Activate, TODAY) else {
         panic!("Continue starts");
     };
@@ -421,6 +512,9 @@ fn saved_game_continues_and_new_game_brings_the_choices_back() {
 #[test]
 fn new_game_choices_follow_source_rules() {
     let mut s = open(Saved::None, ALL);
+    select(&mut s, Item::Sound);
+    s.input(Key::Activate, TODAY);
+    enter(&mut s);
     assert!(shown(&mut s).iter().any(|r| r == " - Start game"));
     assert!(
         shown(&mut s)
@@ -438,9 +532,7 @@ fn new_game_choices_follow_source_rules() {
         s.input(Key::Right, TODAY);
     }
     select(&mut s, Item::View);
-    s.input(Key::Left, TODAY);
-    select(&mut s, Item::Sound);
-    s.input(Key::Activate, TODAY);
+    s.input(Key::Right, TODAY);
     select(&mut s, Item::Go);
     let Action::Start(choice) = s.input(Key::Activate, TODAY) else {
         panic!("start");
@@ -473,7 +565,7 @@ fn new_game_choices_follow_source_rules() {
 
 #[test]
 fn season_back_to_today_uses_today_and_arrows_stop_at_the_ends() {
-    let mut s = open(Saved::None, ALL);
+    let mut s = roam(Saved::None, ALL);
     select(&mut s, Item::Season);
     s.input(Key::Left, TODAY); // spring typical day
     s.input(Key::Left, TODAY); // stays at the first chip
@@ -499,12 +591,15 @@ fn unsupported_rows_are_gates_and_never_edit() {
         place: false,
     };
     let mut s = open(Saved::Off, none);
+    select(&mut s, Item::Graphics);
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
+    assert!(!s.graphics_pending());
+    enter(&mut s);
     for item in [
         Item::Season,
         Item::Time,
         Item::Weather,
         Item::Character,
-        Item::Graphics,
     ] {
         select(&mut s, item);
         let before = s.rows(true).to_vec();
@@ -539,7 +634,7 @@ fn unsupported_rows_are_gates_and_never_edit() {
 
 #[test]
 fn reading_slot_holds_the_button_and_failed_continue_offers_a_new_game() {
-    let mut s = open(Saved::Reading, ALL);
+    let mut s = roam(Saved::Reading, ALL);
     assert_eq!(
         s.input(Key::Activate, TODAY),
         Action::Consumed,
@@ -553,11 +648,14 @@ fn reading_slot_holds_the_button_and_failed_continue_offers_a_new_game() {
     );
     assert!(s.rows(false).iter().any(|r| r == "Loading..."));
     s.saved_read(found());
+    s.input(Key::Back, TODAY);
     assert!(s.resuming());
+    select(&mut s, Item::Go);
     assert!(matches!(s.input(Key::Activate, TODAY), Action::Start(c) if c.resume));
     s.continue_failed(Notice::Unsupported);
     assert_eq!(s.phase(), Phase::Choosing);
     assert!(!s.resuming());
+    assert_eq!(s.page(), Page::FreeRoam);
     assert!(
         shown(&mut s)
             .iter()
@@ -593,8 +691,11 @@ fn lost_save_is_said_and_language_toggles_through_the_host() {
     let rows = s.rows(true).to_vec();
     assert_eq!(rows[3], "Uloženou hru z dřívější verze nejde otevřít.");
     assert!(rows.iter().any(|r| r == " - Jazyk         English"));
+    assert!(rows.iter().any(|r| r == "   Volná hra     Kamkoli, pěšky i autem"));
+    enter(&mut s);
+    let rows = s.rows(true).to_vec();
     assert!(rows.iter().any(|r| r == "   Čas           Teď 14:05"));
-    assert!(rows.iter().any(|r| r == "   Začít hru"));
+    assert!(rows.iter().any(|r| r == " - Začít hru"));
     let revision = s.revision();
     s.rows(true);
     s.set_language(Lang::Cs);
@@ -613,8 +714,14 @@ fn every_state_fits_the_hud_in_both_languages() {
             found(),
         ] {
             let mut s = open(saved, ALL);
+            s.offer_line9();
             s.set_language(lang);
-            for _ in 0..MAX_ITEMS {
+            for i in 0..3 * MAX_ITEMS {
+                if i == MAX_ITEMS {
+                    enter(&mut s);
+                } else if i == 2 * MAX_ITEMS {
+                    s.open_line9(None);
+                }
                 for key in [Key::Right, Key::Right, Key::Right] {
                     s.input(key, TODAY);
                     for ready in [false, true] {
@@ -641,7 +748,7 @@ fn czech_labels_are_the_source_cs_strings() {
         ("Season", "Roční období"),
         ("Time", "Čas"),
         ("Weather", "Počasí"),
-        ("View", "Pohled"),
+        ("Camera", "Kamera"),
         ("Character", "Postava"),
         ("Graphics", "Grafika"),
         ("Language", "Jazyk"),
@@ -685,7 +792,7 @@ fn source_season_helpers() {
 
 #[test]
 fn character_row_opens_the_source_picker_and_tells_the_host() {
-    let mut s = open(found(), ALL);
+    let mut s = roam(found(), ALL);
     select(&mut s, Item::Character);
     assert!(shown(&mut s).iter().any(|r| r == " - Character     Random"));
     // Choose someone: the modal picker, focused on the current pick.
@@ -703,7 +810,7 @@ fn character_row_opens_the_source_picker_and_tells_the_host() {
     assert_eq!(s.input(Key::Right, TODAY), Action::Consumed);
     assert_eq!(s.input(Key::Back, TODAY), Action::Consumed);
     assert!(!s.picker_open());
-    assert!(s.resuming(), "Esc in the picker is not the screen's Back");
+    assert_eq!(s.page(), Page::FreeRoam, "Esc in the picker is not the screen's Back");
     assert_eq!(s.character(), None);
     // Pick the ninth body: focus previews, the first Enter picks, the second takes.
     s.input(Key::Activate, TODAY);
@@ -747,7 +854,7 @@ fn character_row_opens_the_source_picker_and_tells_the_host() {
     }
     s.input(Key::Back, TODAY);
     select(&mut s, Item::Go);
-    assert!(matches!(s.input(Key::Activate, TODAY), Action::Start(c) if c.resume));
+    assert!(matches!(s.input(Key::Activate, TODAY), Action::Start(c) if !c.resume));
 }
 
 #[test]
@@ -769,6 +876,7 @@ fn character_gate_without_host_support_keeps_its_value_hidden() {
         },
         Saved::None,
     );
+    enter(&mut s);
     select(&mut s, Item::Character);
     assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
     assert_eq!(s.input(Key::Left, TODAY), Action::Consumed);
@@ -792,6 +900,7 @@ fn open_place(place: Place, lang: Lang) -> Screen {
         },
         Saved::None,
     );
+    enter(&mut s);
     s
 }
 
@@ -958,7 +1067,7 @@ fn random_start_filters_to_the_map_and_draws_like_math_random() {
 
 #[test]
 fn portrait_rows_keep_the_picker_grid_caption_cache_and_exact_pointer_actions(){
-    let mut s=open(found(),ALL);select(&mut s,Item::Character);s.input(Key::Activate,TODAY);
+    let mut s=roam(found(),ALL);select(&mut s,Item::Character);s.input(Key::Activate,TODAY);
     assert_eq!(s.portrait_rows(true).len(),6);assert_eq!(s.portrait_rows(true).len(),6,"cached frame must not restore the full22-row roster");
     assert_eq!(s.pointer_item(3),Some(character::COUNT+1));assert_eq!(s.pointer_item(4),None);assert_eq!(s.pointer_footer(5),Some("ESC CLOSE"));
     assert_eq!(s.items(true).picker.unwrap().tiles.len(),15);
@@ -999,6 +1108,7 @@ fn linked_start_keeps_date_across_midnight_and_allows_explicit_season_changes() 
     assert_eq!(choice.weather, Kind::Snow);
     let mut s = open(Saved::Off, ALL);
     s.launch_choices(Some(110.), None);
+    enter(&mut s);
     select(&mut s, Item::Season);
     s.input(Key::Right, TODAY);
     assert_eq!(s.press(TODAY+1.).season_day, TODAY+1.);

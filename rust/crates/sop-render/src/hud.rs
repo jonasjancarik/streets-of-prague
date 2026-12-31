@@ -8,6 +8,8 @@ mod taxi;
 #[path="hud_line9.rs"]
 mod line9;
 pub use line9::Line9Sheet;
+#[path="hud_slant.rs"]
+pub(crate) mod slant;
 #[path="hud_dialogue.rs"]
 mod dialogue;
 #[path="hud_map.rs"]
@@ -88,6 +90,8 @@ pub(crate) const MAX_COLUMNS: usize = 128;
 const MAX_VERTICES: usize = GPU_BYTES as usize / size_of::<Vertex>();
 const ORIGIN: f32 = 10.;
 const SCALE: f32 = 2.;
+/// How long a menu takes to come in.
+const SLIDE_SECONDS: f32 = 0.38;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HudRejection {
@@ -296,6 +300,9 @@ pub(crate) struct State {
     next_marks: offer::Marks,
     board: Option<board::Board>,
     pause: Option<pause::Panel>,
+    /// How far the open menu has come in, 0 to 1. `None` shows it at once.
+    slide: Option<f32>,
+    slide_from: Option<web_time::Instant>,
     advances: [[u8; MAX_COLUMNS]; MAX_ROWS],
     pub(crate) fare: [String;2],
 }
@@ -323,7 +330,7 @@ impl State {
             dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
-            board: None, pause: None,
+            board: None, pause: None, slide: None, slide_from: None,
             advances: [[0; MAX_COLUMNS]; MAX_ROWS],
             fare: Default::default(),
         }
@@ -460,7 +467,7 @@ impl State {
     fn update_panel(&mut self,lines:&[impl AsRef<str>],width:u32,height:u32,placement:Option<HudPlacement>,transit:bool,sheet:Option<Line9Sheet>)->Result<bool,HudRejection>{
         let old_sheet = if let Some(board::Board::Line9(p))=self.board {Some(p.sheet)} else {None};
         if placement.is_some_and(|p|!p.origin.iter().all(|v|v.is_finite()&&*v>=0.)||!p.scale.is_finite()||p.scale<=0.){return Err(HudRejection::Extent);}
-        if self.valid && old_sheet==sheet
+        if self.valid && old_sheet==sheet && !self.sliding()
             && self.transit == transit
             &&self.placement==placement
             && self.count == lines.len()
@@ -512,7 +519,9 @@ impl State {
                 height.saturating_sub(20*self.feedback.rows(width) as u32),plan.vertices);
         }
         self.dock=plan.dock;
+        let page=match self.board {Some(board::Board::Start(menu)) => Some(menu.page()),_=>None};
         self.board=None;
+        let opened=self.pause.is_none();
         self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+6000<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
         if let Some(sheet)=sheet.filter(|s|usize::from(s.page)<=Line9Sheet::TOTALS&&lines.len()==17&&plan.vertices+3000<=MAX_VERTICES) {
             let panel=line9::Panel::fit(sheet,(width,height));
@@ -526,7 +535,8 @@ impl State {
             note.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
             self.board=Some(board::Board::Beta(note));
         }else if self.start.is_some() && let Some(menu)=poster_menu::Menu::fit(lines,width,height) {
-            menu.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
+            let shown=self.slide_in(page!=Some(menu.page()));
+            menu.paint(&mut self.vertices,(width,height),lines,&mut self.advances,shown);
             self.board=Some(board::Board::Start(menu));
         }else if self.start.is_some() {
             let mut rows=["";MAX_ROWS];
@@ -540,7 +550,8 @@ impl State {
         }else if let Some(p)=placement && let Some(bounds)=p.dialogue {
             dialogue::paint(&mut self.vertices,(width,height),lines,p,bounds);
         }else if let Some(panel)=self.pause {
-            panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
+            let shown=self.slide_in(opened);
+            panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances,shown);
         }else if bars==0. && self.dock.is_none() && placement.is_none()
             && let Some(panel)=taxi::paint(&mut self.vertices,(width,height),lines,marks.departures) {
             self.advances.fill([0;MAX_COLUMNS]);
@@ -650,6 +661,29 @@ impl State {
         } else {
             count
         }
+    }
+    /// Whether the pause menu and the start pages slide in. A device that asks for less motion,
+    /// and every test picture, shows it in place.
+    pub(crate) fn slide_menus(&mut self, on: bool) {
+        self.slide = on.then_some(self.slide.unwrap_or(1.));
+    }
+    /// The next frame draws the menu a little further in.
+    pub(crate) fn sliding(&self) -> bool {
+        (self.pause.is_some() || matches!(self.board, Some(board::Board::Start(_))))
+            && self.slide.is_some_and(|t| t < 1.)
+    }
+    fn slide_in(&mut self, opened: bool) -> f32 {
+        let Some(shown) = &mut self.slide else { return 1. };
+        if opened {
+            *shown = 0.;
+            self.slide_from = None;
+        }
+        if *shown < 1. {
+            // The clock starts with the first picture, however long it took.
+            let from = self.slide_from.get_or_insert_with(web_time::Instant::now);
+            *shown = (from.elapsed().as_secs_f32() / SLIDE_SECONDS + 0.02).min(1.);
+        }
+        *shown
     }
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices

@@ -231,6 +231,9 @@ pub(super) fn rasterise(vertices: &[Vertex], w: u32, h: u32, out: &mut [[f32; 3]
                 let mut alpha = n[1];
                 if n[0] < 0. {
                     alpha *= texel((-n[0] - 1.) * 2048., n[2] * 1024.);
+                } else if n[0] > 5.5 {
+                    let k = ((n[0] - 7.).min(n[2]) / 1.3 + 0.5).clamp(0., 1.);
+                    alpha *= k * k * (3. - 2. * k);
                 } else if n[0] > 3.5 {
                     let reach = ((n[0]-4.)*2.-1.).hypot(n[2]*2.-1.);
                     let height = p.iter().map(|v| v[1]).fold(0., f32::max) - p.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
