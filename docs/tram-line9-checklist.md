@@ -192,6 +192,21 @@ Po zastavení u Viktorie Žižkov odmítla fyzika další krok. Poražená znač
 
 V noci stál u Panské cyklista za havarovaným taxi. Při zkoušce na skutečné křižovatce nově vyčká před odbočením a po uvolnění Panské zahne doprava. Při jízdě z Řep se u vjezdu na most Legií zaklínila dodávka. Stejnou chybu po odbočení z Janáčkova nábřeží se podařilo zopakovat i bez dalších vozidel.
 
+### Druhá série na jednom sestavení
+
+Ve všech šesti jízdách běžela stejná verze hry `533a40294d88` a řízení `4f7a98bbeb4d` se stejnou sítí `7a03cd482`. Zkouška před přidáním odtahu. Bez incidentů tramvaje, vynechaných zastávek nebo překročení rychlosti do okamžiku ukončení. Jen jeden spoj dojel.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Nejvíc cestujících |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 14900 | Spojovací 08:05 | 15/38 | 160,8 | 150,2 | Václavské náměstí | 7 |
+| 18648 | Řepy 08:05 | 31/38 | 532,0 | 325,8 | Kotlářka | 23 |
+| 4980 | Spojovací 22:30, déšť | 16/38 | 173,0 | 151,2 | Vodičkova | 19 |
+| 23900 | Řepy 22:30, déšť | 38/38 | 39,4 | 15,4 | Motol | 23 |
+| 12832 | Spojovací 16:30 | 14/38 | 183,6 | 151,0 | Jindřišská | 15 |
+| 27656 | Řepy 16:30 | 2/38 | 281,6 | 180,2 | Slánská | 3 |
+
+Z Řep v noci vystoupil na Spojovací poslední ze 49 cestujících. Příjezd byl 21 s před plánem. Ranní tramvaj z Řep projela Kotlářkou po dlouhém čekání na auto. Před Biskupcovou se za jízdy zastavila příprava fyziky pouličních lamp. Tato chyba se počítá jako nedokončená služba. V ostatních čtyřech případech zůstalo v cestě vozidlo. U Panské to byly taxíky po nárazu, ve Vodičkově svoz v otočce, na Senovážném náměstí autobus AE a na Makovského malé auto po nehodě.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
