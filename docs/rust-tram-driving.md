@@ -911,6 +911,20 @@ refuses the step. The regression uses the observed speed and two test
 layouts. The original refusal did not retain the geometry needed to
 prove that this particular vehicle was disconnected.
 
+In run `1798692855450-21468` the 5 m guard rejected a detached
+traffic sign falling at 282 m/s in Seifertova. The log identified the
+object after it had already left the road. It did not capture the
+initiating contact. A replay uses that sign from 63_63, the adjacent
+road in 64_63 and a passing three-section tram. A fallen sign can be
+thicker than the space below the tram. Sustained pressure could drive
+its centre below the one-sided surface, even with continuous collision
+detection. Two extra Rapier solver iterations apply to the component
+in contact with a detached sign. The sign keeps its geometry, mass,
+body identity and impact response. The global time step and the 5 m
+limit stay unchanged. `actual_seifertova_sign_stays_on_the_road_after_detaching`
+exercises both a new scene and repeated tram arrivals with
+`SOP_PRAGUE_DATA` set to the service map.
+
 A later Řepy departure on the same c54c677cb binary
 (`1798558984377-10368`) reached Vodičkova B, 22/38 stops, with
 41 boarding, 20 alighting, no reported incident and no overspeed. It served

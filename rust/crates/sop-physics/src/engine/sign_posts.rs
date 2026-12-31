@@ -593,6 +593,10 @@ pub(super) fn detach(
         );
     }
     backend.detach_reshaped_post(prop.body);
+    // A flat sign can be thicker than a tram's underfloor clearance.
+    // Resolve both contacts together before a passing section can push
+    // the sign through the one-sided road mesh at low vertical speed.
+    backend.world.bodies[prop.body.body].set_additional_solver_iterations(2);
     backend.world.bodies[car.body].set_linvel(slowed, true);
     // signFalls.start supplies neither keep nor by. looseFurniture.launch
     // uses its own defaults here. Lamp and wire posts explicitly set keep.

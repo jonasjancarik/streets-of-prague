@@ -10,6 +10,18 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 struct Files(PathBuf);
+
+fn sign_files(prague: bool) -> Files {
+    let (key, area) = if prague {
+        ("SOP_PRAGUE_DATA", "praha_now")
+    } else {
+        ("SOP_ACTUAL_UJEZD", "ujezd_now")
+    };
+    Files(std::env::var_os(key).map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data").join(area)
+    ))
+}
+
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
         sop_world::validate_path(p)?;
@@ -54,6 +66,154 @@ fn actual_lidicka_detached_sign_retains_road_contact() {
     // and both grazing sides. Only initial car inputs vary.
     for (heading, offset) in [(0., -1.15), (0., 0.75), (5.18, 0.), (4.92, 0.)] {
         actual_sign_strike(false, Some((heading, offset)));
+    }
+}
+
+#[test]
+#[ignore = "requires SOP_PRAGUE_DATA for the Seifertova sign and road across 63_63 and 64_63"]
+fn actual_seifertova_sign_stays_on_the_road_after_detaching() {
+    use super::super::actors::{Inputs, Key, Primitive, Proxies, Snapshot, TramKey};
+    use sop_core::{play::Ground, support::Support, trams::{STEP, SECTION, TramId}};
+    let files = sign_files(true);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let mut cache = Cache::new(Budget {
+        jobs: 2, cpu_bytes: 1024 * 1024 * 1024, ..Default::default()
+    }).unwrap();
+    let scope = cache.reserve_temporary_cpu(
+        NATIVE_R2_SHAPE_BYTES + R2_OWNER_RECORD_BYTES,
+    ).unwrap();
+    let _source = cache.reserve_temporary_cpu(
+        index.retained_bytes().unwrap() + context.retained_bytes(),
+    ).unwrap();
+    let assets = Arc::new(bins::Assets::prepare(Arc::new(
+        sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+    )).unwrap());
+    let mut scene = Scene::new_with_memory_profile(1, index.clone(), assets, Limits {
+        props: NATIVE_R2_PROP_CAPACITY, chunks: NATIVE_R2_SOURCE_CHUNKS,
+        shape_bytes: NATIVE_R2_SHAPE_BYTES, ..Default::default()
+    }, SceneMemoryProfile::NativeFullCityCache49).unwrap();
+    scene.configure_r2_budget().unwrap();
+    let ids = [TileId(63, 63), TileId(64, 63)];
+    cache.reconcile(ids.map(|tile| Demand {
+        cpu_required: false, gpu_requested: true, tile, priority: 0, required: true,
+    })).unwrap();
+    for ticket in cache.requests() {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap();
+        ready(bytes.fetch_traffic_signs(&files, &index, &context, Default::default(), &|| false)).unwrap();
+        let tile = bytes.build_r1(index.clone(), Some(context.clone()), None, || false).unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let limits = CookLimits::for_source(source);
+        let _conversion = cache.reserve_temporary_cpu(
+            Cooked::conversion_bytes(source).unwrap() + limits.reservation_bytes,
+        ).unwrap();
+        let cooked = Cooked::prepare(source, limits, || false).unwrap();
+        scene.expect(1, ticket).unwrap();
+        scene.prepare_install(1, ticket, cooked).unwrap().publish();
+        let bytes = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
+    let resident = cache.resident(ids[0]).unwrap();
+    let ticket = resident.ticket;
+    let tile = resident.payload.as_ref().unwrap();
+    let receipt = tile.world.traffic_signs.get().unwrap();
+    let part = sop_world::traffic_signs::post::Part::Knock(9);
+    let descriptor = cache.reserve_temporary_cpu(Lamp::reservation_bytes(receipt, part).unwrap()).unwrap();
+    let post = Lamp::prepare(
+        ticket, &tile.world, receipt, tile.source_digest, part, descriptor.bytes(),
+    ).unwrap();
+    let scratch = cache.reserve_temporary_cpu(Scene::sign_post_construction_bytes()).unwrap();
+    let sources = [LiveSource { ticket, world: &tile.world, descriptor: &post }];
+    scene.prepare_sign_posts(
+        1, &sources, std::slice::from_ref(&post), None,
+        Work::prepare(&cache, &scope, &scratch).unwrap(),
+    ).unwrap().publish();
+
+    // Same physical release and shape as an impact in tile 63_63.
+    // The following tests vary the pose on the adjacent tile, where a
+    // detached sign fell through the road during service 1798692855450.
+    let body = scene.props[0].body;
+    let world = cache.resident(ids[1]).unwrap().payload.as_ref().unwrap().world.as_ref();
+    let floor = world.height(-1300.30, 2789.18);
+    let car = scene.backend.insert_prop([1.; 3], [-1340., floor + 3., -2750.], [0., 0., 0., 1.], 1300.);
+    scene.backend.detach(car);
+    scene.backend.world.bodies[car.body].set_linvel(Vector::new(10., 0., 0.), true);
+    detach(&mut scene.backend, &mut scene.props[0], car, 10., [1., 0., 0.]).unwrap();
+    scene.backend.remove(car);
+
+    // Reconstruct the eastbound section frames from the rail and both
+    // bogies. The last contact was already missing from the recording.
+    let mut proxies = Proxies::default();
+    let mut input = Inputs::default();
+    let mut support = Support::default();
+    let heading = (-26.16_f64).atan2(147.70);
+    let (s, c) = heading.sin_cos();
+    let rail = |d: f64| [-1300.30 + c * d, 2798.98 - 47.55 * 26.16 / 147.70 + s * d];
+    let (roof, bottom) = (3.42, 0.28);
+    let mut pass = |approach: f64, speed: f64, side: f64, angle: f64, ticks: usize| {
+        let q = glam::DQuat::from_rotation_y(heading + angle)
+            * glam::DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2);
+        let [u, v] = rail(0.);
+        let (x, y) = (u + s * side, v - c * side);
+        let b = &mut scene.backend.world.bodies[body.body];
+        let at = Vector::new(x, world.height(x, y) + 0.38, -y);
+        b.set_position(RigidTransform::from_parts(at, Rotation::from_array(q.to_array())), true);
+        b.set_linvel(Vector::ZERO, true);
+        b.set_angvel(Vector::ZERO, true);
+        input.clear();
+        proxies.prepare(&mut scene.backend, &input).unwrap();
+        for _ in 0..35 {
+            scene.backend.step_with_sources(&scene.chunks);
+        }
+        for tick in 0..ticks {
+            let at = approach + speed * tick as f64 / 60.;
+            input.clear();
+            let parts = std::array::from_fn(|part| {
+                let d = at + (part as f64 - 2.) * STEP;
+                let [x, y] = rail(d);
+                let [xf, yf] = rail(d + 3.5);
+                let [xb, yb] = rail(d - 3.5);
+                support.track_tram(world, x, y);
+                let front = support.sample_bogie(world, xf, yf);
+                let back = support.sample_bogie(world, xb, yb);
+                let pitch = (front - back).atan2(7.);
+                let matrix = glam::DMat4::from_translation(glam::dvec3(x, (front + back) / 2., -y))
+                    * glam::DMat4::from_rotation_y(heading)
+                    * glam::DMat4::from_rotation_z(pitch);
+                Snapshot {
+                    key: Key::Tram(TramKey::for_prepared_actor(1, TramId(139), part).unwrap()),
+                    primitive: Primitive::Box {
+                        half: [SECTION / 2., (roof - bottom) / 2., 1.25],
+                        offset: [0., (roof + bottom) / 2., 0.],
+                    },
+                    matrix: matrix.to_cols_array_2d(),
+                    velocity: [c * speed, 0., -s * speed],
+                    angular_velocity: [0.; 3], mass: 0.,
+                }
+            });
+            input.push_tram_group(parts).unwrap();
+            let b = &mut scene.backend;
+            proxies.prepare(b, &input).unwrap();
+            proxies.before(b, &input).unwrap();
+            b.step_with_sources(&scene.chunks);
+            proxies.restore_frozen_sources(b).unwrap();
+            let [x, h, z] = b.pose(body).0;
+            let gap = h - world.height(x, -z);
+            assert!(gap > 0.,
+                "sign under road {gap}, at {approach} speed {speed} side {side} angle {angle} tick {tick}");
+            if at > 38. { break; }
+        }
+    };
+    // The failure depends on previous activations of the tram bodies.
+    // Exercise both a new scene and one with repeated tram activations.
+    for warm in [false, true] {
+        if warm {
+            for _ in 0..160 { pass(3., 7., 1.3, 0.6, 1); }
+        }
+        for (along, speed, angle) in [(3., 13., 0.6), (3., 13., 1.2), (5., 7., 1.2), (5., 13., 0.6)] {
+            pass(along, speed, 0., angle, 465);
+            pass(along, speed, 1.3, angle, 465);
+        }
     }
 }
 
@@ -106,15 +266,11 @@ fn strike_with_retirement(stop: bool, signal_speed: Option<f64>, gantry: bool,
     let signal=signal_speed.is_some();
     let slow=signal_speed.is_some_and(|v|v<=4.);
     let miss=signal && lidicka.is_some_and(|(_,offset)|offset!=0.);
-    let area = if gantry || lidicka.is_some() { "praha_now" } else { "ujezd_now" };
-    let files = Files(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../public/data")
-            .join(area),
-    );
+    let files = sign_files(gantry || lidicka.is_some());
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache = Cache::new(Budget {
+        jobs: 2,
         cpu_bytes: 768 * 1024 * 1024,
         ..Default::default()
     })
@@ -142,31 +298,44 @@ fn strike_with_retirement(stop: bool, signal_speed: Option<f64>, gantry: bool,
     )
     .unwrap();
     scene.configure_r2_budget().unwrap();
-    cache
-        .reconcile([Demand {
+    // The full-speed signal run and the detached mast can cross the
+    // seam into 52_59 before the last readback.
+    let origin = if stop {
+        TileId(52, 57)
+    } else if lidicka.is_some() {
+        TileId(52, 58)
+    } else if gantry {
+        TileId(49, 57)
+    } else {
+        TileId(2, 1)
+    };
+    cache.reconcile(std::iter::once(origin)
+        .chain(signal.then_some(TileId(52, 59)))
+        .map(|tile| Demand {
             cpu_required: false,
             gpu_requested: true,
-            tile: if stop { TileId(52,57) } else if lidicka.is_some() { TileId(52, 58) } else if gantry { TileId(49, 57) } else { TileId(2, 1) },
+            tile,
             priority: 0,
             required: true,
-        }])
-        .unwrap();
-    let ticket = cache.requests()[0];
-    let mut bytes = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap();
-    ready(bytes.fetch_traffic_signs(&files, &index, &context, Default::default(), &|| false))
-        .unwrap();
-    let tile = bytes
-        .build_r1(index.clone(), Some(context.clone()), None, || false)
-        .unwrap();
-    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
-    let _conversion = cache
-        .reserve_temporary_cpu(Cooked::conversion_bytes(source).unwrap())
-        .unwrap();
-    let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
-    scene.expect(1, ticket).unwrap();
-    scene.prepare_install(1, ticket, cooked).unwrap().publish();
-    let bytes = tile.cpu_budget_bytes;
-    assert!(cache.finish(ticket, Ok((tile, bytes))));
+        })).unwrap();
+    for ticket in cache.requests() {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap();
+        ready(bytes.fetch_traffic_signs(&files, &index, &context, Default::default(), &|| false))
+            .unwrap();
+        let tile = bytes
+            .build_r1(index.clone(), Some(context.clone()), None, || false)
+            .unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let _conversion = cache
+            .reserve_temporary_cpu(Cooked::conversion_bytes(source).unwrap())
+            .unwrap();
+        let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+        scene.expect(1, ticket).unwrap();
+        scene.prepare_install(1, ticket, cooked).unwrap().publish();
+        let bytes = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
+    let ticket = cache.resident(origin).unwrap().ticket;
     let tile = cache
         .resident(ticket.tile)
         .unwrap()
@@ -424,6 +593,9 @@ fn strike_with_retirement(stop: bool, signal_speed: Option<f64>, gantry: bool,
             }
         }
         scene.take_r2_prop_impacts(1).unwrap();
+        // A detached post can hit the car again. Consume the loose-body
+        // sounds before the next solve, as the native host does.
+        scene.take_loose_cues(1, false, |_| {}).unwrap();
         scene.acknowledge_r2(1).unwrap();
         if retire {
             assert!(detached.is_none());
@@ -513,20 +685,27 @@ fn strike_with_retirement(stop: bool, signal_speed: Option<f64>, gantry: bool,
 #[test]
 #[ignore = "requires actual Praha sign/furniture Source; focused Native union qualification"]
 fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files = sign_files(true);
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
     let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let limits=Limits{props:NATIVE_R2_PROP_CAPACITY,chunks:NATIVE_R2_SOURCE_CHUNKS,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()};
-    assert_eq!(NATIVE_R2_PROP_CAPACITY,BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+CAPACITY);
+    // The identity bank can borrow free slots from the same 160
+    // prepaid bodies. It does not add another 64 to the arena.
+    assert_eq!(NATIVE_R2_PROP_CAPACITY, BASE_PROP_CAPACITY
+        + wire_poles::CAPACITY + lamp_posts::CAPACITY + NATIVE_SLOTS);
+    assert_eq!(CAPACITY, 2 * NATIVE_SLOTS);
     assert!(matches!(Scene::new(2,index.clone(),assets.clone(),limits),Err(Error::Limit)),"Shared32 stays unchanged");
     assert!(matches!(Scene::new_with_memory_profile(2,index.clone(),assets.clone(),Limits{props:NATIVE_R2_PROP_CAPACITY+1,..limits},SceneMemoryProfile::NativeFullCityCache49),Err(Error::Limit)));
     let mut scene=Scene::new_with_memory_profile(2,index.clone(),assets.clone(),limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();scene.configure_r2_budget().unwrap();
-    let mut cache=Cache::new(Budget{jobs:3,cpu_bytes:2*1024*1024*1024,..Default::default()}).unwrap();
+    let donors = [
+        TileId(52, 59), TileId(52, 61), TileId(52, 58), TileId(63, 63), TileId(52, 57),
+    ];
+    let mut cache=Cache::new(Budget{jobs:donors.len(),cpu_bytes:2*1024*1024*1024,..Default::default()}).unwrap();
     let scope=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
     let source_credit=cache.reserve_temporary_cpu(index.retained_bytes().unwrap()+context.retained_bytes()+catalogue.retained_bytes()+assets.source_bytes()).unwrap();
-    cache.reconcile([TileId(52,59),TileId(52,61),TileId(52,58)].map(|tile|Demand{cpu_required:false,gpu_requested:true,tile,priority:0,required:true})).unwrap();
+    cache.reconcile(donors.map(|tile|Demand{cpu_required:false,gpu_requested:true,tile,priority:0,required:true})).unwrap();
     for ticket in cache.requests(){
         let mut bytes=ready(TileBytes::fetch(&files,&index,ticket.tile)).unwrap().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
         ready(bytes.fetch_traffic_signs(&files,&index,&context,Default::default(),&||false)).unwrap();
@@ -542,7 +721,7 @@ fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
     for row in bins.instances().iter().take(2){scene.add_bin(2,bins::Seed::from_receipt(bins.clone(),row.row,&assets).unwrap()).unwrap();}
     let tile=cache.resident(TileId(52,59)).unwrap().payload.as_ref().unwrap();
     let mut wanted=Vec::new();let mut descriptor_credit=Vec::new();
-    for donor in [TileId(52,59),TileId(52,61),TileId(52,58)] {
+    for donor in donors {
         if wanted.len() == CAPACITY { break; }
         let resident = cache.resident(donor).unwrap();
         let ticket = resident.ticket;
@@ -551,7 +730,12 @@ fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
     for group in 0..receipt.worker().groups.len(){
         let part=sop_world::traffic_signs::post::Part::Knock(group as u32);let credit=cache.reserve_temporary_cpu(Lamp::reservation_bytes(receipt,part).unwrap()).unwrap();
         let post=Lamp::prepare(ticket,&tile.world,receipt,tile.source_digest,part,credit.bytes()).unwrap();let root=post.root();
-        if [scene.pins.at([root[0]-1.,-root[2]-1.]),scene.pins.at([root[0]+1.,-root[2]+1.])]!=[Some(ticket.tile);2]{continue;}
+        // Each donor is loaded in isolation, so keep its support footprint on tile.
+        if [-8., 8.].iter().any(|d|
+            scene.pins.at([root[0] + d, -root[2] + d]) != Some(ticket.tile)
+        ) {
+            continue;
+        }
         wanted.push(post);descriptor_credit.push(credit);if wanted.len()==CAPACITY{break;}
     }
     }
@@ -566,7 +750,11 @@ fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
     {let _cancel=scene.prepare_sign_posts(2,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap();}
     assert_eq!(scene.status().props,2,"cancel keeps both real bins and installs nothing");
     scene.prepare_sign_posts(2,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
-    assert_eq!(scene.status().props,2+CAPACITY);assert_eq!(scene.sign_post_capacity(),CAPACITY);assert_eq!(scene.wire_pole_capacity(),32);assert_eq!(scene.lamp_post_capacity(),32);
+    assert_eq!(scene.status().props, 2 + CAPACITY);
+    assert_eq!(scene.sign_post_capacity(), CAPACITY);
+    let remaining = NATIVE_R2_PROP_CAPACITY - (2 + CAPACITY);
+    assert_eq!(scene.wire_pole_capacity(), remaining.min(wire_poles::CAPACITY));
+    assert_eq!(scene.lamp_post_capacity(), remaining.min(lamp_posts::CAPACITY));
     assert_eq!(scene.base_prop_count(),2);assert_eq!(scene.status().shape_reservation_bytes,before.shape_reservation_bytes+CAPACITY*2048);
     scene.refresh_poses().unwrap();assert_eq!(scene.with_render_poses(|p|p.len()).unwrap(),2,"bin renderer sees genuine bin subset");
     // Existing exact current authority refuses a foreign epoch and an oversized family.
@@ -589,13 +777,19 @@ fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
     let root=wanted[0].root();let mut car=sop_core::driving::Car::new(root[0]+8.,-root[2],0.);let mut support=sop_core::support::Support::default();support.track(&*tile.world,car.x,car.y);
     let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();let inputs=actors::Inputs::default();
     scene.prepare_r2(2,&car,matrix,&inputs).unwrap();scene.run_r2(2,&mut car,Some(Default::default()),&inputs,Default::default()).unwrap();
-    scene.take_sign_post_knocks(2).unwrap();scene.take_r2_prop_impacts(2).unwrap();scene.acknowledge_r2(2).unwrap();
+    scene.take_sign_post_knocks(2).unwrap();
+    scene.take_r2_prop_impacts(2).unwrap();
+    scene.take_loose_cues(2, false, |_| {}).unwrap();
+    scene.acknowledge_r2(2).unwrap();
     let r2_status=scene.r2_status();assert_eq!(r2_status["local_envelope"]["footprint_inputs"].as_u64().unwrap() as usize,NATIVE_R2_PROP_CAPACITY+5+actors::PROXY_CAPACITY);
     // Exact R212Windows captured map/header + this actual changed R2 invoice.
     let records=Scene::r2_record_capacity_bytes(scene.limits);let captured_total=19_666_484usize.checked_add_signed(records as isize-19_160_065isize).unwrap();assert!(captured_total<=R2_OWNER_RECORD_BYTES);
     eprintln!("NATIVE_PROP_QUERY_QUOTE {}",serde_json::json!({"records":records,"captured_aggregate":captured_total,"limit":R2_OWNER_RECORD_BYTES,"envelope":r2_status["local_envelope"]}));
+    // The test car may be inside the swept support of a different
+    // post in this dense set. End its lease before retiring the set.
+    scene.retire_r2_car(2, None).unwrap();
     scene.prepare_sign_posts(2,&sources,&[],None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();assert_eq!(scene.status().props,2);
     let status=scene.status();assert!(status.owned_bytes<=R2_OWNER_RECORD_BYTES);assert!(status.shape_reservation_bytes<=NATIVE_R2_SHAPE_BYTES);
-    eprintln!("Native aggregate={} base32+pole32+lamp32+sign{CAPACITY}, actual union{}; records={} recordLimit={} sourcePropDelta={} shape={} preserved2bins/{CAPACITY}posts/oneStep/cancel/pinnedRetirement",NATIVE_R2_PROP_CAPACITY,2+CAPACITY,status.owned_bytes,R2_OWNER_RECORD_BYTES,Scene::prop_record_capacity_bytes(NATIVE_R2_PROP_CAPACITY).unwrap()-Scene::prop_record_capacity_bytes(BASE_PROP_CAPACITY).unwrap(),status.shape_reservation_bytes);
+    eprintln!("Native aggregate={} base32+pole32+lamp32+sign{NATIVE_SLOTS} with sign capacity {CAPACITY}, actual union{}; records={} recordLimit={} sourcePropDelta={} shape={} preserved2bins/{CAPACITY}posts/oneStep/cancel/pinnedRetirement",NATIVE_R2_PROP_CAPACITY,2+CAPACITY,status.owned_bytes,R2_OWNER_RECORD_BYTES,Scene::prop_record_capacity_bytes(NATIVE_R2_PROP_CAPACITY).unwrap()-Scene::prop_record_capacity_bytes(BASE_PROP_CAPACITY).unwrap(),status.shape_reservation_bytes);
     drop(scene);drop(scratch);drop(sources);drop(wanted);drop(descriptor_credit);drop(source_credit);drop(scope);cache.reconcile([]).unwrap();assert_eq!(cache.counts().cpu_bytes,0);
 }
