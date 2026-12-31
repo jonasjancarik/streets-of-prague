@@ -800,7 +800,11 @@ impl Traffic {
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
-            if (ordinary || kind == "garbage")
+            // A cruising patrol has no assigned destination. Give it
+            // the same lane and turnaround choices as other drivers.
+            // Police admission and dispatched routes stay separate.
+            let roaming = ordinary || kind == "police";
+            if (roaming || kind == "garbage")
                 && (!edge.allows_ordinary(bus) || !bus && g.turns_on_rails(&edge))
             {
                 continue;
@@ -834,7 +838,7 @@ impl Traffic {
                 refuse::new_route(g, edge.clone(), station, r)?
             } else {
                 Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
-                    RouteOptions{main:bus,lean:ordinary},SearchLimits::default())?
+                    RouteOptions{main:bus,lean:roaming},SearchLimits::default())?
             };
             let length = spawn_length(kind)?;
             let speed=edge.speed()*0.6;

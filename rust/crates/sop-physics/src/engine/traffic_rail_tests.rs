@@ -3132,6 +3132,40 @@ fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
 }
 
 #[test]
+fn actual_vodickova_patrol_stays_out_of_the_turnaround_on_the_tracks() {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let StreetDriver { graph, _roads, world, mut traffic, .. } = street_driver(
+        TileId(57, 61), "4747985386>25655303>0", "hatch", 0.15,
+    );
+    let edge = |id: &str| graph.edges().iter().find(|e| e.raw().id == id).unwrap();
+    let last = edge("25655303>4747985386>0");
+    let approach = edge("25655304>25655303>0");
+    let patrol = |e: &Arc<sop_core::network::DriveEdge>| {
+        SpawnSampler::new(&graph, vec![e.clone()], SpawnKind::Explicit("police".into())).unwrap()
+    };
+    let end = patrol(last);
+    let at_end = || traffic.prepare_candidate(
+        &graph, &end, &mut || 0.48, &mut |_, _, _| true,
+    ).unwrap().is_some();
+    // Before the rail data arrives this is an ordinary dead end.
+    assert!(at_end());
+    _roads.record_shared_lanes(world.as_ref());
+    let accepts = at_end();
+    let fork = patrol(approach);
+    let mut draws = [0.35, 0.45, 0.01].into_iter();
+    let candidate = traffic.prepare_candidate(
+        &graph, &fork, &mut || draws.next().unwrap_or(0.5), &mut |_, _, _| true,
+    ).unwrap().unwrap();
+    let SpawnOutcome::Spawned(_) = traffic.admit_police(
+        &graph, candidate, &mut || true, &mut || 0.5,
+    ).unwrap() else { panic!("patrol admission") };
+    let assigned = traffic.agents().last().unwrap().route().legs().iter()
+        .filter_map(|l| l.edge()).nth(1).unwrap();
+    assert!(!accepts);
+    assert_eq!(assigned.raw().id, "25655303>305304117>0");
+}
+
+#[test]
 fn actual_olsanska_hatch_clears_the_relocated_sign() {
     for wet in [0., 1.] {
         for handoff in [0, 290, 315, 345, 390, 435, 460] {
