@@ -1569,7 +1569,12 @@ fn step(
                 None=>None,
             };
             if a.kerb.is_none() {
-                rail_entry = entry::with_hold(check(a, light)?, blocked_turn);
+                let entry = check(a, light)?.or_else(|| {
+                    let support = &a.vehicle.support;
+                    let level = support.level.or(support.road_level).unwrap_or(0);
+                    a.controller.crossing.clearing(key, &a.vehicle.car, level)
+                });
+                rail_entry = entry::with_hold(entry, blocked_turn);
             }
             light
         }

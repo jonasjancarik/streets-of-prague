@@ -283,6 +283,39 @@ impl State {
         if !allowed { self.yielding_s = 0.; }
     }
 
+    /// A transverse crossing stops producing new requests when the front
+    /// bumper crosses the first rail. Keep the granted path visible to
+    /// competing approaches while that bumper is still travelling along it.
+    /// Its endpoint already includes the full body length beyond the rails.
+    pub(crate) fn clearing(&self, key: CarKey, car: &Car, level: i32) -> Option<Entry> {
+        let q = self.previous.as_ref()?;
+        if !q.committed || q.key != key || q.level != level {
+            return None;
+        }
+        let (s, f) = car.h.sin_cos();
+        let half = car.dimensions().length * 0.5;
+        let nose = [car.x + f * half, car.y + s * half];
+        let mut nearest = f64::INFINITY;
+        let mut inside = false;
+        for (i, p) in q.path.windows(2).enumerate() {
+            let (dx, dy) = (p[1][0] - p[0][0], p[1][1] - p[0][1]);
+            let (x, y) = (nose[0] - p[0][0], nose[1] - p[0][1]);
+            let length2 = dx * dx + dy * dy;
+            if length2 < 1e-8 { continue; }
+            let t = (x * dx + y * dy) / length2;
+            let u = t.clamp(0., 1.);
+            let d2 = (x - dx * u).powi(2) + (y - dy * u).powi(2);
+            if d2 < nearest {
+                nearest = d2;
+                inside = f * dx + s * dy > 0.
+                    && (i > 0 || t >= 0.)
+                    && (i + 2 < q.path.len() || t < 1.);
+            }
+        }
+        (inside && nearest <= (q.radius + 0.75).powi(2))
+            .then_some(Entry::Clearing { level, path: q.path })
+    }
+
     pub(crate) fn set_back(&mut self, yielding: bool, dt: f64) -> bool {
         self.yielding_s = if yielding { self.yielding_s + dt } else { 0. };
         self.yielding_s >= 2.5
@@ -413,6 +446,43 @@ mod tests {
             level: 0,
             path,
         }
+    }
+
+    #[test]
+    fn only_a_committed_body_on_its_own_crossing_keeps_priority() {
+        use crate::vehicle::{FourWheelClass, profile};
+        let key = CarKey(11);
+        let mut c = Car::from_profile(
+            profile(FourWheelClass::Bus, None).unwrap(), 0., 0., 0.,
+        ).unwrap();
+        let half = c.dimensions().length * 0.5;
+        let mut s = State::default();
+        let enter = |s: &mut State, speed| {
+            assert_eq!(s.wait(clear(lane(0., false)), key, 1, speed, 2.5, [].into_iter()), None);
+            s.begin(true);
+        };
+        enter(&mut s, 0.);
+        assert!(s.clearing(key, &c, 0).is_none());
+        enter(&mut s, 9.);
+        c.x = -half - 0.01;
+        assert!(s.clearing(key, &c, 0).is_none());
+        for x in [-half + 0.01, 0., 16. - half - 0.01] {
+            c.x = x;
+            assert!(matches!(s.clearing(key, &c, 0), Some(Entry::Clearing { .. })));
+        }
+        c.x = 16. - half + 0.01;
+        assert!(s.clearing(key, &c, 0).is_none());
+        c.x = 7.;
+        assert!(s.clearing(CarKey(12), &c, 0).is_none());
+        assert!(s.clearing(key, &c, 1).is_none());
+        c.y = 3.5;
+        assert!(s.clearing(key, &c, 0).is_none());
+        c.y = 0.;
+        c.h = std::f64::consts::PI;
+        assert!(s.clearing(key, &c, 0).is_none());
+        c.h = 0.;
+        s.begin(false);
+        assert!(s.clearing(key, &c, 0).is_none());
     }
 
     #[test]

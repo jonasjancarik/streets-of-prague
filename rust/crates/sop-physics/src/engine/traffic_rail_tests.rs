@@ -2497,6 +2497,79 @@ fn actual_slanska_hatch_opens_the_rear_gap_before_the_queue_fills() {
 }
 
 #[test]
+fn actual_spojovaci_estate_meets_the_crossing_bus() {
+    // The estate crosses both tracks on a left turn towards Učňovská.
+    // Use line 109 for the observed bus movement from Českobrodská.
+    // A later approach must let the estate finish, an earlier one goes first.
+    for start in [5748., 5753., 5758., 5763., 5768., 5773.] {
+        spojovaci_crossing(start, usize::MAX, 0.);
+    }
+    for wet in [0., 1.] {
+        for takeover in [0, 20, 60, 110, 150, 195, 240, 280, 330] {
+            spojovaci_crossing(5768., takeover, wet);
+        }
+    }
+}
+
+fn spojovaci_crossing(start: f64, takeover: usize, wet: f64) {
+    use sop_core::traffic::{SpawnKind, SpawnSampler, SpawnOutcome};
+    let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_approach(
+        TileId(78, 66), "109", "Nádraží Dolní Počernice", start, "318031956>8533550691>0",
+    );
+    let world = world.as_ref();
+    _roads.record_shared_lanes(world);
+    let entry = graph.edges().iter().find(|e| e.raw().id == "21262875>30727076>0").unwrap();
+    let sampler = SpawnSampler::new(
+        &graph, vec![entry.clone()], SpawnKind::Explicit("estate".into()),
+    ).unwrap();
+    let candidate = traffic.prepare_candidate(
+        &graph, &sampler, &mut || 0.72, &mut |_, _, _| true,
+    ).unwrap().unwrap();
+    let SpawnOutcome::Spawned(actor) = traffic.admit(
+        &graph, candidate, &mut |_| true, &mut || 0.21,
+    ).unwrap() else { panic!("no estate") };
+    assert_eq!(traffic.agents()[1].route().legs().iter().filter_map(|l| l.edge())
+        .nth(3).unwrap().raw().id, "257822135>4548605903>0");
+    let mut random = || 0.365;
+    let mut min = f64::INFINITY;
+    let input = actors::Inputs::default();
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let mut held = 0;
+    for frame in 0..1500 {
+        traffic.track_support(world).unwrap();
+        if frame < takeover {
+            let cars = pair_obstacles(&traffic);
+            update_with_queue(&mut traffic, &graph, world, &mut random, &cars, &[], false);
+        } else {
+            let requests = [0, 1].map(|i| {
+                let a = &traffic.agents()[i];
+                (a.vehicle().id(), Some(driver::Intent::Traffic(a.motion_intent())))
+            });
+            step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+            update_pair(&mut traffic, &graph, world, &mut random);
+        }
+        let a = traffic.agents();
+        assert_eq!(a[1].vehicle().id(), actor);
+        let c = &a[1].vehicle().car;
+        let b = &a[0].vehicle().car;
+        assert_eq!(a[0].vehicle().id(), bus);
+        min = min.min(body_gap(c, b));
+        if b.speed() < 0.3 { held += 1; }
+        assert_eq!((b.damage, c.damage), (0., 0.));
+        assert!(min > 1., "Spojovací {start} handoff {takeover} wet {wet} step {frame} gap {min:.3}");
+        if c.x > 2350. && b.y > 3600. {
+            if takeover == usize::MAX {
+                if start == 5768. { assert!(held > 60 && c.x > 2390.); }
+                if start == 5773. { assert!(held == 0 && b.y > 3635.); }
+            }
+            eprintln!("Spojovací {start} handoff {takeover} wet {wet} gap {min:.3} held {held}");
+            return;
+        }
+    }
+    panic!("Spojovací {start} handoff {takeover} wet {wet} did not clear");
+}
+
+#[test]
 fn actual_spojovaci_estate_backs_clear_of_the_side_of_a_stopped_bus() {
     use sop_core::{
         driving::Car, traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::Corridor},
@@ -2779,6 +2852,11 @@ fn actual_kinskych_van_gives_the_suv_room_to_clear_the_rails() {
 fn update_pair(
     traffic: &mut Traffic, graph: &DriveGraph, world: &impl Ground, random: &mut dyn FnMut() -> f64,
 ) {
+    let cars = pair_obstacles(traffic);
+    update_with_queue(traffic, graph, world, random, &cars, &[], true);
+}
+
+fn pair_obstacles(traffic: &Traffic) -> Vec<sop_core::traffic::Obstacle> {
     use sop_core::traffic::{CarKey, Obstacle, ObstacleKind};
     let mut cars = Vec::new();
     for a in traffic.agents() {
@@ -2792,7 +2870,7 @@ fn update_pair(
             });
         }
     }
-    update_with_queue(traffic, graph, world, random, &cars, &[], true);
+    cars
 }
 
 fn update_with_queue(
