@@ -1705,6 +1705,19 @@ Bridge drivers get no reverse manoeuvre, side step or ground hint.
 The dry and wet tests start from the recorded pose on level 1 and
 reject the wrong deck, mismatched road support and wrong heading.
 
+A driver approaching a left turn across the opposite tram track checks
+the exit for a stopped, detached vehicle on the same level. While still
+on the approach, an ordinary driver without an assigned route may take
+a clear right turn with a legal onward link. If both exits are blocked,
+the driver holds before the turn and checks again. Signals, pedestrians
+and closer stops still apply. Buses, taxis and assigned routes keep
+their destinations. In the Jindřišská replay a small van originally
+turned towards a toppled refuse truck in Politických vězňů. From a
+reconstructed approach the van waits for a pedestrian in Panská, then
+takes that street with more than six metres to spare from the wreck
+in both dry and wet conditions. The recording starts after the truck
+overturned and does not establish how it got there.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through

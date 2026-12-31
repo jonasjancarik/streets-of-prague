@@ -32,22 +32,6 @@ impl super::NativeTraffic {
     }
 }
 
-// For a return to the lane or an oncoming tram, keep the nearer stop.
-// A closed exit still takes priority. In particular,
-// never replace a request to withdraw a nose from an occupied crossing.
-pub(super) fn with_hold(
-    gate: Option<entry::Entry>,
-    gap: Option<f64>,
-) -> Option<entry::Entry> {
-    use entry::Entry::{NoseAcross, Occupied, Open};
-    let Some(distance) = gap else { return gate };
-    Some(match gate {
-        Some(NoseAcross) => NoseAcross,
-        Some(Open { line, .. } | Occupied(line)) => Occupied(line.min(distance)),
-        None => Occupied(distance),
-    })
-}
-
 /// Paired one-way busways sometimes inherit the same surveyed centre
 /// between the kerbs. Keep the two opposing paths on their own tracks.
 /// This is a steering request only, never a lane edit or a second solve.
@@ -518,7 +502,7 @@ mod tests {
 
     #[test]
     fn another_hold_cannot_cancel_an_earlier_stop_or_an_occupied_exit() {
-        use entry::Entry::{NoseAcross, Occupied, Open};
+        use entry::{Entry::{NoseAcross, Occupied, Open}, with_hold};
         let open = || Open { line: 12., level: 0, path: [[0., 0.]; 9] };
         assert!(matches!(with_hold(None, Some(7.)), Some(Occupied(7.))));
         assert!(matches!(with_hold(Some(open()), None), Some(Open { .. })));

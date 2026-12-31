@@ -448,6 +448,9 @@ impl Route {
         }
         f64::INFINITY
     }
+    pub(crate) fn can_choose_exit(&self) -> bool {
+        !self.ended && self.plan.is_none() && self.options.lean && !self.options.main
+    }
     // A physical car can reach the last point of a lane before its
     // neighbours were known to navigation. Projection clamps to that
     // point, so waiting for an overshoot will never extend this route.
@@ -457,7 +460,7 @@ impl Route {
         g: &DriveGraph,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool, NetworkError> {
-        if self.ended || self.plan.is_some() || !self.options.lean || self.options.main {
+        if !self.can_choose_exit() {
             return Ok(false);
         }
         let missing = self.dead && self.legs.len() == 1;

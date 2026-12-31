@@ -18,6 +18,12 @@ fn street_driver(id: TileId, entry: &str, kind: &str, sample: f64) -> StreetDriv
 fn spawn_driver(
     id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, sample: f64,
 ) -> StreetDriver {
+    spawn_driver_by(id, entry, kind, &mut || sample)
+}
+
+fn spawn_driver_by(
+    id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, mut random: &mut dyn FnMut() -> f64,
+) -> StreetDriver {
     use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -53,7 +59,6 @@ fn spawn_driver(
         .unwrap()
         .clone();
     let sampler = SpawnSampler::new(&graph, vec![edge], kind).unwrap();
-    let mut random = || sample;
     let candidate = traffic
         .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
         .unwrap()
@@ -726,6 +731,105 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
         }
         eprintln!("AE wet {wet} starting {starting} held {held} min_gap {min_gap:.3}");
         assert!(checked && passed && held > 60 && held < 900 && min_gap > 0.25);
+    }
+}
+
+#[test]
+fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
+    use sop_core::traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind, SpawnKind};
+
+    for wet in [0., 1.] {
+        // Choose a small van on the approach with the same left turn.
+        // Only the position of the overturned truck was recorded before
+        // the deadlock, not the van's exact speed at this point.
+        let mut draws = [0.4, 0.85, 0.77, 0.51].into_iter();
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            spawn_driver_by(TileId(58, 63), "25655262>21672755>0", SpawnKind::Ordinary,
+                &mut || draws.next().unwrap_or(0.5));
+        let world = world.as_ref();
+        _roads.record_shared_lanes(world);
+        let turn = |traffic: &Traffic| {
+            let a = &traffic.agents()[0];
+            a.route().legs()[2].edge().unwrap().raw().id.clone()
+        };
+        let left = "21672755>21672756>0";
+        let right = "21672755>268782596>0";
+        assert_eq!(turn(&traffic), left);
+        let van = &traffic.agents()[0].vehicle().car;
+        assert_eq!(van.four_wheel().unwrap().class.body_key(), "smallvan");
+        let (x, y, h) = (-2683.78204, 2672.76073, 1.6010997_f64);
+        let truck = ExternalCar {
+            key: CarKey((33 << 32) + 13), mode: CarMode::Loose, h, length: 9.6,
+            working: false, bin_round: false,
+        };
+        let update = |traffic: &mut Traffic, body: ExternalCar, z, speed, busy: bool| {
+            let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+                // Same four circles as the moving and standing car snapshot.
+                let r = 1.25 + 0.02;
+                for i in 0..4 {
+                    let s = (body.length / 2. - r) * (2. * i as f64 / 3. - 1.);
+                    buffer.push(Obstacle {
+                        x: x + s * h.cos(), y: y + s * h.sin(), z: Some(z),
+                        vx: 0., vy: speed, r, kind: ObstacleKind::Car,
+                        car_key: Some(body.key), piece_key: None,
+                    })?;
+                }
+                if busy {
+                    buffer.push(Obstacle {
+                        x: -2688., y: 2689.75, z: Some(16.2), vx: 0., vy: 0., r: 0.4,
+                        kind: ObstacleKind::Person, car_key: None, piece_key: None,
+                    })?;
+                }
+                Ok(())
+            };
+            let mut inputs = ControllerInputs {
+                near: &mut near, parked_cars: None, external_cars: &[body], emergencies: &[],
+                signals: SignalProvider::Street {
+                    lights: None, rail_queue: &mut |_, _| Ok(None),
+                    rail_aim: &|a, at, tangent, right| {
+                        sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                    },
+                },
+            };
+            traffic.update_observed(
+                &graph, DT, &mut inputs, &mut || 0.5, &mut |_| true,
+                &mut |a| a.vehicle().id() == actor,
+                Some(&|_, decision| assert_eq!(decision.rail_queue.is_some(), busy)),
+            ).unwrap();
+        };
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        let mut min_gap = f64::INFINITY;
+        let mut passed = false;
+        for frame in 0..1500 {
+            let cmd = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
+            match frame {
+                0 => update(&mut traffic, truck, 16.17, 3., false),
+                1 => update(&mut traffic, truck, 24.17, 0., false),
+                2 => update(&mut traffic, ExternalCar { mode: CarMode::Other, ..truck }, 16.17, 0., false),
+                3..=302 => update(&mut traffic, truck, 16.17, 0., true),
+                _ => update(&mut traffic, truck, 16.17, 0., false),
+            }
+            if frame < 303 { assert_eq!(turn(&traffic), left); }
+            if frame == 302 { assert!(traffic.agents()[0].vehicle().car.speed() < 0.2); }
+            if frame == 303 { assert_eq!(turn(&traffic), right); }
+            drain(&mut scene);
+            let a = &traffic.agents()[0];
+            let c = &a.vehicle().car;
+            // Even a tipped body fits inside the sphere from its ground
+            // origin to the furthest roof corner. The truck can have
+            // any roll. Do not treat the upturned side as a lane edge.
+            let dims = c.dimensions();
+            let radius = 4.8_f64.hypot(1.25).hypot(3.3) + dims.length.hypot(dims.width) / 2.;
+            min_gap = min_gap.min((c.x - x).hypot(c.y - y) - radius);
+            if a.route().head().raw().id == right && c.x < -2700. {
+                passed = true;
+                break;
+            }
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        eprintln!("Panska wet {wet} x {:.2} y {:.2} gap {min_gap:.2}", c.x, c.y);
+        assert!(passed && min_gap > 4.);
     }
 }
 

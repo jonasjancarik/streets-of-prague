@@ -235,6 +235,11 @@ impl DriveEdge {
     pub fn twin_edge(&self)->Option<Arc<Self>>{
         self.twin_ref.lock().expect("graph twin query").upgrade()
     }
+    /// The start of the opposing lane is at our exit. Use the same
+    /// double sample on the loaded map as the rail U-turn check.
+    pub(crate) fn opposing_track_at_exit(&self) -> bool {
+        !self.raw.oneway && self.twin_edge().is_some_and(|e| e.starts_on_rails.load(Relaxed))
+    }
     pub fn two_way(&self)->bool{!self.raw.oneway && self.twin_edge().is_some_and(|t|!t.raw.oneway)}
     pub fn lane_offset(&self) -> f64 {
         self.lane_offset

@@ -19,6 +19,19 @@ pub enum Entry {
     Open { line: f64, level: i32, path: Path },
 }
 
+/// A blocked exit, a driver returning to a lane and an oncoming tram
+/// can require different stop lines. Respect the closest and preserve
+/// a request to withdraw a nose from an occupied crossing.
+pub fn with_hold(gate: Option<Entry>, gap: Option<f64>) -> Option<Entry> {
+    use Entry::{NoseAcross, Occupied, Open};
+    let Some(distance) = gap else { return gate };
+    Some(match gate {
+        Some(NoseAcross) => NoseAcross,
+        Some(Open { line, .. } | Occupied(line)) => Occupied(line.min(distance)),
+        None => Occupied(distance),
+    })
+}
+
 impl Entry {
     /// A queue can form after this driver has begun braking. Check the
     /// actual body, since the centre of its lane may still be clear.

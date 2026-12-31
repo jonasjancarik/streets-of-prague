@@ -4,6 +4,92 @@
 //! velocity, the order of spatial cells or a different articulation.
 use super::{Obstacle, Point};
 
+/// Before committing to a left turn across a tram, an ordinary driver
+/// can take an open right turn if a disabled vehicle blocks the exit.
+/// Never reroute a service, change a route on the connector or take a
+/// dead end. The new route goes through the usual signal and gap checks.
+pub(super) fn avoid_closed_exit(
+    a: &mut super::Agent,
+    graph: &super::DriveGraph,
+    other: &super::Others<'_>,
+    obstacles: &mut super::ObstacleBuffer,
+    near: &mut super::Near<'_>,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Option<f64>, super::NetworkError> {
+    use super::{CarKey, CarMode, FourWheelClass, ObstacleKind};
+    use crate::network::{DriveEdge, junction_trim, project, turn_of};
+    if other.external.is_empty() || !a.route.can_choose_exit() || a.hired
+        || a.bus.is_some() || a.refuse.is_some() || a.controller.taxi.is_some()
+        || a.kerb.is_some() || a.controller.turns.claimed()
+        || !a.vehicle.car.four_wheel().is_some_and(|p|
+            p.class.ordinary() && p.class != FourWheelClass::Taxi)
+    {
+        return Ok(None);
+    }
+    let legs = a.route.legs();
+    let Some(on) = legs[0].edge() else { return Ok(None) };
+    let remaining = legs[0].end() - a.route.station();
+    if remaining > 23. || remaining < a.vehicle.car.dimensions().length / 2. + 0.5 { return Ok(None) }
+    let Some(turn) = legs.get(2) else { return Ok(None) };
+    let Some(into) = turn.edge() else { return Ok(None) };
+    let heading = on.path().at(legs[0].end()).ang;
+    if !(0.5..=2.1).contains(&turn_of(heading, turn.path().at(turn.start()).ang))
+        || !on.opposing_track_at_exit()
+    {
+        return Ok(None);
+    }
+    let end = on.path().at(on.path().length());
+    let dims = a.vehicle.car.dimensions();
+    let key = CarKey(a.vehicle.id().encoded());
+    let height = a.vehicle.support.height;
+    obstacles.clear();
+    near([end.x, end.y], 22., obstacles)?;
+    let blocked = |e: &DriveEdge, disabled_only: bool| {
+        let until = (junction_trim(on, e, false) + dims.length + 1.5).min(e.path().length());
+        obstacles.values.iter().any(|o| {
+            if o.car_key == Some(key) || super::apart(o.z, height) { return false; }
+            if disabled_only && (o.kind != ObstacleKind::Car
+                || o.vx * o.vx + o.vy * o.vy > 0.09
+                || !o.car_key.and_then(|k| other.external.get(&k)).is_some_and(|c| c.mode == CarMode::Loose))
+            {
+                return false;
+            }
+            let margin = if disabled_only { -0.15 } else { 0.5 };
+            let p = project(e.path(), o.x, o.y, 0., until);
+            p.s <= until && p.d < o.r + dims.width / 2. + margin
+        })
+    };
+    if !blocked(into, true) { return Ok(None) }
+    let exits = graph.outgoing(&on.raw().v);
+    if exits.len() > graph.budget().limits().candidates {
+        return Err(super::NetworkError::Limit("alternate tram exits"));
+    }
+    let open = exits.iter().find(|e| {
+        if e.serial() == into.serial() || Some(e.serial()) == on.twin() || e.refs() == 0
+            || e.meets() || !e.allows_ordinary(false) || e.path().length() < dims.length + 14.
+            || e.raw().bridge || e.raw().tunnel
+        {
+            return false;
+        }
+        let trim = junction_trim(on, e, false);
+        let angle = turn_of(heading, e.path().at(trim).ang);
+        let onward = graph.outgoing(&e.raw().v);
+        (-1.9..=-0.3).contains(&angle)
+            && on.path().length() - trim - a.route.station() >= dims.length / 2. + 1.
+            && onward.len() <= graph.budget().limits().candidates
+            && onward.iter().any(|f| f.refs() != 0 && Some(f.serial()) != e.twin()
+                && f.allows_ordinary(false) && !graph.turns_on_rails(f))
+            && !blocked(e, false)
+    });
+    let Some(road) = open else {
+        // Leave the steering approach clear and recheck the frozen
+        // snapshot while waiting for either road to open.
+        return Ok(Some((remaining - 7.).max(0.)));
+    };
+    a.route.take_path(graph, std::slice::from_ref(road), random)?;
+    Ok(None)
+}
+
 /// On a one-lane one-way street the mapped width can describe only
 /// the marked lane, even though a surveyed kerb is farther to the right.
 /// Use up to one extra tyre track, only while passing an oncoming tram.

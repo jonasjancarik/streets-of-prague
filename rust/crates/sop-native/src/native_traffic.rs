@@ -43,7 +43,7 @@ use sop_core::{
         self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
         Emergency, ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
         SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits, VehicleNeed,
-        rail_crossing::left_turn,
+        rail_crossing::{entry, left_turn},
     },
     two_wheel::Kind as CycleKind,
     vehicle::FourWheelClass,
@@ -2256,8 +2256,8 @@ impl NativeTraffic {
         let mut rail_queue=|driver:&traffic::Agent, light|{
             let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams)?;
             let gap = returning.and_then(|strip| rail_queue::return_gap(strip, driver));
-            let gate = rail_queue::with_hold(gate, gap);
-            Ok(rail_queue::with_hold(gate, left_turn::before_left(driver, courses, trams)))
+            let gate = entry::with_hold(gate, gap);
+            Ok(entry::with_hold(gate, left_turn::before_left(driver, courses, trams)))
         };
         let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {

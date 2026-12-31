@@ -868,6 +868,9 @@ fn step(
     // route pose here would invalidate the very body we must import.
     let birth_step = a.police_birth_step || a.vehicle.patrol_import_pending()
         || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
+    let blocked_turn = if migrated && !birth_step && matches!(inputs.signals, SignalProvider::Street { .. }) {
+        tram_meeting::avoid_closed_exit(a, g, other, &mut work.obstacles, inputs.near, r)?
+    } else { None };
     let awaiting_exit = migrated && a.route.awaiting_exit(g, r)?;
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
@@ -1566,7 +1569,7 @@ fn step(
                 None=>None,
             };
             if a.kerb.is_none() {
-                rail_entry=check(a,light)?;
+                rail_entry = entry::with_hold(check(a, light)?, blocked_turn);
             }
             light
         }
