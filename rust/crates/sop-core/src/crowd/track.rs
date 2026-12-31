@@ -135,8 +135,25 @@ impl Crowd {
             }
             let clear = q.track(x, y, floor(p)).is_none();
             if outside && clear {
-                return self.local_crowding(q, p, at(d - 0.8), [x, y]) == Some(false)
-                    && journeys::gap(q, p, from, [x, y], true);
+                if !journeys::gap(q, p, from, [x, y], true) {
+                    return false;
+                }
+                // Two walkers can reach the same crossing from opposite
+                // sides. Look for an open landing to our right before
+                // deciding that the other walker blocks the whole path.
+                if self.local_crowding(q, p, at(d - 0.8), [x, y]) == Some(false) {
+                    return true;
+                }
+                let right = |a: f64| {
+                    let [u, v] = at(a);
+                    [u + dir[1] * 0.7, v - dir[0] * 0.7]
+                };
+                let beside = right(d);
+                return [right(d - 0.4), beside]
+                    .into_iter()
+                    .all(|[u, v]| !q.blocked(u, v, 0.) && q.track(u, v, floor(p)).is_none())
+                    && self.local_crowding(q, p, right(d - 0.8), beside) == Some(false)
+                    && journeys::gap(q, p, from, beside, true);
             }
             outside = clear;
         }
@@ -152,17 +169,34 @@ impl Crowd {
         dt: f64,
     ) {
         let level = floor(p);
+        let start = [before.x, before.y];
+        // The last stride can end beyond the band but still run into
+        // someone waiting there. Steer from the current position then.
+        if before.journey.across != [0; 2]
+            && self.local_crowding(q, p, start, [p.x, p.y]) != Some(false)
+        {
+            [p.x, p.y] = start;
+        }
         let Some(track) = q.track(p.x, p.y, level) else {
             p.journey.across = [0; 2];
+            p.journey.sidestep_cm = 0;
             return;
         };
-        let start = [before.x, before.y];
         let (dx, dy) = (p.x - before.x, p.y - before.y);
         let step = dx.hypot(dy);
         let [tx, ty] = track.along;
         let mut sign = (dx * ty - dy * tx).signum();
         let entering = q.track(before.x, before.y, level).is_none();
-        let onward = before.journey.across;
+        let onward = if entering {
+            [0; 2]
+        } else {
+            before.journey.across
+        };
+        p.journey.sidestep_cm = if entering {
+            0
+        } else {
+            before.journey.sidestep_cm
+        };
         let remembered = (ty * f64::from(onward[0]) - tx * f64::from(onward[1])) / 127.;
         // A dodge or a push from the crowd can move someone sideways
         // or backwards onto the first rail. Start a crossing only when
@@ -201,7 +235,10 @@ impl Crowd {
             p.pause = 0.;
         }
         let clear = |next: Point| {
-            trams::step_free(q, start, next, p.support.height)
+            (!red
+                || q.road(start[0], start[1]) != Some(false)
+                || q.road(next[0], next[1]) == Some(false))
+                && trams::step_free(q, start, next, p.support.height)
                 && self.local_crowding(q, p, start, next) == Some(false)
         };
         let mut next = start;
@@ -238,12 +275,6 @@ impl Crowd {
                     start[0] + (ty + slope * tx) * k,
                     start[1] + (-tx + slope * ty) * k,
                 ];
-                if red
-                    && q.road(start[0], start[1]) == Some(false)
-                    && q.road(out[0], out[1]) != Some(false)
-                {
-                    continue;
-                }
                 if !clear(out) {
                     continue;
                 }
@@ -258,6 +289,29 @@ impl Crowd {
                 if self.local_crowding(q, p, start, ahead) == Some(false) {
                     next = out;
                     break;
+                }
+            }
+            // Two people can meet head on or reach a new queue. If
+            // neither shoulder clears diagonally, step to the right
+            // relative to the crossing, whichever way the rail was
+            // drawn. Bound sideways travel to one person's width.
+            let ahead = [start[0] + ty * sign * 0.35, start[1] - tx * sign * 0.35];
+            if next == start
+                && p.journey.sidestep_cm < 60
+                && self.local_crowding(q, p, start, ahead) == Some(true)
+            {
+                let room = f64::from(60 - p.journey.sidestep_cm) * 0.01;
+                let step = d.min(room);
+                for side in [-sign, sign] {
+                    let shift = |s: f64| [start[0] + tx * side * s, start[1] + ty * side * s];
+                    let out = shift(step);
+                    if self.local_crowding(q, p, start, shift(room.min(0.25))) == Some(false)
+                        && clear(out)
+                    {
+                        next = out;
+                        p.journey.sidestep_cm += (step * 100.).ceil() as u8;
+                        break;
+                    }
                 }
             }
             if next != start {

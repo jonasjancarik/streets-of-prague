@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use sop_core::{
     city_identity::CityIds,
-    crowd::{Crowd, Environment, Error, Limits, Obstruction, ObstructionKind, Person, Spot},
+    crowd::{Crowd, Environment, Error, Hold, Limits, Obstruction, ObstructionKind, Person, Spot},
     network::{WalkBatch, WalkGraph},
     play::TramTrack,
     signals::{Catalogue, Definitions, Junction, WalkHead, WalkSignal},
@@ -84,6 +84,7 @@ impl Environment for Street {
 
 struct Trip {
     graph: WalkGraph,
+    ids: CityIds,
     _batch: WalkBatch,
     crowd: Crowd,
     street: Street,
@@ -95,8 +96,15 @@ impl Trip {
         let batch = graph
             .add_batch(serde_json::from_value(edges).unwrap())
             .unwrap();
-        let ids = CityIds::new(graph.budget(), 1).unwrap();
-        let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+        let ids = CityIds::new(graph.budget(), 2).unwrap();
+        let mut crowd = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
         let street = Street::default();
         let start = Spot {
             edge: graph.edges()[0].clone(),
@@ -111,6 +119,7 @@ impl Trip {
         crowd.admit(&ids, &mut |_| true).unwrap().unwrap();
         Self {
             graph,
+            ids,
             _batch: batch,
             crowd,
             street,
@@ -173,6 +182,77 @@ fn crossing() -> Trip {
         7.,
         true,
     )
+}
+
+#[test]
+fn edge_past_a_queue_at_the_exit_of_a_crossing() {
+    // At Učňovská the queue for the next light can fill up after
+    // someone has already started crossing the double track.
+    for offset_y in [0_f64, 0.1, 0.16, 0.22, 0.28, 0.34, 0.4, -0.1, -0.22, -0.4] {
+        let mut t = crossing();
+        for _ in 0..500 {
+            if t.step(0.5).x > 2.83 {
+                break;
+            }
+        }
+        let (x, y) = (t.person().x, t.person().y);
+        assert!((2.83..2.9).contains(&x));
+        let offset_x = (0.605f64.powi(2) - offset_y.powi(2)).sqrt();
+        let spot = Spot {
+            edge: t.graph.edges()[0].clone(),
+            station: 18.,
+        };
+        t.crowd
+            .prepare_at(&t.graph, &t.street, spot, Default::default(), &mut || 0.5)
+            .unwrap();
+        let id = t.crowd.admit(&t.ids, &mut |_| true).unwrap().unwrap();
+        let hold = Hold::ordinary(1, x + offset_x, y + offset_y, 0.);
+        assert!(t.crowd.hold_person(id, hold, true).unwrap());
+        for _ in 0..120 {
+            let p = t.step(0.5);
+            let gap = (p.x - hold.x).hypot(p.y - hold.y);
+            assert!(gap >= 0.6 - 1e-8, "gap {gap} at offset {offset_y}");
+            assert!((p.y - y).abs() < 0.8, "followed the rail");
+            if p.x > 3.15 {
+                break;
+            }
+        }
+        assert!(
+            t.person().x > 3.15,
+            "blocked by the queue at offset {offset_y}"
+        );
+    }
+}
+
+#[test]
+fn walkers_crossing_in_opposite_directions_can_pass() {
+    let mut t = crossing();
+    let spot = Spot {
+        edge: t.graph.edges()[0].clone(),
+        station: 17.,
+    };
+    let mut draws = [0.25, 0.9].into_iter();
+    t.crowd
+        .prepare_at(&t.graph, &t.street, spot, Default::default(), &mut || {
+            draws.next().unwrap_or(0.5)
+        })
+        .unwrap();
+    t.crowd.admit(&t.ids, &mut |_| true).unwrap().unwrap();
+    let mut closest = 10_f64;
+    for _ in 0..600 {
+        t.step(0.5);
+        let (a, b) = (t.person(), t.crowd.people()[1].person());
+        closest = closest.min((a.x - b.x).hypot(a.y - b.y));
+        if a.x > 3.15 && b.x < -3.15 {
+            assert!(closest >= 0.6 - 1e-8, "gap {closest}");
+            return;
+        }
+    }
+    panic!(
+        "walkers blocked one another at {} and {}",
+        t.person().x,
+        t.crowd.people()[1].person().x
+    );
 }
 
 #[test]

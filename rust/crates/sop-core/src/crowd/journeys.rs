@@ -37,6 +37,8 @@ pub(super) struct Journey {
     /// Normal of the crossing already in progress, independent of
     /// the order in which the map recorded each track.
     pub(super) across: [i8; 2],
+    /// Sideways travel past other walkers during this crossing.
+    pub(super) sidestep_cm: u8,
 }
 impl Journey {
     pub(super) fn crossing(&self) -> bool { self.leg.is_some_and(|leg| leg.crossing) }
