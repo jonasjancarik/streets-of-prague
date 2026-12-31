@@ -311,6 +311,42 @@ test('a braking estate starts to turn across the track at Arbesovo náměstí',(
   }
 });
 
+const pickupApproach=lookout([[328.6,3458.96],[191.52,3420.3],[187.04,3418.47],
+  [184.96,3417.27],[181.84,3414.95],[180.24,3413.46],[177.28,3409.96],
+  [174.63,3405.45],[173.63,3403.07],[172.57,3399.26],[172.12,3396.33],[172,3393.01]]);
+const opApproach=lookout([[-2121.03,2905.71],[-2195.54,2945.3],[-2205.59,2949.43],
+  [-2212.7,2951.43],[-2225.17,2953.27],[-2236.76,2953.15],[-2244.85,2952.34]]);
+
+function cornerScan(scan,front,speed,car,d=0){
+  const c={...car,x:car.x+d*Math.cos(car.h),y:car.y+d*Math.sin(car.h)};
+  return scan(front,speed,[c],0,0,43950,[],true,null,{clock:0,last:null});
+}
+const pickup={id:{slot:65,generation:3},class:'pickup',x:180.05465,y:3418.65890,
+  h:2.123816,vx:-.0493,vy:.0531,angular_velocity:.007,braking:true};
+const crossingBus={id:{slot:23,generation:30},class:'bus',x:-2207.42006,y:2956.87619,
+  h:.606586,vx:-.00077,vy:.00243,angular_velocity:-.00089};
+
+test('account for the entire pickup and the swing of the nose past Ohrada',()=>{
+  const read=(d,speed=0)=>cornerScan(pickupApproach,150.78,speed,pickup,d);
+  assert.equal(read(0).limit,0);
+  assert.equal(read(0,2.31).emergency,true);
+  // Even the correct length projected at the nearest tangent misses
+  // the rear corner of this vehicle a further 45 cm along its road.
+  const tail=read(.45);
+  assert.equal(tail.cars[0].bend,true);
+  assert.equal(tail.limit,0);
+  assert.equal(tail.emergency,false);
+  assert(read(1.25).limit>0);
+});
+
+test('hold for the tail of the bus on Opletalova until the 15T fits on the bend',()=>{
+  const read=d=>cornerScan(opApproach,91.68,0,crossingBus,d);
+  assert.equal(read(0).limit,0);
+  assert.equal(read(.25).cars[0].bend,true);
+  assert.equal(read(.25).limit,0);
+  assert(read(1).limit>0);
+});
+
 const ohradaCorner=lookout([[191.52,3420.3],[187.04,3418.47],[184.96,3417.27],
     [181.84,3414.95],[180.24,3413.46],[177.28,3409.96],[174.63,3405.45],
     [173.63,3403.07],[172.57,3399.26],[172.12,3396.33],[172,3393.01]]);

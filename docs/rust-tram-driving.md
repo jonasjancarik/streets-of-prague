@@ -1718,6 +1718,16 @@ takes that street with more than six metres to spare from the wreck
 in both dry and wet conditions. The recording starts after the truck
 overturned and does not establish how it got there.
 
+The service test driver also checks the corners of a 15T section
+against a slow or stopped road vehicle. It samples the chord between
+the two bogies every ten centimetres of track and checks separating
+axes for both bodies. The old 4.70 m estimate missed a 5.90 m pickup
+at Ohrada. A length correction alone still released the brake while
+the outside of the bend was occupied. The same check covers the tail
+of a 12 m bus turning into Opletalova. The regressions include both
+the recorded pose and a clear exit. This is a brake input from visible
+traffic, independent of the game's damage and incident reports.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through

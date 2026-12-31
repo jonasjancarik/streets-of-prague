@@ -248,6 +248,50 @@ function turningGap(car,p,ahead,left,forward,across,parallel){
   return nearest;
 }
 
+// Preserve the driver's minimum estimates for small bodies. Include
+// larger profiles from vehicle_profiles.rs and vehicle_heavy_profiles.rs.
+const largeBodies=new Map([
+  ['pickup',[2.95,1.015]],['van',[2.6,1]],['coupe',[2.24,.97]],
+  ['bus',[6,1.275]],['artic',[8.25,1.275]],
+]);
+
+// On a curve even the correct projected width at the nearest rail
+// segment can miss the overhang. Follow a 15T section as in place_on:
+// centre and direction from its two bogies, 3.5 m either side. Each
+// following section takes this same path. Test both pairs of axes
+// against the stopped vehicle. This check can only add a restriction.
+function onBend(c,nose,half,station,front,segments){
+  const reach=7+Math.hypot(nose,half);
+  const from=Math.max(3.5,front-5.1,station-reach);
+  const to=Math.min(station+reach,segments.at(-1).start+segments.at(-1).d-3.5);
+  if(from>to)return false;
+  const i=segments.findIndex(p=>p.start+p.d>=from-3.5);
+  if(i<0 || segments[i].start+segments[i].d>=to+3.5)return false;
+  const x=Math.cos(c.h),y=Math.sin(c.h);
+  let a=i,b=i;
+  // At 10 cm intervals a bogie moves at most 5 cm to its nearest
+  // sample. Include the change in angle and leave room for observation.
+  const pad=.22;
+  for(let s=from;s<to+.1;s+=.1){
+    const l=Math.min(s,to)-3.5,r=l+7;
+    while(a+1<segments.length && segments[a+1].start<l)a++;
+    while(b+1<segments.length && segments[b+1].start<r)b++;
+    const p=segments[a],q=segments[b];
+    const ax=p.x+(l-p.start)*p.fx,ay=p.y+(l-p.start)*p.fy;
+    const bx=q.x+(r-q.start)*q.fx,by=q.y+(r-q.start)*q.fy;
+    const dx=c.x-(ax+bx)/2,dy=c.y-(ay+by)/2;
+    const d=Math.hypot(bx-ax,by-ay);
+    if(d<5)return true;
+    const fx=(bx-ax)/d,fy=(by-ay)/d;
+    const cos=Math.abs(x*fx+y*fy),sin=Math.abs(x*fy-y*fx);
+    if(Math.abs(dx*fx+dy*fy)<5.1+nose*cos+half*sin+pad &&
+      Math.abs(dx*fy-dy*fx)<1.25+nose*sin+half*cos+pad &&
+      Math.abs(dx*x+dy*y)<nose+5.1*cos+1.25*sin+pad &&
+      Math.abs(dx*y-dy*x)<half+5.1*sin+1.25*cos+pad)return true;
+  }
+  return false;
+}
+
 export function lookout(pts,clearance=null){
   const segments=centreline(pts);
   return (front,speed,traffic,grade=0,wet=0,mass=48000,previous=[],lineDuty=false,lead=null,junction=null)=>{
@@ -306,7 +350,9 @@ export function lookout(pts,clearance=null){
       const rider=kind==='bike'||kind==='moto';
       // Conservative half-extents for the visible class, projected across
       // the rail. Use the same estimate for stationary and moving cars.
-      const nose=heavy?5.8:rider?1.15:2.35,half=heavy?1.27:rider?0.5:.95;
+      const size=largeBodies.get(kind);
+      const nose=Math.max(heavy?5.8:rider?1.15:2.35,size?.[0]??0);
+      const half=Math.max(heavy?1.27:rider?0.5:.95,size?.[1]??0);
       const sin=Math.sqrt(Math.max(0,1-parallel*parallel));
       const radius=1.25+half*Math.abs(parallel)+nose*sin;
       const gap=ahead-nose*Math.abs(parallel)-half*sin;
@@ -331,7 +377,10 @@ export function lookout(pts,clearance=null){
       const predicted=left+horizon*(across+.5*forward*yaw*horizon);
       const sweep=turnIn && (predicted*left<=0 ||
         Math.abs(predicted)<radius+.12+nose*Math.min(.7,Math.abs(yaw)*horizon));
-      const close=nearest<radius+.12 && (enters||Math.abs(left)<radius+3);
+      const near=nearest<radius+.12 && (enters||Math.abs(left)<radius+3);
+      const bend=lineDuty && !near && !sweep && ahead<48 && Math.abs(left)<radius+2.5 &&
+        Math.hypot(forward,across)<1.5 && onBend(c,nose,half,front+ahead,front,segments);
+      const close=near||bend;
       const rest=heavy && lineDuty ? restingLorry(c,junction,previous) : undefined;
       const walking=close && !sweep && lineDuty && speed<1.1 && (
         roomBesideCar(c,lead,p,front+ahead-p.start,parallel,sin,nearest,previous) ||
@@ -464,7 +513,7 @@ export function lookout(pts,clearance=null){
           Math.abs(left)>1.25+half+.12 && left*across>0 &&
           Math.abs(left)+.4*Math.abs(across)>radius+.035 &&
           Math.abs(across)>.6 && Math.abs(yaw)<.45;
-        const intrusion=imminent || sweep || Math.abs(left)<radius && !separating;
+        const intrusion=imminent || sweep || bend || Math.abs(left)<radius && !separating;
         const active=previous.some(p=>p.brakeNow && p.id===c.id.slot && p.gen===c.id.generation);
         // A faster car overtaking us and cutting in still merits service
         // braking. For an emergency decision credit only its first 300 ms
@@ -480,7 +529,7 @@ export function lookout(pts,clearance=null){
       if(conflicting || caution || Math.abs(left)<radius+(rider?2.45:1.16)){
         cars.push({id:c.id.slot,gen:c.id.generation,kind,
           ahead,left,parallel,forward,across,yaw,braking:c.braking,conflicting,sweep,caution,brakeNow,
-          ...(rest?{rest}:{})});
+          ...(bend?{bend}:{}),...(rest?{rest}:{})});
       }
     }
     const box=junction && keepClear(front,junction.clock,crossing,junction.last);
