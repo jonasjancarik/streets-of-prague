@@ -89,6 +89,11 @@ Při službě na devítce zastavit před havarovaným autem a nechat zavřené d
 
 Hra takto pomáhá jen při službě bez incidentu a mimo prostor zastávky. Čekání v běžné koloně, na chodce nebo na červenou pokračuje podle situace v ulici. Souhrn služby rozliší přijatá hlášení, skutečné odtahy a omluvené sekundy. Časy s hvězdičkou zůstávají skutečné. Omluva zmírní hodnocení zpoždění, jen dokud ho řidič nedožene. Předčasné odjezdy a jiné přestupky se hodnotí dál.
 
+Dvě zkoušky dispečinku na sestavení `3bf80cec56d1` proběhly mimo přejímací sérii.
+
+- Ze Spojovací v 8.05 (`1798701477021-9656`) se u Panské potkaly dva vozy odbočující vlevo. Běžná kolona neumožnila ohlásit odtah. Jízda skončila po 15 zastávkách, celkem 246 s v provozu, nejdéle 232,8 s před Václavským náměstím.
+- Z Řep v 16.30 (`1798702197267-18064`) začalo u Lipanské pršet. Před Olšanskou zůstal v profilu tramvaje havarovaný pickup. Po 61 s řidič odeslal hlášení přes panel DORIS, vůz byl odtažen a tramvaj znovu jela. Výkaz eviduje jedno přijaté hlášení, jeden odtah a 108 omluvených sekund. Následující čekání u popelářského vozu před Nákladovým nádražím Žižkov ukončilo jízdu po 29 zastávkách. Dvanáct zdržení trvalo celkem 320,55 s, nejdelší 150,4 s. Zkušební řidič používal příliš dlouhý odhad karoserie. V uložené scéně se po ověření skutečného obrysu dá projet krokem.
+
 ### Měření dalších jízd
 
 Při nové zkoušce celé služby se v `duty.json` nebo `incomplete.json` uloží otisk hry `binary_sha256` a přehled `traffic_holds`. Počítá se každý interval, v němž tramvaj jede nejvýše 0,6 m/s a provoz ji omezuje na nejvýše 0,6 m/s nebo má nařízené čekání na průjezd. Měří se herní čas mezi rozhodnutími řidiče mimo posledních 9 m před zastavením. Měření nezahrnuje výměnu cestujících ani vyčkávání na jízdní řád. Zahrnuje i krátké pauzy a právě probíhající blokaci. Dřívější odhad ze vzorků proto není přímo srovnatelný.

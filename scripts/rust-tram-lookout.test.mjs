@@ -172,6 +172,42 @@ test('Jindřišská checks the actual resting lorry and both bogies before easin
   assert.equal(still(truck,bend).limit,0);
 });
 
+test('Olšanská allows a slow pass beside the braked refuse truck only while its full profile clears',()=>{
+  const path=[[-133.97,2623.26],[231.34,2713.24]];
+  const front=225.7822;
+  const box={primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}}};
+  const axes=[[.58784647,.80859412,.02474008],[-.80880671,.58807022,-.00226141],
+    [-.01637746,-.01868058,.99969136]];
+  const x=94.303327,y=2673.643232;
+  const truck={id:{slot:109,generation:5},class:'garbage',x,y,h:.94218,
+    vx:-.00307205,vy:-.00312364,angular_velocity:-.000128,loose:false,braking:true,broken:0,
+    transform:{origin:[x,y,70.891],axes}};
+  const scan=lookout(path);
+  const check=(body=truck,clock=5,previous=[],speed=0,route=scan)=>
+    route(front,speed,[body],0,1,48000,previous,true,box,{clock,actors:[]});
+  const first=check();
+  assert.equal(first.limit,0);
+  assert.equal(check(truck,6.99,first.cars).limit,0);
+  const pass=check(truck,7,first.cars);
+  assert.equal(pass.limit,.75);
+  assert.equal(pass.cars[0].conflicting,false);
+  const still=body=>check(body,8,check(body).cars).limit;
+  assert.equal(check(truck,7,first.cars,1.2).limit,0);
+  assert.equal(check({...truck,id:{...truck.id,generation:6}},7,first.cars).limit,0);
+  assert.equal(still({...truck,braking:false}),0);
+  assert.equal(still({...truck,loose:true}),0);
+  assert.equal(still({...truck,broken:1}),0);
+  assert.equal(still({...truck,vy:.003}),0);
+  assert.equal(still({...truck,angular_velocity:.05}),0);
+  assert.equal(still({...truck,transform:null}),0);
+  const closer={...truck,x:x-.048,y:y+.194,transform:{origin:[x-.048,y+.194,70.891],axes}};
+  assert.equal(still(closer),0);
+  const bend=lookout([path[0],[90,2678.4],[100,2678.4],path[1]]);
+  const curved=check(truck,7,first.cars,0,bend);
+  assert.equal(curved.cars[0].conflicting,true);
+  assert.equal(curved.limit,check(truck,5,[],0,bend).limit);
+});
+
 test('Biskupcova permits a crawl only past a braked compact car on a straight with clearance',()=>{
   const path=[[173.82,3383.27],[195.53,3318.31],[209.55,3278.05],[288.92,3038.11]];
   const front=Math.hypot(21.71,64.96)+6.437;

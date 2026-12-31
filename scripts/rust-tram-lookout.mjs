@@ -175,16 +175,19 @@ function roomBesideCar(c,lead,p,along,parallel,sin,nearest,previous){
     a.braking && Math.hypot(a.forward,a.across)<.01 && Math.abs(a.yaw)<.002);
 }
 
-// The conservative upright traffic proxy is wider across the rails
-// than a lorry lying on its side with its roof pointing away. Only
-// consider the two rigid lorry profiles from vehicle_heavy_profiles.rs.
-// Keep the full box from the tyre contact plane up to the roof.
+// Use the full box from tyre contact plane to roof for two rigid
+// lorry profiles from vehicle_heavy_profiles.rs. A braked refuse
+// vehicle is two metres shorter than the moving heavy proxy. A fallen
+// lorry can also present less width if its roof faces away.
 const rigidLorries=new Map([['truck',[8,2.5,3.6]],['garbage',[9.6,2.5,3.3]]]);
 function restingLorry(c,junction,previous){
   const {origin,axes}=c.transform??{};
+  const up=axes?.[2]?.[2];
+  const waiting=c.loose===false && c.broken===0 && up>.9995;
+  const tipped=c.loose===true && Math.abs(up)<.1;
   if(!Array.isArray(junction?.actors) || !Number.isFinite(junction.clock) || !rigidLorries.has(c.class) ||
-    !c.loose || !c.braking || !(Math.hypot(c.vx,c.vy)<.005 && Math.abs(c.angular_velocity)<.001) ||
-    !(origin?.length===3 && axes?.length===3 && Math.abs(axes[2]?.[2])<.1) ||
+    !(waiting || tipped) || !c.braking || !(Math.hypot(c.vx,c.vy)<.005 && Math.abs(c.angular_velocity)<.001) ||
+    !(origin?.length===3 && axes?.length===3) ||
     !(Math.hypot(origin[0]-c.x,origin[1]-c.y)<.02))return;
   const key=c.id.generation*2**32+c.id.slot+3;
   if(!Number.isSafeInteger(key) ||
@@ -384,7 +387,8 @@ export function lookout(pts,clearance=null){
       const rest=heavy && lineDuty ? restingLorry(c,junction,previous) : undefined;
       const walking=close && !sweep && lineDuty && speed<1.1 && (
         roomBesideCar(c,lead,p,front+ahead-p.start,parallel,sin,nearest,previous) ||
-        (rest && junction.clock-rest.since>=2 && roomByLorry(c,p,left,front+ahead,segments,lead)));
+        (rest && junction.clock-rest.since>=2 && (c.loose || left*across>=0) &&
+          roomByLorry(c,p,left,front+ahead,segments,lead)));
       if(walking)limit=Math.min(limit,.75);
       const conflicting=sweep || (close && !walking);
       // A queue high above the cab cannot trap us at the advance

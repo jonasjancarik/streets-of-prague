@@ -1863,6 +1863,18 @@ of a 12 m bus turning into Opletalova. The regressions include both
 the recorded pose and a clear exit. This is a brake input from visible
 traffic, independent of the game's damage and incident reports.
 
+The driver can also overestimate a vehicle's length. At Olšanská
+in run `1798702197267-18064` it stopped for 150 s beside a braked
+9.60 m refuse truck, using the moving heavy vehicle estimate of
+11.60 m. A driver already at walking pace can now use the truck's
+actual body only after observing the same braked pose for two seconds.
+Project the full tyre-to-roof box, check the track under both bogies
+for the whole pass and require at least 25 cm of clearance. Keep the
+ordinary stop for a rolling approach towards the track, a turning
+truck, an uncertain transform or a second obstruction. Replaying the
+recorded street snapshot allows at most 0.75 m/s past this nose.
+This is a test driver correction. It changes no right of way in play.
+
 At a crowded crossing a pedestrian can be stationary in the road
 even after passing the signal. The headway controller approaches
 zero speed as the queue closes. On a ground-level footway, a walker
