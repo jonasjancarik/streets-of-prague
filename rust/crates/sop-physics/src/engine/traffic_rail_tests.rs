@@ -1615,6 +1615,87 @@ fn rail_gap(c: &sop_core::driving::Car, tracks: &[&[[f64; 2]]]) -> f64 {
 }
 
 #[test]
+fn actual_olsanske_bus_turns_between_the_two_tram_routes() {
+    use sop_core::{
+        traffic::{MotionIntent, rail_crossing::{Corridor, RAIL_MARGIN, reposition::PullAside}},
+        vehicle::RoadConditions,
+    };
+    let raw: serde_json::Value =
+        serde_json::from_slice(&ready(bus_files().read("lines.json")).unwrap()).unwrap();
+    let paths = raw["lines"].as_array().unwrap().iter().map(|l| {
+        serde_json::from_value::<Vec<[f64; 2]>>(l["pts"].clone()).unwrap()
+    }).collect::<Vec<_>>();
+    let lines = || paths.iter().map(Vec::as_slice);
+    // Check clearance independently against the nearest segments of
+    // both lines. The driver's plan uses the entire tram network.
+    let nine = [[-486.1, 2552.66], [-235.48, 2599.63]];
+    let fifteen = [
+        [-453.18, 2534.99], [-457.09, 2538.68], [-460.91, 2541.73],
+        [-465.89, 2545.03], [-470.29, 2547.43], [-475.57, 2549.74],
+    ];
+    let cab = (-484.98037, 2552.86551, 0.18648008);
+    for wet in [0., 1.] {
+        // First queue sample and final pose after the slow downhill drift.
+        for (x, y, h) in [
+            (-466.96627, 2550.17490, -0.72752),
+            (-467.12937, 2550.38331, -0.71926),
+        ] {
+            let BusApproach { mut scene, _roads, mut traffic, world, bus, .. } = bus_on_lane(
+                TileId(67, 62), "136", "Krystalová", |graph, line| {
+                    let edge = graph.edges().iter()
+                        .find(|e| e.raw().id == "29403188>29527227>0").unwrap();
+                    sop_core::buses::Start { line, edge: edge.clone(), station: 7.5, along: 14369. }
+                },
+            );
+            let world = world.as_ref();
+            let road = RoadConditions { wet, ..Default::default() };
+            let v = traffic.vehicle_mut(bus).unwrap();
+            v.support = Default::default();
+            let c = &mut v.car;
+            (c.x, c.y, c.h, c.damage) = (x, y, h, 5.);
+            (c.vx, c.vy, c.w) = (0., 0., 0.);
+            let input = actors::Inputs::default();
+            traffic.track_support(world).unwrap();
+            scene.prepare_r2_original(1, None, &input).unwrap();
+            let c = &traffic.bus_agent(bus).unwrap().vehicle().car;
+            assert!(Corridor::new(c).crossing(lines()).is_none());
+            let turn = PullAside::between_tracks(c, lines(), world).expect("exit between tracks");
+            let strip = turn.swept();
+            let walker = [x + 8. * h.cos(), y + 8. * h.sin()];
+            assert!(strip.blocked(0., walker, [0.; 2], [0.55; 2]));
+            let start = rail_gap(c, &[&fifteen]);
+            let mut smallest = start;
+            let mut held = 0;
+            for step in 0..1200 {
+                let c = &traffic.bus_agent(bus).unwrap().vehicle().car;
+                let occupied = step < 100 && strip.blocked(0., walker, [0.; 2], [0.55; 2]);
+                // Once the driver has stopped steering, the host releases the
+                // request and ordinary braking takes over on the same body.
+                let intent = if occupied || held > 0 { None } else { turn.pedal(c, world) };
+                if !occupied && intent.is_none() { held += 1; }
+                let request = intent.unwrap_or(MotionIntent {
+                    speed: 0., heading: c.h, target: [c.x, c.y], braking: true,
+                });
+                assert!((0.0..=0.55).contains(&request.speed));
+                step_driver_on(&mut scene, &mut traffic, bus, world, &input, request, road);
+                drain(&mut scene);
+                let c = &traffic.bus_agent(bus).unwrap().vehicle().car;
+                if occupied { assert!((c.x-x).hypot(c.y-y) < 0.1); }
+                assert!(gap_to_section(c, cab) > 2. && c.speed() < 1.4 && c.w.abs() < 0.12);
+                smallest = smallest.min(rail_gap(c, &[&fifteen]));
+                if held >= 100 { break; }
+                traffic.track_support(world).unwrap();
+            }
+            let c = &traffic.bus_agent(bus).unwrap().vehicle().car;
+            let gap = [rail_gap(c, &[&nine]), rail_gap(c, &[&fifteen])];
+            eprintln!("Olšanské wet {wet} gaps {gap:?} nearest {smallest:.3} start {start:.3}");
+            assert!(smallest >= start - 0.025 && gap.iter().all(|d| *d > RAIL_MARGIN + 0.5));
+            assert!(held >= 100 && c.speed() < 0.08 && (c.x-x).hypot(c.y-y) < 3.5);
+        }
+    }
+}
+
+#[test]
 fn actual_kinskych_van_gives_the_suv_room_to_clear_the_rails() {
     use sop_core::{
         driving::Car,

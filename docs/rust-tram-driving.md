@@ -1714,6 +1714,20 @@ stops on the bend. The minimum clearance to the posts was 0.92 m.
 The outer corners and side at both axles and at the centre stayed on
 the road. At a crawl the front corner came within 25 mm of the kerb.
 
+At Olšanské náměstí the rear of a bus after a collision blocked line 9.
+Driving straight would take the front corner into the path of line 15.
+After twelve seconds, if no straight exit is possible, a seated driver
+may move forward a quarter of a vehicle length in a shallow bend. The
+rear axle follows a curve on the road at up to 0.55 m/s. The driver
+has to open the existing gap and finish outside every rail corridor.
+The same checks for people, obstacles and other trams apply throughout.
+
+The regression uses the first and last recorded poses, a walker in the
+exit and the complete set of tram paths. On dry and wet roads, after
+the walker cleared, the bus stopped at least 2.56 m from the centre of
+line 9 and 2.43 m from the centre of line 15. It stayed in the junction
+as a damaged vehicle.
+
 On most Legií a stopped mini with a seated driver had all four tyres on
 the correct bridge deck. Previously only a ground-level driver could
 resume. A bridge restart now requires the car and waiting tram to have

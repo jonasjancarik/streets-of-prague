@@ -549,6 +549,11 @@ impl State {
                             (elapsed >= TURN_DELAY && t.paved(world)
                                 && t.clear_exit(self.service.lines().iter().map(|l| l.points.as_slice())))
                                 .then_some(t)
+                        })
+                        .or_else(|| {
+                            if elapsed < TURN_DELAY { return None; }
+                            PullAside::between_tracks(c,
+                                self.service.lines().iter().map(|l| l.points.as_slice()), world)
                         });
                     if let Some(turn) = turn {
                         let strip = turn.swept();

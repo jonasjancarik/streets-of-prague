@@ -1,6 +1,6 @@
-//! A short reverse arc to open a nose-to-nose contact. A clear, paved
-//! forward exit is required before starting and again after stopping.
-//! The arc is a clearance estimate. Only R2 can move or steer the car.
+//! Short clearance manoeuvres for seated drivers. Check the paved
+//! footprint and room for the whole body before starting. The paths
+//! estimate clearance. Only R2 can move or steer a vehicle.
 use super::{Car, Corridor, Ground, MotionIntent};
 
 const LENGTH: f64 = 2.4;
@@ -38,6 +38,24 @@ fn separation(a: Corridor, b: Corridor) -> f64 {
 }
 
 impl Corridor {
+    // Separating axes of the vehicle and a finite rail segment. The
+    // normal to the rail matters when it passes an oblique corner.
+    fn rail_gap(self, a: [f64; 2], b: [f64; 2]) -> f64 {
+        let [u, v] = self.local(a[0], a[1]);
+        let [x, y] = self.local(b[0], b[1]);
+        let (dx, dy) = (x - u, y - v);
+        let along = u.min(x).max(-u.max(x)) - self.half;
+        let side = v.min(y).max(-v.max(y)) - self.width;
+        let mut gap = along.max(side);
+        let length = dx.hypot(dy);
+        if length > 1e-8 {
+            let normal = ((u * dy - v * dx).abs()
+                - self.half * dy.abs() - self.width * dx.abs()) / length;
+            gap = gap.max(normal);
+        }
+        gap
+    }
+
     /// Room to stop before the far end of an active reverse manoeuvre.
     /// The other driver approaches along the running lane. A car already
     /// inside the strip must be able to leave it.
@@ -292,9 +310,8 @@ impl Reposition {
     }
 }
 
-/// Back clear of a straight track and straighten the wheels. A small
-/// move to the kerb ends parked. A return to a parallel running lane
-/// must leave the driver able to take the same body back into traffic.
+/// A short withdrawal from the tracks. A return to a parallel lane
+/// must also let the driver take the same body back into traffic.
 #[derive(Clone, Copy)]
 pub struct PullAside {
     axis: Corridor,
@@ -308,6 +325,73 @@ pub struct PullAside {
 impl PullAside {
     pub fn new(car: &Car, track: impl Fn(f64) -> [f64; 2]) -> Option<Self> {
         Self::plan(car, track, false)
+    }
+
+    /// A straight exit can put the nose onto an adjoining track before
+    /// the rear clears the first one. Try a shallow arc in either direction
+    /// only when both conflicts are real. No change of gear or route.
+    pub fn between_tracks<'a>(
+        car: &Car,
+        lines: impl Iterator<Item = &'a [[f64; 2]]> + Clone,
+        world: &impl Ground,
+    ) -> Option<Self> {
+        let model = car.four_wheel()?;
+        let axis = Corridor::new(car);
+        let travel = axis.half * 0.5;
+        if !still(car) || !(2.0..=3.0).contains(&travel)
+            || model.axles.rear >= 0. || model.physical_spec.radius * 0.12 > travel
+            || axis.crossing(lines.clone()).is_some()
+        {
+            return None;
+        }
+        // The signed axle offset follows the direction of travel.
+        // Change heading by at most seven degrees over a quarter of
+        // the body length. Both exits use the same tyre controller.
+        for shift in [0.06 * travel, -0.06 * travel] {
+            let turn = Self {
+                axis, rear: model.axles.rear, initial: 0., shift, travel, rejoin: false,
+            };
+            if turn.opening_arc(lines.clone()) && turn.paved(world) {
+                return Some(turn);
+            }
+        }
+        None
+    }
+
+    fn opening_arc<'a>(self, lines: impl Iterator<Item = &'a [[f64; 2]]>) -> bool {
+        use super::RAIL_MARGIN;
+        let axis = self.axis;
+        let [x, y] = axis.at(self.travel, 0.);
+        let straight = Corridor { x, y, ..axis };
+        let reach = axis.half + self.travel + axis.width + RAIL_MARGIN + 1.;
+        let mut occupied = false;
+        let mut entering = false;
+        // Bound each gap along the arc, including the braking distance.
+        // An existing encroachment must open. The final pose must leave
+        // an extra allowance for steering error on all tracks.
+        for pair in lines.flat_map(|p| p.windows(2)) {
+            let (a, b) = (pair[0], pair[1]);
+            if a[0].min(b[0]) > axis.x + reach || a[0].max(b[0]) < axis.x - reach
+                || a[1].min(b[1]) > axis.y + reach || a[1].max(b[1]) < axis.y - reach
+            {
+                continue;
+            }
+            let start = axis.rail_gap(a, b);
+            let ahead = straight.rail_gap(a, b);
+            occupied |= start < RAIL_MARGIN;
+            entering |= ahead < RAIL_MARGIN && ahead < start - 0.15;
+            let mut last = start;
+            for step in 1..=22 {
+                let d = self.travel * f64::from(step.min(20)) / 20.
+                    + 0.175 * f64::from((step - 20).max(0));
+                let gap = self.at(d).rail_gap(a, b);
+                if gap < last.min(RAIL_MARGIN) || (step >= 20 && gap < RAIL_MARGIN + 0.3) {
+                    return false;
+                }
+                last = gap;
+            }
+        }
+        occupied && entering
     }
 
     /// The sample origin is the cab of the tram waiting for this driver.
@@ -414,10 +498,15 @@ impl PullAside {
             && exit.c * car.h.cos() + exit.s * car.h.sin() < -0.998
     }
 
-    /// Cubic through the measured axle position and heading, with the
-    /// wheels parallel to the track at the end. Return offset, heading
-    /// and curvature in the direction of reverse travel.
+    /// Rear axle offset, heading and curvature in the direction of travel.
     fn path(self, d: f64) -> (f64, f64, f64) {
+        if !self.axis.reverse {
+            // A shallow forward bend, starting tangent to the chassis.
+            let k = 2. * self.shift / self.travel.powi(2);
+            let slope = k * d;
+            return (0.5 * slope * d, slope.atan(), k / (1. + slope * slope).powf(1.5));
+        }
+        // Reverse along a cubic ending parallel to the track.
         let t = (d / self.travel).clamp(0., 1.);
         let start = self.rear * self.initial.sin();
         let delta = self.shift - start;
@@ -438,9 +527,9 @@ impl PullAside {
     }
 
     pub fn swept(self) -> Corridor {
-        if self.rejoin {
-            // Bound every corner through the turn, on axes parallel
-            // to the rails. Include tracking and between-sample error.
+        if self.rejoin || !self.axis.reverse {
+            // Bound every corner through the turn on the original axes.
+            // Include tracking and between-sample error.
             let mut strip = self.axis;
             let (mut lo, mut hi) = (0_f64, 0_f64);
             for n in 0..=50 {
@@ -472,14 +561,14 @@ impl PullAside {
             .all(|n| Reposition::footprint_from(self.at(f64::from(n) * 0.15), world, from))
     }
 
-    // The host already accounts for reverse travel at 0.7 m/s.
+    // The host already accounts for travel at the nominal crawl speed.
     // Include the additional time spent steering at walking pace.
     pub fn delay(self) -> f64 {
         if self.rejoin { 2. } else { self.travel * (SPEED.recip() - self.axis.crawl_speed().recip()) + 1. }
     }
 
     pub fn clear_exit<'a>(self, lines: impl IntoIterator<Item = &'a [[f64; 2]]>) -> bool {
-        if self.rejoin { return false; }
+        if self.rejoin || !self.axis.reverse { return false; }
         let exit = self.at(self.travel);
         let nose = exit.half + super::RAIL_MARGIN + 0.3;
         let side = exit.width + super::RAIL_MARGIN;
@@ -495,14 +584,16 @@ impl PullAside {
         let a = self.axis;
         let [u, v] = a.local(car.x, car.y);
         let (s, c) = car.h.sin_cos();
-        let cos = -a.c * c - a.s * s;
-        let sin = a.s * c - a.c * s;
+        let direction = if a.reverse { -1. } else { 1. };
+        let cos = direction * (a.c * c + a.s * s);
+        let sin = direction * (a.c * s - a.s * c);
         let d = u + self.rear * (cos - self.initial.cos());
         let (y, h, bend) = self.path(d);
         let error = y - v - self.rear * sin;
         let yaw = h - sin.atan2(cos);
+        let body = if a.reverse { Corridor::backing(car) } else { Corridor::new(car) };
         if !(-0.1..self.travel).contains(&d) || error.abs() > 0.15 || yaw.abs() > 0.07
-            || !Reposition::footprint_from(Corridor::backing(car), world, self.rejoin.then(|| self.at(0.)))
+            || !Reposition::footprint_from(body, world, self.rejoin.then(|| self.at(0.)))
         {
             return None;
         }
@@ -512,8 +603,8 @@ impl PullAside {
         let speed = crawl.min((2. * (self.travel - d)).sqrt());
         Some(MotionIntent {
             heading: car.h,
-            target: [car.x - 2. * c, car.y - 2. * s],
-            speed: -speed,
+            target: [car.x + direction * 2. * c, car.y + direction * 2. * s],
+            speed: direction * speed,
             braking: speed < crawl,
         })
     }
@@ -523,6 +614,52 @@ impl PullAside {
 mod tests {
     use super::*;
     use crate::vehicle::{FourWheelClass, profile};
+
+    #[test]
+    fn short_forward_arc_requires_both_the_blocked_track_and_space_at_the_nose() {
+        let open = Street { loaded: true, blocked: false, paved: true };
+        let mut bus = Car::from_profile(
+            profile(FourWheelClass::Bus, None).unwrap(), 0., 0., 0.,
+        ).unwrap();
+        for sign in [1., -1.] {
+            // In the vehicle axes, with both possible turnout directions.
+            let crossing = [[-15.77, -10.79 * sign], [18., 32.16 * sign]];
+            let branch = [
+                [4.46, -3.21 * sign], [10.38, -2.41 * sign],
+                [15.26, -2.19 * sign], [20.64, -2.39 * sign],
+            ];
+            let opposing = [[4., 3.2 * sign], [16., 3.2 * sign]];
+            let lines = [crossing.as_slice(), branch.as_slice()];
+            let plan = |c: &Car, paths: &[&[[f64; 2]]], world: &Street| {
+                PullAside::between_tracks(c, paths.iter().copied(), world)
+            };
+            let turn = plan(&bus, &lines, &open).unwrap();
+            assert!(turn.shift * sign > 0. && !turn.swept().reversing());
+            assert!(turn.pedal(&bus, &open).unwrap().speed > 0.);
+            let strip = turn.swept();
+            for step in 0..=60 {
+                let body = turn.at(turn.travel * f64::from(step) / 60.);
+                for along in [-body.half, body.half] {
+                    for side in [-body.width, body.width] {
+                        assert!(strip.blocked(0., body.at(along, side), [0.; 2], [0.; 2]));
+                    }
+                }
+            }
+            assert!(plan(&bus, &lines[..1], &open).is_none());
+            assert!(plan(&bus, &lines[1..], &open).is_none());
+            assert!(plan(&bus, &[lines[0], lines[1], &opposing], &open).is_none());
+            for unsafe_road in [
+                Street { loaded: false, ..open },
+                Street { blocked: true, ..open },
+                Street { paved: false, ..open },
+            ] {
+                assert!(plan(&bus, &lines, &unsafe_road).is_none());
+            }
+            bus.vx = 0.2;
+            assert!(plan(&bus, &lines, &open).is_none());
+            bus.vx = 0.;
+        }
+    }
 
     #[test]
     fn straight_reverse_checks_both_axes_of_the_stationary_body() {
