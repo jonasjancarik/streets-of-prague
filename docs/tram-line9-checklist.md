@@ -263,6 +263,25 @@ Ranní jízdu ze Spojovací zastavila kontrola posádky sanitky po požáru. Př
 
 Z Řep v 16:30 dojela tramvaj na Spojovací se zpožděním 266 s. Nejdelší čekání způsobila srážka dvou protijedoucích aut na Národní. Ostatní pokusy skončily předčasně. Nočnímu spoji ze Spojovací přestala hra odpovídat u Vozovny Žižkov. Odpoledne zablokovala Vodičkovu auta od Jungmannovy. Ranní jízdu z Řep zastavila kolize u Šeříkové. V opačném směru se před Hlušičkovou zastavila simulace při přípravě fyziky lamp. Noční spoj z Řep čekal proti SUV u semaforu na Národní. Zastavení simulace se do čekání v provozu nepočítá. Žádná jízda nevynechala zastávku, nepřekročila rychlost, nezaznamenala incident řidiče tramvaje ani nevyužila pomoc dispečera.
 
+### Šestá série na jednom sestavení
+
+Šest jízd se shodnou hrou `1355352e6a95`, řízením `5881467f91d9` a mapou `7a03cd482`. Zahrnují úpravy přednosti na křížení, jízdních pruhů na Národní a přípravy lamp pro fyziku. Hra v této sérii ještě obsahuje původní polohu značky u Olšanské.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 14388 | Spojovací 08:05 | 9/38 | 247,2 | 247,0 | Olšanská | 0 | 5 |
+| 10952 | Řepy 22:30, déšť | 38/38 | 0,0 | 0,0 | — | 0 | 23 |
+| 12508 | Spojovací 22:30, déšť | 2/38 | 149,8 | 149,8 | Chmelnice | 0 | 2 |
+| 24128 | Řepy 08:05 | 38/38 | 123,2 | 102,8 | Národní divadlo | 1 | 22 |
+| 14200 | Spojovací 16:30 | 16/38 | 285,8 | 283,0 | Vodičkova | 0 | 13 |
+| 10412 | Řepy 16:30 | 21/38 | 162,6 | 150,6 | Vodičkova | 0 | 24 |
+
+Noční jízda z Řep splnila podmínky a dojela o 20 s dříve. Ranní tramvaj ze stejné konečné dorazila s předstihem 16 s, ale před Andělem zaznamenala střet se sedanem spadlým z mostu u Bertramky. Před Národním divadlem čekala na dodávku, která se nakonec sama rozjela.
+
+Čtyři spoje skončily předčasně. Ráno u Olšanské zůstal hatchback opřený o značku. V noci u Chmelnice zasahoval do trasy zadní převis popelářského vozu odbočujícího z ulice Na Jarově. Oba odpolední spoje uvázly před Vodičkovou, každý na jiném místě. Ze Spojovací bránila v jízdě otáčející se hlídka u Václavského náměstí, z Řep pickup od Jungmannovy.
+
+Žádná jízda nevynechala zastávku, nepřekročila rychlost ani nevyužila pomoc dispečera. Jedna čistá jízda ze šesti pro převzetí milníku nestačí.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
