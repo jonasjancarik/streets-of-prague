@@ -913,7 +913,7 @@ fn step(
     let room_r=edge.map_or(0.5,|_|cw/2.-rel-width/2.);
     let kerbs=edge.and_then(|e|e.raw().source_lane.as_ref()).and_then(|l|l.kerbs);
     let left=3.2_f64.min(kerbs.map_or(room_l,|k|rel+k[1]-width/2.));
-    let right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
+    let mut right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
     let nominal=if room_r>=0.{0.}else if room_l+room_r>=0.{room_r}else{(room_r-room_l)/2.};
     let mut meet_slow=false;
     let physical_bus = migrated && a.bus.is_some() && !edge.is_some_and(|e| e.raw().oneway);
@@ -949,6 +949,33 @@ fn step(
             meeting = offset;
         }
     }
+    // A long chassis can have its front on the outgoing pair of tracks
+    // while the rear route reference is still on the turning connector.
+    // Once aligned, take the running side of that surveyed lane. Use the
+    // same pavement, parking and kerb checks as traffic already on it.
+    if migrated && edge.is_none() && a.kerb.is_none()
+        && let Some(reference) = external_motion::heavy_reference(c)
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && let Some(next) = a.route.legs().get(1)
+        && let Some(out) = next.edge()
+        && out.raw().hw == "residential" && out.raw().oneway
+        && a.route.legs()[0].end() - a.route.station() <= reference.centre_offset + length * 0.5 + 2.
+    {
+        let p = next.path().at(next.start());
+        if turn_of(c.h, p.ang).abs() < 0.48
+            && turn_of(here.ang, p.ang).abs() < 0.32
+            && let Some(side) = rail_aim(a, [p.x, p.y], [p.ang.cos(), p.ang.sin()], 3.2)
+        {
+            let remaining = a.route.legs()[0].end() - a.route.station();
+            let nose = reference.centre_offset + length * 0.5;
+            let share = ((nose + 2. - remaining) / 4.).clamp(0., 1.);
+            meeting = meeting.max(share * side);
+            right = right.max(side);
+        }
+    }
+    // Only the surveyed running line can replace the unshifted
+    // speed preview. A request to move aside is not itself free space.
+    let running_line = meeting;
     let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
@@ -1317,6 +1344,20 @@ fn step(
                 >= width / 2. + o.r + 0.4
             {
                 continue;
+            }
+            // The speed preview follows the unshifted path. On a paired
+            // street a bus can already be on the right-hand track, with
+            // that preview still pointing into a tram on the left. Demand
+            // clearance on the current heading and the actual running line.
+            if migrated && o.kind == ObstacleKind::Tram && side < 0. && running_line > 0.
+                && !crossing_brake && turn_of(here.ang, look.p.ang).abs() < 0.2
+            {
+                let actual = (c.x - here.x) * hy - (c.y - here.y) * hx;
+                let pass = actual.min(running_line).min(right).min(hi);
+                let left = (o.y - look.p.y) * look.p.ang.cos() - (o.x - look.p.x) * look.p.ang.sin();
+                if pass > 0. && left + pass >= width / 2. + o.r + 0.4 {
+                    continue;
+                }
             }
             // On a tight bend the route preview is measured from the
             // rear axle. It can still cover a waiting car beside the

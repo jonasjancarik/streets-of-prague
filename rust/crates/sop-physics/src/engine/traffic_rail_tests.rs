@@ -209,6 +209,95 @@ fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
     assert!(east);
 }
 
+#[test]
+fn actual_bus_does_not_squeeze_through_a_closed_gap_on_senovazne() {
+    bus_at_senovazne(true, 0., false);
+}
+
+#[test]
+fn actual_bus_restarts_beside_the_stopped_tram_from_the_side() {
+    for wet in [0., 1.] {
+        for queue in [false, true] {
+            bus_at_senovazne(false, wet, queue);
+        }
+    }
+}
+
+// Use the full-size service bus and recorded road approach, independent
+// of the route number. In the closed-gap case start at the later halt.
+fn bus_at_senovazne(stopped: bool, wet: f64, queue: bool) {
+    let (entry, station) = if stopped {
+        ("25655163>25655180>0", 7.72)
+    } else {
+        ("25655140>25655163>0", 29.)
+    };
+    let BusApproach { mut scene, graph, _roads, traffic, world, bus } = bus_on_lane(
+        TileId(59, 63), "AE", "Náměstí Republiky", |graph, line| {
+            let edge = graph.edges().iter().find(|e| e.raw().id == entry).unwrap().clone();
+            sop_core::buses::Start { line, edge, station, along: 390. }
+        },
+    );
+    let input = actors::Inputs::default();
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut driver = StreetDriver { scene, graph, _roads, traffic, world, actor: bus, input };
+    let tram = [
+        (-2349.75251, 2918.56157, -2.80568542),
+        (-2359.61848, 2915.11698, -2.80568542),
+        (-2369.48444, 2911.67239, -2.80568542),
+    ];
+    let c = &mut driver.traffic.vehicle_mut(driver.actor).unwrap().car;
+    if stopped {
+        (c.x, c.y, c.h) = (-2380.71979, 2905.81918, 0.24617846);
+    }
+    c.vx = 0.;
+    c.vy = 0.;
+    driver.traffic.track_support(driver.world.as_ref()).unwrap();
+    let ground = driver.world.clone();
+    let mut kerb = f64::INFINITY;
+    let mut frames = 0;
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let mut held = 0;
+    let present = if stopped { 600 } else { usize::MAX };
+    drive_near_tram_on(driver, tram, 0.5, present, road, |a| {
+        let mut request = a.motion_intent();
+        let c = &a.vehicle().car;
+        if queue && c.x >= -2391.5 && held < 150 {
+            held += 1;
+            request.braking = true;
+            request.speed = 0.;
+            if held == 150 {
+                assert!(c.speed() < 0.05 && (c.x + 2390.).abs() < 1.);
+            }
+        }
+        request
+    }, |a| {
+        frames += 1;
+        let c = &a.vehicle().car;
+        if stopped && frames <= present {
+            assert!(c.speed() < 0.1 && (c.x + 2380.72).abs() < 0.1);
+        } else if c.x > -2389. && !stopped {
+            let d = c.dimensions();
+            let (s, f) = c.h.sin_cos();
+            let x = c.x + f * d.length * 0.5 + s * d.width * 0.5;
+            let y = c.y + s * d.length * 0.5 - f * d.width * 0.5;
+            // A corner going over the kerb can look like extra clearance.
+            for step in 0..=40 {
+                let gap = f64::from(step) / 40.;
+                if ground.road_at(x + s * gap, y - f * gap) != Some(true) {
+                    kerb = kerb.min(gap - 0.025);
+                    break;
+                }
+            }
+        }
+        c.x > -2336.
+    });
+    if !stopped {
+        eprintln!("Senovazne wet {wet} queue {queue} kerb {kerb:.2}");
+        assert!(kerb >= 0.15, "corner at kerb {kerb}");
+    }
+    assert_eq!(held == 150, queue);
+}
+
 // Recreate a minor contact from the recorded pose. The same seated
 // driver must keep the actual physics readback on returning to Traffic.
 fn rejoin_after_contact(driver: &mut StreetDriver, [x, y, h]: [f64; 3], sample: f64, displaced: bool) {
@@ -302,6 +391,21 @@ fn drive_near_tram(
     tram: [(f64, f64, f64); 3],
     sample: f64,
     present_frames: usize,
+    passed: impl FnMut(&sop_core::traffic::Agent) -> bool,
+) {
+    drive_near_tram_on(
+        driver, tram, sample, present_frames, Default::default(),
+        sop_core::traffic::Agent::motion_intent, passed,
+    );
+}
+
+fn drive_near_tram_on(
+    driver: StreetDriver,
+    tram: [(f64, f64, f64); 3],
+    sample: f64,
+    present_frames: usize,
+    road: sop_core::vehicle::RoadConditions,
+    mut command: impl FnMut(&sop_core::traffic::Agent) -> sop_core::traffic::MotionIntent,
     mut passed: impl FnMut(&sop_core::traffic::Agent) -> bool,
 ) {
     use sop_core::traffic::{Obstacle, ObstacleKind};
@@ -310,8 +414,8 @@ fn drive_near_tram(
     let mut random = || sample;
     let mut minimum = f64::INFINITY;
     for frame in 0..3600 {
-        let request = traffic.agents()[0].motion_intent();
-        step_driver(&mut scene, &mut traffic, actor, world, &input, request);
+        let request = command(&traffic.agents()[0]);
+        step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
         let sections = if frame < present_frames { &tram[..] } else { &[] };
         let mut near = |_, _, buffer: &mut ObstacleBuffer| {
             for &(x, y, h) in sections {
@@ -372,7 +476,14 @@ fn drive_near_tram(
             let across = ((c.y - y) * f - (c.x - x) * s).abs()
                 - 1.25
                 - 0.5 * (sin.abs() * d.length + cos.abs() * d.width);
-            minimum = minimum.min(along.max(across));
+            // A corner can have its nose beside the tram and its
+            // tail across the track. Test the axes of both rectangles.
+            let bu = ((c.x-x) * c.h.cos() + (c.y-y) * c.h.sin()).abs()
+                - d.length * 0.5 - 5.1 * cos.abs() - 1.25 * sin.abs();
+            let bv = ((c.y-y) * c.h.cos() - (c.x-x) * c.h.sin()).abs()
+                - d.width * 0.5 - 5.1 * sin.abs() - 1.25 * cos.abs();
+            let gap = along.max(across).max(bu).max(bv);
+            minimum = minimum.min(gap);
         }
         if passed(a) {
             eprintln!("Passed in {frame} steps with clearance={minimum:.3}");

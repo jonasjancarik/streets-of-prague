@@ -288,8 +288,18 @@ pub fn paired_street(
             limit = limit.min(a.off);
         }
     }
-    let half = vehicle.car.dimensions().width * 0.5;
-    let shift = limit.min(r - half - 0.42).min(2.7);
+    let car = &vehicle.car;
+    let d = car.dimensions();
+    let half = d.width * 0.5;
+    // The front or rear corner reaches farther towards the kerb before
+    // the chassis is parallel to the tracks. Project both body axes onto
+    // the lane normal, including the overhang outside the wheels.
+    let (s, c) = car.h.sin_cos();
+    let reach = d.length * 0.5 * (fy * c - fx * s).abs() + half * (fx * c + fy * s).abs();
+    // Allow the nose of a long vehicle to turn a further 0.1 rad
+    // while the steering follows this target.
+    let margin = (d.length * 0.05).clamp(0.42, 0.65);
+    let shift = limit.min(r - reach.max(half) - margin).min(2.7);
     if shift < 0.2 {
         return None;
     }

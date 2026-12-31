@@ -182,6 +182,21 @@ struct BusApproach {
 fn bus_approach(
     id: TileId, reference: &str, first_stop: &str, along: f64, expected_edge: &str,
 ) -> BusApproach {
+    bus_on_lane(id, reference, first_stop, |graph, line| {
+        let starts = Starts::prepare(graph, std::slice::from_ref(&line), graph.edges()).unwrap();
+        let start = starts
+            .at(graph, line, along, along + 1., &mut |_, _| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(start.edge.raw().id, expected_edge);
+        start
+    })
+}
+
+fn bus_on_lane(
+    id: TileId, reference: &str, first_stop: &str,
+    start: impl FnOnce(&DriveGraph, Arc<sop_core::buses::Line>) -> sop_core::buses::Start,
+) -> BusApproach {
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let path = format!("tiles/{}_{}.json", id.0, id.1);
@@ -206,12 +221,7 @@ fn bus_approach(
         })
         .expect("missing bus service")
         .clone();
-    let starts = Starts::prepare(&graph, std::slice::from_ref(&line), graph.edges()).unwrap();
-    let start = starts
-        .at(&graph, line, along, along + 1., &mut |_, _| true)
-        .unwrap()
-        .unwrap();
-    assert_eq!(start.edge.raw().id, expected_edge);
+    let start = start(&graph, line);
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()
