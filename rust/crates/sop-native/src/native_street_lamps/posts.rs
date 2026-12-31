@@ -33,14 +33,14 @@ impl State {
         source: &Loaded,
         env: &impl Environment,
         capacity: usize,
-        visit_bounds: impl FnOnce(&mut dyn FnMut([f64; 4], f64)),
+        visit_bounds: impl FnOnce(&mut crate::native_physics::wire_poles::LampVisitor<'_>),
         retained: &[Arc<Lamp>],
     ) -> Result<arrayvec::ArrayVec<Arc<Lamp>, 32>> {
         let mut out = arrayvec::ArrayVec::<_, 32>::new();
         let capacity = capacity.min(out.capacity());
         let mut work = 0;
         let mut error = None;
-        visit_bounds(&mut |bounds, root| {
+        visit_bounds(&mut |bounds, root, reaches| {
             if error.is_some() {
                 return;
             }
@@ -62,6 +62,7 @@ impl State {
                         || row.point[0] > bounds[2]
                         || row.point[1] < bounds[1]
                         || row.point[1] > bounds[3]
+                        || !reaches(row.point)
                         || out
                             .iter()
                             .any(|l: &Arc<Lamp>| l.key().origin == Self::post_origin(row))

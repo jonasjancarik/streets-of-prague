@@ -184,13 +184,13 @@ impl State {
             env,
             physics.lamp_post_capacity(),
             |visit| {
-                physics.visit_post_bounds(visit);
+                physics.visit_lamp_post_bounds(visit);
                 // A contact can pin a standing post beyond the current sweeps.
                 // Rebuild its witness through the same survey, deck and model
                 // checks when the tile generation changes. The transaction
                 // still requires identical physical geometry for a live body.
                 for &[x, ground, z] in refresh.iter().flatten() {
-                    visit([x, -z, x, -z], ground);
+                    visit([x, -z, x, -z], ground, &|_| true);
                 }
             },
             if self.source_revision == Some(lamps.post_revision()) {

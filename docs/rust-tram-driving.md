@@ -2013,6 +2013,19 @@ matched. The bus slowed below 0.3 m/s for about a second and
 accelerated again once the estate had passed. Neither entered
 post-impact motion during the observed encounter.
 
+By Hlušičkova the 08:05 run stopped because the proposed lamp
+cohort would exceed the 32-slot admission limit. The earlier recording
+does not show how many lamps were still upright. New readiness reports
+record retained bodies, their centres and detachment state.
+
+Check the swept oriented box inside each vehicle's world-aligned
+search rectangle. This excludes empty corners when a vehicle is
+parked or moving at an angle. Keep two fixed steps of motion, the
+angular allowance, two metres of preparation space and all physical
+supporters. Apply the same geometry to standing posts and new offers.
+Posts pinned by contact still renew their ownership even when the
+vehicle has moved away. A genuine overflow still holds the simulation.
+
 At the ends of the divided section of Národní the two surveyed
 one-way centre lines run together. Two MPVs met head-on by the
 theatre. Later, with the exit already separated in the test fixture,

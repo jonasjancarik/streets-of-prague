@@ -30,9 +30,9 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn visit_post_bounds(&self, visit: &mut dyn FnMut([f64; 4], f64)) {
+    pub(crate) fn visit_lamp_post_bounds(&self, visit: &mut crate::native_physics::wire_poles::LampVisitor<'_>) {
         if let Some(s) = &self.scene {
-            s.visit_post_bounds(visit);
+            s.visit_lamp_post_bounds(visit);
         }
     }
     pub fn lamp_posts_requested(&self) -> bool {
@@ -50,7 +50,7 @@ impl State {
     pub fn lamp_post_interested(&self, point: [f64; 3]) -> bool {
         self.scene
             .as_ref()
-            .is_some_and(|s| s.wire_pole_interested(point))
+            .is_some_and(|s| s.lamp_post_interested(point))
     }
     pub fn lamp_post_state(
         &self,

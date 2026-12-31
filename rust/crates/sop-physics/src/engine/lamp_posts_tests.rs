@@ -39,6 +39,53 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
 fn rapier_substeps_lamp_midpoint_detaches_once_on_the_same_body() {
     ujezd_lamp150(true);
 }
+fn diagonal_lamp_sweep(scene: &mut Scene, point: [f64; 3]) {
+    // At 45 degrees both a side lamp and a pole almost 9 m off
+    // the centreline are inside the rectangular source query.
+    let origin = Vector::from_array(point);
+    let angle = std::f64::consts::FRAC_PI_4;
+    let rotation = Rotation::from_rotation_y(angle);
+    let forward = rotation * Vector::X;
+    let side = rotation * Vector::Z;
+    let body = scene.backend.world.insert(
+        RigidBodyBuilder::dynamic().translation(origin).rotation(Vector::Y * angle)
+            .linvel(forward * 12.),
+        ColliderBuilder::cuboid(6., 1.5, 1.2).mass(11000.),
+    ).0;
+    let outside = (origin + side * 8.5).to_array();
+    let nose = (origin + forward * (8. + 24. * DT - 0.001)).to_array();
+    let kerb = (origin + side * 3.199).to_array();
+    assert!(scene.wire_pole_interested(outside));
+    assert!(!scene.lamp_post_interested(outside));
+    for wanted in [point, nose, kerb] {
+        assert!(scene.lamp_post_interested(wanted));
+        let [x, y, z] = wanted;
+        let mut offered = false;
+        scene.visit_lamp_post_bounds(&mut |[x0, y0, x1, y1], h, reaches| {
+            offered |= (h-y).abs() <= 2.5 && x0 <= x && x <= x1 && y0 <= -z && -z <= y1
+                && reaches([x, -z]);
+        });
+        assert!(offered);
+    }
+    let turning = (origin + side * 3.4).to_array();
+    assert!(!scene.lamp_post_interested(turning));
+    scene.backend.world.bodies[body].set_angvel(Vector::Y * 2., true);
+    assert!(scene.lamp_post_interested(turning));
+    // Keep an actual pitched and rolled collider's full silhouette,
+    // including the outer corners on the leading end of its sweep.
+    let rot = rotation * Rotation::from_rotation_x(0.1) * Rotation::from_rotation_z(-0.2);
+    scene.backend.world.bodies[body].set_position(RigidTransform::from_parts(origin, rot), true);
+    for a in [-6., 6.] {
+        for b in [-1.5, 1.5] {
+            for c in [-1.2, 1.2] {
+                let p = origin + rot * Vector::new(a, b, c) + forward * (24. * DT);
+                assert!(scene.lamp_post_interested([p.x, point[1], p.z]));
+            }
+        }
+    }
+    scene.backend.world.remove_body(body);
+}
+
 fn ujezd_lamp150(midpoint: bool) {
     let files =
         Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
@@ -170,6 +217,7 @@ fn ujezd_lamp150(midpoint: bool) {
     assert_eq!(strong, Arc::strong_count(world), "no birth World pin");
     assert_eq!(lamp.half(), [0.18, 3.75, 0.18]);
     assert_eq!(lamp.point(), row.point);
+    if !midpoint { diagonal_lamp_sweep(&mut scene, lamp.root()); }
     let descriptor_charge = cache.reserve_temporary_cpu(lamp.retained_bytes()).unwrap();
     let scratch = cache
         .reserve_temporary_cpu(Scene::lamp_post_construction_bytes())
