@@ -4,7 +4,7 @@
 //! velocity, the order of spatial cells or a different articulation.
 use super::{Obstacle, Point};
 
-/// Before committing to a left turn across a tram, an ordinary driver
+/// Before committing to a left turn across a tram, a driver or rider
 /// can take an open right turn if a disabled vehicle blocks the exit.
 /// Never reroute a service, change a route on the connector or take a
 /// dead end. The new route goes through the usual signal and gap checks.
@@ -17,14 +17,17 @@ pub(super) fn avoid_closed_exit(
     random: &mut dyn FnMut() -> f64,
 ) -> Result<Option<f64>, super::NetworkError> {
     use super::{CarKey, CarMode, FourWheelClass, ObstacleKind};
-    use crate::network::{DriveEdge, junction_trim, project, turn_of};
+    use crate::network::{DriveEdge, JUNCTION_POINTS, junction_samples, junction_trim, project, seg_dist, turn_of};
     if other.external.is_empty() || !a.route.can_choose_exit() || a.hired
         || a.bus.is_some() || a.refuse.is_some() || a.controller.taxi.is_some()
         || a.kerb.is_some() || a.controller.turns.claimed()
-        || !a.vehicle.car.four_wheel().is_some_and(|p|
-            p.class.ordinary() && p.class != FourWheelClass::Taxi)
     {
         return Ok(None);
+    }
+    match a.vehicle.car.kind() {
+        crate::driving::VehicleKind::TwoWheel(_) => {}
+        crate::driving::VehicleKind::FourWheel(c) if c.ordinary() && c != FourWheelClass::Taxi => {}
+        _ => return Ok(None),
     }
     let legs = a.route.legs();
     let Some(on) = legs[0].edge() else { return Ok(None) };
@@ -45,7 +48,17 @@ pub(super) fn avoid_closed_exit(
     obstacles.clear();
     near([end.x, end.y], 22., obstacles)?;
     let blocked = |e: &DriveEdge, disabled_only: bool| {
-        let until = (junction_trim(on, e, false) + dims.length + 1.5).min(e.path().length());
+        // The raw arms overlap in the middle of the junction. Test the
+        // rounded connector actually used by Route, then the part of the
+        // exit needed to clear the rails. A wreck near the centre can
+        // obstruct a left turn while leaving the right completely clear.
+        let trim = junction_trim(on, e, false);
+        let from = on.path().at(on.path().length() - trim);
+        let start = e.path().at(trim);
+        let mut points = [[0.; 2]; JUNCTION_POINTS];
+        let curve = junction_samples(from, start, &mut points);
+        let until = (trim + dims.length + 1.5).min(e.path().length());
+        let finish = e.path().at(until);
         obstacles.values.iter().any(|o| {
             if o.car_key == Some(key) || super::apart(o.z, height) { return false; }
             if disabled_only && (o.kind != ObstacleKind::Car
@@ -55,8 +68,11 @@ pub(super) fn avoid_closed_exit(
                 return false;
             }
             let margin = if disabled_only { -0.15 } else { 0.5 };
-            let p = project(e.path(), o.x, o.y, 0., until);
-            p.s <= until && p.d < o.r + dims.width / 2. + margin
+            let clearance = o.r + dims.width / 2. + margin;
+            let p = project(e.path(), o.x, o.y, trim, until);
+            (p.s >= trim && p.s <= until && p.d < clearance)
+                || (o.x - finish.x).hypot(o.y - finish.y) < clearance
+                || curve.windows(2).any(|s| seg_dist(o.x, o.y, s[0], s[1]) < clearance)
         })
     };
     if !blocked(into, true) { return Ok(None) }

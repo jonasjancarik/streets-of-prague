@@ -1740,8 +1740,11 @@ reject the wrong deck, mismatched road support and wrong heading.
 
 A driver approaching a left turn across the opposite tram track checks
 the exit for a stopped, detached vehicle on the same level. While still
-on the approach, an ordinary driver without an assigned route may take
-a clear right turn with a legal onward link. If both exits are blocked,
+on the approach, ordinary drivers and riders without an assigned route
+may take a clear right turn with a legal onward link. Each check follows
+the actual rounded connector and the exit needed for the full body.
+The raw arms meet in the centre of the crossing and can both appear
+blocked even when the right turn is clear. If both exits are blocked,
 the driver holds before the turn and checks again. Signals, pedestrians
 and closer stops still apply. Buses, taxis and assigned routes keep
 their destinations. In the Jindřišská replay a small van originally
@@ -1749,7 +1752,10 @@ turned towards a toppled refuse truck in Politických vězňů. From a
 reconstructed approach the van waits for a pedestrian in Panská, then
 takes that street with more than six metres to spare from the wreck
 in both dry and wet conditions. The recording starts after the truck
-overturned and does not establish how it got there.
+overturned and does not establish how it got there. A second replay
+puts a disabled taxi at the mouth of Politických vězňů. A cyclist and
+a motorcyclist both wait for the pedestrian before turning right, with
+at least 1.9 m clearance in both conditions.
 
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between

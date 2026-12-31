@@ -868,13 +868,18 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
 
 #[test]
 fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
+    for (kind, draw) in [("smallvan", 0.85), ("bike", 0.90), ("moto", 0.98)] {
+        panska_exit(kind, draw);
+    }
+}
+
+// Use the reported obstructions with a reconstructed approach. The van
+// faced an overturned refuse truck. The cyclist came up behind a taxi.
+fn panska_exit(kind: &str, draw: f64) {
     use sop_core::traffic::{CarKey, CarMode, ExternalCar, Obstacle, ObstacleKind, SpawnKind};
 
     for wet in [0., 1.] {
-        // Choose a small van on the approach with the same left turn.
-        // Only the position of the overturned truck was recorded before
-        // the deadlock, not the van's exact speed at this point.
-        let mut draws = [0.4, 0.85, 0.77, 0.51].into_iter();
+        let mut draws = [0.4, draw, 0.77, 0.51].into_iter();
         let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
             spawn_driver_by(TileId(58, 63), "25655262>21672755>0", SpawnKind::Ordinary,
                 &mut || draws.next().unwrap_or(0.5));
@@ -887,17 +892,26 @@ fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
         let left = "21672755>21672756>0";
         let right = "21672755>268782596>0";
         assert_eq!(turn(&traffic), left);
-        let van = &traffic.agents()[0].vehicle().car;
-        assert_eq!(van.four_wheel().unwrap().class.body_key(), "smallvan");
-        let (x, y, h) = (-2683.78204, 2672.76073, 1.6010997_f64);
-        let truck = ExternalCar {
-            key: CarKey((33 << 32) + 13), mode: CarMode::Loose, h, length: 9.6,
+        let c = &traffic.agents()[0].vehicle().car;
+        let (x, y, h, length, r, roof, key, required_gap) = if kind == "smallvan" {
+            assert_eq!(c.four_wheel().unwrap().class.body_key(), kind);
+            (-2683.78204, 2672.76073, 1.6010997_f64, 9.6, 1.27, 3.3, (33 << 32) + 13, 4.)
+        } else {
+            let wheels = match kind {
+                "bike" => sop_core::two_wheel::Kind::Bike,
+                "moto" => sop_core::two_wheel::Kind::Moto,
+                _ => unreachable!(),
+            };
+            assert_eq!(c.kind(), sop_core::driving::VehicleKind::TwoWheel(wheels));
+            (-2683.16195, 2680.28720, -1.88490786, 4.60, 0.93, 1.6, (17 << 32) + 16, 1.5)
+        };
+        let stopped = ExternalCar {
+            key: CarKey(key), mode: CarMode::Loose, h, length,
             working: false, bin_round: false,
         };
         let update = |traffic: &mut Traffic, body: ExternalCar, z, speed, busy: bool| {
             let mut near = |_, _, buffer: &mut ObstacleBuffer| {
                 // Same four circles as the moving and standing car snapshot.
-                let r = 1.25 + 0.02;
                 for i in 0..4 {
                     let s = (body.length / 2. - r) * (2. * i as f64 / 3. - 1.);
                     buffer.push(Obstacle {
@@ -936,15 +950,15 @@ fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
             let cmd = traffic.agents()[0].motion_intent();
             step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
             match frame {
-                0 => update(&mut traffic, truck, 16.17, 3., false),
-                1 => update(&mut traffic, truck, 24.17, 0., false),
-                2 => update(&mut traffic, ExternalCar { mode: CarMode::Other, ..truck }, 16.17, 0., false),
-                3..=302 => update(&mut traffic, truck, 16.17, 0., true),
-                _ => update(&mut traffic, truck, 16.17, 0., false),
+                0 => update(&mut traffic, stopped, 16.17, 3., false),
+                1 => update(&mut traffic, stopped, 24.17, 0., false),
+                2 => update(&mut traffic, ExternalCar { mode: CarMode::Other, ..stopped }, 16.17, 0., false),
+                3..=362 => update(&mut traffic, stopped, 16.17, 0., true),
+                _ => update(&mut traffic, stopped, 16.17, 0., false),
             }
-            if frame < 303 { assert_eq!(turn(&traffic), left); }
-            if frame == 302 { assert!(traffic.agents()[0].vehicle().car.speed() < 0.2); }
-            if frame == 303 { assert_eq!(turn(&traffic), right); }
+            if frame < 363 { assert_eq!(turn(&traffic), left); }
+            if frame == 362 { assert!(traffic.agents()[0].vehicle().car.speed() < 0.2); }
+            if frame == 363 { assert_eq!(turn(&traffic), right); }
             drain(&mut scene);
             let a = &traffic.agents()[0];
             let c = &a.vehicle().car;
@@ -952,7 +966,8 @@ fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
             // origin to the furthest roof corner. The truck can have
             // any roll. Do not treat the upturned side as a lane edge.
             let dims = c.dimensions();
-            let radius = 4.8_f64.hypot(1.25).hypot(3.3) + dims.length.hypot(dims.width) / 2.;
+            let radius = (length * 0.5).hypot(r).hypot(roof)
+                + dims.length.hypot(dims.width) / 2.;
             min_gap = min_gap.min((c.x - x).hypot(c.y - y) - radius);
             if a.route().head().raw().id == right && c.x < -2700. {
                 passed = true;
@@ -960,8 +975,8 @@ fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
             }
         }
         let c = &traffic.agents()[0].vehicle().car;
-        eprintln!("Panska wet {wet} x {:.2} y {:.2} gap {min_gap:.2}", c.x, c.y);
-        assert!(passed && min_gap > 4.);
+        eprintln!("Panska {kind} wet {wet} x {:.2} y {:.2} gap {min_gap:.2}", c.x, c.y);
+        assert!(passed && min_gap > required_gap);
     }
 }
 
