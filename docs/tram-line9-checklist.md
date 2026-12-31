@@ -178,6 +178,20 @@ Nejdelší čekání bylo na mostě Legií před Újezdem. Popojíždění o zhr
 
 V pokusu 27064 se před Národním divadlem rozjela kolona po 56 s a později po dalších 20 s. Před Olšanskou zůstal stát autobus po nehodě. Jeho zadní část zasahovala do cesty devítce, přední část mířila ke koleji patnáctky. Zkoušku zastavila pojistka po 150 s bez postupu o metr. Součet čistého stání nezahrnuje dojíždění k překážce. Do přerušení jízdy nebylo žádné překročení rychlosti ani vynechaná zastávka. Oba pokusy používaly odlišná sestavení a nemohou potvrdit opakovatelnost.
 
+### Další tři pokusy ve všední den
+
+Hra `b20a3cea166e`. Všechny pokusy skončily předčasně, do přerušení bez incidentu, překročení rychlosti a vynechané zastávky. Do vyhodnocení opakovatelnosti patří i tyto neúspěchy. Mezi pokusy se změnila délka záznamu uvolněných předmětů.
+
+| Záznam | Odkud a kdy | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou s nejdelším čekáním | Nejvíc cestujících |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 21468 | Spojovací 08:05 | 13/38 | 9,0 | 8,6 | Viktoria Žižkov | 10 |
+| 18184 | Spojovací 22:30, déšť | 15/38 | 251,0 | 152,4 | Václavské náměstí | 12 |
+| 29256 | Řepy 08:05 | 18/38 | 152,6 | 152,6 | Národní divadlo | 18 |
+
+Po zastavení u Viktorie Žižkov odmítla fyzika další krok. Poražená značka v Seifertově propadla vozovkou a dosáhla rychlosti 282 m/s směrem dolů. Záznam nezachytil začátek pádu. Při zkoušce na stejném místě dokázal ležící značku protlačit vozovkou průjezd tramvaje.
+
+V noci stál u Panské cyklista za havarovaným taxi. Při zkoušce na skutečné křižovatce nově vyčká před odbočením a po uvolnění Panské zahne doprava. Při jízdě z Řep se u vjezdu na most Legií zaklínila dodávka. Stejnou chybu po odbočení z Janáčkova nábřeží se podařilo zopakovat i bez dalších vozidel.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
