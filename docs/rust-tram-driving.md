@@ -1746,6 +1746,17 @@ inferred from the spacing. With the other walkers held still, the
 pedestrian steps back at up to 1.25 m/s, stays clear of the queue and
 waits at the kerb when the bike occupies the vacated space.
 
+On Vodičkova a sedan stopped 13.37 m from the nose of a tram and
+obstructed it for more than two minutes before resuming. The car
+straddled the centre line but was only 1.74 m from its lane centre.
+An opposing tram could prompt a return from more than two metres
+away, while a car closer to its lane needed a tram behind it. The
+new check also recognises a car projecting at least a quarter of its
+width over the centre, subject to consistent projections on both
+lanes of the same surveyed street. The driver still needs a free
+body and room to steer. In the replay the sedan passes the waiting
+tram with 2.13 m clearance dry and 2.12 m wet.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through

@@ -52,7 +52,7 @@ impl CityVehicle {
 // carriageway, well inside the link, with a matching opposite lane.
 fn displaced_left(edge: &DriveEdge, car: &Car, p: crate::network::Projection) -> bool {
     let raw = edge.raw();
-    if p.d <= 2. || p.d > 3.5 || (p.ang - car.h).cos() < 0.98
+    if p.d > 3.5 || (p.ang - car.h).cos() < 0.98
         || p.s < car.dimensions().length || p.s + car.dimensions().length > edge.path().length()
         || !edge.two_way() || raw.park != Some([Some(ParkingOrientation::No); 2])
         || raw.source_lane.as_ref().and_then(|l| l.width).is_none()
@@ -61,7 +61,14 @@ fn displaced_left(edge: &DriveEdge, car: &Car, p: crate::network::Projection) ->
     }
     let at = edge.path().at(p.s);
     let left = (car.y - at.y) * p.ang.cos() - (car.x - at.x) * p.ang.sin();
-    if left <= 2. {
+    // A car can already be within the normal two-metre projection
+    // of its own lane, yet straddle the centre line with a quarter of
+    // its width. Only the opposing-tram check needs this case. Require
+    // both lane projections to agree on the position of the centre.
+    let half = car.dimensions().width / 2.;
+    let straddling = p.d <= 2. && left > half
+        && (edge.relative_at(p.s) - left).abs() <= half / 2.;
+    if left <= 2. && !straddling {
         return false;
     }
     let Some(twin) = edge.twin_edge() else { return false };
@@ -70,7 +77,8 @@ fn displaced_left(edge: &DriveEdge, car: &Car, p: crate::network::Projection) ->
     let other = path.at(q.s);
     let between = (car.y - other.y) * q.ang.cos() - (car.x - other.x) * q.ang.sin();
     twin.refs() > 0 && !twin.raw().bridge && !twin.raw().tunnel
-        && q.s > 0. && q.s < path.length() && q.d <= 2. && between > 0.
+        && q.s > 0. && q.s < path.length() && between > 0.
+        && (if straddling { (between - left).abs() <= half } else { q.d <= 2. })
         && (p.ang - q.ang).cos() < -0.98 && level_on_lane(&twin, q.s).unwrap_or(0) == 0
 }
 

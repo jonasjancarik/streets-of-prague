@@ -465,6 +465,36 @@ fn actual_held_mini_follows_the_rails_again_on_the_legii_deck() {
 }
 
 #[test]
+fn actual_vodickova_sedan_returns_right_before_the_next_opposing_tram() {
+    // At rest 13.37 m from the nose, heading along the opposing
+    // tram track. Keep that tram in place throughout the manoeuvre.
+    let edge = "415004424>415004426>0";
+    let tram = [
+        (-3002.53917, 2298.05940, -2.223397),
+        (-3008.88498, 2289.75680, -2.223397),
+        (-3015.24650, 2281.46633, -2.229066),
+    ];
+    let sample = 0.52;
+    for wet in [0., 1.] {
+        let mut driver = street_driver(TileId(57, 61), edge, "sedan", sample);
+        let c = driver.traffic.vehicle_mut(driver.actor).unwrap();
+        let lane = driver.graph.edges().iter().find(|e| e.raw().id == edge).unwrap();
+        let at = lane.path().at(89.);
+        for (shift, angle) in [(0., 0.), (1., 0.), (-1.74, 0.), (1.74, 0.4)] {
+            c.car.x = at.x - shift * at.ang.sin();
+            c.car.y = at.y + shift * at.ang.cos();
+            c.car.h = at.ang + angle;
+            assert!(!c.can_return_right(&driver.graph));
+        }
+        rejoin_after_contact(&mut driver, [-3025.65042, 2266.15750, 0.912835], sample, true);
+        assert_eq!(driver.traffic.agents()[0].route().head().raw().id, edge);
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        drive_near_tram_on(driver, tram, sample, usize::MAX, road, |a| a.motion_intent(),
+            |a| a.vehicle().car.y > 2307.);
+    }
+}
+
+#[test]
 fn actual_lazarska_mpv_returns_to_its_own_side_before_passing_the_stopped_tram() {
     let sample = 0.85;
     let mut driver = street_driver(TileId(56, 60), "4704962006>25656667>0", "mpv", sample);
