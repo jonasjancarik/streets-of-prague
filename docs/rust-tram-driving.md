@@ -1527,6 +1527,30 @@ tram will meet the road connector. The check uses all three sections,
 including the time needed for the tail to pass, and looks up to 4.5 s
 or 18 m ahead. A stopped tram occupies only its current footprint.
 
+A driver can still stop too far forward when the exit fills during
+the approach. At Jungmannova a sedan waiting to turn onto Vodičkova
+kept its front corner in the path of a stopped tram. After 2.5 seconds
+of continuous yielding, an ordinary driver may back up at 0.55 m/s if
+only the nose projects into the crossing. The tram must be facing the
+obstruction. Each step checks the surface under the rear bumper and the
+approach of other road users over the next second. A blocked rear exit
+or a red signal prevents the manoeuvre. The original crossing hold
+still controls forward travel. The regression starts with the sedan and
+SUV at their recorded positions and adds a pedestrian approaching the
+rear bumper. The sedan waited for the pedestrian before reversing.
+It left 0.33 m between its front corner and the swept path in dry and wet
+conditions, with no damage to either car.
+
+Sometimes the narrow turn is the only exit. At the end of Štefánikova,
+a collection truck has to turn left onto náměstí 14. října. The tram
+tracks continue straight through a pedestrian zone. On sharp left turns
+the truck now extends the steering preview by the distance from its
+route reference to the front axle. Braking and priority still use the
+same route. The regression checks the swept body against the six sign
+posts on both kerbs. In the dry approach the closest clearance went
+from 0.12 m to 1.56 m. The wet approach and both standing starts also
+cleared the posts by at least 1.56 m.
+
 At Spojovací a sedan approaching at an angle could stop with 1.5 m
 to the cab but a bumper corner on the tram's path. The crossing check
 uses the width of the moving tram through the bend. As the tram slows
