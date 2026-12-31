@@ -1746,11 +1746,7 @@ impl SourceGround<'_>{
 }
 impl Ground for SourceGround<'_>{
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        if self.ground.ready(x, y) {
-            self.ground.tram_track(x, y, level)
-        } else {
-            self.donor(x, y)?.1.tram_track(x, y, level)
-        }
+        self.ground.tram_track_with(x, y, level, |u, v| Some(self.donor(u, v)?.1))
     }
     fn ready(&self,x:f64,y:f64)->bool{self.ground.ready(x,y)||self.donor(x,y).is_some()}
     fn ready_region(&self,b:[[f64;2];2])->bool{

@@ -2468,6 +2468,39 @@ the rail while the crowd view returned none. Reproduce this with
 from `rust`. The two views must agree on both the tangent and the side,
 and both samples must remain clear one level higher.
 
+The next full Windows run from Spojovací (08:05, build `51ea75bcd456`,
+driver `f42c1f6e0b2c`, lines `7a03cd482`) served all 38 stops. It
+had no incidents, missed stops, overspeed or dispatch calls. The four
+traffic holds totalled 57.6 s. The longest lasted 41.2 s before
+Jindřišská. Arrival in Řepy was 36 s late. The tram carried up to 24
+people, with 62 boardings. The driver handed back the original car
+and returned to the street.
+
+The track check flagged five of 572 walkers in the clearance band,
+all beyond Žižkov. Two walked along the lower track in the U Bulhara
+underpass. Both the quick cell test and the exact tangent query now
+include the rails on the requested deck. A road above an underpass
+and the path under most Legií stay open.
+
+The other three moved along the sides of trams on lines 9, 2 and 10
+at Hlavní nádraží, Národní třída and Krematorium Motol. A tram can
+reach the second track after a walker has started across the first.
+If a stride would hit its side, a collision removes the transverse
+motion and leaves the person sliding along the car. Walkers now
+check each stride. They turn back if there is space behind them
+and resume once clear. In 15 variations with stationary and moving
+cars the contact solver corrected 104–360 strides per trial before
+the change and none after it. All walkers crossed after the tram left.
+
+The survey stores adjacent rail segments only on tiles that have
+rails of their own. At a tile edge, check the available adjoining
+pages on the same level too. This matters when a kerb, or even a
+corner of a bridge footway, extends into the clearance band. Among
+23,760 candidate placements at five edges, the number within 1.65 m
+of a neighbouring rail fell from 1,276 to zero. The two line 9
+sites had no such placements in either test. The changes came at
+Kolbenova, Černokostelecká and a bridge footway.
+
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

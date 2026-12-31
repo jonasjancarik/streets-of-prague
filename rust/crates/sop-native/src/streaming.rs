@@ -3352,7 +3352,7 @@ impl<'a> PreparedGround<'a> {
 }
 impl Ground for PreparedGround<'_> {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        self.world(x, y)?.tram_track(x, y, level)
+        World::walking_track(x, y, level, |u, v| self.world(u, v))
     }
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool{self.world(x,y).is_some_and(|w|w.crossing_rail(x,y,level,along))}
@@ -3621,7 +3621,7 @@ impl Streaming {
 }
 impl Ground for Streaming {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        self.world(x, y)?.tram_track(x, y, level)
+        World::walking_track(x, y, level, |u, v| self.world(u, v))
     }
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool{self.world(x,y).is_some_and(|w|w.crossing_rail(x,y,level,along))}

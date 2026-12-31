@@ -75,7 +75,7 @@ impl WalkStrip {
 }
 impl Environment for WalkStrip {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<TramTrack> {
-        self.at(x, y)?.tram_track(x, y, level)
+        sop_world::bounded::World::walking_track(x, y, level, |u, v| self.at(u, v))
     }
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         Some((self.signals.catalogue(), self.time))
@@ -210,6 +210,28 @@ fn spojovaci_walk_on_the_pavement_and_cross_both_tracks() {
             }
         }
         assert!(crossed > 0, "walkers never crossed both tracks");
+    }
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
+fn paths_beside_tracks_in_neighbouring_tiles_leave_room_for_walkers() {
+    // At Kolbenova and Černokostelecká the measured kerb ends just
+    // over a tile edge. The third spot is the corner of a bridge tile.
+    for (i, j, x, y, level) in [
+        (81, 75, 2939.606, 5680.688, 0),
+        (87, 60, 4437.090, 1931.473, 0),
+        (50, 41, -4813.836, -2570.485, 1),
+    ] {
+        let (mut env, _, _) = WalkStrip::from_row([i], j);
+        assert!(env.tram_track(x, y, level).is_none());
+        let [a, b, _, _] = env.at(x, y).unwrap().bounds;
+        let xs = if x - a < 2. { i - 1..=i } else { i..=i };
+        let row = if y - b < 2. { j - 1 } else { j + 1 };
+        let (next, _, _) = WalkStrip::from_row(xs, row);
+        env.tiles.extend(next.tiles);
+        assert!(env.tram_track(x, y, level).is_some(), "{i}_{j}");
+        assert!(env.tram_track(x, y, 1 - level).is_none(), "{i}_{j}");
     }
 }
 

@@ -514,10 +514,9 @@ impl Search<'_> {
 // standing collision, the player or visual tiles.
 impl Ground for Search<'_> {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        self.page_at(x, y).map_or_else(
-            || self.0.tram_track(x, y, level),
-            |p| p.support.world.tram_track(x, y, level),
-        )
+        World::walking_track(x, y, level, |u, v| {
+            self.page_at(u, v).map(|p| p.support.world.as_ref()).or_else(|| self.0.world(u, v))
+        })
     }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.page_at(x, y)

@@ -88,7 +88,7 @@ impl Ground for CrowdGround<'_> {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
         // The pedestrian step uses this view even away from a tram.
         // Cache the resident, never the tangent or the walker's deck.
-        self.pages.world(x, y)?.tram_track(x, y, level)
+        World::walking_track(x, y, level, |u, v| self.pages.world(u, v))
     }
 
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {

@@ -36,7 +36,7 @@ pub(crate) fn gravel(roads: &std::collections::BTreeMap<String, Vec<Polygon>>) -
 const CROSSING_RADIUS: f64 = 1.65;
 // Keep a walker's shoulders out of the swept path even where the
 // smoothed service route runs slightly off the mapped rail centre.
-const WALKING_RADIUS: f64 = CROSSING_RADIUS + 0.25;
+pub(crate) const WALKING_RADIUS: f64 = CROSSING_RADIUS + 0.25;
 
 // The portion beyond a tile cut is stored in the neighbour. The
 // native survey also ships its first ten metres with the owning tile,

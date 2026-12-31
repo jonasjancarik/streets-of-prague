@@ -2632,45 +2632,17 @@ fn crowd_decks_use_only_positive_masked_cells() {
 }
 impl sop_core::play::Ground for World {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
-            return None;
-        }
-        let tile = self.tiles.iter().find(|t| {
-            let [a, b, c, d] = t.metadata.r#box;
-            x >= a && x < c && y >= b && y < d
-        })?;
-        let track = tile.metadata.tram_axis(x, y, level)?;
-        (self.tram_level(x, y).unwrap_or(0) == level).then_some(track)
+        Self::walking_track(x, y, level, |_, _| Some(self))
     }
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
         if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
             return false;
         }
-        let Some(tile)=self.tiles.iter().find(|t|{
-            let [a,b,c,d]=t.metadata.r#box;
-            x>=a && x<c && y>=b && y<d
-        }) else {return false};
-        if !tile.metadata.crosses_tram(x, y, level, along) {
-            return false;
-        }
-        // Only elevated/underground rails need a separate deck record.
-        self.tram_level(x,y).unwrap_or(0)==level
+        let Some(tile) = self.rail_tile(x, y) else { return false };
+        tile.crosses_tram(x, y, level, along) && tile.rail_level(x, y).unwrap_or(0) == level
     }
     fn tram_level(&self,x:f64,y:f64)->Option<i32> {
-        let tile = self.tiles.iter().find(|t| {
-            let [a,b,c,d]=t.metadata.r#box;
-            x>=a && x<c && y>=b && y<d
-        })?;
-        let rails = tile.metadata.deck_rails.as_deref()?;
-        let (mut level,mut best) = (0,2.);
-        for rail in rails {
-            let distance = rail.distance(x,y);
-            if distance < best {
-                level = rail.level;
-                best = distance;
-            }
-        }
-        Some(level)
+        self.rail_tile(x, y)?.rail_level(x, y)
     }
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{
         self.tiles.iter().find(|t|{

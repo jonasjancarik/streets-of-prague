@@ -31,9 +31,18 @@ impl CacheGround<'_> {
         .then_some(world)
     }
 }
+impl CacheGround<'_> {
+    /// Include private source support only when supplied by the owning view.
+    pub fn tram_track_with<'a>(
+        &'a self, x: f64, y: f64, level: i32,
+        mut donor: impl FnMut(f64, f64) -> Option<&'a World>,
+    ) -> Option<sop_core::play::TramTrack> {
+        World::walking_track(x, y, level, |u, v| self.world(u, v).or_else(|| donor(u, v)))
+    }
+}
 impl Ground for CacheGround<'_> {
     fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
-        self.world(x, y)?.tram_track(x, y, level)
+        self.tram_track_with(x, y, level, |_, _| None)
     }
     fn outside_coverage(&self, x: f64, y: f64) -> bool {
         x.is_finite() && y.is_finite() && self.coverage.at([x,y]).is_none()
