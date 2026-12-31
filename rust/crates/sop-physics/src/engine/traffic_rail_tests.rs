@@ -1620,6 +1620,71 @@ fn actual_narodni_divided_east_approaches() {
 }
 
 #[test]
+fn actual_opletalova_cars_pass_the_approaching_airport_bus() {
+    // At the split the older fitted lane pointed straight at the AE.
+    // Reproduce the two waiting bus poses and the three approaches
+    // observed during the afternoon services in both directions.
+    for wet in [0., 1.] {
+        for kind in ["taxi", "hatch", "sedan"] {
+            for start in [0.15, 0.87] {
+                opletalova_pass(kind, start, wet);
+            }
+        }
+    }
+}
+
+fn opletalova_pass(kind: &str, start: f64, wet: f64) {
+    let BusApproach { mut scene, mut graph, _roads, mut traffic, world, bus } = bus_approach(
+        TileId(60, 64), "AE", "Náměstí Republiky", 187., "1166042420>5066391878>0",
+    );
+    let south = install_neighbour(&mut scene, TileId(60, 63));
+    let bytes = ready(bus_files().read("tiles/60_63.json")).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let _south = graph.add_batch(serde_json::from_value(raw["drive"].clone()).unwrap()).unwrap();
+    let ground = &RoadTiles([world.as_ref(), &south]);
+    _roads.record_shared_lanes(ground);
+    let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+    (c.x, c.y, c.h) = if kind == "sedan" {
+        (-2213.7577, 2939.8995, 1.16626)
+    } else {
+        (-2213.71, 2940.07, 1.24077)
+    };
+    (c.vx, c.vy) = (0., 0.);
+    let input = actors::Inputs::default();
+    let mut pair = StreetDriver { scene, graph, _roads, traffic, world: world.clone(), actor: bus, input };
+    let route = if kind == "taxi" { "8346382207>25655177>0" } else { "5066391877>4704898275>0" };
+    pair.add_driver(kind, route, start, 0.8);
+    let car = &pair.traffic.agents()[1];
+    let exit = if kind == "taxi" { 2 } else { 4 };
+    assert_eq!(car.route().legs()[exit].edge().unwrap().raw().id, "25655177>1166042422>0");
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    let traffic = &mut pair.traffic;
+    for _ in 0..1800 {
+        traffic.track_support(ground).unwrap();
+        let requests = [0, 1].map(|i| {
+            let a = &traffic.agents()[i];
+            let mut r = a.motion_intent();
+            if a.vehicle().id() == bus {
+                r.speed = 0.;
+                r.braking = true;
+            }
+            (a.vehicle().id(), Some(driver::Intent::Traffic(r)))
+        });
+        step_pair(&mut pair.scene, traffic, ground, &pair.input, &requests, road);
+        update_pair(traffic, &pair.graph, ground, &mut || 0.8);
+        let b = &traffic.agents()[0].vehicle().car;
+        let c = &traffic.agents()[1].vehicle().car;
+        assert_eq!((b.damage, c.damage), (0., 0.));
+        assert!(body_gap(c, b) > 0.6, "{kind} start={start} wet={wet}");
+        if c.y < 2933. {
+            assert!(c.x < b.x, "{kind} passed on the wrong side");
+            return;
+        }
+    }
+    panic!("{kind} still waiting at the split, start={start} wet={wet}");
+}
+
+#[test]
 fn actual_panska_two_left_turns_out_of_the_shared_running_lanes() {
     // At Panská both vehicles already share the tracks. The old
     // crossing-only rule let the mini pull away as soon as the refuse

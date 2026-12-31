@@ -36,6 +36,42 @@ fn the_divided_exit_waits_for_two_distinct_lanes_without_moving_the_stop_line() 
 }
 
 #[test]
+fn overwide_one_way_fit_needs_a_full_lane_of_drift_before_using_the_mapped_road() {
+    let edge: RawStreetEdge = serde_json::from_value(json!({
+        "id":"a>b>0", "u":"a", "v":"b", "pts":[[0.,0.],[32.,0.]],
+        "hw":"residential", "oneway":true, "lanes":1, "width":3.75, "kerb":[4.05,5.35],
+        "sourceLane":{"path":[[0.,4.5],[32.,2.]],"middle":-3.3,"offset":-3.3,
+            "width":6.9,"kerbs":[6.16,3.57],"speed":9.}
+    })).unwrap();
+    let retained = |e: RawStreetEdge| {
+        let mut g = DriveGraph::default();
+        let _batch = g.add_batch(vec![e]).unwrap();
+        let road = g.get("a>b>0").unwrap();
+        if road.raw().source_lane.is_none() {
+            assert_eq!(road.path().pts(), &[[0., 0.], [32., 0.]]);
+            assert_eq!(road.width(), 3.75);
+        }
+        road.raw().source_lane.is_some()
+    };
+    assert!(!retained(edge.clone()));
+    let mut valid = edge.clone();
+    valid.source_lane.as_mut().unwrap().width = Some(SurveyLane::width_limit(valid.width));
+    assert!(retained(valid));
+    let mut aligned = edge.clone();
+    aligned.source_lane.as_mut().unwrap().path[0][1] = 3.5;
+    assert!(retained(aligned));
+    let mut short = edge.clone();
+    short.pts[1][0] = 8.;
+    assert!(retained(short));
+    let mut limited = edge.clone();
+    limited.source_lane.as_mut().unwrap().speed = 5.;
+    assert!(retained(limited));
+    let mut parked = edge;
+    parked.park = Some([Some(ParkingOrientation::Parallel), None]);
+    assert!(retained(parked));
+}
+
+#[test]
 fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     let street: RawStreetEdge = serde_json::from_value(json!({
         "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",

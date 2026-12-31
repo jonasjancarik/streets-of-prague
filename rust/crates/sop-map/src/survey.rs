@@ -25,7 +25,7 @@ fn measure(
         return None;
     }
     let line = Polyline::new(e.pts.clone()).ok()?;
-    if line.length() < 16. {
+    if line.length() < SurveyLane::MIN_LENGTH {
         return None;
     }
     let mut samples = vec![e.pts[0]];
@@ -79,7 +79,7 @@ fn measure(
         let l = extent(1);
         let width = r + l;
         let mid = (r - l) / 2.;
-        if width >= 2.4 && width <= (e.width * 1.65).max(6.) && mid.abs() <= 5. {
+        if width >= 2.4 && width <= SurveyLane::width_limit(e.width) && mid.abs() <= 5. {
             hits.push((i, mid, width));
         }
     }

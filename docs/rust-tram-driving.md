@@ -1224,6 +1224,17 @@ all six dry replays. In 28 wet and dry replays with different handoff times the
 minimum body gap was 1.69 m. At the other end 42 replays cleared the
 oncoming vehicle with at least 0.39 m to spare.
 
+At Opletalova a 3.75 m one-way street had a 6.91 m fitted carriageway
+with the first sample 4.58 m to the left of the mapped lane. A taxi
+turning right and a car coming straight across the tracks were both
+aiming at an oncoming AE bus. The loader uses the original kerbs when
+an older single-lane fit exceeds the survey width limit and starts more
+than a lane to the left. Short links, parking, level changes and variable
+sections retain their own paths. The two bus positions from the afternoon
+duties were tested with a taxi, hatchback and sedan. All 30 wet and dry
+approaches cleared the waiting bus within 22 s with at least 0.84 m
+between the bodies.
+
 The physical replay at Motol hands control to the rigid body at five
 stations in dry and wet conditions. The Karmelitská minibus also tests
 centre continuity through the entire turn. A separate folded street
