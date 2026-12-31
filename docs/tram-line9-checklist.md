@@ -178,6 +178,22 @@ Nejdelší čekání bylo na mostě Legií před Újezdem. Popojíždění o zhr
 
 V pokusu 27064 se před Národním divadlem rozjela kolona po 56 s a později po dalších 20 s. Před Olšanskou zůstal stát autobus po nehodě. Jeho zadní část zasahovala do cesty devítce, přední část mířila ke koleji patnáctky. Zkoušku zastavila pojistka po 150 s bez postupu o metr. Součet čistého stání nezahrnuje dojíždění k překážce. Do přerušení jízdy nebylo žádné překročení rychlosti ani vynechaná zastávka. Oba pokusy používaly odlišná sestavení a nemohou potvrdit opakovatelnost.
 
+### Obsazenost při odjezdu z konečné
+
+V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
+
+| Záznam | Odjezd | Z fronty | Mimo frontu | Celkem nastoupilo | Nejvíc ve voze | Za zastávkou |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 1428 | Řepy 08:05 | 39 | 34 | 73 | 27 | Václavské náměstí |
+| 24184 | Spojovací 08:05 | 39 | 17 | 56 | 22 | Anděl |
+| 28720 | Řepy 16:30 | 36 | 40 | 76 | 30 | Lipanská |
+| 5992 | Spojovací 22:30 | 15 | 26 | 41 | 19 | Anděl |
+| 19292 | Spojovací 22:30 | 17 | 17 | 34 | 14 | Švandovo divadlo |
+
+Z každého záznamu `service` v `pilot.jsonl` se bere `people.queued_on`, rozdíl `people.on - people.queued_on` a stav `load.aboard` po výměně. V každé jízdě vystoupilo právě tolik lidí, kolik nastoupilo. Osm cestujících mimo frontu nastoupilo najednou jen v jednom ze 185 zastavení s možností nástupu. [Výběr cestujících](../rust/crates/sop-native/src/native_tram_passengers.rs) ale losuje i menší počty. Před změnou limitu má smysl měřit, kolik lidí skutečně čeká na spoj a kolik jich zbude u dveří. [Fronta na nástupišti](../rust/crates/sop-native/src/native_stop_waiting.rs) je společná pro víc linek a cílový počet čekajících je nejvýše deset.
+
+Při převzetí rozjeté služby ve městě vychází počáteční [zatížení](../rust/crates/sop-core/src/trams/t15/load.rs) z hmotnosti vozu řízeného hrou. Výchozích 56 lidí proto nelze srovnávat s počtem skutečných nástupů při jízdě z konečné.
+
 ### Krátké zkoušky služby
 
 Při každé zkoušce se porovnaly původní bajty automaticky uložené hry před spuštěním služby a po předání nebo návratu do nabídky. Ve všech čtyřech případech zůstaly stejné. [Postup zkoušek](../scripts/rust-tram-line9.mjs) používá vlastní profil a běží přes [game-lock](../scripts/game-lock.mjs).
