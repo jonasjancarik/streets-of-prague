@@ -387,7 +387,13 @@ impl App {
             }
             Announce | RailAnnounce | ApexAnnounce => {if d.duty.is_some(){p.announcement=4.;}}
             Distress => p.request_channel(Channel::Priority),
-            ApexTraffic => p.request_channel(Channel::Traffic),
+            ApexTraffic => {
+                let idle = p.radio.channel == Channel::Idle;
+                p.request_channel(Channel::Traffic);
+                if idle && p.radio.channel == Channel::Traffic {
+                    self.tram_service.obstruction.call(v.id);
+                }
+            }
             ApexVehicle => p.request_channel(Channel::Vehicle),
             ApexOperations => p.request_channel(Channel::Operations),
             ApexDispatch => p.dispatch_menu(),

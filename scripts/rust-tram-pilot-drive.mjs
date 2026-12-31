@@ -55,6 +55,7 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
  const scan=lookout(track,working?.clearance);
  const rails=working&&railLookout(track);
  let lastNotice=s.police.runtime?.last_notice?.sequence??0;
+ let requested=false;
  const incidents=[];
  // The forward lookout deliberately ignores traffic behind the cab. Retain
  // independent evidence of vehicles alongside all three sections, including
@@ -1178,11 +1179,32 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
            const runtime=s.trams.runtime;
            trace('queue',{time:s.progress.clock,front,name,released,
              drivers:queueDrivers(runtime,drivers,queued),clearance:runtime.rail_clearance?.request,
+             obstruction:runtime.obstruction??undefined,assistance:runtime.trip?.assistance,
              probes:stationaryProbes(s,working.network,a.parts[1],id)});
          }
          if(released)queued.length=0;
        }
        if(still===25)await capture('waiting-'+i);
+       // Explicit drill only. Use the actual desk and wait for the real
+       // radio connection. The no-progress deadline remains in force.
+       if(working?.reportObstruction && !requested && a.speed===0 &&
+          s.trams.runtime.obstruction?.stage==='available' && panel().radio.channel==='Idle'){
+         requested=true;
+         trace('report',{time:s.progress.clock,obstruction:s.trams.runtime.obstruction});
+         s=await shot('dispatch-offer','eye',-.83,-.23);
+         if(panel().terminal!==2)await click('ApexDispatch');
+         await advance({},6);
+         await click('ApexTraffic');
+         assert.equal(panel().radio.channel,'Traffic');
+         await advance({},135);
+         assert(panel().radio.connected);
+         s=await shot('dispatch-call',null);
+         await capture('dispatch-response');
+         const r=s.trams.runtime;
+         trace('dispatch',{time:s.progress.clock,obstruction:r.obstruction,assistance:r.trip.assistance});
+         holds?.add(sample,s.progress.clock);
+         continue;
+       }
        const stalled=checkProgress(s.progress.clock,front,a.speed);
        if(stalled){
          trace('blocked',{...sample,reason:stalled,traffic_holds:holds?.summary()});

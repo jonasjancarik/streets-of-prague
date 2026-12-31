@@ -83,11 +83,17 @@ Další pokus z Řep (`1798665766112-19420`) skončil po 18 zastaveních před N
 
 Při křížení trati teď [řidiči porovnávají své trasy](../rust/crates/sop-core/src/traffic/rail_crossing/entry.rs). Ve volném prostoru za kolejemi se musí vejít celý vůz. Při střetu dvou zamýšlených jízd má přednost ten, kdo už nemůže bezpečně zastavit. Potom rozhoduje doba čekání na volný průjezd a při shodě číslo vozidla. Kdo čeká na červenou nebo má cestu zablokovanou, přestane si průjezd nárokovat.
 
+### Hlášení překážky dispečerovi
+
+Při službě na devítce zastavit před havarovaným autem a nechat zavřené dveře. Když stejný vůz s řidičem alespoň minutu stojí v dráze tramvaje, na panelu se objeví výzva. V nabídce DORIS zvolit **Dopravní dispečer** a počkat na spojení. Dokud je překážka na místě, běží odpočet 45 s. Odtah proběhne během krátkého zatmavení. Při odjezdu auta zásah odpadá. Před rozjezdem znovu zkontrolovat trať a návěstidlo.
+
+Hra takto pomáhá jen při službě bez incidentu a mimo prostor zastávky. Čekání v běžné koloně, na chodce nebo na červenou pokračuje podle situace v ulici. Souhrn služby rozliší přijatá hlášení, skutečné odtahy a omluvené sekundy. Časy s hvězdičkou zůstávají skutečné. Omluva zmírní hodnocení zpoždění, jen dokud ho řidič nedožene. Předčasné odjezdy a jiné přestupky se hodnotí dál.
+
 ### Měření dalších jízd
 
 Při nové zkoušce celé služby se v `duty.json` nebo `incomplete.json` uloží otisk hry `binary_sha256` a přehled `traffic_holds`. Počítá se každý interval, v němž tramvaj jede nejvýše 0,6 m/s a provoz ji omezuje na nejvýše 0,6 m/s nebo má nařízené čekání na průjezd. Měří se herní čas mezi rozhodnutími řidiče mimo posledních 9 m před zastavením. Měření nezahrnuje výměnu cestujících ani vyčkávání na jízdní řád. Zahrnuje i krátké pauzy a právě probíhající blokaci. Dřívější odhad ze vzorků proto není přímo srovnatelný.
 
-Při opakování porovnat tři jízdy v každém směru se stejným otiskem hry, včetně noční jízdy za deště. Uvést i nedokončené pokusy, součet sekund `total_s`, nejdelší čekání `longest_s` a následující zastávku `before`. Při ověřování průjezdnosti nevyužívat zásah dispečera.
+Při opakování porovnat tři jízdy v každém směru se stejným otiskem hry, včetně noční jízdy za deště. Uvést i nedokončené pokusy, součet sekund `total_s`, nejdelší čekání `longest_s` a následující zastávku `before`. Jakékoli přijaté hlášení, odtah nebo omluvené čekání vylučuje jízdu z úspěšné série. Zkouška dispečinku s `--report-obstruction` patří mimo sérii.
 
 [Kontrola série](../scripts/rust-tram-series.mjs) čte celý úsek místních záznamů mezi dvěma zadanými jízdami včetně obou krajních. Porovnává otisk hry, název datové banky a otisk jízdního řádu. V každém směru lze zvolit 08:05, 16:30 (`--afternoon`) a 22:30 za deště (`--wet-night`). [Postup měření](rust-tram-driving.md#full-working-test) popisuje i kontrolu příjezdu na konečnou.
 

@@ -3,13 +3,13 @@
 use super::*;
 #[path = "native_tram_crossing_tests.rs"]
 mod crossings;
-struct Flat;
+pub(super) struct Flat;
 impl sop_core::play::Ground for Flat{
     fn height(&self,_:f64,_:f64)->f64{0.}
     fn solid(&self,_:f64,_:f64)->bool{false}
     fn ready_region(&self,_:[[f64;2];2])->bool{true}
 }
-struct Empty;
+pub(super) struct Empty;
 impl Scene for Empty{
     fn seen(&self,_:[f64;2])->bool{true}
     fn near(&self,_:[f64;2],_:f64,_:&mut dyn FnMut(sop_core::traffic::Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{Ok(())}
@@ -19,14 +19,21 @@ impl Scene for Empty{
 fn actual_line9_t15_takeover_uses_open_track_same_three_parts_and_rolling_exit(){
     std::thread::Builder::new().name("actual-tram-driver-1MiB".into()).stack_size(1024*1024).spawn(actual_driver).unwrap().join().unwrap();
 }
-fn actual_driver(){
-    let Some(bank)=std::env::var_os("SOP_NATIVE_TRAM_BANK")else{eprintln!("actual tram driver carrier requires SOP_NATIVE_TRAM_BANK");return;};
+pub(super) fn actual_bank() -> Option<(GraphBudget, Arc<PreparedService>, Arc<PreparedTrams>)> {
+    let bank = std::env::var_os("SOP_NATIVE_TRAM_BANK")?;
     let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let root=public.join("data/praha_now");let budget=GraphBudget::new(Default::default());
     let index=Arc::new(sop_world::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
     let bytes=std::fs::read(root.join("lines.json")).unwrap();let document=sop_world::timetables::parse_trams(&bytes,Default::default()).unwrap();
     let prepared=PreparedService::prepare_all(index,&document,&bytes,&budget,&||false).unwrap();
     let models=Arc::new(PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap());
+    Some((budget, prepared, models))
+}
+fn actual_driver(){
+    let Some((budget, prepared, models)) = actual_bank() else {
+        eprintln!("actual tram driver carrier requires SOP_NATIVE_TRAM_BANK");
+        return;
+    };
     let mut clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;let mut random=sop_core::random::SessionRandom::default();
     for direction in [sop_core::trams::line9::Direction::ToSpojovaci,sop_core::trams::line9::Direction::ToRepy] {
         let dep=sop_core::trams::line9::Departure{direction,minute:485};

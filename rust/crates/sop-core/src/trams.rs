@@ -551,6 +551,12 @@ impl Service {
             .filter(|d| d.duty.is_none())
             .map_or_else(|| self.line_for(v).at(s), |d| d.route.at(s))
     }
+    /// Predict the actual leading section on the selected track. At a
+    /// bend its centre and heading come from the chord between bogies.
+    pub fn leading_section(&self, v: &Actor, distance: f64) -> Part {
+        section_at(v.station + STEP + distance, |s| self.path_at(v, s))
+    }
+
     pub fn driven(&self, id: TramId) -> bool {
         self.actor(id).is_some_and(|v| v.manual.is_some())
     }
@@ -1186,6 +1192,15 @@ impl Service {
 fn next_halt_on(line: &Line, v: &mut Actor) {
     v.halt = (line.before(line.wrap(v.station + HALF), true) + 1) % line.halts.len();
 }
+fn section_at(s: f64, path: impl Fn(f64) -> Part) -> Part {
+    let a = path(s - BOGIE);
+    let b = path(s + BOGIE);
+    Part {
+        x: (a.x + b.x) / 2.,
+        y: (a.y + b.y) / 2.,
+        angle: (b.y - a.y).atan2(b.x - a.x),
+    }
+}
 fn place_on(line: &Line, v: &mut Actor) {
     let path = |s| {
         v.manual
@@ -1193,16 +1208,7 @@ fn place_on(line: &Line, v: &mut Actor) {
             .filter(|d| d.duty.is_none())
             .map_or_else(|| line.at(s), |d| d.route.at(s))
     };
-    let parts = std::array::from_fn(|n| {
-        let o = (n as f64 - 1.) * STEP;
-        let a = path(v.station + o - BOGIE);
-        let b = path(v.station + o + BOGIE);
-        Part {
-            x: (a.x + b.x) / 2.,
-            y: (a.y + b.y) / 2.,
-            angle: (b.y - a.y).atan2(b.x - a.x),
-        }
-    });
+    let parts = std::array::from_fn(|n| section_at(v.station + (n as f64 - 1.) * STEP, path));
     v.parts = parts;
     v.moved = true;
 }

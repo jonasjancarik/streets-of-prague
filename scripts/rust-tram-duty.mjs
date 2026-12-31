@@ -171,6 +171,9 @@ const replay=process.argv.find(a=>a.startsWith('--replay='));
 const pair=process.argv.includes('--compare');
 if(pair)assert(!record&&!headless&&!replay,'--compare starts both processes itself');
 const parity=!!(record||replay||pair);
+const reportObstruction=process.argv.includes('--report-obstruction');
+assert(!reportObstruction || card&&!parity&&!early&&!miss&&!deskOnly&&!menuCheck,
+  '--report-obstruction needs a separate line 9 working');
 const witness=process.argv.find(a=>a.startsWith('--witness='));
 if(witness)assert(parity&&/^--witness=\d{1,8}$/.test(witness),'--witness=NUMBER needs a record or replay');
 const observeOnly=headless||parity;
@@ -181,9 +184,9 @@ if(observeOnly){
  if(replay)assert(/^--replay=\d{13}-\d+$/.test(replay),'replay needs the id of a recorded run');
  if(parity)assert(graphics&&graphics!=='--graphics=auto','fix the graphics preset for both sides of the comparison');
 }
-const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--live-pilot','--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--afternoon','--next-stop','--pilot','--route','--desk'].includes(a));
+const argsOnly=process.argv.slice(2).filter(a=>a!==replay&&a!==witness&&a!==probe&&a!==graphics&&a!==stills&&a!==card&&a!==prior&&!['--live-pilot','--headless','--record','--compare','--city','--early','--miss','--again','--summer-light','--hd','--decisions','--clean','--wet-night','--afternoon','--report-obstruction','--next-stop','--pilot','--route','--desk'].includes(a));
 const [bank,seed,bin]=card?[argsOnly[0],null,argsOnly[1]]:argsOnly;
-if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--live-pilot|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--afternoon|--summer-light] [--stills=cab,over-seat,...]');
+if(!bank||!seed&&!card)throw Error('Usage: node scripts/rust-tram-duty.mjs BANK (FOOT_SAVE | --line9=out|back) [EXE] [--city] [--headless] [--compare|--record|--replay=RUN_ID] [--witness=NUMBER] [--early|--miss|--menu-check=live|unavailable] [--again] [--next-stop|--pilot|--route|--live-pilot|--desk] [--hd] [--graphics=auto|medium|high|ultra] [--decisions] [--clean] [--wet-night|--afternoon|--summer-light] [--report-obstruction] [--stills=cab,over-seat,...]');
 const sourceSlot=seed?Buffer.from(basename(seed).slice(3,-5),'hex').toString().replace(/^save:/,''):null;
 const slot=sourceSlot==='auto'?'hand:'+JSON.parse(readFileSync(seed)).at:sourceSlot;
 assert(card||/^hand:\d+$/.test(slot));
@@ -219,7 +222,7 @@ if(card){
  // start coordinates, test time, traffic placement or actor injection.
  if(prior)copyFileSync(prior.slice('--prior='.length),dest);
  const line=network.find(l=>l.ref==='9');
- working={...schedule(line,direction),miss,network,afternoon};
+ working={...schedule(line,direction),miss,network,afternoon,reportObstruction};
  ({stops}=working);
  limits=line.speed;
  track=line.pts;
@@ -261,7 +264,7 @@ if(!lease){
   lease=await checkIn('bench',pair?'Compare native and headless line 9 to '+stops.at(-1)[1]:menuCheck?'Native 15T real time menu '+menuCheck:card&&deskOnly?'Native 15T controls from the duty roster':card?(headless?'Headless ':'Native ')+'line 9 menu to '+stops.at(-1)[1]:routeOnly?'Native line 9 Anděl – Národní třída':'Native line 9 service and 15T cab');
   await lease.take();
 }
-let child,done,timer,unchanged,report,readClock,log='',connected=false,failedLog=false;
+let child,done,timer,unchanged,report,readClock,assistance,log='',connected=false,failedLog=false;
 const holds=card&&!early&&!miss&&!deskOnly&&!menuCheck?trafficHolds():null;
 const executable=resolve(bin??join(root,'.night/sop-native.exe'));
 let binary_sha256;
@@ -381,7 +384,8 @@ try{
  // deferred. Neither retry a game command nor extend the idle timeout.
  let stalledAt=0,lastWrite=0;
  const onReply=s=>{
-  audit?.receipt(s);
+   audit?.receipt(s);
+   assistance=s.trams?.runtime?.trip?.assistance??assistance;
    if(s.batch?.completed || !['ground','preparing'].includes(s.batch?.reason)){stalledAt=0;return;}
    const now=Date.now();
    if(!stalledAt)stalledAt=now;
@@ -401,6 +405,7 @@ try{
      prefix:p?.held_source_prefix,floor:p?.person_floor,vehicle_support:p?.finite_vehicle_support,
      support:p?.support_unready,ready:p?.r2_ready,
      fixtures:{bench:p?.bench_wait,bin:p?.bin_support_wait,lamp:p?.lamp_posts_wait,
+       lamp_error:s.street_lamps?.posts?.error,lamp_source:s.street_lamps?.source_error,
        sign:p?.traffic_sign_posts_wait,wire:p?.wire_poles_wait}
    };
    writeFileSync(join(out,'readiness.json'),JSON.stringify(witness,null,2)+'\n');
@@ -429,7 +434,7 @@ try{
  if(compact&&!card)console.warn('Low space, retaining key frames and the last checkpoint. Pass --stills=... to select frames.');
  async function shot(label,view,yaw=0,pitch=0,frames=1,settle=12){
    console.log(label);
-   const keep=card ? /^(blocked|no-release|interlock)-/.test(label) || (retain?.has(label)??
+   const keep=card ? /^(blocked|no-release|interlock|dispatch)-/.test(label) || (retain?.has(label)??
      /^(cab|origin-exterior|origin-overhead|bridge|stop-(7|8|14|19|29|30|37)|finished)$/.test(label)) : retain ? retain.has(label) : !compact ||
      /^(cab|over-shoulder|beside-seat|right-grab|unused-release|warning|door-switches|instruments|handover|stop-\d+|andel-exterior|andel-overhead|bridge|first-saloon|eight-channels|driver-mirror|platform-mirror)$/.test(label);
    const target=(suffix='')=>join(out,(keep ? label+suffix : 'checkpoint')+'.png');
@@ -441,7 +446,7 @@ try{
    if(observeOnly){
      for(let frame=1;frame<frames;frame++)await step({},1);
      const s=validateReadinessFaults(await call({op:'status'}));
-     if(/^(blocked|no-release|interlock)-/.test(label))
+     if(/^(blocked|no-release|interlock|dispatch)-/.test(label))
        writeFileSync(join(out,label+'.json'),JSON.stringify(s));
      return s;
    }
@@ -580,7 +585,7 @@ try{
    if(loaded)assert.equal(sha256,loaded.lines_sha256,'tram timetable changed during service');
    writeFileSync(join(out,'duty.json'),JSON.stringify({
      bank:basename(resolve(bank)),lines_sha256:sha256,binary_sha256,pilot_sha256,traffic_holds:holds?.summary(),
-     prior_slot:!!prior,auto_unchanged:true,...report
+     prior_slot:!!prior,auto_unchanged:true,dispatch_drill:reportObstruction,...report
    },null,2)+'\n');
  }
 }catch(error){
@@ -589,7 +594,7 @@ try{
    // outside the completed duty and paired comparison files.
    try{
      const failure=String(error.message).split('\n')[0].slice(0,240);
-     const timing={incomplete:true,direction,wetNight,afternoon,failure,driving:readClock(),
+     const timing={incomplete:true,direction,wetNight,afternoon,failure,assistance,dispatch_drill:reportObstruction,driving:readClock(),
        ...loaded,binary_sha256,pilot_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
      if(roadObjects.length && (/preflight|physics/i.test(failure) ||

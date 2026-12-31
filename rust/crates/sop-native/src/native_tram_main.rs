@@ -141,6 +141,7 @@ pub struct State {
     pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
     pub(super) debrief: crate::native_line9::Debrief,
+    pub(super) obstruction: native_tram_service::blockage::Dispatch,
     hint: crate::native_tram_labels::Hint,
     sampled: Option<BoardFrame>,
     frame: Option<TransitFrame>,
@@ -175,6 +176,7 @@ impl Default for State {
             exit:None,takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
             debrief:Default::default(),
+            obstruction:Default::default(),
             hint:Default::default(),
             sampled: None,
             frame: None,
@@ -232,6 +234,7 @@ impl State {
         }
     }
     pub fn publish_candidate(&mut self, candidate: Option<Candidate>) {
+        self.obstruction=Default::default();
         self.debrief=Default::default();
         let (owner, staging) = match candidate {
             Some(c) => {
@@ -245,6 +248,7 @@ impl State {
         drop(staging);
     }
     pub fn replace_scene(&mut self, epoch: u32) {
+        self.obstruction=Default::default();
         self.debrief=Default::default();
         self.wait_scale = 1.;
         self.waiting_for_tram = false;
@@ -483,6 +487,10 @@ impl State {
                         let _=write!(self.rows[3],"{} {}    {}",hud.text("DOOR","DVEŘE"),run.held.trailing_zeros()+1,hud.text("X RETRY","X OPAKOVAT"));
                     } else if run.obstructed != 0 {
                         let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
+                    } else if v.speed <= 0.1 && !d.doors && !d.locked && run.warning <= 0.
+                        && run.caution == 0 && run.closing <= 0.
+                        && self.obstruction.hint(&mut self.rows[3], v.id, cs) {
+                        // Safety warnings above have priority over dispatch.
                     } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
                         else if v.speed == 0. && gap.abs() <= 9. && run.exchanged {hud.text("W DEPART   X REOPEN   E HAND OVER","W ODJET   X OTEVŘÍT   E PŘEDAT")}
                         else if d.t15.is_some_and(|c|c.panel.point_cooldown_s>0.) {hud.text("POINTS I   COOLING","VÝHYBKA I   OCHRANA")}
@@ -685,6 +693,7 @@ impl State {
             let mut runtime = if brief { owner.command_status(true) } else { owner.status() };
             runtime["wait_scale"] = self.wait_scale.into();
             runtime["result_page"] = self.debrief.page().into();
+            runtime["obstruction"] = self.obstruction.status();
             runtime
         }).into();
         status

@@ -36,13 +36,17 @@ export function summary(id,result,events=[]){
   const incidents=result.incidents??(events.length?events.filter(e=>e.kind==='notice').length:undefined);
   const overspeed_s=result.overspeed_s??end?.overspeed??last?.duty?.overspeed_s;
   const peak=Math.max(0,...(result.calls??stops).map(c=>c.aboard??c.load?.aboard??0));
+  // A faultless player can still have needed dispatch. Only explicit
+  // zeroes qualify a run. Historic logs retain their measured timings.
+  const {reports,tows,waiting_s:excused_s}=result.assistance??{};
   const ok=!result.incomplete && result.phase==='complete' && result.line===9 &&
+    !result.dispatch_drill && reports===0 && tows===0 && excused_s===0 &&
     result.auto_unchanged===true && served===38 && missed===0 && incidents===0 && overspeed_s===0 &&
     result.calls?.length===38 && result.calls.every((c,i)=>c.halt===i+(direction==='back'?38:0) && c.served && !c.missed) &&
     Number.isInteger(arrival_s) && arrival_s===result.last_delta_s &&
     Number.isFinite(h?.total_s) && Number.isFinite(h.longest_s) && h.total_s>=h.longest_s && h.longest_s>=0;
   return {id,binary,pilot,lines,bank,direction,minute,night,served,missed,incidents,overspeed_s,peak,
-    arrival_s,held_s:h?.total_s,longest_s:h?.longest_s,before:h?.before,ok};
+    arrival_s,held_s:h?.total_s,longest_s:h?.longest_s,before:h?.before,reports,tows,excused_s,ok};
 }
 
 export function passed(rows){

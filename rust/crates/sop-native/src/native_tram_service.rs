@@ -12,6 +12,8 @@ use sop_core::{
 };
 use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
 use std::{mem::size_of, sync::Arc};
+#[path="native_tram_blockage.rs"]
+pub(crate) mod blockage;
 #[path="native_tram_passengers.rs"]
 mod passengers;
 #[cfg(all(test,feature="rapier-physics"))]

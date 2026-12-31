@@ -6378,6 +6378,7 @@ impl App {
             #[cfg(not(feature="rapier-physics"))]
             let physical=None;
             let mut original_retirement=None;
+            let mut dispatch_receipt = None;
             let on_city_life=|life:&native_traffic::CityLife,random:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut native_traffic::NativeTraffic,bridge:&mut native_motion_bridge::NativeMotionBridge|{
                     {
                         let mut parking=life_parking.borrow_mut();
@@ -6386,7 +6387,13 @@ impl App {
                         let mut life_offscreen=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius;
                         let result=native_loose_life::run(life,stream.index(),&stream.cache,self.scene_epoch,physical,&life_physics,&bodies,actual,motion,bridge,
                             parking.live.as_deref_mut(),self.shared_bikes.as_deref_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
-                            |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
+                            |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original,
+                            native_tram_service::blockage::Check {
+                                owner: self.tram_service.owner.as_ref(),
+                                dispatch: &mut self.tram_service.obstruction,
+                                now: self.progress.clock.t,
+                                receipt: &mut dispatch_receipt,
+                            })
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
                         if let Some(proof)=result{original_retirement=Some(proof);return Ok(false);}
                     }
@@ -6448,6 +6455,9 @@ impl App {
                 };
                 bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,Some(&mut refill),&mut retired,&mut pavement)
             }else{bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,None,&mut retired,&mut pavement)}.map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
+            if let Some(receipt) = dispatch_receipt && let Some(owner) = self.tram_service.owner.as_mut() {
+                receipt.apply(owner);
+            }
             let original_boundary=original_retirement.is_some();
             if let Some((proof,removal))=original_retirement{
                 match bodies.base.source_original_retirement_current(u64::from(self.scene_epoch),&proof){
@@ -8380,7 +8390,7 @@ impl App {
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
-            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean || metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64()).max(self.tram_service.obstruction.fade(self.progress.clock.t))})?.with_overlays(if clean || metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 target,
                 OutputAttachment {
@@ -15141,7 +15151,7 @@ impl App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()).max(self.tram_service.obstruction.fade(self.progress.clock.t)))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(if metro_joins {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

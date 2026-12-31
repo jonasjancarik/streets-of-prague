@@ -488,8 +488,9 @@ Pass the first and last directory names from `docs/evidence/tram-duty`.
 The comparison includes every run in between. Keep short probes outside
 that range. It fails on an unfinished or repeated record, a different
 binary, driver scripts, bank name or timetable, an incident, overspeed
-or a missed stop. Older runs without a driver digest can be displayed
-but cannot certify a series.
+or a missed stop. A dispatch drill or any reports, tows or excused time
+also fail the series. Older runs without explicit assistance counts or a
+driver digest can be displayed but cannot certify a series.
 It requires three clean workings each way, including day and night in
 both directions. The table shows peak occupancy and terminal arrival
 relative to schedule in seconds. If handover fails after service at the
@@ -503,6 +504,26 @@ restriction of at most 0.6 m/s or an explicit wait for traffic. The last
 reports (`duty.json` and `incomplete.json`) include the executable
 and timetable hashes, `pilot_sha256` for the control scripts, and
 `traffic_holds` with the longest delay and the following stop.
+
+When the cab offers help, select **DORIS → Traffic dispatch** and wait
+for the radio connection. A stationary, occupied crash car must physically
+overlap the next 16 m of the leading section's path on the same level.
+The tram must have stopped with the doors secured, over 10 m short of
+the next stop, without a recorded incident. The offer appears after 60 s.
+Dispatch watches that same vehicle for another 45 s after connecting.
+Movement cancels the tow. A short fade covers removal by the ordinary
+scene and vehicle retirement code. The driver still checks the track and
+signals and starts the tram.
+
+The summary separates accepted calls, completed tows and seconds of
+verified waiting. Times marked with an asterisk keep the actual timetable
+deltas. The punctuality score discounts only the remaining delay, capped
+at each departure by the lateness still outstanding. It never excuses an
+early departure. For a separate cab drill add `--report-obstruction` to
+a full working. This tries the first available call via the desk buttons.
+It does not create an accident or change the no-progress deadline.
+A drill can finish without ever getting an offer. Check `assistance`
+in the result and the `report` and `dispatch` events in `pilot.jsonl`.
 
 Both `--menu-check` runs use ordinary menu actions and the real clock
 with `--mute` and a private test port. They omit `--scripted`. The live

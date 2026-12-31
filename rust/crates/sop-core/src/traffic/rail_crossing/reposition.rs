@@ -38,6 +38,16 @@ fn separation(a: Corridor, b: Corridor) -> f64 {
 }
 
 impl Corridor {
+    /// Physical overlap with a full-width tram section, without the
+    /// safety margin used to stop a driver before entering the tracks.
+    pub fn fouls_section(self, part: crate::trams::Part) -> bool {
+        let (s, c) = part.angle.sin_cos();
+        separation(self, Self {
+            x: part.x, y: part.y, c, s, half: crate::trams::SECTION * 0.5,
+            width: 1.25, ..self
+        }) < 0.
+    }
+
     // Separating axes of the vehicle and a finite rail segment. The
     // normal to the rail matters when it passes an oblique corner.
     fn rail_gap(self, a: [f64; 2], b: [f64; 2]) -> f64 {

@@ -12,6 +12,7 @@ function run(i,change={}){
     departure:{direction:first?'to_repy':'to_spojovaci',minute:[485,990,1350][Math.floor(i/2)]},
     calls:Array.from({length:38},(_,k)=>({halt:first+k,served:true,missed:false,arrival_s:12})),
     served:38,missed:0,incidents:0,overspeed_s:0,last_delta_s:12,
+    assistance:{reports:0,tows:0,waiting_s:0},
     traffic_holds:{total_s:43.1,longest_s:24,before:'Anděl'},...change,
   });
 }
@@ -23,12 +24,22 @@ test('require independent completed trips both ways by day and night on one buil
   assert(!passed([...rows.slice(0,5),run(5,{pilot_sha256:'changed'})]));
   for(const change of [{binary_sha256:'other'},{lines_sha256:'old'},{bank:'elsewhere'},
     {calls:[]},{last_delta_s:10},{incidents:1},{missed:1},{overspeed_s:0.01},{traffic_holds:null},
-    {daylight:true},{auto_unchanged:false},{incomplete:true}]){
+    {daylight:true},{auto_unchanged:false},{incomplete:true},{dispatch_drill:true}]){
     assert(!passed([...rows.slice(0,5),run(5,change)]));
   }
   assert(!passed(rows.slice(1)));
   assert(!passed([...rows,rows[0]]));
   assert(!passed([...rows.slice(0,5),run(6)]));
+});
+test('reported obstructions always disqualify an otherwise complete duty',()=>{
+  const rows=Array.from({length:5},(_,i)=>run(i));
+  for (const assistance of [undefined,{}, {reports:1,tows:0,waiting_s:61},
+    {reports:1,tows:1,waiting_s:106}, {reports:0,tows:1,waiting_s:0}, {reports:0,tows:0,waiting_s:1}]){
+    const r=run(5,{assistance});
+    assert(!passed([...rows,r]));
+    assert.deepEqual([r.reports,r.tows,r.excused_s,r.arrival_s],
+      [assistance?.reports,assistance?.tows,assistance?.waiting_s,12]);
+  }
 });
 test('a failed handover keeps the delay evidence without using the previous departure as arrival',()=>{
   const r=summary('blocked',{incomplete:true,direction:'back',wetNight:false,
