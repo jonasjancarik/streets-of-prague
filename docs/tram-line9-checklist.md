@@ -218,6 +218,21 @@ Ve všech šesti jízdách běžela stejná verze hry `533a40294d88` a řízení
 
 Z Řep v noci vystoupil na Spojovací poslední ze 49 cestujících. Příjezd byl 21 s před plánem. Ranní tramvaj z Řep projela Kotlářkou po dlouhém čekání na auto. Před Biskupcovou se za jízdy zastavila příprava fyziky pouličních lamp. Tato chyba se počítá jako nedokončená služba. V ostatních čtyřech případech zůstalo v cestě vozidlo. U Panské to byly taxíky po nárazu, ve Vodičkově svoz v otočce, na Senovážném náměstí autobus AE a na Makovského malé auto po nehodě.
 
+### Třetí série na jednom sestavení
+
+Šest jízd se shodnou hrou `b2d4fc8a0f67`, řízením `083fa6736a84` a mapou `7a03cd482`. Všech šest bez vynechané zastávky, překročení rychlosti a zásahu dispečera do okamžiku ukončení. Jen první dosáhla konečné a po předání vozu měla zpoždění při příjezdu 92 s.
+
+| Záznam | Odjezd | Obslouženo | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Incidenty | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 3648 | Spojovací 08:05 | 38/38 | 336,6 | 148,6 | Jindřišská | 0 | 22 |
+| 3520 | Řepy 08:05 | 18/38 | 320,0 | 151,4 | Národní divadlo | 0 | 17 |
+| 6344 | Spojovací 22:30, déšť | 20/38 | 171,4 | 149,6 | Újezd | 1 | 16 |
+| 29320 | Řepy 22:30, déšť | 18/38 | 174,6 | 174,6 | Národní divadlo | 0 | 13 |
+| 17736 | Spojovací 16:30 | 12/38 | 150,2 | 149,6 | Viktoria Žižkov | 0 | 15 |
+| 27368 | Řepy 16:30 | 18/38 | 149,8 | 149,8 | Národní divadlo | 0 | 21 |
+
+Čtyři spoje zastavilo vozidlo u mostu Legií. Na levém břehu odbočoval svozový vůz z Vítězné do úzké ulice a dodávka z Janáčkova nábřeží po odbočení mířila zpět do křižovatky. Na pravém břehu narazil taxík při vjezdu na most. SUV při odbočování z mostu zůstalo v cestě tramvaji. Incident při noční jízdě ze Spojovací nastal už dřív, když se v Jungmannově zařadilo malé auto před tramvaj. U Sladkovského náměstí čekal taxík na odbočení za dvěma vozy v cílové ulici. Kontrola této série proto neprošla.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.

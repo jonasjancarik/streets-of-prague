@@ -1179,6 +1179,47 @@ car after 1,786 steps with 0.203 m minimum separation between oriented
 body rectangles. This is a fixed-car regression test. The moving
 queue still needs the full duty run.
 
+### Turns and bridge approaches on line 9
+
+At Motol the connector for bus 174 on Šafránecká turned back towards
+the junction just before the exit. The two tangents met about six
+metres beyond the end of the lane. The turn generator now checks the
+intersection from both ends. On a shallow movement it can use a cubic
+curve with short handles that keep every segment moving forward. On
+offset turns it can use more of the approach or exit, leaving room
+for the adjoining junction. Turning loops keep their own geometry.
+
+Run `cargo run --release -p sop-core --example junction_audit -- MAP`
+from `rust` with the directory containing the tiled map. This enumerates
+neighbouring directed edges before vehicle, access and routing decisions.
+On the Prague test map 14,595 tiles supplied 95,504 distinct lanes and
+155,608 possible connections, excluding immediate returns. Both trim
+settings had zero reversed end segments on forward chords. The regular
+trim still had 749 offset connections without a forward chord, the
+main-road trim 656. These sets overlap. The audit covers possible connections.
+A service uses only the ones selected for its vehicles.
+
+The physical replay at Motol hands control to the rigid body at five
+stations in dry and wet conditions. The Karmelitská minibus also tests
+centre continuity through the entire turn. A separate folded street
+keeps the early handoff check for an error inside a surveyed lane.
+
+On the approaches to most Legií, a van merging from Janáčkovo nábřeží and an SUV leaving
+for Masarykovo nábřeží test opposite ends of offset turns. For the
+collection truck on Vítězná the usable width between kerbs matters
+even on two-way streets. A sole legal exit is still available.
+
+At the eastern bank the road collision surface ended about 36 cm below
+the bridge deck at a rail. The clipped road and the deck now use the
+same approach profile, including the adjoining traffic lane where the
+deck is wide enough. A triangle test samples both rails and the quay
+below. When the rigid body first takes over a moving road vehicle, its
+vertical velocity follows the incoming road plane. Existing physical
+states retain their own velocity. At Sladkovského náměstí the refuse
+truck also has to restart uphill. The driver asks for more throttle
+to overcome gravity. Braking, reversing and the force limit still use
+the existing vehicle controls.
+
 ### Why a driver can still block a shared lane
 
 A car released after a collision keeps its driver unless that driver
@@ -1614,9 +1655,10 @@ tracks the driver checks the next two seconds of oncoming traffic,
 up to 18 m. A bend through a second set of points at Biskupcova
 needs enough space for the whole car beyond the next rail entry.
 Before entering the first track the driver also checks where a moving
-tram will meet the road connector. The check uses all three sections,
-including the time needed for the tail to pass, and looks up to 4.5 s
-or 18 m ahead. A stopped tram occupies only its current footprint.
+tram will meet the road connector. The check uses all three sections
+and follows the next 45 m of the tram route. The driver needs space
+beyond the entire crossing and time for the rear to leave the path of
+each approaching tram. A stopped tram occupies its current footprint.
 
 A driver can still stop too far forward when the exit fills during
 the approach. At Jungmannova a sedan waiting to turn onto Vodičkova
@@ -1764,14 +1806,15 @@ In the test the tram continues around the bend at 5 m/s or accelerates
 out of Hlavní nádraží. Before the change the projected bodies overlapped
 by 1.62 m in the dry, constant-speed case. With the new check the bus
 waits for all three sections and completes the turn. The minimum
-separation was 0.74 m dry and 0.47 m wet with both approaches.
+separation was 0.55 m dry and 0.57 m wet across the two approaches.
 
-One connector at the exit is shorter than two metres and its last
-tangent points back towards the junction. The rear reference of a long
-bus could stay on that bend with the steering target already behind
-the driver. The controller now compares the end of the next short link
-when the rear overhang still spans that end. The exit must face the
-right way and be closer laterally. Only the route reference advances.
+At the exit the bus can span both a connector shorter than two
+metres and the following short lane. The old final tangent pointed
+back towards the junction. Even with that fold removed, the driver
+could aim too far behind the front axle. The controller checks the
+actual exit while the rear overhang still spans it. The exit must
+face the right way and be closer laterally. Only the route reference
+advances.
 The driver looks across the short link on approach and keeps a full
 wheelbase of preview while straightening on a narrow two-way exit.
 
@@ -1884,6 +1927,37 @@ spacings in dry and wet conditions. Releasing priority when the nose
 entered the junction still led to contact in all seven initial dry
 cases. With priority through the turn both drivers cleared in all
 twenty runs, with more than three metres between their bodies.
+
+The native traffic snapshot supplies the same admission check for
+crossings, a left turn from a shared track and a bend that brings
+the side of the car into the tram's path. The check follows the road
+connector through the entire body length beyond the rails. It compares
+the expected entry and clearance times with all three tram sections
+and the next 45 m of the tram route. A stationary tram occupies its
+current sections only. The junction queue keeps its existing order,
+with vehicles already clearing the turn first, then the earliest
+ready request and finally the stable vehicle identity.
+
+Jungmannova tests a car turning onto Vodičkova across a tile seam.
+The inside of the car enters the swept path even where the centre
+stays outside. The taxi on Národní tests the opposite situation.
+The tram rounds a curve from Spálená before its current heading would
+intersect the taxi. Both drivers have to wait and finish their turns.
+At Biskupcova the driver approaching on the bend waits 4.8 s for the
+near tram and 10.7 s for one 22 m further back. With 30 m more room
+the car passes without stopping. The minimum separation is 0.83 m.
+A separate test starting closer to the first rail also permits the
+intermediate approach.
+
+At Národní divadlo the turn from Masarykovo nábřeží crosses about
+19 m of points before reaching most Legií. The old queue check
+required a nearly straight path for a crossing longer than 17 m.
+In `1798712383976-20344` two sedans overturned at the blocked turn.
+The replay keeps a vehicle at the far exit for 15 s, then opens it.
+The refuse truck and both sedans wait before the rails and complete
+the turn without damage at three physics handoff points on dry and
+wet roads. It tests admission and departure, independent of the
+cause of the original rollovers.
 
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between
