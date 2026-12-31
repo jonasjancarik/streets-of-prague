@@ -126,6 +126,18 @@ fn update_beside_tram(
     random: &mut dyn FnMut() -> f64,
     tram: Option<&TestTram>,
 ) {
+    update_beside_tram_and_lights(traffic, graph, physical, world, random, tram, None);
+}
+
+fn update_beside_tram_and_lights(
+    traffic: &mut Traffic,
+    graph: &DriveGraph,
+    physical: Option<sop_core::city_identity::CityActorId>,
+    world: &impl Ground,
+    random: &mut dyn FnMut() -> f64,
+    tram: Option<&TestTram>,
+    signals: Option<(&sop_core::signals::Catalogue, f64)>,
+) {
     use sop_core::traffic::rail_crossing::passage;
     let mut near = |_, _, buffer: &mut ObstacleBuffer| {
         if let Some(t) = tram {
@@ -136,19 +148,27 @@ fn update_beside_tram(
         }
         Ok(())
     };
+    let mut light = |route: &sop_core::routing::Route, front, speed, reckless| {
+        let (source, time) = signals.unwrap();
+        source.ahead(graph, route, front, speed, time, reckless)
+    };
     let mut source = ControllerInputs {
         near: &mut near,
         parked_cars: None,
         external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Street {
-            lights: None,
+            lights: if signals.is_some() { Some(&mut light) } else { None },
             rail_queue: &mut |a, light| {
                 let Some(t) = tram else { return Ok(None) };
                 passage::wait_at(a, light, world, &t.circles, t.course.as_slice(), |_, _, _| Ok(()))
             },
             rail_aim: &|a, at, tangent, right| {
-                sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                if a.route().head().raw().oneway || signals.is_none() {
+                    sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                } else {
+                    sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
+                }
             },
         },
     };
@@ -1547,11 +1567,69 @@ impl StreetDriver {
 }
 
 #[test]
+fn actual_narodni_divided_road_keeps_the_oncoming_tram_clear() {
+    for wet in [0., 1.] {
+        for takeover in [0, 60, 120, 180] {
+            narodni_red_light(takeover, wet);
+        }
+    }
+}
+
+fn narodni_red_light(takeover: usize, wet: f64) {
+    use sop_core::{network::Polyline, traffic::SpawnKind, vehicle::RoadConditions};
+    let mut draws = [0.35, 0.75].into_iter();
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        spawn_on_street(TileId(54, 61), "1265637966>1014525982>0",
+            SpawnKind::Explicit("suv".into()), &mut || draws.next().unwrap_or(0.5), true);
+    let world = world.as_ref();
+    let data = ready(bus_files().read("signals.json")).unwrap();
+    let signals = sop_world::signals::Source::decode(
+        scene.map.clone(), &data, graph.budget(),
+    ).unwrap();
+    // Eastbound 15T passing the actual red signal queue. Before
+    // splitting both directions the SUV's nose at x=-3731.15
+    // protruded into its path by 8.5 cm.
+    let track = Polyline::new(vec![
+        [-3842.43330, 2415.55958], [-3774.66, 2418.33], [-3745.63, 2419.33],
+        [-3740.60, 2419.32], [-3731.30, 2419.87], [-3682.54628, 2421.36445],
+    ]).unwrap();
+    let road = RoadConditions { wet, ..Default::default() };
+    let mut held = 0;
+    let mut closest = f64::INFINITY;
+    for frame in 0..2100 {
+        let t = frame as f64 * DT;
+        let tram = TestTram::along(&track, 54.8 + t * 3.5, 3.5, None);
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= takeover).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        let lights = (signals.catalogue(), 341700. + t);
+        update_beside_tram_and_lights(&mut traffic, &graph, physical, world, &mut || 0.5, Some(&tram), Some(lights));
+        let c = &traffic.agents()[0].vehicle().car;
+        for section in tram.sections { closest = closest.min(gap_to_section(c, section)); }
+        assert_eq!(c.damage, 0.);
+        assert!(closest > 1., "handoff={takeover} wet={wet} t={t} gap={closest}");
+        if frame < 1260 {
+            assert!(c.x > -3721.8);
+            held += usize::from(c.speed() < 0.2 && c.x < -3720.5);
+        }
+        if c.x < -3746. {
+            assert!(held > 60);
+            return;
+        }
+    }
+    panic!("SUV did not leave on green, handoff={takeover} wet={wet}");
+}
+
+#[test]
 fn actual_narodni_divided_road_keeps_both_directions_apart() {
     // The survey for the eastbound lane of Národní crosses the queue
     // for the westbound light. Both MPVs used to meet bumper to bumper.
     for wet in [0., 1.] {
-        for start in [0.65, 0.83, 0.95] {
+        for start in [0.65, 0.73, 0.83, 0.95] {
             narodni_pair(start, 0, wet);
         }
         for takeover in [1, 40, 90, 165, 200] {
@@ -1567,30 +1645,35 @@ fn narodni_pair(start: f64, takeover: usize, wet: f64) {
         TileId(54, 61), "8810430>1014525982>0", SpawnKind::Explicit("mpv".into()),
         &mut || draws.next().unwrap_or(0.5),
     );
-    let world = pair.world.clone();
+    let tile = pair.world.clone();
+    let north = install_neighbour(&mut pair.scene, TileId(54, 62));
+    let world = &RoadTiles([&tile, &north]);
     let data = ready(bus_files().read("signals.json")).unwrap();
     let signals = sop_world::signals::Source::decode(
         pair.scene.map.clone(), &data, pair.graph.budget(),
     ).unwrap();
-    pair._roads.record_shared_lanes(world.as_ref());
+    pair._roads.record_shared_lanes(world);
     pair.add_driver("mpv", "1265637966>1014525982>0", start, 0.5);
     pair.assert_exits(["1014525982>1265637966>0", "1014525982>8810430>0"]);
-    let mut held = 0;
     let mut closest = f64::INFINITY;
     for frame in 0..1080 {
         let lights = (signals.catalogue(), 320161. + frame as f64 * DT);
-        let [one, two] = pair.drive_pair(world.as_ref(), wet, frame >= takeover, Some(lights));
+        let [one, two] = pair.drive_pair(world, wet, frame >= takeover, Some(lights));
         closest = closest.min(body_gap(one, two));
         assert_eq!((one.damage, two.damage), (0., 0.));
         assert!(closest > 1., "Národní start {start} handoff {takeover} wet {wet} gap {closest}");
-        // Stop at the same line while the signal is red. At t = 320171
-        // the westbound traffic can leave and cross onto the bridge.
+        // At t = 320171 the light releases the queue. The farthest
+        // start now reaches it just before green. Check the actual
+        // stop on the final red step as well as the entire approach.
         if frame < 600 {
-            assert!(two.x > -3731.5);
-            held += usize::from(two.speed() < 0.2 && two.x < -3730.);
+            assert!(two.x > -3721.8, "over the new stop line, start={start}, x={}", two.x);
+            if frame == 599 {
+                assert!(two.speed() < 0.1 && two.x < -3720.5,
+                    "red, start={start} handoff={takeover} wet={wet} x={} v={}", two.x, two.speed());
+            }
         }
         if one.x > -3719. && two.x < -3746. {
-            assert!(held > 20);
+            assert!(frame >= 600);
             return;
         }
     }

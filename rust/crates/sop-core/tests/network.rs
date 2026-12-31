@@ -15,6 +15,7 @@ fn the_divided_exit_waits_for_two_distinct_lanes_without_moving_the_stop_line() 
     let mut g = DriveGraph::default();
     let _roads = g.add_batch(vec![
         edge("approach", "a", "b", [[-30., -3.], [0., -3.]], false),
+        edge("return", "b", "a", [[0., 3.], [-30., 3.]], false),
         edge("east", "b", "c", [[0., 0.], [60., -7.5]], true),
     ]).unwrap();
     let a = g.get("approach").unwrap().clone();
@@ -27,6 +28,16 @@ fn the_divided_exit_waits_for_two_distinct_lanes_without_moving_the_stop_line() 
     assert_eq!(end, 23.);
     assert!((13. ..=14.).contains(&split));
     assert_eq!(b.path().pts()[0], [0., 0.]);
+    let from = g.get("west").unwrap().clone();
+    let exit = g.get("return").unwrap().clone();
+    let (end, next) = junction_stations(&from, &exit, false, 0.);
+    assert_eq!(next, 7.);
+    assert!((from.path().length() - end - split).abs() < 1e-8);
+    // A driver whose route starts in the last few metres cannot
+    // backtrack to an earlier stop line.
+    let inside = from.path().length() - 3.;
+    assert_eq!(junction_stations(&from, &exit, false, inside), (inside, 7.));
+    drop(from);
     drop(g.release(loaded).unwrap());
     assert_eq!(bounds(), (23., 7.));
     let mut elevated = west;

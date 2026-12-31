@@ -413,39 +413,59 @@ pub fn junction_trim(e: &DriveEdge, f: &DriveEdge, main: bool) -> f64 {
         .min(e.path().length / 3.)
         .min(f.path().length / 3.)
 }
-/// A divided street can be surveyed as two one-way roads sharing the
-/// same junction. Their centre lines can still overlap at the ordinary
-/// trim. Join the outgoing lane after the split, leaving the incoming
-/// stop line and the opposite approach in place.
+/// A divided street can be surveyed as two one-way roads sharing a
+/// junction. Join their through lanes where opposing bodies already
+/// fit side by side, on both entry and exit. On the divided approach
+/// the signal stop is clamped to the last usable point of the lane.
 pub fn junction_stations(
     from: &DriveEdge, to: &DriveEdge, main: bool, start: f64,
 ) -> (f64, f64) {
     let trim = junction_trim(from, to, main);
     let (end, next) = junction_extent(from.path(), to.path(), trim, start);
-    (end, split_exit(from, to, end, next).unwrap_or(next))
+    if from.raw().oneway == to.raw().oneway || from.raw().level != to.raw().level {
+        return (end, next);
+    }
+    if to.raw().oneway {
+        let split = split_station(to, from.path().at(end), next, false);
+        (end, split.unwrap_or(next))
+    } else {
+        let split = divided_approach_end(from, to, trim);
+        (split.filter(|&s| s >= start && s < end).unwrap_or(end), next)
+    }
 }
 
-fn split_exit(from: &DriveEdge, to: &DriveEdge, end: f64, trim: f64) -> Option<f64> {
+/// Last lane point before the two halves of a divided road converge.
+/// New vehicles also need enough room to stop before this point.
+pub(crate) fn divided_approach_end(
+    from: &DriveEdge, to: &DriveEdge, trim: f64,
+) -> Option<f64> {
+    if !from.raw().oneway || to.raw().oneway || from.raw().level != to.raw().level {
+        return None;
+    }
+    split_station(from, to.path().at(trim), trim, true)
+}
+
+fn split_station(edge: &DriveEdge, other: PathPoint, trim: f64, incoming: bool) -> Option<f64> {
     let single = |e: &DriveEdge| {
         let r = e.raw();
         r.oneway && r.lanes == Some(1.) && r.source_lane.as_ref().is_some_and(|s| s.levels.is_none())
             && !r.bridge && !r.tunnel && r.deck.is_none() && r.levels.is_none()
     };
-    if from.raw().oneway || !single(to) || to.twin().is_none() || from.raw().level != to.raw().level {
+    if !single(edge) || edge.twin().is_none() {
         return None;
     }
-    let twin = to.twin_edge()?;
-    if !single(&twin) || twin.raw().level != to.raw().level {
+    let twin = edge.twin_edge()?;
+    if !single(&twin) || twin.raw().level != edge.raw().level {
         return None;
     }
-    let a = from.path().at(end);
+    let station = |s: f64| if incoming { edge.path().length() - s } else { s };
     // Compare opposing tangents at equal distances from the split.
     // A bend, a staggered junction or a change of level is ambiguous.
     let room = |s: f64| {
-        let b = to.path().at(s);
-        let c = twin.path().at(twin.path().length() - s);
+        let b = edge.path().at(station(s));
+        let c = twin.path().at(if incoming { s } else { twin.path().length() - s });
         let (sy, sx) = b.ang.sin_cos();
-        if turn_of(a.ang, b.ang).abs() >= 0.6 || (b.ang - c.ang).cos() > -0.8 {
+        if turn_of(other.ang, b.ang).abs() >= 0.6 || (b.ang - c.ang).cos() > -0.8 {
             return None;
         }
         let (u, v) = (c.x - b.x, c.y - b.y);
@@ -454,20 +474,21 @@ fn split_exit(from: &DriveEdge, to: &DriveEdge, end: f64, trim: f64) -> Option<f
     };
     // Start only if even a single wide vehicle (2.55 m) would have
     // almost no clearance. Leave a full running lane before joining.
-    let limit = 18_f64.min(to.path().length().min(twin.path().length()) / 3.);
+    let limit = 18_f64.min(edge.path().length().min(twin.path().length()) / 3.);
     if trim >= limit || room(trim)? >= 2.7 { return None; }
     for i in 1..=18 {
         let s = trim + f64::from(i);
         if s > limit { break; }
         if room(s)? >= 3.2 {
-            let b = to.path().at(s);
+            let at = station(s);
+            let p = edge.path().at(at);
+            let (a, b) = if incoming { (p, other) } else { (other, p) };
             let forward = |h: f64| (b.x - a.x) * h.cos() + (b.y - a.y) * h.sin() > 0.;
-            return (forward(a.ang) && forward(b.ang)).then_some(s);
+            return (forward(a.ang) && forward(b.ang)).then_some(at);
         }
     }
     None
 }
-
 /// Trim a turn far enough to avoid starting behind the approach or
 /// finishing past the intended exit. The ordinary third of each edge
 /// stays available for the adjacent junction. Do not straighten U-turns.

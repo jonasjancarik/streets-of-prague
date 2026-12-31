@@ -2013,6 +2013,27 @@ matched. The bus slowed below 0.3 m/s for about a second and
 accelerated again once the estate had passed. Neither entered
 post-impact motion during the observed encounter.
 
+At the ends of the divided section of Národní the two surveyed
+one-way centre lines run together. Two MPVs met head-on by the
+theatre. Later, with the exit already separated in the test fixture,
+the SUV waiting at the westbound light still overlapped the passing
+15T by 8.5 cm. Measure the signed width of both approaches at equal
+distances from the split. If less than 2.7 m separates the lanes,
+extend the junction only as far as the first 3.2 m gap within 18 m
+and one third of the lane. This applies to shallow through movements
+on a single level. The incoming red signal holds drivers on the last
+usable portion of the approach. New vehicles must fit and be able to
+stop there as well.
+
+Over 155,608 lane pairs, this changed four joins at the two ends of
+the divided street for each of the 7 m and 11 m trim settings. The
+number of forward connectors with a reversed entry or exit remained
+zero. In the actual red signal replay, with dry and wet roads and four
+physics handoffs, the closest approach to the passing tram was over
+1 m. The MPV regression checks the last red step, release on green
+and both exits without contact. The northern tile supplies the outer
+wheels of the most distant starting position.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles

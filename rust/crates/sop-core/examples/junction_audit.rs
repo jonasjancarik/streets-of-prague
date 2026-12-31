@@ -117,9 +117,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for (main, count) in [false, true].into_iter().zip(&mut counts) {
                 let trim = junction_trim(e, f, main);
                 let (end, start) = junction_stations(e, f, main, 0.);
-                if start > trim {
-                    let (_, simple) = junction_extent(e.path(), f.path(), trim, 0.);
-                    count.split += usize::from(start > simple);
+                if start > trim || end < e.path().length() - trim {
+                    let (a, b) = junction_extent(e.path(), f.path(), trim, 0.);
+                    count.split += usize::from(end < a || start > b);
                 }
                 count.shifted += usize::from(end < e.path().length() - trim || start > trim);
                 count.check(e.path().at(end), f.path().at(start), &e.raw().id, &f.raw().id,

@@ -145,6 +145,15 @@ impl SpawnSampler {
         Ok(Some(first.clone())) // exact source zero/rounding fallback
     }
 }
+fn spawn_length(kind: &str) -> Result<f64, NetworkError> {
+    Ok(match kind {
+        "bike" => crate::two_wheel::profile(crate::two_wheel::Kind::Bike).spec().length,
+        "moto" => crate::two_wheel::profile(crate::two_wheel::Kind::Moto).spec().length,
+        _ => crate::vehicle::saved_body_dimensions(kind)
+            .ok_or(NetworkError::Invalid("spawn dimensions"))?[0],
+    })
+}
+
 struct Body {
     kind: &'static str,
     traffic: f64,
@@ -773,7 +782,21 @@ impl Traffic {
             {
                 kind = if sample(r)? < 0.6 { "artic" } else { "truck" };
             }
-            let station = 4. + sample(r)? * (edge.path().length() - 8.);
+            let mut last = edge.path().length() - 4.;
+            if edge.raw().oneway && edge.twin().is_some() {
+                // Pick the birth point before the stop line and allow
+                // for the initial speed. The route draw comes later.
+                let main = matches!(kind, "bus" | "minibus");
+                let end = g.outgoing(&edge.raw().v).iter().filter_map(|exit| {
+                    divided_approach_end(&edge, exit, junction_trim(&edge, exit, main))
+                }).reduce(f64::min);
+                if let Some(end) = end {
+                    last = last.min(end - spawn_length(kind)? * 0.5
+                        - (edge.speed() * 0.6).powi(2) / 6. - 1.);
+                    if last < 4. { continue; }
+                }
+            }
+            let station = 4. + sample(r)? * (last - 4.);
             (edge, station, kind, ordinary)
             };
             let bus = matches!(kind,"bus"|"minibus");
@@ -813,11 +836,7 @@ impl Traffic {
                 Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
                     RouteOptions{main:bus,lean:ordinary},SearchLimits::default())?
             };
-            let length=match kind {
-                "bike"=>crate::two_wheel::profile(crate::two_wheel::Kind::Bike).spec().length,
-                "moto"=>crate::two_wheel::profile(crate::two_wheel::Kind::Moto).spec().length,
-                _=>crate::vehicle::saved_body_dimensions(kind).ok_or(NetworkError::Invalid("spawn dimensions"))?[0],
-            };
+            let length = spawn_length(kind)?;
             let speed=edge.speed()*0.6;
             if controller::narrow::ahead(&route,length).first().is_some_and(|p|p.at-length/2.-1.<speed*speed/6.+4.){continue;}
             let box_on = ordinary
