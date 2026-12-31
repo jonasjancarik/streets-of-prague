@@ -24,6 +24,7 @@ fn actual_source_body(){
     assert_eq!(motion.tram_event_reservation_bytes(),(sop_core::trams::MAX_TRAMS*crate::native_physics::actors::contact_capacity::HOST_CAR_BODIES+4096)*112);
     let baseline=budget.usage().bytes;let clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;
     let mut owner=State::new(7,1,prepared,models,&budget,&clock,&mut||{draws+=1;0.5}).unwrap();
+    eprintln!("tram runtime retains {} of {RUNTIME_STAGING_BYTES} bytes, net {}, passengers {}, pictures {}, board {}",owner.retained_bytes(),owner.net.retained_bytes(),owner.passengers.retained_bytes(),owner.pictures.retained_bytes(),owner.board.retained_bytes());
     assert!(owner.retained_bytes()<=RUNTIME_STAGING_BYTES);assert_eq!(draws,37+2*owner.constructor_population);
     let source=serde_json::to_value(owner.service.actors()).unwrap();let draw_count=draws;
     let stop=[-4364.306406795208,2322.3117727721074];
