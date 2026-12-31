@@ -35,7 +35,10 @@ export function summary(id,result,events=[]){
   const missed=result.missed??last?.duty?.missed;
   const incidents=result.incidents??(events.length?events.filter(e=>e.kind==='notice').length:undefined);
   const overspeed_s=result.overspeed_s??end?.overspeed??last?.duty?.overspeed_s;
-  const peak=Math.max(0,...(result.calls??stops).map(c=>c.aboard??c.load?.aboard??0));
+  // Some passengers board while others are still leaving. The vehicle
+  // records the maximum during the exchange. Older and interrupted
+  // runs may only have counts at the ends of stops.
+  const peak=Math.max(result.meters?.peak??0,...(result.calls??stops).map(c=>c.aboard??c.load?.aboard??0));
   // A faultless player can still have needed dispatch. Only explicit
   // zeroes qualify a run. Historic logs retain their measured timings.
   const {reports,tows,waiting_s:excused_s}=result.assistance??{};
