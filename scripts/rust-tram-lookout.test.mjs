@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {railProfile,routeSurvey,schedule} from './rust-tram-line9.mjs';
 import {trackClearance} from './rust-tram-clearance.mjs';
-import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes,queueDrivers} from './rust-tram-lookout.mjs';
+import {lookout,driverStep,legWatch,trafficHolds,liveDrivers,railLookout,stationaryProbes,queueDrivers,queueObjects} from './rust-tram-lookout.mjs';
 
 test('stopped car probes wrap on their own raw line and identify walkers separately from dwell',()=>{
   const network=[{ref:'9',pts:[[0,0],[20,0],[20,10],[0,10],[0,0]]}];
@@ -15,6 +15,21 @@ test('stopped car probes wrap on their own raw line and identify walkers separat
   assert(Math.abs(rows[0].probe[0]-1.55)<1e-10);
   assert.deepEqual(rows[0].people.map(p=>p.id),[7]);
   assert.deepEqual(stationaryProbes(s,network,{x:200,y:80}),[]);
+});
+
+test('a queue keeps nearby post and tree positions from a full physics reply',()=>{
+  const seen=[{id:3,gen:9}];
+  const cars=[{id:{slot:3,generation:9},x:90.56,y:2682.517}];
+  const post={centre:[89.43,70.98,-2684.69],detached:false,source:{part:22}};
+  const tree={root:[94,73,2682.2],ordinal:17};
+  const frame={traffic_sign_posts:{active:[post,{centre:[102,70,-2684]}]},trunks:{active:[tree]}};
+  assert.deepEqual(queueObjects(frame,cars,seen),[
+    {kind:'traffic_sign_posts',x:89.43,y:2684.69,z:70.98,detached:false,part:22},
+    {kind:'trunks',x:94,y:2682.2,z:73,detached:undefined,part:17},
+  ]);
+  assert.equal(queueObjects({},cars,seen),undefined);
+  assert.equal(queueObjects(frame,cars,[{id:3,gen:10}]),undefined);
+  assert.equal(queueObjects(frame,cars,[]),undefined);
 });
 
 test('long waits record nearby walkers at the nose of a turning bus',()=>{
