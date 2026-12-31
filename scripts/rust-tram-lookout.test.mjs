@@ -17,6 +17,15 @@ test('stopped car probes wrap on their own raw line and identify walkers separat
   assert.deepEqual(stationaryProbes(s,network,{x:200,y:80}),[]);
 });
 
+test('long waits record nearby walkers at the nose of a turning bus',()=>{
+  const bus={id:{slot:87,generation:6},class:'bus',x:-465.31,y:2563.06,h:1.979};
+  const walker={id:{slot:14,generation:10},x:-467.36,y:2570.68,height:62.36,level:0,state:'Walk',held:false};
+  const poses=[walker,{...walker,x:-462},{...walker,y:2558},{...walker,y:2585}];
+  const [pose]=queueDrivers({actors:[]},[bus],[{id:87,gen:6}],poses);
+  assert.deepEqual(pose.walkers,[walker]);
+  assert.equal(poses.length,4);
+});
+
 test('long waits follow a detached driver through release and never adopt a reused slot',()=>{
   const key=26*2**32+50+3;
   const r={actors:[{id:7,shove:[key],shove_count:0},{id:8,shove:[key],shove_count:1}]};

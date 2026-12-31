@@ -19,7 +19,7 @@ export function liveDrivers(traffic,motion){
 // Follow the same vehicle through a long queue, even after it has left
 // the swept path or moved from controlled traffic to the loose roster.
 // A reused slot is a different vehicle. Missing data cannot prove a tow.
-export function queueDrivers(r,drivers,observed){
+export function queueDrivers(r,drivers,observed,people=[]){
   return observed.map(({id,gen})=>{
     const car=drivers.find(c=>c.id?.slot===id && c.id.generation===gen);
     if(!car)return {id,gen,missing:true};
@@ -27,8 +27,22 @@ export function queueDrivers(r,drivers,observed){
     const key=gen*2**32+id+3;
     const shoving=Number.isSafeInteger(key)?r.actors.filter(a=>
       a.shove?.slice(0,a.shove_count).includes(key)).map(a=>a.id):undefined;
+    // A bus can be waiting for a walker outside the tram's own
+    // corridor. Keep the nearby observations separate from the
+    // decision about whether the tram may proceed.
+    const walkers=[];
+    if(Number.isFinite(h)){
+      const c=Math.cos(h),s=Math.sin(h);
+      for(const p of people){
+        const dx=p.x-x,dy=p.y-y,along=c*dx+s*dy;
+        if(along>=0 && along<=15 && Math.abs(c*dy-s*dx)<=3){
+          const {id,x,y,height,level,state,held}=p;
+          walkers.push({id,x,y,height,level,state,held});
+        }
+      }
+    }
     return {id,gen,kind:car.class??car.kind,x,y,h,vx,vy,braking,broken,loose,
-      seated_after_crash,up:transform?.axes?.[2],shoving};
+      seated_after_crash,up:transform?.axes?.[2],shoving,...(walkers.length?{walkers}:{})};
   });
 }
 

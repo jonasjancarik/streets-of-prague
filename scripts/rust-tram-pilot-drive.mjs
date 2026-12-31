@@ -1178,7 +1178,8 @@ export async function drivePilot({call,step,shot,id,s,check,passenger,out,stops,
          if(still===25 || released || still%15===0){
            const runtime=s.trams.runtime;
            trace('queue',{time:s.progress.clock,front,name,released,
-             drivers:queueDrivers(runtime,drivers,queued),clearance:runtime.rail_clearance?.request,
+             drivers:queueDrivers(runtime,drivers,queued,s.crowd?.state?.poses??[]),
+             clearance:runtime.rail_clearance?.request,
              obstruction:runtime.obstruction??undefined,assistance:runtime.trip?.assistance,
              probes:stationaryProbes(s,working.network,a.parts[1],id)});
          }
