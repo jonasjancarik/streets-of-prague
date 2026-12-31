@@ -1,4 +1,53 @@
 use super::*;
+
+#[test]
+fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
+    let bounds = [-500., 2500., -250., 2750.];
+    let track = |a, b| Rail { kind: "tram".into(), pts: vec![a, b] };
+    let rails = [
+        track([-503., 2550.], [-490., 2550.]),
+        track([-469.18, 2555.77], [-454.42, 2558.60]),
+        track([-375., 2600.], [-375., 2700.]),
+        track([-450., 2670.], [-240., 2670.]),
+    ];
+    let cells = LaneCells::new(bounds, &rails).unwrap();
+    let mut skipped = 0;
+    for i in 0..=512 {
+        for j in 0..=512 {
+            let x = bounds[0] + f64::from(i) * 250. / 512.;
+            let y = bounds[1] + f64::from(j) * 250. / 512.;
+            if !cells.near(x, y) {
+                skipped += 1;
+                for heading in [[1., 0.], [0., 1.], [-0.508, 0.861]] {
+                    assert!(!rails.iter().any(|r| r.crosses_lane(x, y, heading)));
+                }
+            }
+        }
+    }
+    assert!(skipped > 200_000);
+    for [x, y] in rails.iter().flat_map(|r| r.pts.iter().copied()) {
+        for offset in [-CROSSING_RADIUS, 0., CROSSING_RADIUS] {
+            assert!(cells.near(x + offset, y) && cells.near(x, y + offset));
+        }
+    }
+}
+
+#[test]
+fn queue_uses_the_local_tram_tangent_and_both_limits_of_a_segment() {
+    let a = [-469.18, 2555.77];
+    let b = [-454.42, 2558.60];
+    let mut rail = Rail { kind: "tram".into(), pts: vec![a, a, b] };
+    let lane = [-0.508, 0.861];
+    assert!(rail.crosses_lane(-458.785, 2557.723, lane));
+    assert!(rail.crosses_lane(-458.785, 2557.723, [0.508, -0.861]));
+    assert!(!rail.crosses_lane(-458.785, 2557.723, [1., 0.]));
+    assert!(!rail.crosses_lane(-458.785, 2557.723, [-1., 0.]));
+    assert!(!rail.crosses_lane(-458.785, 2560., lane));
+    assert!(!rail.crosses_lane(-452., 2559., lane));
+    rail.kind = "rail".into();
+    assert!(!rail.crosses_lane(-458.785, 2557.723, lane));
+}
+
 #[test]
 #[ignore = "actual complete general deck inputs; no game/GPU"]
 fn actual_general_deck_packets() {
@@ -123,6 +172,30 @@ fn actual_general_deck_packets() {
         }
     }
 }
+#[test]
+fn rail_ends_share_an_axis_through_a_switch_and_material_change() {
+    let mut m = Meter {
+        profile: crate::ground_work::Profile::Shared,
+        budget: Budget { preparation_bytes: PREPARATION_BYTES, retained_bytes: OUTPUT_BYTES },
+        stats: Stats::default(), cancel: &|| false, external_bytes: 0,
+    };
+    let p = [4., 1.];
+    let embedded = [vec![[0., 0.], p], vec![p, [8., 1.]]];
+    let formed = [vec![[8., 0.3], p], vec![p, [4., -3.]]];
+    let joins = joints::Joints::new(&formed, &embedded, &[], &[], &mut m).unwrap();
+    let lines = embedded.each_ref().map(Vec::as_slice);
+    let g = geometry::joined_ribbons(&lines, &[[-0.648,-0.792],[0.648,0.792]], true, Some(&joins), &mut m).unwrap();
+    assert_eq!(g.positions[2..4], g.positions[8..10]);
+    assert_eq!(g.positions[6..8], g.positions[12..14]);
+    let (a, step) = joins.at(p, [0.,1.], &mut m).unwrap();
+    let (b, _) = joins.at(p, [0.,-1.], &mut m).unwrap();
+    assert!(step);
+    assert_eq!(a, [-b[0], -b[1]]);
+    assert!((a[0].hypot(a[1]) - 1.).abs() < 1e-12);
+    assert!(!joins.at(p, [1.,0.], &mut m).unwrap().1);
+    assert!(!joins.at([4.,1.1], [0.,1.], &mut m).unwrap().1);
+}
+
 #[test]
 fn source_gauge_and_direction_keep_track_coordinate() {
     let cancel = || false;

@@ -101,7 +101,7 @@ impl Scene {
             }
             // Include loose bodies even while sleeping, with linear and
             // angular sweep. A fixed prop alone cannot start a second chain.
-            for p in self.props.iter().filter(|p| p.detached) {
+            for p in self.props.iter().filter(|p| p.detached && !self.post_suspended(p)) {
                 let b = &self.backend.world.bodies[p.body.body];
                 let collider = &self.backend.world.colliders[p.body.collider];
                 let a = collider.compute_aabb();

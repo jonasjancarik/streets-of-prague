@@ -55,10 +55,13 @@ pub(super) struct Surface {
     // Drop order matters. Release any outstanding texture before the Surface.
     ahead: Option<Ahead<(Texture, f64)>>,
     fault: Option<Texture>,
-    raw: Arc<wgpu::Surface<'static>>,
+    raw: Option<Arc<wgpu::Surface<'static>>>,
 }
 
 impl Surface {
+    pub fn headless() -> Self {
+        Self { raw: None, ahead: None, fault: None }
+    }
     pub fn new(raw: wgpu::Surface<'static>, backend: wgpu::Backend, mode: wgpu::PresentMode, dx_wait: bool) -> Result<Self> {
         let raw = Arc::new(raw);
         let ahead = if dx_wait && backend == wgpu::Backend::Dx12 && mode == wgpu::PresentMode::Fifo {
@@ -69,7 +72,7 @@ impl Surface {
                 (frame, began.elapsed().as_secs_f64()*1000.)
             })?)
         } else { None };
-        Ok(Self { raw, ahead, fault: None })
+        Ok(Self { raw: Some(raw), ahead, fault: None })
     }
 
     pub fn presented(&mut self) -> Result<()> {
@@ -103,7 +106,8 @@ impl Surface {
     pub fn acquire(&mut self) -> Result<(Texture, Option<f64>)> {
         if let Some(fault) = self.fault.take() { return Ok((fault,None)); }
         if let Some((frame, ms)) = self.take()? { return Ok((frame, Some(ms))); }
-        Ok((self.raw.get_current_texture(), None))
+        let raw = self.raw.as_ref().context("frame requested on a headless viewport")?;
+        Ok((raw.get_current_texture(), None))
     }
 
     pub fn configure(&mut self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Result<()> {
@@ -112,7 +116,7 @@ impl Surface {
         if let Some((fault @ (Texture::Lost | Texture::Validation), _)) = self.take()? {
             self.fault = Some(fault);
         }
-        self.raw.configure(device, config);
+        if let Some(raw) = &self.raw { raw.configure(device, config); }
         Ok(())
     }
 

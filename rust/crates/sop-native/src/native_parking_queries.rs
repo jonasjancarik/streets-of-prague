@@ -10,6 +10,70 @@ pub(crate) struct Builder{rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<Atom
 pub(crate) struct Bank{cells:[[i32;2];2],epoch:u32,map:Weak<MapIndex>,ids:CityIds,rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,revision:AtomicU64,_memory:TemporaryCpu}
 #[derive(Clone)]
 pub(crate) struct Frame{bank:Arc<Bank>,revision:u64}
+
+// One bit per home, in the same order as the published parking banks.
+// A bucket covers eight 10 m cells. Aliases every 2,560 m only add work
+// because each candidate still checks its exact two-dimensional bounds.
+// This fixed 512-byte table is part of the prepaid NativeTraffic header.
+pub(super) struct Frozen {
+    rows: Vec<Frame>,
+    axes: [[u64; 32]; 2],
+}
+impl Frozen {
+    const EMPTY: Self = Self { rows: Vec::new(), axes: [[0; 32]; 2] };
+
+    pub(super) fn new() -> Result<Self, NetworkError> {
+        let mut frozen = Self::EMPTY;
+        frozen.rows.try_reserve_exact(49)
+            .map_err(|_| NetworkError::Limit("parked frozen references"))?;
+        Ok(frozen)
+    }
+
+    pub(super) fn capacity(&self) -> usize { self.rows.capacity() }
+    pub(super) fn frames(&self) -> &[Frame] { &self.rows }
+
+    // Ranges wider than the table touch each bucket just once. The empty
+    // bank sentinel has reversed bounds and visits no bucket.
+    fn buckets(lo: i32, hi: i32) -> impl Iterator<Item = usize> {
+        let start = lo.div_euclid(8);
+        let last = hi.div_euclid(8).min(start + 31);
+        (start..=last).map(|i| (i as usize) & 31)
+    }
+
+    pub(super) fn publish(&mut self, frames: impl Iterator<Item = Frame>) {
+        self.rows.clear();
+        self.rows.extend(frames);
+        self.axes = [[0; 32]; 2];
+        if self.rows.len() > u64::BITS as usize { return; }
+        for (i, row) in self.rows.iter().enumerate() {
+            let [lo, hi] = row.bank.cells;
+            for (dim, axis) in self.axes.iter_mut().enumerate() {
+                for k in Self::buckets(lo[dim], hi[dim]) {
+                    axis[k] |= 1 << i;
+                }
+            }
+        }
+    }
+
+    pub(super) fn homes(&self, lo: [i32; 2], hi: [i32; 2]) -> u64 {
+        let mut candidates = u64::MAX;
+        for (dim, axis) in self.axes.iter().enumerate() {
+            candidates &= Self::buckets(lo[dim], hi[dim])
+                .fold(0, |bits, i| bits | axis[i]);
+            if candidates == 0 { return 0; }
+        }
+        let mut exact = 0;
+        while candidates != 0 {
+            let i = candidates.trailing_zeros() as usize;
+            candidates &= candidates - 1;
+            if self.rows[i].overlaps(lo, hi) {
+                exact |= 1 << i;
+            }
+        }
+        exact
+    }
+}
+
 impl Builder{
     pub fn circle_count(car:&Car)->Result<usize,NetworkError>{let d=car.dimensions();Snapshot::car_circle_count(d.length,d.width)}
     pub fn reserve<T>(cache:&Cache<T>,count:usize,circles:usize)->Result<Self,NetworkError>{
@@ -75,7 +139,7 @@ impl Bank{
         let [lo,hi]=self.snapshot.query_cells(point,radius)?;
         if !self.overlaps(lo,hi) {return Ok(());}
         let mut failure=None;
-        self.snapshot.visit_combined(&[],point,radius,&mut |circle|{
+        self.snapshot.visit_combined(&Frozen::EMPTY,point,radius,&mut |circle|{
             let (_, row) = self.circle_row(circle)?;
             if failure.is_none()&&let Err(error)=visit(row.source_row){failure=Some(error);}Ok(())
         })?;
@@ -140,6 +204,28 @@ impl Frame{
         let id=self.bank.rows[row].id;
         Ok(self.live_row(row,id)?.map(|r|r.capsule.position))
     }
+    pub(super) fn start_column(&self, first: super::CellKey, last: super::CellKey) -> Option<usize> {
+        let circles = &self.bank.snapshot.circles;
+        let at = circles.partition_point(|c| c.cell < first);
+        circles.get(at).filter(|c| c.cell <= last).map(|_| at)
+    }
+
+    /// The caller merges parked homes before the live resting circles in
+    /// each cell. Resolve ownership here, never ahead of the actual visit.
+    pub(super) fn visit_column_cell(
+        &self, at: &mut usize, key: super::CellKey, last: super::CellKey,
+        visit: &mut impl FnMut(&Circle, Option<&Capsule>) -> Result<(), NetworkError>,
+    ) -> Result<bool, NetworkError> {
+        let circles = &self.bank.snapshot.circles;
+        while let Some(c) = circles.get(*at) {
+            if c.cell != key { return Ok(c.cell <= last); }
+            let (index, row) = self.bank.circle_row(c)?;
+            if self.live_row(index, row.id)?.is_some() { visit(c, Some(&row.capsule))?; }
+            *at += 1;
+        }
+        Ok(false)
+    }
+
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle,Option<&Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let key = super::CellKey::new(true, key);
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
@@ -182,7 +268,8 @@ impl super::NativeTraffic{
         for (len,bank) in banks.enumerate(){if len==49||!bank.owns(index,epoch,&self.ids){return Err(NetworkError::Invalid("parked query same scene/namespace/home envelope"));}total=total.checked_add(bank.count()).ok_or(NetworkError::Limit("parked query actual census sum"))?;next[len]=Some(bank);}
         self.query.get_mut().grow(cache,total)?;
         self.parking_sources.clear();self.parking_sources.extend(next.into_iter().flatten());
-        self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));Ok(())
+        self.parking_frozen.publish(self.parking_sources.iter().map(|b|b.frame()));
+        Ok(())
     }
     #[cfg(feature="rapier-physics")]
     pub(crate) fn parked_handback_ready(&self)->Result<(),NetworkError>{
@@ -192,7 +279,7 @@ impl super::NativeTraffic{
         self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::City(id)));
         self.external.retain(|c|c.key!=CarKey(id.encoded()));self.external_bodies.retain(|b|b.key!=BodyKey::City(id));self.external_mask.remove(&id);
     }
-    pub(crate) fn parked_capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{for frame in &self.parking_frozen{if let Some(c)=frame.capsule(id)?{return Ok(Some(c));}}Ok(None)}
+    pub(crate) fn parked_capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{for frame in self.parking_frozen.frames(){if let Some(c)=frame.capsule(id)?{return Ok(Some(c));}}Ok(None)}
     pub(crate) fn parked_velocity(&self,id:CityActorId)->Result<Option<[f64;2]>,NetworkError>{Ok(self.parked_capsule(id)?.map(|c|c.velocity))}
     /// Read only the current authenticated logical owner. A retained frozen
     /// obstacle may predate promotion; its old DTO cannot impersonate the car.
@@ -249,7 +336,18 @@ mod tests {
                 assert!(bank.visit_near([990.,-230.],f64::INFINITY,&mut |_|Ok(())).is_err());
             }
         }
-        for i in 0..65 {
+        // Multiple rows in one home, gaps and equal cells. They must
+        // interleave with other homes and live resting cars in every column.
+        let cars = [-32., -0.5, 0., 0.1, 10., 28., 77.].map(|y| Car::new(0., y, 0.));
+        let circles = cars.iter().map(|c| Builder::circle_count(c).unwrap()).sum();
+        let mut builder = Builder::reserve(&cache, cars.len(), circles).unwrap();
+        for c in &cars {
+            let lease = pool.allocate().unwrap();
+            builder.push(lease.id(), c, &s).unwrap();
+            leases.push(lease);
+        }
+        frames.push(builder.finish(&map, 1, &pool).unwrap().frame());
+        for i in 0..64 {
             let lease=pool.allocate().unwrap();
             let x=match i%5 {0=>9.99,1=>-10.01,2=>0.,_=>i as f64*12.};
             let c=Car::new(x,if i%3==0 {10.}else{-0.01},i as f64*0.7);
@@ -271,13 +369,32 @@ mod tests {
         live.car(&Car::new(10.,10.,0.),BodyKey::City(primary.id()),Some(0.),false,true).unwrap();
         live.finish();
         let tag=|c:&Circle|(c.cell.resting(),c.cell.coords(),c.body,c.order);
-        for n in [0,1,49,64,65] {
+        let mut frozen = Frozen::new().unwrap();
+        for n in [0,1,2,49,64,65,49,1,0] {
             let banks=&frames[..n];
-            for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.)] {
+            frozen.publish(banks.iter().cloned());
+            // Compare against a literal scan across empty, negative, exact
+            // boundary, wrapped and full-domain cell intervals. Rebuild
+            // from 65 back to 0 so no revoked bank can leave a stale bit.
+            if n <= 64 {
+                for x in [-60_000,-512,-257,-256,-1,0,1,7,8,79,255,256,59_999] {
+                    for y in [-256,-1,0,1,256] {
+                        for span in [0,1,8,15,254,256,60000,120000] {
+                            let lo=[x,y];
+                            let hi=[x+span,y+span];
+                            let expected = banks.iter().enumerate().fold(0_u64, |bits,(i,b)| {
+                                bits | (u64::from(b.overlaps(lo,hi)) << i)
+                            });
+                            assert_eq!(frozen.homes(lo, hi), expected, "{lo:?} {hi:?}");
+                        }
+                    }
+                }
+            }
+            for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.),([0.,0.],80.),([0., -15.],14.99)] {
                 let mut actual=Vec::new();
-                live.visit_combined(banks,p,r,&mut |c|{actual.push(tag(c));Ok(())}).unwrap();
+                live.visit_combined(&frozen,p,r,&mut |c|{actual.push(tag(c));Ok(())}).unwrap();
                 let mut direct=Vec::new();
-                live.visit_indexed(banks,p,r,&mut |c,capsule|{
+                live.visit_indexed(&frozen,p,r,&mut |c,capsule|{
                     let expected=match c.body {
                         Some(BodyKey::City(id))=>banks.iter().find_map(|b|b.capsule(id).unwrap()),
                         _=>None,
@@ -300,8 +417,19 @@ mod tests {
                     }}
                 }
                 assert_eq!(actual,expected);
+                if !expected.is_empty() {
+                    let stop = expected.len()/2 + 1;
+                    let mut prefix = Vec::new();
+                    let err = live.visit_combined(&frozen, p, r, &mut |c| {
+                        prefix.push(tag(c));
+                        if prefix.len() == stop { return Err(NetworkError::Invalid("halt query")); }
+                        Ok(())
+                    }).unwrap_err();
+                    assert!(matches!(err, NetworkError::Invalid("halt query")));
+                    assert_eq!(prefix, expected[..stop]);
+                }
             }
         }
-        assert!(live.visit_combined(&frames,[0.;2],f64::NAN,&mut |_|Ok(())).is_err());
+        assert!(live.visit_combined(&frozen,[0.;2],f64::NAN,&mut |_|Ok(())).is_err());
     }
 }

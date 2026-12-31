@@ -83,6 +83,7 @@ pub mod street_paving;
 pub mod bridge_preview;
 pub mod roads;
 mod rokytka;
+mod bulhar;
 pub mod roof_surface;
 pub mod sign_placement;
 pub mod signals;
@@ -371,12 +372,18 @@ pub struct IprCounts {
 }
 #[derive(Debug, Deserialize)]
 pub struct TileMetadata {
+    #[serde(skip)]
+    pub(crate) bulhar: bool,
     #[serde(default,rename="pathBridges")]
     pub path_bridges: Vec<path_bridges::Path>,
     #[serde(default,rename="nativePaint")]
     pub native_paint:Option<Box<road_markings::StreetPaint>>,
     #[serde(default)]
     pub rails: Option<Vec<static_tram::Rail>>,
+    // Ten metres beyond the tile edge. A sign belongs to its source tile
+    // even when moving it to the kerb takes it into the next tile.
+    #[serde(default, rename = "nativeNearbyTrams")]
+    pub(crate) nearby_trams: Vec<Vec<[f64; 2]>>,
     #[serde(default, rename="railReach")]
     pub rail_reach:Vec<static_tram::Reach>,
     #[serde(default, rename="deckRails")]
@@ -504,6 +511,8 @@ impl TileMetadata {
         }
         street_paving::fit(&mut t)?;
         rokytka::fit(&mut t);
+        bulhar::fit(&mut t,index);
+        utility_covers::fit(&mut t)?;
         Ok(t)
     }
 }

@@ -12,28 +12,35 @@ use std::{
 };
 
 // Hold only continuous controls between live feedback requests. A transition
-// between pedestrian and driver must never transfer the previous controls.
+// between pedestrian, road driver and cab must never transfer controls.
+pub type Cab = (u32, u64); // scene, tram
 #[derive(Clone, Copy)]
 pub enum Axes {
     Drive(f64, f64, bool),
+    Tram(Cab, f64, bool),
     Walk(Aim),
 }
 impl Axes {
-    pub fn from_input(input: Controls, driving: bool) -> Option<Self> {
-        if driving {
-            Some(Self::Drive(input.throttle, input.steer, input.handbrake))
-        } else {
-            input.aim.map(Self::Walk)
+    pub fn from_input(input: Controls, driving: bool, cab: Option<Cab>) -> Option<Self> {
+        match (driving, cab) {
+            (true, None) => Some(Self::Drive(input.throttle, input.steer, input.handbrake)),
+            (false, Some(id)) => Some(Self::Tram(id, input.throttle, input.handbrake)),
+            (false, None) => input.aim.map(Self::Walk),
+            (true, Some(_)) => None,
         }
     }
-    pub fn apply(self, input: &mut Controls, driving: bool) -> bool {
-        match (self, driving) {
-            (Self::Drive(throttle, steer, brake), true) => {
+    pub fn apply(self, driving: bool, cab: Option<Cab>, input: &mut Controls) -> bool {
+        match (self, driving, cab) {
+            (Self::Drive(throttle, steer, brake), true, None) => {
                 input.throttle = throttle;
                 input.steer = steer;
                 input.handbrake = brake;
             }
-            (Self::Walk(aim), false) => input.aim = Some(aim),
+            (Self::Tram(id, throttle, brake), false, Some(here)) if id == here => {
+                input.throttle = throttle;
+                input.handbrake = brake;
+            }
+            (Self::Walk(aim), false, None) => input.aim = Some(aim),
             _ => return false,
         }
         true
@@ -623,21 +630,34 @@ mod tests {
             jump: true,
             ..Default::default()
         };
-        let walk = Axes::from_input(input, false).unwrap();
-        let drive = Axes::from_input(input, true).unwrap();
+        let walk = Axes::from_input(input, false, None).unwrap();
+        let drive = Axes::from_input(input, true, None).unwrap();
         let mut out = Controls::default();
-        assert!(!walk.apply(&mut out, true));
-        assert!(!drive.apply(&mut out, false));
+        assert!(!walk.apply(true, None, &mut out));
+        assert!(!drive.apply(false, None, &mut out));
         assert!(out.aim.is_none() && !out.handbrake && !out.jump);
-        assert!(walk.apply(&mut out, false));
+        assert!(walk.apply(false, None, &mut out));
         assert_eq!(out.aim.unwrap().h, 1.2);
         assert_eq!(out.throttle, 0.);
         assert!(!out.jump && !out.handbrake);
         let mut out = Controls::default();
-        assert!(drive.apply(&mut out, true));
+        assert!(drive.apply(true, None, &mut out));
         assert_eq!((out.throttle, out.steer), (0.5, -0.75));
         assert!(out.aim.is_none() && out.handbrake && !out.jump);
-        assert!(Axes::from_input(Controls::default(), false).is_none());
+        assert!(Axes::from_input(Controls::default(), false, None).is_none());
+        let mut out = Controls::default();
+        let cab = Some((2, 81));
+        let tram = Axes::from_input(input, false, cab).unwrap();
+        assert!(!drive.apply(false, cab, &mut out));
+        assert!(!walk.apply(false, cab, &mut out));
+        assert!(!tram.apply(false, None, &mut out));
+        assert!(!tram.apply(true, None, &mut out));
+        assert!(!tram.apply(false, Some((3, 81)), &mut out));
+        assert!(!tram.apply(false, Some((2, 82)), &mut out));
+        assert_eq!(out.throttle, 0.);
+        assert!(tram.apply(false, cab, &mut out));
+        assert_eq!((out.throttle, out.steer), (0.5, 0.));
+        assert!(out.aim.is_none() && out.handbrake && !out.jump);
     }
 
     #[test]

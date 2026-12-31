@@ -38,15 +38,22 @@ impl AmbulanceCrew {
     /// Boarding only revokes the existing vacancy; it cannot grant control of
     /// an occupied/foreign car or invent a driver/cabin figure.
     pub fn board(&mut self, vehicle: &mut CityVehicle) -> Result<(), NetworkError> {
+        // Medical confirms occupancy every tick, including while a wreck
+        // awaits retirement. A fire on this very rig can preserve seated
+        // crew. It can never let a crew board a burnt ambulance.
+        let seated = matches!(vehicle.cabin, CabinProvenance::AmbulanceCrewAboard);
         if self.car != vehicle.id()
             || !vehicle.has_city_owner(&self.ids)
-            || !CityVehicle::supported_ambulance_body(&vehicle.car)
+            || !CityVehicle::retained_ambulance_body(self.car, &vehicle.car)
+            || (!seated && vehicle.car.burnt == Some(true))
         {
             return Err(NetworkError::Invalid(
                 "ambulance actual crew return authority",
             ));
         }
-        vehicle.cabin = CabinProvenance::AmbulanceCrewAboard;
+        if !seated {
+            vehicle.cabin = CabinProvenance::AmbulanceCrewAboard;
+        }
         Ok(())
     }
 }
@@ -55,13 +62,21 @@ impl CityVehicle {
     /// Canonical procedural Source body only; this does not certify vacancy,
     /// completed crew exit, renderer readiness or generic player admission.
     pub fn supported_ambulance_body(car: &Car) -> bool {
-        car.burnt != Some(true)
-            && car.four_wheel().is_some_and(|c| {
-                c.class == FourWheelClass::Ambulance
-                    && c.body_style == crate::vehicle::BodyStyle::Default
-                    && c.variant.is_none()
-            })
-            && crate::vehicle::matches_car(car)
+        car.burnt != Some(true) && Self::canonical_ambulance(car)
+    }
+    /// Continuation of an existing city rig only. A burn must name this
+    /// exact lease and still match the immutable vehicle profile.
+    pub fn retained_ambulance_body(id: CityActorId, car: &Car) -> bool {
+        Self::canonical_ambulance(car)
+            && (car.burnt != Some(true)
+                || car.source_burn_owner().is_some_and(|(_, key)| key == crate::fire::Key::City(id)))
+    }
+    fn canonical_ambulance(car: &Car) -> bool {
+        car.four_wheel().is_some_and(|c| {
+            c.class == FourWheelClass::Ambulance
+                && c.body_style == crate::vehicle::BodyStyle::Default
+                && c.variant.is_none()
+        }) && crate::vehicle::matches_car(car)
     }
     pub fn empty_source_ambulance(&self) -> bool {
         Self::supported_ambulance_body(&self.car)

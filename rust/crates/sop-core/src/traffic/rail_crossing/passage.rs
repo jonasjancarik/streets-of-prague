@@ -1,0 +1,457 @@
+//! One admission check for an entire vehicle crossing or joining tram tracks.
+//! Geometry is sampled along the existing route. The caller supplies the
+//! frozen snapshot query and retains control of signals and physical motion.
+use super::{entry::{self, APPROACH}, left_turn::{Course, SharedTurn}};
+use crate::{
+    network::NetworkError,
+    play::Ground,
+    routing::Route,
+    traffic::{Agent, CarKey, Obstacle, SignalAhead},
+};
+
+#[derive(Clone, Copy)]
+pub struct Lane {
+    pub at: [f64; 2],
+    pub tangent: [f64; 2],
+}
+
+impl Lane {
+    fn over(self, world: &impl Ground, level: i32, width: f64, parallel: bool) -> bool {
+        let [fx, fy] = self.tangent;
+        let axis = if parallel { [-fy, fx] } else { self.tangent };
+        [0., -width * 0.5, width * 0.5].into_iter().any(|side| {
+            world.crossing_rail(self.at[0] - side * fy, self.at[1] + side * fx, level, axis)
+        })
+    }
+}
+
+/// Frozen bodies and their corresponding forward paths, seen from
+/// the approaching vehicle's deck.
+pub struct Trams<'a> {
+    pub bodies: &'a [Obstacle],
+    pub courses: &'a [Course],
+    pub height: Option<f64>,
+    pub shared: bool,
+}
+
+// Sample the driver's own planned junction connector as well as both
+// road legs. Never grow the route or draw a choice for the driver.
+pub fn sample(route: &Route, mut d: f64) -> Option<Lane> {
+    for (i, leg) in route.legs().iter().enumerate() {
+        let base = if i == 0 { route.station() } else { leg.start() };
+        let left = (leg.end() - base).max(0.);
+        if d <= left {
+            let p = leg.path().at(base + d);
+            let (s, c) = p.ang.sin_cos();
+            return Some(Lane {
+                at: [p.x, p.y],
+                tangent: [c, s],
+            });
+        }
+        d -= left;
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Crossing {
+    // All distances along the lane from the current route cursor.
+    pub first: f64,
+    pub exit: f64,
+    pub nose: f64,
+    speed: f64,
+    length: f64,
+    width: f64,
+    left_turn: Option<[f64; 2]>,
+}
+
+impl Crossing {
+    pub fn locate(
+        at: &impl Fn(f64) -> Option<Lane>,
+        world: &impl Ground,
+        level: i32,
+        nose: f64,
+        speed: f64,
+        length: f64,
+        width: f64,
+    ) -> Option<Self> {
+        // Braking distance at 2.5 m/s² plus reaction and steering room.
+        let look = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
+        let mut first = None;
+        let mut last = 0.;
+        // A turning lane can cross the same fan as the through
+        // movement. Bound the search by path length, independent of
+        // the change in heading through the switches.
+        const MAX_SPAN: f64 = 24.;
+        let mut d = 0.;
+        while d <= look + MAX_SPAN + 4. {
+            if first.is_none() && d > look || first.is_some() && d > last + 4. {
+                break;
+            }
+            let Some(p) = at(d) else { break };
+            if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
+                // Already committed? Do not stop a driver on the first
+                // track just because there is a second one ahead.
+                if d < nose - 0.35 {
+                    return None;
+                }
+                if d - *first.get_or_insert(d) > MAX_SPAN {
+                    return None;
+                }
+                last = d;
+            }
+            d += 1.;
+        }
+        let start = first?;
+        // A connector turning OUT of a shared tram lane changes heading
+        // while it is still on the same rail. Its first transverse sample
+        // is not a new entry. Hold only if the previous lane actually
+        // had a gap outside the rail envelope in which to queue. Every
+        // sample before 'start' already failed the transverse test above.
+        let mut outside = false;
+        for i in 0..start as usize {
+            let p = at(i as f64)?;
+            let [fx, fy] = p.tangent;
+            if !world.crossing_rail(p.at[0], p.at[1], level, [-fy, fx]) {
+                outside = true;
+                break;
+            }
+        }
+        if !outside {
+            return None;
+        }
+        // A refuge between bands must fit this vehicle plus 1.5 m.
+        // Check the corners as well as the centre on skew crossings.
+        // A short refuge can still be blocked by the back of a queue
+        // just entering the next band. Check one vehicle into that
+        // entrance, but leave its far exit to the next approach.
+        let mut far = last + 0.5;
+        let mut probe = far + 0.5;
+        while probe <= far + length + 3.5 && probe <= last + MAX_SPAN {
+            let Some(p) = at(probe) else { break };
+            if p.over(world, level, width, false) {
+                if probe - 0.25 - far >= length + 1.5 {
+                    far = probe;
+                    break;
+                }
+                far = probe + 0.25;
+            }
+            probe += 0.5;
+        }
+        let exit = far + length + 1.5;
+        let [fx, fy] = at(0.)?.tangent;
+        let left_turn = at(exit).and_then(|p| {
+            (fx * p.tangent[1] - fy * p.tangent[0] > 0.5).then_some([fx, fy])
+        });
+        Some(Self {
+            first: start - 0.5,
+            exit,
+            nose,
+            speed,
+            length,
+            width,
+            left_turn,
+        })
+    }
+
+    pub fn line(self) -> f64 {
+        (self.first - self.nose).max(0.)
+    }
+
+    // At an oblique crossing the inner bumper corner can reach a rail
+    // before the middle of the nose. Only adjust an existing hold. The
+    // actual crossing, signal and commitment tests stay on the lane.
+    pub fn stop_before(self, at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground, level: i32) -> f64 {
+        let line = self.line();
+        if line == 0. {
+            return 0.;
+        }
+        for setback in [1.5, 1., 0.5] {
+            let Some(p) = at((self.first - setback).max(0.)) else { continue };
+            let [fx, fy] = p.tangent;
+            for side in [-self.width * 0.5, self.width * 0.5] {
+                if world.crossing_rail(p.at[0] - side * fy, p.at[1] + side * fx, level, p.tangent) {
+                    // This sample is already inside. Stop at the previous one.
+                    return (line - setback - 0.5).max(0.);
+                }
+            }
+        }
+        line
+    }
+
+    pub fn red_within(self, line: f64, light: Option<SignalAhead>) -> bool {
+        light.is_some_and(|s| s.distance >= line && s.distance + self.nose < self.exit)
+    }
+
+    // A turn can join the rail almost parallel to the tram. The lane
+    // centre may remain outside the track band while the inside corner
+    // crosses it. Look only at an approaching bend, never along miles
+    // of adjacent running lanes.
+    fn joining(
+        a: &Agent, at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground,
+        level: i32, nose: f64, length: f64, width: f64,
+    ) -> Option<Self> {
+        let speed = a.speed();
+        let look = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
+        let route = a.route();
+        let mut d = 0.;
+        let mut turn = None;
+        for (i, leg) in route.legs().iter().take(6).enumerate() {
+            if d > look + length { break; }
+            let start = if i == 0 { route.station() } else { leg.start() };
+            let remaining = (leg.end() - start).max(0.);
+            if leg.turn().is_some_and(|angle| (0.45..2.4).contains(&angle)) {
+                turn = Some((d, d + remaining));
+                break;
+            }
+            d += remaining;
+        }
+        let (bend, finish) = turn?;
+        let over = |p: Lane, parallel| p.over(world, level, width, parallel);
+        // Require an actual shared exit and a free approach. Ordinary
+        // following on an existing track does not need a new request.
+        // The middle of a bend can run closer to the rail than
+        // either endpoint. Sample the swept width across the bend.
+        if !(0..=4).any(|i| at(bend + (finish - bend) * f64::from(i) / 4.)
+            .is_some_and(|p| over(p, true)))
+            || over(at(0.)?, true) || over(at(0.)?, false)
+        {
+            return None;
+        }
+        let mut d = 0.5;
+        while d <= look.min(finish + 0.5) {
+            let p = at(d)?;
+            if over(p, true) || over(p, false) {
+                if d < nose - 0.35 || d + length + 2. < bend { return None; }
+                let exit = finish.max(d) + length + 1.5;
+                let [fx, fy] = at(0.)?.tangent;
+                let out = at(exit)?;
+                return Some(Self {
+                    first: (d - 0.5).max(0.), exit, nose, speed, length, width,
+                    left_turn: (fx * out.tangent[1] - fy * out.tangent[0] > 0.5).then_some([fx, fy]),
+                });
+            }
+            d += 0.5;
+        }
+        None
+    }
+
+    // Most turns end on a straight lane. A car can already be
+    // accelerating out of the bend when its rear reaches the final
+    // track. Keep that distinction on long fans of points.
+    fn final_straight(self, at: &impl Fn(f64) -> Option<Lane>, shared: bool) -> Option<f64> {
+        let [fx, fy] = at(self.exit)?.tangent;
+        let [u, v] = at(0.)?.tangent;
+        if !shared && fx * u + fy * v >= 0.86 { return None; }
+        let mut end = self.exit;
+        while end - 1. >= self.first {
+            let Some(p) = at(end - 1.) else { break };
+            if p.tangent[0] * fx + p.tangent[1] * fy < 0.99 { break; }
+            end -= 1.;
+        }
+        Some(end)
+    }
+
+    fn clearance_time(self, d: f64, straight: Option<f64>) -> f64 {
+        // The queue needs room beyond the last rail. For this tram
+        // only the time until our tail clears its own swept path
+        // matters. Other branches in the fan can lie well beyond it.
+        // d already includes both half-widths. Include the queue's
+        // margin up to its exit, never an extra margin past the exit.
+        let tail = d + self.length;
+        let travel = (self.exit.clamp(tail, tail + 1.5) - self.nose).max(0.);
+        let accel = if self.length >= 8. { 0.8 } else { 1.5 };
+        let duration = |s: f64, v: f64, cruise: f64| {
+            let ramp = (cruise - v) / accel;
+            let reach = (v + cruise) * 0.5 * ramp;
+            if s < reach {
+                ((v * v + 2. * accel * s).sqrt() - v) / accel
+            } else {
+                ramp + (s - reach) / cruise
+            }
+        };
+        // Use the ordinary tight-turn and moderate-bend limits from
+        // Route::lookahead. Allow time to pull away from a standstill.
+        let time = if let Some(end) = straight {
+            let v = self.speed.min(4.5);
+            let bend = travel.min(end);
+            let leaving = (v * v + 2. * accel * bend).sqrt().min(4.5);
+            duration(bend, v, 4.5) + duration(travel - bend, leaving, 7.)
+        } else {
+            duration(travel, self.speed, self.speed.max(2.4))
+        };
+        time + 0.45
+    }
+
+    // Test the three sections and the actual path of the cab. The rear
+    // follows the front by a whole tram length. A stationary train only
+    // occupies the sections, with no projected movement.
+    pub fn meets_tram(
+        self,
+        at: &impl Fn(f64) -> Option<Lane>,
+        world: &impl Ground,
+        level: i32,
+        centre: [f64; 2],
+        view: Trams<'_>,
+    ) -> bool {
+        use crate::trams::{HALF, STEP};
+        let reach = (self.exit - self.first) * 0.5 + Course::REACH + HALF + self.width;
+        for (n, tram) in view.bodies.chunks_exact(21).enumerate() {
+            let mid = tram[10];
+            if (mid.x - centre[0]).abs() > reach || (mid.y - centre[1]).abs() > reach {
+                continue;
+            }
+            let course = view.courses.get(n);
+            if view.height.zip(course.and_then(|c| c.height).or(mid.z))
+                .is_some_and(|(z, h)| (z - h).abs() > 1.7)
+            {
+                continue;
+            }
+            let speed = course.map_or_else(|| mid.vx.hypot(mid.vy), |c| c.speed);
+            let dir = at(0.).map_or([0., 0.], |p| p.tangent);
+            let straight = self.final_straight(at, view.shared);
+            let r = mid.r + self.width * 0.5 + 0.25;
+            let mut d = self.first;
+            while let Some(p) = at(d) {
+                let to_front = (d - self.nose - r).max(0.);
+                // The fastest ordinary driver requests 3 m/s². Test
+                // earliest entry against the slowest plausible clearance.
+                let enters = ((self.speed.powi(2) + 6. * to_front).sqrt() - self.speed) / 3.;
+                let clears = self.clearance_time(d, straight).max(enters);
+                let meets = |a: [f64; 2], b: [f64; 2], start: f64| {
+                    let (u, v) = (b[0] - a[0], b[1] - a[1]);
+                    let len2 = u * u + v * v;
+                    if len2 < 0.01 { return false; }
+                    // Do not block a shared lane for a tram following
+                    // the driver along that very lane.
+                    if view.shared && u * dir[0] + v * dir[1] > 0.8 * len2.sqrt() { return false; }
+                    let (dx, dy) = (p.at[0] - a[0], p.at[1] - a[1]);
+                    // Solve for the whole interval inside the swept
+                    // width. Clamping to a segment endpoint and then
+                    // adding the radius overestimates the conflict.
+                    let len = len2.sqrt();
+                    let side = (dy * u - dx * v) / len;
+                    if side.abs() > r { return false; }
+                    let along = (dx * u + dy * v) / len;
+                    let reach = (r * r - side * side).sqrt();
+                    let lo = (along - reach).max(0.);
+                    let hi = (along + reach).min(len);
+                    lo <= hi && (speed < 0.45 || (start + lo <= speed * clears
+                        && start + hi + 2. * HALF >= speed * enters))
+                };
+                let here = tram.chunks_exact(7).enumerate().any(|(i, section)| {
+                    let (a, b) = (section[0], section[6]);
+                    meets([a.x, a.y], [b.x, b.y], i as f64 * STEP - 2. * HALF + a.r)
+                });
+                let coming = || speed >= 0.45 && course.is_some_and(|c| {
+                    c.points.windows(2).enumerate().any(|(i, q)| {
+                        let s = i as f64 * Course::STEP;
+                        s <= speed * clears + r && meets(q[0], q[1], s)
+                    })
+                });
+                if (here || coming()) && (view.shared || p.over(world, level, self.width, false)
+                    || p.over(world, level, self.width, true))
+                {
+                    return true;
+                }
+                if d >= self.exit { break; }
+                d = (d + 0.75).min(self.exit);
+            }
+        }
+        false
+    }
+    fn zone(self) -> entry::Exit {
+        entry::Exit {
+            first: self.first, exit: self.exit, width: self.width, left_turn: self.left_turn,
+        }
+    }
+
+    fn approach(self, here: Lane) -> entry::Approach {
+        entry::Approach { tangent: here.tangent, nose: self.nose, speed: self.speed }
+    }
+
+    pub fn contains(
+        self,
+        at: &impl Fn(f64) -> Option<Lane>,
+        own: CarKey,
+        world: &impl Ground,
+        level: i32,
+        o: Obstacle,
+    ) -> bool {
+        let Some(here) = at(0.) else { return false };
+        self.zone().conflict(&|d| at(d).map(|p| p.at), own, world, level, self.approach(here), o).is_some()
+    }
+}
+
+pub fn wait_at(
+    agent: &Agent,
+    light: Option<SignalAhead>,
+    world: &impl Ground,
+    trams: &[Obstacle],
+    courses: &[Course],
+    visit: impl FnOnce([f64; 2], f64, &mut dyn FnMut(Obstacle)) -> Result<(), NetworkError>,
+) -> Result<Option<entry::Entry>, NetworkError> {
+    let v = agent.vehicle();
+    let c = &v.car;
+    let shape = c.dimensions();
+    let level = v.support.level.or(v.support.road_level).unwrap_or(0);
+    let at = |d| sample(agent.route(), d);
+    let Some(here) = at(0.) else { return Ok(None) };
+    let along = (c.x - here.at[0]) * here.tangent[0] + (c.y - here.at[1]) * here.tangent[1];
+    let nose = (shape.length * 0.5 + along).max(0.);
+    if nose > shape.length + 2. {
+        return Ok(None);
+    }
+    let point = |d| at(d).map(|p| p.at);
+    let (gate, line, shared) = if let Some(gate) =
+        Crossing::locate(&at, world, level, nose, agent.speed(), shape.length, shape.width)
+    {
+        (gate, gate.stop_before(&at, world, level), false)
+    } else if let Some(turn) = SharedTurn::approach(agent, world) {
+        if turn.clearing {
+            return Ok(turn.zone.request(&point, turn.line, level, true));
+        }
+        let gate = Crossing {
+            first: turn.zone.first, exit: turn.zone.exit, left_turn: turn.zone.left_turn,
+            speed: agent.speed(), length: shape.length, width: shape.width, nose,
+        };
+        (gate, turn.line, true)
+    } else if let Some(gate) = Crossing::joining(agent, &at, world, level, nose, shape.length, shape.width) {
+        (gate, gate.line(), false)
+    } else {
+        return Ok(None);
+    };
+    let zone = gate.zone();
+    if gate.red_within(line, light) {
+        return Ok(Some(entry::Entry::Occupied(line)));
+    }
+    let Some(centre) = point((zone.first + zone.exit) * 0.5) else {
+        return Ok(None);
+    };
+    let radius = (zone.exit - zone.first) * 0.5 + 3. + APPROACH;
+    let mut stop = None::<f64>;
+    visit(centre, radius, &mut |o| {
+        if stop == Some(0.) || !zone.nearby(centre, o) { return; }
+        if let Some(d) = zone.conflict(&point, CarKey(v.id().encoded()), world, level, gate.approach(here), o) {
+            // A side road can meet the through lane a few metres
+            // before the rail. Leave that lane clear too.
+            let gap = (d - nose).max(0.).min(line);
+            stop = Some(stop.map_or(gap, |s| s.min(gap)));
+        }
+    })?;
+    let queued = stop.is_some();
+    let line = stop.unwrap_or(line);
+    let tram = (!queued || shared) && gate.meets_tram(&at, world, level, centre, Trams {
+        bodies: trams, courses, height: v.support.height, shared,
+    });
+    if queued || tram {
+        if shared {
+            // An oncoming train needs room for the end of its first
+            // section to swing across the shared approach.
+            let line = if tram { (gate.line() - shape.length).max(0.) } else { line };
+            return Ok(Some(entry::Entry::Occupied(line)));
+        }
+        return Ok(Some(entry::Entry::occupied(line, c, world, level, trams)));
+    }
+    Ok(zone.request(&point, line, level, false))
+}

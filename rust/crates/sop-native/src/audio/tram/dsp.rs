@@ -167,6 +167,7 @@ pub struct Dsp {
     wake: u64,
     voices: [Voice; VOICES],
     shots: [Option<Shot>; SHOTS],
+    desk: super::cab::Voice,
 }
 impl Dsp {
     pub(super) fn new(shared: Arc<Shared>) -> Self {
@@ -179,6 +180,7 @@ impl Dsp {
             wake: 0,
             voices: std::array::from_fn(|_| Voice::new()),
             shots: [None; SHOTS],
+            desk: super::cab::Voice::default(),
         }
     }
     fn apply(&mut self, op: Op) {
@@ -251,6 +253,9 @@ impl Dsp {
             self.block = 0;
         }
         if self.block == 0 {
+            let frame = self.shared.desk.load(Ordering::Acquire);
+            let key = self.shared.key.swap(0, Ordering::AcqRel);
+            self.desk.update(frame, key);
             if !self.active
                 && let Some(a) = self.shared.attached.get()
             {
@@ -280,8 +285,9 @@ impl Dsp {
         self.block = (self.block + 1) % 128;
         let at = self.frames;
         self.frames = self.frames.wrapping_add(1);
+        let mut stereo = self.desk.sample();
         let Some(attached) = self.shared.attached.get().filter(|_| self.active) else {
-            return [0.; 2];
+            return stereo;
         };
         let q = at.is_multiple_of(128);
         let mut sum = [0.; VOICES];
@@ -326,7 +332,6 @@ impl Dsp {
                 shot.position += shot.rate;
             }
         }
-        let mut stereo = [0f32; 2];
         for (slot, v) in self.voices.iter_mut().enumerate() {
             let level = v.out.sample(q);
             let pan = self.prepared.pan(v.pan.sample(q));

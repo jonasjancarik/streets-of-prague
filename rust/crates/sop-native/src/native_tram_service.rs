@@ -12,6 +12,8 @@ use sop_core::{
 };
 use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
 use std::{mem::size_of, sync::Arc};
+#[path="native_tram_blockage.rs"]
+pub(crate) mod blockage;
 #[path="native_tram_passengers.rs"]
 mod passengers;
 #[cfg(all(test,feature="rapier-physics"))]
@@ -23,6 +25,9 @@ mod physics_tests;
 #[cfg(feature="rapier-physics")]
 #[path="native_tram_physics.rs"]
 mod physics;
+#[cfg(feature="rapier-physics")]
+#[path="native_tram_clearance.rs"]
+pub(crate) mod clearance;
 #[cfg(feature="rapier-physics")]
 #[path="native_tram_parking.rs"]
 mod parking;
@@ -88,6 +93,8 @@ pub struct State {
     audio_growth:Vec<GraphMemory>,
     #[cfg(feature="rapier-physics")]
     physics:physics::Physics,
+    #[cfg(feature="rapier-physics")]
+    clearance:clearance::Clearance,
     epoch: u32,
     scope: Arc<()>,
     serial: u32,
@@ -95,6 +102,8 @@ pub struct State {
     pub models: Arc<PreparedTrams>,
     pub service: Service,
     pub ride: Ride,
+    /// Optical magnification around the driver's look direction.
+    pub cab_zoom:f64,
     pub pid: PidRide,
     pub board: sop_core::trams::board::Board,
     pub pictures: Pictures,
@@ -115,6 +124,12 @@ pub struct State {
 }
 impl State {
     pub(crate) fn scripted_fault(&self)->Option<&str>{self.fault.as_deref()}
+    /// A rostered duty starts already seated, before the first gameplay
+    /// step. There is no sampled five-stop mission card on that first frame.
+    pub(super) fn driver_mission_card(&self)->bool {
+        self.driving() && !self.service.trip().is_some_and(|t|
+            !t.phase.finished() && self.ride.vehicle==Some(t.tram))
+    }
     /// Borrow the SAME manual tram/passenger owner for the mission's Source
     /// phase. No body lookup, passenger mutation, timer or RNG is performed.
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{
@@ -122,6 +137,7 @@ impl State {
         ensure!(epoch==self.epoch,"actual tram mission epoch");
         let vehicle=self.service.actor(id).context("actual driven mission tram")?;
         let manual=vehicle.manual.as_ref().context("actual manual mission tram")?;
+        if manual.duty.is_some() { return Ok(None); }
         let p=self.seat()?.context("actual driven mission seat")?.part;
         let at=self.passengers.at.map(|n|self.passengers.mission_stop(&self.service,n)).transpose()?.map(|s|s.key);
         let next=self.passengers.next.map(|(n,_)|self.passengers.mission_stop(&self.service,n)).transpose()?;
@@ -182,6 +198,8 @@ impl State {
             net,passengers,controls:Default::default(),takeovers:0,last_driver:None,audio_growth:Vec::new(),
             #[cfg(feature="rapier-physics")]
             physics,
+            #[cfg(feature="rapier-physics")]
+            clearance:Default::default(),
             epoch,
             scope: Arc::new(()),
             serial,
@@ -189,6 +207,7 @@ impl State {
             models,
             service,
             ride: Default::default(),
+            cab_zoom:1.,
             pid: Default::default(),
             board,
             pictures,
@@ -236,10 +255,53 @@ impl State {
     pub fn active(&self) -> bool {
         self.ride.vehicle.is_some()
     }
+    /// Every fresh request supplies its own release mode, including X
+    /// after a capacity wait. Check a delayed contact on the actual edge:
+    /// the car may already be moving, unpowered or exchanging passengers.
+    pub(crate) fn open_doors(
+        &mut self,
+        button: sop_render::tram_service::cab::Button,
+        crowd: &mut crate::native_crowd::NativeCrowd,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool> {
+        use sop_render::tram_service::cab::Button;
+        use sop_core::trams::t15::Supply;
+        let Some(id) = self.ride.vehicle else {return Ok(false);};
+        let demand = matches!(button, Button::Release | Button::RailRelease);
+        let active = self.passengers.vehicle == Some(id);
+        if self.passengers.open_pending() || (!active && self.passengers.at_vehicle(&self.service,id).is_none()) {
+            return Ok(false);
+        }
+        let Some(v) = self.service.actor_mut(id) else {return Ok(false);};
+        let Some(d) = v.manual.as_mut() else {return Ok(false);};
+        if d.t15.is_some_and(|c| v.speed != 0. || c.grip_position(v.speed) != -1.
+            || c.panel.supply == Supply::Disconnected || c.panel.starting()) {
+            return Ok(false);
+        }
+        if demand && (active || d.doors || d.locked) {
+            // Release may interrupt closure but cannot toggle an open
+            // doorway shut or manufacture a second passenger exchange.
+            let Some(run) = &mut d.duty else {return Ok(false);};
+            if !active && !(run.exchanged && run.closing > 0.) {return Ok(false);}
+            if !run.resume_demand() {return Ok(false);}
+            if active {
+                run.begin_exchange();
+                return Ok(true);
+            }
+        } else if let Some(run) = &mut d.duty {
+            if run.closing > 0. && (button != Button::Open || !run.exchanged) {
+                return Ok(false);
+            }
+            run.released = u8::from(button == Button::First);
+            run.demand = demand;
+        }
+        self.passengers.open(&mut self.service, id, crowd, random)?;
+        Ok(self.passengers.vehicle == Some(id) || self.passengers.open_pending())
+    }
     pub fn driving(&self)->bool{self.ride.vehicle.is_some_and(|id|self.service.driven(id))}
     /// Source TramStreetView.eye: the canonical seat transformed by the SAME
     /// live open path, ground support, root and bogie pitch as its drawn body.
-    pub fn driver_eye(&self,world:&impl sop_core::play::Ground)->Result<Option<[f64;3]>>{
+    pub fn driver_frame(&self,world:&impl sop_core::play::Ground)->Result<Option<glam::DMat4>>{
         if !self.driving(){return Ok(None);}let v=self.ride.actual(&self.service)?;
         let k=match v.kind{sop_core::trams::Kind::T15=>0,sop_core::trams::Kind::T3=>1,sop_core::trams::Kind::T14=>2,sop_core::trams::Kind::Kt8=>3,sop_core::trams::Kind::T52=>4};
         let model=&self.models.metadata.kinds[k];let spec=&model.sections[0];
@@ -247,11 +309,28 @@ impl State {
             let c=v.station+model.length/2.-spec.front-spec.length/2.;let a=self.service.path_at(v,c+spec.pivot);let b=self.service.path_at(v,c-spec.pivot);let xy=[(a.x+b.x)/2.,(a.y+b.y)/2.];
             if [xy,[a.x,a.y],[b.x,b.y]].into_iter().any(|p|!world.ready(p[0],p[1])){return Ok(None);}
             let mut support=self.pictures.support(v.id,2).unwrap_or_default();support.track_tram(world,xy[0],xy[1]);
-            let hf=support.sample(world,a.x,a.y);let hb=support.sample(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
+            let hf=support.sample_bogie(world,a.x,a.y);let hb=support.sample_bogie(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
             let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
-            let eye=root.transform_point3(glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2]));return Ok(Some(eye.to_array()));
+            let at=if v.manual.as_ref().is_some_and(|d|d.t15.is_some()){
+                use sop_render::tram_service::cab::view;
+                view::datum(seat)+view::SEATED
+            }else{
+                glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2])
+            };
+            return Ok(Some(root*glam::DMat4::from_translation(at)));
         }
         anyhow::bail!("actual canonical tram cab has no authored driver seat")
+    }
+    pub fn start_duty(&mut self, budget: &GraphBudget) -> Result<()> {
+        let v = self.ride.actual(&self.service)?;
+        let (drive, _) = sop_core::trams::manual::Drive::lay(self.service.line_for(v), v.station, &self.net, budget)?;
+        self.service.start_duty(v.id, drive)?;
+        self.cab_zoom=1.;
+        self.ride.destination = None;
+        self.ride.scale = 1.;
+        self.ride.waiting = false;
+        self.pid.leave();
+        Ok(())
     }
     pub fn prepare_takeover(&mut self,budget:&GraphBudget)->Result<(sop_core::trams::manual::Drive,f64)>{
         ensure!(self.active()&&!self.driving(),"actual tram passenger takeover");self.service.reserve_takeover()?;
@@ -260,6 +339,7 @@ impl State {
     }
     pub fn commit_takeover(&mut self,drive:sop_core::trams::manual::Drive,start:f64)->Result<()>{
         let id=self.ride.vehicle.context("actual tram takeover ride")?;self.service.takeover(id,drive,start)?;
+        self.cab_zoom=1.;
         self.ride.destination=None;self.ride.scale=1.;self.ride.waiting=false;self.pid.leave();self.takeovers+=1;Ok(())
     }
     pub fn key(&self, id: TramId) -> Option<Key> {
@@ -337,7 +417,9 @@ impl State {
         self.physics.prepare(&self.service,self.epoch,self.ride.vehicle,clock,world,near,input,reserved)
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn physics_needed(&self)->impl Iterator<Item=[f64;4]>+'_ {self.physics.needed.iter().copied()}
+    pub(crate) fn physics_support(&self) -> impl Iterator<Item = [[f64; 2]; 2]> + '_ {
+        self.physics.needed.iter().map(|&[x0,y0,x1,y1]| [[x0,y0],[x1,y1]])
+    }
     #[cfg(feature="rapier-physics")]
     fn body_height(&self,id:TramId,part:usize)->Option<f64>{self.physics.height(id,part).or_else(||self.pictures.height(id,part))}
     #[cfg(not(feature="rapier-physics"))]
@@ -403,6 +485,23 @@ impl State {
     pub fn obstacles(&self) -> &[sop_core::traffic::Obstacle] {
         &self.obstacles
     }
+    pub(crate) fn copy_traffic(&self, traffic: &mut crate::native_traffic::NativeTraffic) -> Result<()> {
+        use sop_core::traffic::rail_crossing::left_turn::Course;
+        traffic.set_trams(self.obstacles(), &self.ride)?;
+        traffic.set_tram_courses(|i| {
+            let body = &self.bodies[i];
+            let actor = self.service.actor(body.key.id()).expect("just frozen tram");
+            let front = self.service.front(actor);
+            let speed = if actor.ghost > 0. { 0. } else { actor.speed };
+            Course::new(body.heights[2], speed, |d| {
+                let p = self.service.path_at(actor, front + d);
+                [p.x, p.y]
+            })
+        });
+        #[cfg(feature = "rapier-physics")]
+        { traffic.tram_return = self.returning_driver(); }
+        Ok(())
+    }
     /// Actual Traffic/Crowd providers and the one shared RNG; rail motion only.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
@@ -419,8 +518,21 @@ impl State {
             self.fault.is_none() && self.world_steps < u64::MAX,
             "tram fused step owner"
         );
+        // Physics snapshots are ordered rear to front. Never infer slope from
+        // rendered LODs, whose supports may not be refreshed at every fixed step.
+        #[cfg(feature="rapier-physics")]
+        if let Some(id) = self.ride.vehicle
+            && let Some(v) = self.service.actor_mut(id)
+            && let Some(c) = v.manual.as_mut().and_then(|d| d.t15.as_mut())
+        {
+            c.grade = match (self.physics.height(id, 2), self.physics.height(id, 0)) {
+                (Some(front), Some(rear)) => ((front - rear) / (2. * sop_core::trams::STEP)).clamp(-0.1, 0.1),
+                _ => 0.,
+            };
+        }
         self.service.drive_steps(dt,self.ride.vehicle,self.controls,&self.net)?;
         let hit=self.ride.vehicle.and_then(|id|self.service.actor_mut(id)).and_then(|v|v.manual.as_mut()).map_or(0.,|d|std::mem::replace(&mut d.hit,0.));
+        if hit>0. && let Some(id)=self.ride.vehicle {self.service.line9_incident(id);}
         if let Err(e) = self
             .service
             .update(clock, dt, at, radius, scene, waiting, random)
@@ -519,7 +631,8 @@ impl State {
         Ok(())
     }
     pub fn can_leave(&self) -> Result<bool> {
-        Ok(self.ride.can_leave(&self.service)?)
+        Ok(self.ride.can_leave(&self.service)?
+            && !(self.ride.actual(&self.service)?.on_duty() && self.passengers.open_pending()))
     }
     pub fn exit_point(&self) -> Result<Part> {
         Ok(self.ride.exit_point(&self.service)?)
@@ -558,6 +671,29 @@ impl State {
         Ok(Some(Seat { part: p, velocity }))
     }
 
+    pub fn desk_audio(&self, clock:f64) -> Option<crate::audio::TramDesk> {
+        let v = self.service.actor(self.ride.vehicle?)?;
+        let drive = v.manual.as_ref()?;
+        let ctl = drive.t15.as_ref()?;
+        let p=&ctl.panel;
+        if p.supply==sop_core::trams::t15::Supply::Disconnected {return None;}
+        let velocity=(p.sweep.phase*std::f32::consts::TAU).sin().abs();
+        Some(crate::audio::TramDesk {
+            volume:p.volume,
+            vigilance:p.vigilance.warning() || p.electrical.low_battery()
+                || (p.alarm.ringing_s>0. && (clock*2.).fract()<0.42),
+            warning:drive.duty.as_ref().is_some_and(|r| r.warning>0. || r.caution!=0),
+            sand:p.sand.active,
+            indicator:(p.hazards||p.turn!=0) && (clock*1.35).fract()<0.52,
+            announce:p.announcement>0.,
+            intercom:p.intercom.ringing(),
+            brush:velocity*if p.sweep.mode==3 {1.}else{0.65},
+            position:p.sweep.position(),
+            pump:p.sweep.spray>0.,
+            blower:p.equipment.blower,
+        })
+    }
+
     pub fn audio(&mut self) -> Result<&[TramActor]> {
         self.audio_rows.clear();
         for v in self.service.actors() {
@@ -587,10 +723,35 @@ impl State {
         Ok(&self.audio_rows)
     }
     pub fn status(&self) -> serde_json::Value {
+        self.command_status(false)
+    }
+    pub fn command_status(&self, brief: bool) -> serde_json::Value {
         #[cfg(not(feature="rapier-physics"))]
         let physics=serde_json::Value::Null;
         #[cfg(feature="rapier-physics")]
         let physics=self.physics.status();
-        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"last_driver":self.last_driver,"driving":self.driving(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
+        #[cfg(feature="rapier-physics")]
+        let clearance=self.clearance.status();
+        #[cfg(not(feature="rapier-physics"))]
+        let clearance=serde_json::Value::Null;
+        let mut reply = serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"rail_clearance":clearance,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":null,"last_driver":self.last_driver,"driving":self.driving(),"trip":self.service.trip(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"duty":d.duty,"t15":d.t15,"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        let actors = self.service.actors();
+        if brief && self.driving() && let Ok(car) = self.ride.actual(&self.service) {
+            // The longest test driver query (railLookout) tests the centre
+            // of section 1 against the driven section 1 at <= 181 metres.
+            // Preserve fleet order and extra space at the boundary. All
+            // actual vehicles still participate in the completed tick.
+            let origin = car.parts[1];
+            let local = actors.iter().filter(|v| {
+                let p = v.parts[1];
+                v.id == car.id || v.rider
+                    || !((p.x - origin.x).abs() > 200. || (p.y - origin.y).abs() > 200.)
+            }).collect::<Vec<_>>();
+            reply["actors"] = serde_json::json!(local);
+            reply["actors_total"] = actors.len().into();
+        } else {
+            reply["actors"] = serde_json::json!(actors);
+        }
+        reply
     }
 }

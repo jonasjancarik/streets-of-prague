@@ -146,6 +146,7 @@ pub struct World {
     pub static_tram_request:crate::static_tram::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
     pub standing_error:Option<String>,
+    lane_cells: Option<crate::static_tram::LaneCells>,
     pub tiles: Vec<Tile>,
     pub mesh: Mesh,
     pub terrain_triangles: usize,
@@ -499,7 +500,13 @@ impl World {
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(|rows|rows.filter(|e|e.applies(&tiles[0].metadata)).count()));
         let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
+        let lane_cells = match tiles.as_slice() {
+            [tile] => tile.metadata.rails.as_deref().and_then(|rails|
+                crate::static_tram::LaneCells::new(tile.metadata.r#box, rails)),
+            _ => None,
+        };
         let mut world = Self {
+            lane_cells,
             osm_buildings:None,
             planned_furniture:Vec::new(),
             source_osm_expected,source_landmarks_expected,source_shelters_expected:surfaces.source_shelters_expected,
@@ -729,7 +736,7 @@ impl World {
                 let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
                 let extra=physics::ground_attribute_bytes()+physics::ground_bounds_bytes();
                 if !budget.actual_phases{ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");}
-                let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                let kerb_scratch=k.owned_bytes();
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
                 let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
@@ -1597,8 +1604,9 @@ impl World {
     ) -> Result<()> {
         if let Some(tin)=&self.tin {
             return tin.surface_source(p, lift, self.index.reference(),
-                !self.tiles[0].metadata.magistrala.is_empty(),
-                |point, label, h| self.ground_profile(point, Some(label), || h), emit);
+                !self.tiles[0].metadata.magistrala.is_empty() || self.tiles[0].metadata.bulhar
+                    || self.tram_parts.near_ramp(&p),
+                |point, label, h| self.tin_profile(point, label, h), emit);
         }
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
@@ -1883,11 +1891,22 @@ impl World {
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
         let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,
             ||self.surveyed(x,y,side,||self.raw_ground_on(x,y,side)),[x,y],side,self.index.reference());
-        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h);
+        let h=self.after_grade([x,y],side,h);
         self.landing_base(x,y,side,h)
     }
-    fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{
-        if self.landings.is_empty()&&self.tram_parts.no_tips(){return h}
+    // Shared by point samples, clipped roads and the TIN vertices used
+    // both as a collision witness and as the default terrain picture.
+    fn after_grade(&self,point:[f64;2],side:Option<u8>,h:f64)->f64{
+        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),point,side,self.index.reference(),h);
+        let h = if side.unwrap_or_default() == 0 {
+            self.tram_parts.grade(point[0], point[1], h)
+        } else { h };
+        if self.tiles[0].metadata.bulhar && side.unwrap_or_default()==0 {
+            let [x,y]=point;
+            crate::bulhar::approach(x,y,h,||self.tram_depth(x,y,false))
+        }else{h}
+    }
+    fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{        if self.landings.is_empty()&&self.tram_parts.no_tips(){return h}
         // Consumers apply their own kerb term after the shared terrain sample.
         let depth=self.tram_depth(x,y,false);
         let z=crate::path_bridges::sample(&self.landings,x,y,side,h-depth);
@@ -1910,7 +1929,7 @@ impl World {
         let level=self.tiles[0].metadata.structures[d].level;
         let divided=self.tiles[0].metadata.native_paint.as_ref().is_some_and(|p|p.decks.iter().any(|r|r.level==level&&r.divided));
         let approach=if divided{0.012}else{self.deck_fit().map_or(0.12,|fit|fit.approach_lift(level,x,y))};
-        h+off+approach*lift
+        h + off + approach * lift * self.tram_parts.deck_lift(x, y, level)
     }
     pub(crate) fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{
         self.tin.as_ref()?.fit.as_ref()?.detail(x,y)
@@ -2263,7 +2282,12 @@ impl World {
         x: f64,
         y: f64,
     ) -> f64 {
-        self.grades.sample(
+        if s.level == -1 && self.tiles[0].metadata.bulhar
+            && let Some(h) = crate::bulhar::floor(x,y)
+        {
+            return h;
+        }
+        let h = self.grades.sample(
             &self.tiles[0].metadata.magistrala,
             || {
                 l.ramps.sample(
@@ -2278,7 +2302,8 @@ impl World {
             s.level,
             None,
             self.index.reference(),
-        )
+        );
+        self.tram_parts.deck_height(x, y, s.level, h)
     }
     /// Actual declared native geometry/support inputs, without level-number
     /// aliasing or inventing a terrain fallback for a missing deck.
@@ -2376,6 +2401,7 @@ impl World {
                     .flat_map(|span| crate::roads::clip_line(&span.pts, m.r#box))
                     .chain(m.walk.iter().filter(|e|e.tunnel&&e.pts.len()>1&&e.level.is_none_or(|v|v==s.level)).map(|e|e.pts.clone()))
                     .chain(m.station.as_ref().and_then(|s|s.bridge_tracks.as_ref()).or(m.bridge_tracks.as_ref()).into_iter().flatten().filter(|r|r.level<0&&r.level==s.level).map(|r|r.pts.clone()))
+                    .chain(m.deck_rails.iter().flatten().filter(|r|r.level==s.level).map(|r|r.pts.clone()))
                     .collect()
             })
             .collect()
@@ -2601,6 +2627,21 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
+    fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
+        if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
+            return false;
+        }
+        let Some(tile)=self.tiles.iter().find(|t|{
+            let [a,b,c,d]=t.metadata.r#box;
+            x>=a && x<c && y>=b && y<d
+        }) else {return false};
+        let m=&tile.metadata;
+        if !m.rails.as_ref().is_some_and(|rails|rails.iter().any(|r|r.crosses_lane(x,y,along))){
+            return false;
+        }
+        // Only elevated/underground rails need a separate deck record.
+        self.tram_level(x,y).unwrap_or(0)==level
+    }
     fn tram_level(&self,x:f64,y:f64)->Option<i32> {
         let tile = self.tiles.iter().find(|t| {
             let [a,b,c,d]=t.metadata.r#box;

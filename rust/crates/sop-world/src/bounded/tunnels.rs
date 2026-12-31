@@ -30,7 +30,9 @@ impl World {
                 .iter()
                 .filter(|e| e.level == k)
                 .map(|e| e.pts.clone()).chain(tracks.map(|r|r.pts.clone()))
+                .chain(m.deck_rails.iter().flatten().filter(|r|r.level==s.level).map(|r|r.pts.clone()))
                 .collect::<Vec<_>>();
+            let tram_cut = m.bulhar && s.level == -1;
             let (mut floor, mut shell) = if let Some(c) = capture.as_deref_mut() {
                 let mut geometry = crate::drape::Geometry::polygons(&s.polys)?;
                 geometry.subdivide(2.)?;
@@ -44,33 +46,31 @@ impl World {
                     )?;
                     Ok(())
                 })?;
-                let shell = crate::tunnel_interior::interior_with_source(
-                    &s.polys,
-                    &geometry,
-                    &ways,
-                    m.r#box,
-                    terrain,
-                    height,
-                    &shared,
-                    &mut |part, t| {
-                        let (kind, provenance) = match part {
-                            crate::tunnel_interior::Part::Roof => {
-                                (Kind::TunnelRoof, Provenance::TunnelRoof)
-                            }
-                            crate::tunnel_interior::Part::Wall => {
-                                (Kind::TunnelWall, Provenance::TunnelWall)
-                            }
-                        };
-                        c.triangle(kind, provenance, s.level, Role::Solid, t)?;
-                        Ok(())
-                    },
-                )?;
+                let mut record = |part, t| {
+                    let (kind, provenance) = match part {
+                        crate::tunnel_interior::Part::Roof => (Kind::TunnelRoof, Provenance::TunnelRoof),
+                        crate::tunnel_interior::Part::Wall => (Kind::TunnelWall, Provenance::TunnelWall),
+                    };
+                    c.triangle(kind, provenance, s.level, Role::Solid, t)?;
+                    Ok(())
+                };
+                let shell = if tram_cut {
+                    crate::bulhar::lining(m.i, &mut record)?
+                } else {
+                    crate::tunnel_interior::interior_with_source(
+                        &s.polys, &geometry, &ways, m.r#box, terrain, height, &shared, &mut record,
+                    )?
+                };
                 (floor, shell)
             } else {
                 let floor = crate::drape::polygons(&s.polys, 2., height, color)?;
-                let shell = crate::tunnel_interior::interior_joined(
-                    &s.polys, &floor, &ways, m.r#box, terrain, height,&shared,
-                )?;
+                let shell = if tram_cut {
+                    crate::bulhar::lining(m.i, &mut |_, _| Ok(()))?
+                } else {
+                    crate::tunnel_interior::interior_joined(
+                        &s.polys, &floor, &ways, m.r#box, terrain, height,&shared,
+                    )?
+                };
                 (floor, shell)
             };
             // Genuine Source sheltered floor material (paved bundle); not a
@@ -94,9 +94,10 @@ impl World {
             }
             let mut sides = Mesh::default();
             let color = [crate::linear(165), crate::linear(159), crate::linear(147)];
-            for side in
+            let open = if tram_cut { Vec::new() } else {
                 crate::bridges::open_sides(&s.polys, m.r#box, &l.mask, &height, &terrain, None)?
-            {
+            };
+            for side in open {
                 let crate::bridges::Side {
                     a,
                     b,

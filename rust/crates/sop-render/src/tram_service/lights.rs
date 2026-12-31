@@ -12,6 +12,8 @@ pub struct LightPicture {
     pub sequence: u64,
     pub kind: usize,
     pub fitted: Option<FittedLight>,
+    /// Low seven switch bits on a driven 15T. Other cars follow the city clock.
+    pub switches: Option<u8>,
 }
 impl Frame {
     fn light_picture(&self, source: &PreparedTrams, id: u64) -> Result<Option<LightPicture>> {
@@ -61,6 +63,11 @@ impl Frame {
             sequence: self.status.sequence,
             kind: front.kind,
             fitted,
+            switches: self.input.iter().find(|r|r.id==id && r.draw==cab::DESK)
+                .map(|r|{
+                    let on=(r.instruments[3]*1.35).fract()<0.52;
+                    (r.instruments[6] as u32 & if on {127}else{15}) as u8
+                }),
         }))
     }
 }
@@ -100,9 +107,22 @@ mod tests {
         assert_eq!((source.metadata.labels.len(),source.images.len(),MAX_INSTANCES),(37,184,442*32));
         let storage=quote(&source,crate::road_pose::Mode::Storage)?;
         let portable=quote(&source,crate::road_pose::Mode::UintTexture)?;
-        assert_eq!((storage.resident_gpu,portable.resident_gpu),(66_130_540,66_132_588));
-        assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824,1_357_824));
-        assert_eq!((storage.upload_gpu,portable.upload_gpu),(64_772_716,64_772_716));
+        // Compress the normals but keep the exact vertex count and all
+        // geometry coordinates. Include the larger indexed cab reservation.
+        // Count the decoded bank after installing the detailed T3.
+        assert_eq!(source.vertices.len(),552_189);
+        crate::tram_service::vertices::check(&source);
+        // The 7:4 R8 atlas replaces the original six-level 1536 × 640
+        // chain. Keep the existing retained family limit on both paths.
+        assert_eq!(cab::mask::BYTES, 4_013_100);
+        let desk = 2_159_640 - 1_726_796 + 4_013_100 - 1_310_400;
+        assert_eq!(desk, cab::BYTES + cab::mask::BYTES as u64 - 4*552_189);
+        // Clip position, flags, local eye and the projection tangents.
+        let cameras = 2 * (80 + 320 + 80) + 8 * (16 + 4 + 16 + 8);
+        let extra = desk + cameras + 184 * 336 * (2 * (4 * 8 + 8) + 4 * 4);
+        assert_eq!((storage.resident_gpu,portable.resident_gpu),(66_130_540+extra,66_132_588+extra));
+        assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824+cameras,1_357_824+cameras));
+        assert_eq!((storage.upload_gpu,portable.upload_gpu),(64_772_716+desk,64_772_716+desk));
         assert!(storage.cpu_bytes>=size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()));
         assert_eq!(storage.cpu_bytes,portable.cpu_bytes);
         let layout=pose_layout_entries(crate::road_pose::Mode::UintTexture);
@@ -125,6 +145,10 @@ mod tests {
         drop((old_cpu,old_gpu));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
         eprintln!("actual37routes/184layers/14144rows: storage={storage:?},portable={portable:?}; same96B and complete old/current+candidate+Queue invoice");
         let mut frame = Frame::new();
+        assert_eq!(cab::collector_parts(&source).map(|p|p.len()),[108,72,36]);
+        let fitted = cab::replaced_parts(&source);
+        assert_eq!(fitted.each_ref().map(|r| r.len()), [936,300,192,240,420], "street desk, plinth, blade, mirrors and driver chair");
+        assert!(fitted.into_iter().flatten().all(|j|source.vertices[j].uv==[0.;2]));
         for (kind, k) in source.metadata.kinds.iter().enumerate() {
             let matrix = glam::DMat4::from_translation(glam::dvec3(3., 5., -7.))
                 * glam::DMat4::from_rotation_y(0.7)
@@ -141,7 +165,10 @@ mod tests {
                     draw: s.body,
                     surface: Surface::Body,
                     model: matrix.to_cols_array_2d(),
-                    opening: 0.,
+                    opening: 0.428,
+                    aft_opening: 0.573,
+                    instruments: [0.;8],
+                    cab_indications: 0,
                     destination: 0,
                 })
                 .collect();
@@ -167,7 +194,10 @@ mod tests {
                     let p = frame.rows[end];
                     assert_eq!(p.model, i.model.map(|c| c.map(|v| v as f32)));
                     assert_eq!(frame.surfaces[draw], i.surface);
-                    assert_eq!(p.control[1], i.surface as u32 as f32);
+                    assert_eq!(p.surface & 7, i.surface as u32);
+                    assert_eq!(p.surface >> 3, i.cab_indications);
+                    assert_eq!(f32::from_bits(p.control), i.opening);
+                    assert_eq!(f32::from_bits(p.aft), i.aft_opening);
                     let number = k.sections[i.part].fleet_series.map_or(0, |[first, last]| first + i.id % (last - first + 1));
                     assert_eq!(p.text[0], number as f32);
                     end += 1;
@@ -217,6 +247,52 @@ mod tests {
                     frame.light_picture(&source, 7)?.is_none(),
                     "incomplete actor must not authorize lamps"
                 );
+            }
+            if kind==0 {
+                use crate::tram_service::cab;
+                let mut desk=Instance{draw:cab::DESK,surface:Surface::Cab,..rows[0]};
+                desk.instruments[0]=cab::motion(10.,0.75,5./7.);
+                desk.instruments[6]=0x8db000u32 as f32;
+                desk.instruments[7]=0xabcdefu32 as f32;
+                let mut lever=Instance{draw:cab::LEVER,..desk};
+                lever.instruments[7]=0xfeffu32 as f32;
+                let mut blade=Instance{draw:cab::WIPER,..desk};
+                // Upper seat stop and mid-swing arm. The same row carries
+                // a full-precision crank, the collector and the terminal.
+                blade.instruments[6]=(511u32 | (80<<17)) as f32;
+                blade.aft_opening=128./255.;
+                frame.prepare(&source,&[lever,desk,blade])?;
+                let hud=frame.rows[frame.ranges[cab::DESK].start as usize];
+                assert_eq!(frame.ranges[super::CAB_PANE],frame.ranges[cab::DESK]);
+                assert_eq!(frame.surfaces[super::CAB_PANE],Surface::Glass);
+                assert_eq!(hud.control,0xff8db000);
+                assert_eq!(hud.aft,0xfeabcdef);
+                let arm=frame.rows[frame.ranges[cab::WIPER].start as usize];
+                assert_eq!(f32::from_bits(arm.control),blade.opening);
+                assert_eq!(arm.aft,0x80abcdef);
+                assert_eq!(arm.caption>>24,0xdb);
+                let [first,last]=k.sections[0].fleet_series.unwrap();
+                assert!(arm.text[0]<0.);
+                assert_eq!((-arm.text[0]) as u64 & 16383,first+desk.id%(last-first+1));
+                assert_eq!(((-arm.text[0]) as u32 >> 14)&127,80);
+                assert_eq!((-arm.text[0]) as u32 >> 21,5);
+                crate::tram_service::saloon::check_bases(&source);
+                // No phantom boardings from a partial car. Store exactly one
+                // extra range on the full articulated picture, with no realloc.
+                assert_eq!(frame.status.saloon_figures,0);
+                let mut train=rows.clone();
+                train.extend([desk,blade,lever]);
+                for load in [56u32,200,112,0] {
+                    train.last_mut().unwrap().cab_indications=load<<21;
+                    assert!(frame.prepare(&source,&train)?);
+                    assert_eq!(frame.status.saloon_figures,load as usize);
+                    let bays=crate::tram_service::saloon::BAYS;
+                    assert_eq!(frame.rows.len(),train.len()+load as usize+bays);
+                    assert_eq!(frame.ranges[super::BAYS].len(),bays);
+                    assert_eq!(frame.ranges[super::SALOON].len(),load as usize);
+                    assert_eq!(frame.rows.capacity(),crate::tram_service::MAX_INSTANCES);
+                    assert_eq!(frame.status.actors,1);
+                }
             }
             for r in &mut rows {
                 r.surface = Surface::Compact;

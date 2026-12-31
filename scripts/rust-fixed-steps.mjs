@@ -41,9 +41,10 @@ export function validateBriefOwnedDrive(s){
   assert(s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix);
   return s;
 }
-export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) {
+export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false,maxBatch=120}) {
+  assert(Number.isInteger(maxBatch)&&maxBatch>0&&maxBatch<=120,'native batch limit must be 1..120');
   const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_sleep_wall_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0,outer_status_timed_replies:0,outer_status_wall_ms:0,phase_timed_replies:0,tick_wall_ms:0,refresh_wall_ms:0,audio_wall_ms:0,status_phase_timed_replies:0,status_refresh_wall_ms:0,status_projection_wall_ms:0}]))};
-  async function step(input={},count=1,{briefOwnedDrive=false,onReply=null}={}){
+  async function step(input={},count=1,{briefOwnedDrive=false,briefTramDrive=false,onReply=null}={}){
     assert(onReply===null||typeof onReply==='function','optional fixed-step reply observer');
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
     let remaining=count,last,waitStreak=0,lastCompletedAt=Date.now(),lastReadinessWait=null;const until=lastCompletedAt+90000,stepAt=performance.now();
@@ -51,9 +52,10 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
     while(remaining){
       assert(Date.now()<until,'fixed steps timed out waiting for actual world readiness');
       assert(Date.now()-lastCompletedAt<15000,'fixed steps idle-readiness/no-completion for 15s: '+JSON.stringify(lastReadinessWait));
-      const requested=fast?Math.min(remaining,120):1;
+      const requested=fast?Math.min(remaining,maxBatch):1;
       const at=performance.now();
-      last=await call({op:'step',dt:1/60,input,...(fast?{count:requested}:{}),...(briefWhenWaiting?{brief_when_waiting:true}:{}),...(briefOwnedDrive?{brief_owned_drive:true}:{})});
+      last=await call({op:'step',dt:1/60,input,...(fast?{count:requested}:{}),...(briefWhenWaiting?{brief_when_waiting:true}:{}),...(briefOwnedDrive?{brief_owned_drive:true}:{}),...(briefTramDrive?{brief_tram_drive:true}:{})});
+      if(last.brief_tram_drive)assert(briefTramDrive,'unexpected compact tram drive');
       if(last.brief_owned_drive){assert(briefOwnedDrive,'unexpected compact owned drive');validateBriefOwnedDrive(last);stats.brief_owned_drive_replies=(stats.brief_owned_drive_replies??0)+1;}
       if(last.brief_wait){assert(briefWhenWaiting,'unexpected compact wait');validateBriefWait(last);stats.brief_wait_replies++;}
       else if(['ground','preparing'].includes(last.batch?.reason))validateReadinessFaults(last);
@@ -97,6 +99,19 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
 export async function selfTest(){
   const validation={handling:'physical',presentation_error:null,tile_errors:[],physics:{error:null,scene:{fault:false}},traffic:{state:{retired_source_ids:[{slot:3488,generation:1}]}}};
   const full=count=>({...validation,game:{paused:false},batch:{requested:count,completed:count,reason:'complete',dt:1/60,simulation_seconds:count/60}});
+  // A smaller transport may not change inputs, split points or credits.
+  {
+    const input={throttle:-.34,handbrake:false},log=[],observed=[];
+    const tram=fixedStepper({fast:true,maxBatch:12,call:async c=>{
+      log.push(c);
+      return {...full(c.count),brief_tram_drive:true};
+    },validate:validateReadinessFaults});
+    await tram.step(input,30,{briefTramDrive:true,onReply:s=>observed.push(s.batch.completed)});
+    assert.deepEqual(observed,[12,12,6]);
+    assert.deepEqual(log,observed.map(count=>({op:'step',dt:1/60,input,count,brief_tram_drive:true})));
+    assert.equal(tram.stats.completed,30);
+    await assert.rejects(tram.step(input,1),/unexpected compact tram drive/);
+  }
   let calls=0,validated=0;
   const fixed=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>{calls++;assert.equal(c.brief_when_waiting,true);return calls===1?{brief_wait:true,validation_scope:'praha_r1_r2_v1',game:{paused:false},validation,batch:{requested:c.count,completed:0,reason:'ground',dt:1/60,simulation_seconds:0,outer_status_wall_ms:2.25}}:full(c.count);},validate:s=>{assert(!s.brief_wait);validated++;return s;}});
   const seen=[];assert.equal((await fixed.step({throttle:.25},3,{onReply:s=>seen.push(s)})).batch.completed,3);
@@ -106,6 +121,13 @@ export async function selfTest(){
   // An old frozen server ignores the optional JSON member and returns FULL.
   const old=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>full(c.count),validate:s=>s});
   assert.equal((await old.step({},2)).batch.completed,2);
+  const sizes=[];
+  const capped=fixedStepper({fast:true,maxBatch:12,call:async c=>{sizes.push(c.count);return full(c.count);},validate:s=>s});
+  assert.equal((await capped.step({},27)).batch.completed,3);
+  assert.deepEqual(sizes,[12,12,3]);
+  assert.equal(capped.stats.completed,27);
+  assert.throws(()=>fixedStepper({maxBatch:0}),/batch limit/);
+  assert.throws(()=>fixedStepper({maxBatch:121}),/batch limit/);
   const baseline=fixedStepper({fast:true,call:async c=>{assert(!('brief_when_waiting'in c));return full(c.count);},validate:s=>s});
   await baseline.step({},1);
   assert.throws(()=>validateBriefWait({...full(1),brief_wait:true,validation_scope:'praha_r1_r2_v1',validation}));

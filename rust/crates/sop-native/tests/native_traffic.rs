@@ -5,6 +5,8 @@
 mod native_traffic;
 // Use the genuine shared foreground proof required by the production module.
 mod native_player_vehicle { pub use sop_app::road_player::OriginalRetired; }
+#[cfg(feature = "rapier-physics")]
+mod native_motion { pub use sop_app::road_motion::NativeMotion; }
 use native_traffic::*;
 use sop_core::{
     city_identity::CityIds,
@@ -415,6 +417,7 @@ fn destination_release_cancels_only_unadopted_staging_and_keeps_real_body_leases
     let kept = adopted.take_for_shunt(kept_id).unwrap(); // Same real body, kept loose.
     let kept_pose = (kept.car.x, kept.car.y, kept.car.h);
     let mut staged = NativeTraffic::new(&graph, ids.clone(), Limits::default()).unwrap();
+    let before_selection = graph.budget().usage().bytes;
     let mut draws = 0;
     staged
         .initialize(
@@ -431,13 +434,17 @@ fn destination_release_cancels_only_unadopted_staging_and_keeps_real_body_leases
         .unwrap();
     let before = staged.status();
     assert_eq!(before["pending"]["gate"], "BodyNotReady");
-    assert_eq!(draws, 3);
+    // Selecting the hatch, lane and station costs three draws. Its
+    // retained route takes three more before narrow-road validation.
+    assert_eq!(draws, 6);
     let bytes = graph.budget().usage().bytes;
     let available = ids.available();
     assert_eq!(staged.preflight_arrival_release(), Ok(true));
     assert_eq!(staged.release_agents_for_arrival(), Ok(0));
-    assert_eq!(draws, 3); // No constructor, replacement selection or rewind.
-    assert_eq!(graph.budget().usage().bytes + 512, bytes);
+    assert_eq!(draws, 6); // No constructor, replacement selection or rewind.
+    // The pending choice owns its route and the connector allocation.
+    assert!(bytes > before_selection);
+    assert_eq!(graph.budget().usage().bytes, before_selection);
     assert_eq!(ids.available(), available);
     assert!(ids.is_live(kept_id));
     assert_eq!((kept.car.x, kept.car.y, kept.car.h), kept_pose);
@@ -726,7 +733,8 @@ fn blocked_body_resumes_same_candidate_without_reroll_and_pause_or_unready_is_in
         &mut |_| false,
     )
     .unwrap();
-    assert_eq!(draws.get(), 3);
+    // Initial selection and the three route choices are already paid.
+    assert_eq!(draws.get(), 6);
     let pending = t.status()["pending"].clone();
     assert_eq!(pending["gate"], "BodyNotReady");
     assert_eq!(pending["kind"], "hatch");
@@ -796,7 +804,8 @@ fn unsupported_actual_ordinary_selection_stays_visible_pending_not_replaced_by_h
     let edges = [g.edges()[0].clone()];
     let game = Game::default();
     let mut offscreen = |_, _| false;
-    let numbers = [0.02, 0.9, 0.75, 0.9];
+    // Lane, bike, station, three route choices, no courier box.
+    let numbers = [0.02, 0.9, 0.75, 0.29, 0.999999999, 0.11, 0.9];
     let mut n = 0;
     let mut random = || {
         let x = numbers[n];
@@ -811,7 +820,7 @@ fn unsupported_actual_ordinary_selection_stays_visible_pending_not_replaced_by_h
         &mut |_| panic!("unsupported class must gate before body query"),
     )
     .unwrap();
-    assert_eq!(n, 4);
+    assert_eq!(n, numbers.len());
     assert_eq!(t.status()["pending"]["kind"], "bike");
     assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
     assert_eq!(t.status()["remaining_attempts"], 1);
@@ -1465,7 +1474,10 @@ fn actual_rail_snapshot_is_bounded_atomic_and_never_uses_city_ids(){
     let obstacles=std::array::from_fn::<_,21,_>(|i|Obstacle{x:i as f64,y:0.,z:None,r:1.25,vx:5.,vy:0.,kind:ObstacleKind::Tram,car_key:None,piece_key:None});
     assert!(traffic.set_trams(&obstacles,&Ride::default()).is_err());
     let before=graph.budget().usage().bytes;
-    let bank_bytes=sop_core::trams::MAX_TRAMS*21*std::mem::size_of::<Obstacle>();
+    let bank_bytes = sop_core::trams::MAX_TRAMS * (
+        21 * std::mem::size_of::<Obstacle>()
+        + std::mem::size_of::<sop_core::traffic::rail_crossing::left_turn::Course>()
+    );
     traffic.prepare_trams(graph.budget()).unwrap();
     assert_eq!(graph.budget().usage().bytes,before+bank_bytes);
     traffic.prepare_trams(graph.budget()).unwrap();

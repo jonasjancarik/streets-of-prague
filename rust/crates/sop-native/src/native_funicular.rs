@@ -298,7 +298,7 @@ impl App {
         v["requested"] = self.options.funiculars.into();
         let q=self.graphics_settings.inputs().street;
         v["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":50.*q.few_reach,"keep_m":50.*q.few_reach*1.15});
-        v["time"] = self.tram_service.status(None)["time"].clone();
+        v["time"] = self.tram_service.time_status();
         v["near"] = self
             .funicular
             .boardable([self.game.walker.x, self.game.walker.y], false)

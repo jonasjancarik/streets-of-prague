@@ -166,6 +166,7 @@ mod siren;
     reason = "Tram backend is qualified; actual transit snapshots remain integration-owned"
 )]
 mod tram;
+pub use tram::cab::{Frame as TramDesk, Key as TramKey};
 #[allow(
     unused_imports,
     reason = "Integration owner supplies real source siren snapshots"
@@ -911,6 +912,12 @@ impl Sound {
         let random = &mut self.random;
         self.trams
             .attach(bank, || clock.clock_frames(), || uniform(random))
+    }
+    pub fn tram_desk(&self, frame: Option<TramDesk>) {
+        self.trams.desk(frame);
+    }
+    pub fn tram_key(&self, key: TramKey) {
+        self.trams.key(key);
     }
     pub fn trams(&mut self, frame: TramFrame<'_>) -> TramSubmission {
         let clock = &self.mix;

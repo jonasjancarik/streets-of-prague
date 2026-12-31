@@ -172,6 +172,86 @@ fn shown(s: &mut Screen) -> Vec<String> {
 }
 
 #[test]
+fn line9_is_optional_and_back_restores_the_original_save_card() {
+    for saved in [found(), Saved::None, Saved::Reading] {
+        let reading=matches!(saved,Saved::Reading);
+        let mut s=open(saved, ALL);
+        assert!(s.items(true).items.iter().all(|i|i.item!=Item::Tram));
+        s.offer_line9();
+        let card=s.card();
+        let index=s.items(true).items.iter().position(|i|i.item==Item::Tram).unwrap();
+        s.pointer_focus(index);
+        s.input(Key::Activate,TODAY);
+        assert_eq!(s.selected(),Item::Direction);
+        if reading {
+            s.pointer_focus(2);
+            s.saved_read(found());
+            assert_eq!(s.selected(), Item::Departure);
+        }
+        assert!(!s.resuming());
+        assert_eq!(s.departure().unwrap().direction.first(),0);
+        s.input(Key::Back,TODAY);
+        assert!(s.departure().is_none());
+        if reading {assert!(s.resuming())}else{assert_eq!(s.card(),card)}
+    }
+}
+
+#[test]
+fn line9_chips_keep_both_directions_and_weather_on_the_same_start() {
+    for lang in [Lang::Cs,Lang::En] {
+        let mut s=open(found(),ALL);
+        s.set_language(lang);
+        s.offer_line9();
+        s.open_line9(None);
+        assert!(s.card().unwrap()[1].contains("Řepy C"));
+        s.input(Key::Right,TODAY);
+        assert!(s.card().unwrap()[1].contains("Řepy L"));
+        s.rows(true);
+        assert_eq!(s.pointer_choice(2,TODAY),Some(Action::Consumed));
+        s.rows(true);
+        let row=s.choice_rows().unwrap().last().unwrap();
+        let chip=s.pointer_chip(row,38).unwrap();
+        assert_eq!(s.pointer_choice(chip,TODAY),Some(Action::Consumed));
+        let dep=s.departure().unwrap();
+        assert_eq!(dep.minute,22*60+30);
+        assert_eq!(dep.direction.first(),38);
+        s.pointer_focus(4);
+        s.input(Key::Right,TODAY);
+        let w=s.weather;
+        s.pointer_focus(0);
+        let Action::Start(choice)=s.input(Key::Activate,TODAY) else {panic!()};
+        assert!(!choice.resume);
+        assert_eq!(choice.departure,Some(dep));
+        assert_eq!(choice.weather,w);
+        assert_eq!(choice.view,SourceView::First);
+        assert_eq!(choice.time,Some(dep.clock_start()));
+        s.departure_unavailable(sop_core::trams::line9::Unavailable::NoService);
+        assert_eq!(s.selected(),Item::Departure);
+        assert_eq!(s.phase(),Phase::Choosing);
+        assert!(s.rows(true).iter().all(|l| l.chars().count()<=WIDTH));
+        s.input(Key::Back,TODAY);
+        assert!(s.resuming());
+    }
+}
+
+#[test]
+fn line9_extra_row_leaves_both_pointer_footers_in_place() {
+    let mut s=open(Saved::None,Supports{place:true,..ALL});
+    s.offer_line9();
+    s.offer_live(Kind::Mist,TODAY);
+    for id in [2,3,4,5] {
+        s.rows(false);
+        s.pointer_choice(id,TODAY);
+        s.rows(false);
+        let row=ITEM_ROW+10+s.choice_rows().unwrap().len();
+        assert_eq!(s.pointer_item(row),Some(10));
+        assert!(s.lines[row].trim().ends_with("Čeština"));
+        assert!(s.pointer_footer(ROWS-2).unwrap().contains("ESC"));
+        s.input(Key::Back,TODAY);
+    }
+}
+
+#[test]
 fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
     for lang in [Lang::En, Lang::Cs] {
         for saved in [found(), Saved::None] {
@@ -369,6 +449,7 @@ fn new_game_choices_follow_source_rules() {
         choice,
         Choice {
             resume: false,
+            departure: None,
             time: Some(13. * 3600.),
             season_day: 293.,
             weather: Kind::Mist,

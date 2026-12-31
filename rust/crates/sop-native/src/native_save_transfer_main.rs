@@ -117,7 +117,7 @@ impl App {
     }
     fn choose_export_path(&self) -> Result<Option<PathBuf>> {
         native_save_dialog::select(
-            self.window.as_deref().context("native window is unavailable")?,
+            self.window.as_ref().and_then(|v| v.window()).context("native window is unavailable")?,
             self.pause_menu.status().language,
             native_save_dialog::Purpose::Export,
         ).map_err(|error| anyhow::anyhow!("native Save As: {error:?}"))
@@ -130,7 +130,7 @@ impl App {
         self.saved_games.report(crate::native_saved_games::Notice::None);
         self.clear_play_input();
         let selection = native_save_dialog::select(
-            self.window.as_deref().context("native window is unavailable")?,
+            self.window.as_ref().and_then(|v| v.window()).context("native window is unavailable")?,
             self.pause_menu.status().language,
             native_save_dialog::Purpose::Import,
         );

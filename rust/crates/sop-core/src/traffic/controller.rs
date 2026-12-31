@@ -1,8 +1,10 @@
 //! Ordinary source Traffic.update. Host providers preserve snapshot/live ordering.
 use super::*;
+use super::rail_crossing::entry;
 use std::collections::{HashMap, HashSet};
 #[path="controller/external_motion.rs"]
 mod external_motion;
+mod tram_meeting;
 pub(super) mod narrow;
 pub use external_motion::MotionIntent;
 
@@ -15,6 +17,33 @@ pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
         car.x = x;
         car.y = y;
     }
+}
+
+// A narrow exit does not have room for the bus to cut inside. Check
+// the outgoing road even when a short link separates two connectors.
+fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Option<f64> {
+    let restart = 0.4 * (5. - speed).max(0.);
+    route.legs().iter().take(5).find_map(|leg| {
+        let edge = leg.edge()?;
+        if turn_of(heading, leg.path().at(leg.start()).ang) <= 0.6 {
+            return None;
+        }
+        let across = if edge.raw().oneway && edge.raw().lanes.unwrap_or(1.) >= 2. {
+            0.
+        } else if edge.two_way() && ((edge.width() >= 12. && edge.raw().source_lane.is_some())
+            || (edge.width() >= 6. && edge.path().length() < front
+                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.9))
+        {
+            // A short exit link can be shorter than the wheelbase.
+            // Look past the lane offset before the nose reaches the
+            // opposite kerb, even if the lane is built from road width.
+            edge.relative_at(leg.start()).clamp(0., 3.5)
+        } else {
+            return None;
+        };
+        let sight = front + across;
+        (turn_of(heading, route.lookahead(sight).p.ang) > 0.6).then_some(sight + restart)
+    })
 }
 
 fn heavy_centre(route: &Route, p: PathPoint, reference: external_motion::HeavyReference) -> (f64, f64, f64) {
@@ -78,10 +107,21 @@ impl Obstacle {
 pub struct ObstacleBuffer {
     values: Vec<Obstacle>,
     cap: usize,
+    rails: Option<tram_meeting::Approach>,
 }
 impl ObstacleBuffer {
     pub fn clear(&mut self) {
         self.values.clear();
+        self.rails = None;
+    }
+    /// Same frozen circle, with the heading of its own tram section.
+    /// Keep a stopped tram distinguishable from a queue in our own lane.
+    pub fn push_rail(&mut self, o: Obstacle, tangent: Point) -> Result<(), NetworkError> {
+        self.push(o)?;
+        if let Some(approach) = &mut self.rails {
+            approach.observe(o, tangent);
+        }
+        Ok(())
     }
     pub fn push(&mut self, o: Obstacle) -> Result<(), NetworkError> {
         if !o.valid() {
@@ -120,10 +160,18 @@ pub struct SignalAhead {
 }
 type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
 type DriverSignalFn<'a> = dyn FnMut(&Route, f64, f64, bool) -> Result<SignalAhead, NetworkError> + 'a;
+type RailQueueFn<'a> = dyn FnMut(&Agent, Option<SignalAhead>) -> Result<Option<entry::Entry>, NetworkError> + 'a;
+type RailAimFn<'a> = dyn Fn(&Agent, Point, Point, f64) -> Option<f64> + 'a;
 pub enum SignalProvider<'a> {
     Absent,
     Query(&'a mut SignalFn<'a>),
     Driver(&'a mut DriverSignalFn<'a>),
+    /// A physical crossing can be blocked even with no traffic lights.
+    Street {
+        lights: Option<&'a mut DriverSignalFn<'a>>,
+        rail_queue: &'a mut RailQueueFn<'a>,
+        rail_aim: &'a RailAimFn<'a>,
+    },
 }
 type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
 pub struct ControllerInputs<'a> {
@@ -172,6 +220,7 @@ enum PassKey {
 #[derive(Debug, Default)]
 pub(super) struct AgentController {
     turns:narrow::State,
+    crossing:entry::State,
     pub(super) taxi: Option<super::taxi::Order>,
     sides: HashMap<PassKey, bool>,
     heard: Option<f64>,
@@ -239,6 +288,7 @@ pub(super) struct Scratch {
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
     migrated: Vec<bool>,
+    committed: Vec<CarKey>,
     pub(super) bus_detour:Option<crate::buses::Detour>,
     pub(super) bus_probe:Option<crate::buses::Run>,
     pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
@@ -258,7 +308,7 @@ impl Scratch {
             .obstacles
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
-            .and_then(|n| n.checked_add(agents.checked_mul(193)?))
+            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<CarKey>())?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
@@ -269,11 +319,12 @@ impl Scratch {
         if bytes.checked_add(limits.lane_pieces.checked_mul(LANE_PIECE_GROWTH_BYTES).ok_or(NetworkError::Limit("traffic lane bytes"))?).is_none_or(|n|n>limits.bytes){return Err(NetworkError::Limit("traffic controller bytes"));}
         let allocation = g.budget().reserve_owned(0, bytes)?;
         Ok(Self {
-            tick:0,run_obstacles:ObstacleBuffer{values:Vec::new(),cap:limits.obstacles},run_credit:None,
+            tick:0,run_obstacles:ObstacleBuffer{values:Vec::new(),cap:limits.obstacles,rails:None},run_credit:None,
             limits,
             obstacles: ObstacleBuffer {
                 values: Vec::new(),
                 cap: limits.obstacles,
+                rails: None,
             },
             lane: Vec::new(),
             pieces: Vec::new(),
@@ -285,6 +336,7 @@ impl Scratch {
             events: Vec::new(),
             allowed: Vec::with_capacity(agents),
             migrated: Vec::with_capacity(agents),
+            committed: Vec::with_capacity(agents),
             bus_detour:None,
             bus_probe:None,
             bus_options:None,
@@ -436,9 +488,11 @@ impl Traffic {
             work.external.clear();
             work.allowed.clear();
             work.migrated.clear();
+            work.committed.clear();
             for (i, a) in self.agents.iter_mut().enumerate() {
                 let allowed = can_advance(a);
                 a.controller.turns.begin(&a.route,a.vehicle.car.dimensions().length,allowed);
+                a.controller.crossing.begin(allowed);
                 let migrated=external(a);
                 if migrated != a.vehicle.car.external_motion.is_some(){return Err(NetworkError::Invalid("traffic external mover ownership"));}
                 work.migrated.push(migrated);
@@ -448,6 +502,7 @@ impl Traffic {
                 work.allowed.push(allowed);
                 let key = CarKey(a.vehicle.id().encoded());
                 work.index.insert(key, i);
+                if a.controller.crossing.committed() { work.committed.push(key); }
                 if a.off.abs() > 0.3 {
                     work.out.insert(key);
                 }
@@ -800,6 +855,7 @@ pub struct SpeedDecision {
     pub before_physical: f64,
     pub target: f64,
     pub crossing_brake: bool,
+    pub rail_queue: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -819,6 +875,10 @@ fn step(
     // route pose here would invalidate the very body we must import.
     let birth_step = a.police_birth_step || a.vehicle.patrol_import_pending()
         || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
+    let blocked_turn = if migrated && !birth_step && matches!(inputs.signals, SignalProvider::Street { .. }) {
+        tram_meeting::avoid_closed_exit(a, g, other, &mut work.obstacles, inputs.near, r)?
+    } else { None };
+    let awaiting_exit = migrated && a.route.awaiting_exit(g, r)?;
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
@@ -832,6 +892,18 @@ fn step(
     let (fx, fy) = (c.h.cos(), c.h.sin());
     let reach = length / 2. + 5. + a.speed * 1.6;
     let here = a.route.legs()[0].path().at(a.route.station());
+    // The tight bend before an intersection may be inside the lane,
+    // where it has no turn speed of its own. A physical rider still
+    // needs to brake before it, and look through the next short link.
+    let rider_bend = migrated && c.two_wheel().is_some() && {
+        let mid = a.route.lookahead(6. + a.speed * 0.4).p;
+        turn_of(here.ang, look.p.ang).abs() > 0.6
+            || turn_of(here.ang, mid.ang).abs() > 0.6
+            || turn_of(c.h, here.ang).abs() > 0.6
+    };
+    if rider_bend {
+        target = target.min(4.5);
+    }
     let (hx, hy) = (here.ang.cos(), here.ang.sin());
     let edge = a.route.legs()[0].edge();
     let keep_left = if edge.is_some_and(|e| e.raw().oneway) {
@@ -851,14 +923,70 @@ fn step(
     let room_r=edge.map_or(0.5,|_|cw/2.-rel-width/2.);
     let kerbs=edge.and_then(|e|e.raw().source_lane.as_ref()).and_then(|l|l.kerbs);
     let left=3.2_f64.min(kerbs.map_or(room_l,|k|rel+k[1]-width/2.));
-    let right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
+    let mut right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
     let nominal=if room_r>=0.{0.}else if room_l+room_r>=0.{room_r}else{(room_r-room_l)/2.};
     let mut meet_slow=false;
     let physical_bus = migrated && a.bus.is_some() && !edge.is_some_and(|e| e.raw().oneway);
     let mut meeting = f64::NEG_INFINITY;
+    // A divided tram roadway may be surveyed as one strip of pavement.
+    // Ask for the right-hand running line before the first approaching
+    // tram forces a stop. The usual obstacle and kerb limits still win.
+    let carry = edge.is_none() && a.off > 0.2
+        && a.route.legs()[0].turn().is_some_and(|turn| turn < 0.35);
+    if a.kerb.is_none() && (edge.is_some() || carry)
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && {
+            let raw = a.route.head().raw();
+            (migrated && !carry && raw.hw == "busway")
+                || (raw.hw == "residential" && raw.oneway && c.four_wheel().is_some()
+                    && (migrated || a.speed >= 1. || a.off > 0.2))
+        }
+    {
+        // On a surveyed pair of tracks the path follower reaches
+        // the tram's braking envelope before the R2 handoff. Take
+        // a running line on the right track while still moving.
+        let room = if carry {
+            a.off
+        } else if migrated || a.speed >= 1. {
+            right
+        } else {
+            right.min(a.off)
+        };
+        if let Some(offset) = rail_aim(a, [here.x, here.y], [hx, hy], room) {
+            meeting = offset;
+        }
+    }
+    // A long chassis can have its front on the outgoing pair of tracks
+    // while the rear route reference is still on the turning connector.
+    // Once aligned, take the running side of that surveyed lane. Use the
+    // same pavement, parking and kerb checks as traffic already on it.
+    if migrated && edge.is_none() && a.kerb.is_none()
+        && let Some(reference) = external_motion::heavy_reference(c)
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && let Some(next) = a.route.legs().get(1)
+        && let Some(out) = next.edge()
+        && out.raw().hw == "residential" && out.raw().oneway
+        && a.route.legs()[0].end() - a.route.station() <= reference.centre_offset + length * 0.5 + 2.
+    {
+        let p = next.path().at(next.start());
+        if turn_of(c.h, p.ang).abs() < 0.48
+            && turn_of(here.ang, p.ang).abs() < 0.32
+            && let Some(side) = rail_aim(a, [p.x, p.y], [p.ang.cos(), p.ang.sin()], 3.2)
+        {
+            let remaining = a.route.legs()[0].end() - a.route.station();
+            let nose = reference.centre_offset + length * 0.5;
+            let share = ((nose + 2. - remaining) / 4.).clamp(0., 1.);
+            meeting = meeting.max(share * side);
+            right = right.max(side);
+        }
+    }
+    // Only the surveyed running line can replace the unshifted
+    // speed preview. A request to move aside is not itself free space.
+    let running_line = meeting;
     let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
+    let mut queue_ahead = false;
     let (mut lo, mut hi, mut still_gap, mut still) = (
         f64::NEG_INFINITY,
         f64::INFINITY,
@@ -868,7 +996,36 @@ fn step(
     let (mut oncoming, mut passing_you, mut nudge) = (false, false, f64::INFINITY);
     work.seen.clear();
     work.obstacles.clear();
+    if a.kerb.is_none() {
+        let mut rails = tram_meeting::Approach::new(
+            [here.x, here.y], [hx, hy], length, width, reach + 8.,
+        );
+        // Both path-following and physical traffic must yield before a
+        // left turn. Use the same planned connector as the speed decision.
+        // Two-wheel users can also turn across a tram or overtake
+        // inside its sweep. Use their own (narrower) footprint.
+        rails.level(a.vehicle.support.height);
+        rails.preview([c.x,c.y],a.speed,[look.p.x,look.p.y],look.p.ang);
+        work.obstacles.rails=Some(rails);
+    }
     (inputs.near)([c.x, c.y], reach + 8., &mut work.obstacles)?;
+    if let Some(rails) = &work.obstacles.rails {
+        crossing_brake=rails.yield_to_tram();
+        if migrated && (edge.is_some() || straight > 0.) {
+            // Keep the pass through a straight connector. Do not lose the
+            // lateral request just because the next lane has a new origin.
+            meeting = meeting.max(rails.offset());
+        }
+    }
+    let right=if meeting>0. {
+        if let Some(e)=edge {
+            tram_meeting::pass_room(e.raw(),e.lane_offset(),width,right)
+        }else{
+            // A connector cannot authorize extra space. The already
+            // occupied offset may be held until the next edge is known.
+            right.max(a.off)
+        }
+    }else{right};
     for oi in 0..work.obstacles.values.len() {
         let o = work.obstacles.values[oi];
         let c = &a.vehicle.car;
@@ -890,11 +1047,37 @@ fn step(
             })
             .transpose()?;
         let vv = o.vx * o.vx + o.vy * o.vy;
+        // A long chassis needs to start aligning with the kerb before
+        // the nearer car-following threshold calls for a full stop.
+        if !queue_ahead && vv < 0.25 && o.kind == ObstacleKind::Car
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && dx * hx + dy * hy > 0.
+            && (dx * hy - dy * hx).abs() < width * 0.5 + o.r
+        {
+            queue_ahead = true;
+        }
         let ov = if vv < 0.08 {
             0.
         } else {
             crate::interaction::distance(o.vx, o.vy)
         };
+        // Passing and jam recovery can drop a loose obstacle from
+        // consideration once its map lane diverges. Do not push another
+        // body on the real bumper during those attempts. A checked
+        // retreat can still back away.
+        if migrated && !crossing_brake && a.speed < 1.5 && ov < 0.3
+            && o.kind == ObstacleKind::Car
+            && oc.is_some_and(|car| car.mode == CarMode::Loose)
+            && external_motion::at_front_bumper([dx,dy],[fx,fy],length,width,o.r)
+        {
+            crossing_brake = true;
+        }
+        if migrated && !crossing_brake && o.kind == ObstacleKind::Car && ov > 1.
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && work.obstacles.rails.as_ref().is_some_and(|p| p.yield_to_oncoming(o, ov))
+        {
+            crossing_brake = true;
+        }
         if migrated && a.controller.taxi.is_some() && !crossing_brake
             && o.kind == ObstacleKind::Car && ov > 1.
             && dx * fx + dy * fy > 0. && (o.vx * fy - o.vy * fx).abs() > 1.
@@ -1084,6 +1267,20 @@ fn step(
         let merge = o
             .car_key
             .map_or(0., |k| cached_merge(a, other, &mut work.memo, k));
+        // The driver ahead on this same lane can pull away from a
+        // stationary flank. Keep the queue order and every obstacle
+        // outside that one checked body.
+        if migrated && merge <= 0. && a.speed < 1. && vv < 0.04 * 0.04
+            && o.kind == ObstacleKind::Car && (dx * dx + dy * dy) < 25.
+            && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+            && let Some(b) = o.car_key.and_then(|k| other.agent(k))
+            && edge.is_some() && current_id(a) == current_id(b)
+            && a.route.station() > b.route.station()
+            && super::rail_crossing::reposition::opening_side(c, &b.vehicle.car, [look.p.x, look.p.y])
+        {
+            target = target.min(0.65);
+            continue;
+        }
         // traffic.ts keeps passing order behind a stopped driver on
         // this edge, but not one waiting on a different approach.
         if merge > 0.
@@ -1149,11 +1346,41 @@ fn step(
                 }
             }
         }
-        if !in_path
-            && crate::interaction::distance(o.x - look.p.x, o.y - look.p.y)
+        if !in_path {
+            if crate::interaction::distance(o.x - look.p.x, o.y - look.p.y)
                 >= width / 2. + o.r + 0.4
-        {
-            continue;
+            {
+                continue;
+            }
+            // The speed preview follows the unshifted path. On a paired
+            // street a bus can already be on the right-hand track, with
+            // that preview still pointing into a tram on the left. Demand
+            // clearance on the current heading and the actual running line.
+            if migrated && o.kind == ObstacleKind::Tram && side < 0. && running_line > 0.
+                && !crossing_brake && turn_of(here.ang, look.p.ang).abs() < 0.2
+            {
+                let actual = (c.x - here.x) * hy - (c.y - here.y) * hx;
+                let pass = actual.min(running_line).min(right).min(hi);
+                let left = (o.y - look.p.y) * look.p.ang.cos() - (o.x - look.p.x) * look.p.ang.sin();
+                if pass > 0. && left + pass >= width / 2. + o.r + 0.4 {
+                    continue;
+                }
+            }
+            // On a tight bend the route preview is measured from the
+            // rear axle. It can still cover a waiting car beside the
+            // middle of the bus. At walking pace use the actual front
+            // axle to decide whether that circle is still in front.
+            // Keep the full lane test and the merge priority above.
+            if physical_bus && a.speed < 1.5 && vv < 0.1 * 0.1
+                && o.kind == ObstacleKind::Car
+                && oc.is_some_and(|car| car.mode == CarMode::Traffic)
+                && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
+                && ahead + o.r < bus.axles.front
+                && side.abs() > width / 2. + o.r + 0.35
+            {
+                target = target.min(0.9);
+                continue;
+            }
         }
         if o.kind == ObstacleKind::Car && ov > 1. {
             let cos = (o.vx * fx + o.vy * fy) / ov;
@@ -1180,6 +1407,17 @@ fn step(
             gap = d;
             blocker = Some(o);
         }
+    }
+    // Before braking to rest behind another driver, make use of
+    // surveyed room beside parallel rails. Parked cars and the normal
+    // lateral limit take priority over the suggested offset.
+    if migrated && a.kerb.is_none() && a.bus.is_none() && c.four_wheel().is_some()
+        && edge.is_some_and(|e| !e.raw().oneway) && right >= 0.6
+        && queue_ahead
+        && let SignalProvider::Street { rail_aim, .. } = &inputs.signals
+        && let Some(offset) = rail_aim(a,[here.x,here.y],[hx,hy],right)
+    {
+        meeting = meeting.max(offset);
     }
     a.controller.sides.retain(|k, _| work.seen.contains(k));
     let mut want = clamp(nominal, lo, hi);
@@ -1323,11 +1561,30 @@ fn step(
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
     let after_passing = target;
+    let mut rail_entry=None;
     let light = match &mut inputs.signals {
         SignalProvider::Absent => None,
         SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
         SignalProvider::Query(query) => Some(query(&a.route, length / 2., a.speed)?),
         SignalProvider::Driver(query) => Some(query(&a.route, length / 2., a.speed, app)?),
+        SignalProvider::Street{lights,rail_queue:check,..}=>{
+            let light=match lights {
+                Some(query)=>Some(query(&a.route,length/2.,a.speed,app)?),
+                None=>None,
+            };
+            if a.kerb.is_none() {
+                let gate = check(a, light)?;
+                let support = &a.vehicle.support;
+                let level = support.level.or(support.road_level).unwrap_or(0);
+                let entry = a.controller.crossing.at_gate(gate, key, &a.vehicle.car, level, dt);
+                rail_entry = entry::with_hold(entry, blocked_turn).or_else(|| {
+                    work.committed.iter().filter_map(|&k| {
+                        other.agent(k)?.controller.crossing.yield_line(a)
+                    }).reduce(f64::min).map(entry::Entry::Occupied)
+                });
+            }
+            light
+        }
     };
     let mut held = match light {
         None => false,
@@ -1343,9 +1600,40 @@ fn step(
     };
     a.controller.turns.signal=held;
     let after_signal = target;
+    if awaiting_exit {
+        // Keep the junction trim free until the driver knows the next lane.
+        let room = (a.route.legs()[0].end() - a.route.station() - 7.).max(0.);
+        target = target.min((5. * room).sqrt()).min(room);
+        held = true;
+    }
     let narrow_limit=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?;
     if let Some(max)=narrow_limit {
         held=true;target=target.min(max);
+    }
+    let set_back = a.controller.crossing.set_back(
+        migrated && !held && !app && a.speed < 0.15
+            && matches!(rail_entry, Some(entry::Entry::NoseAcross))
+            && entry::can_withdraw(&a.vehicle.car, &a.route),
+        dt,
+    );
+    let rail_queue = rail_entry.and_then(|gate| {
+        // A red light, a tram or an obstruction keeps its priority.
+        // A driver who cannot proceed should not tie up another approach.
+        if matches!(gate, entry::Entry::Open { .. }) && (held || crossing_brake || target < 0.3) {
+            return None;
+        }
+        a.controller.crossing.wait(gate, key, work.tick, a.speed, width,
+            other.before.iter().chain(other.after).map(|o| &o.controller.crossing))
+    });
+    if let Some(line)=rail_queue {
+        if !line.is_finite() || line<0. {
+            return Err(NetworkError::Invalid("traffic rail queue distance"));
+        }
+        // Approach the edge under service braking. Preserve the real
+        // signal above and keep the normal obstacle and contact decisions.
+        let room=(line-0.8).max(0.);
+        target=target.min((5.*room).sqrt()).min(room*1.1);
+        held=true;
     }
     if meet_slow {target=target.min(3.25);}
     if let Some(order) = &a.controller.taxi {
@@ -1430,7 +1718,18 @@ fn step(
         a.controller.around = Some(a.controller.around.unwrap_or(0.).max((around + 3.).min(8.)));
     }
     let mut retreat = 0.;
-    if a.vehicle.car.two_wheel().is_none()
+    if set_back {
+        // Never reverse through the previous junction. Keep the queue
+        // hold throughout, including when a follower removes the gap.
+        let back = (0.55 * dt).min(a.route.station() - a.route.legs()[0].start());
+        if back > 0.001 && work.obstacles.values.iter().all(|o| {
+            o.car_key == Some(key) || apart(o.z, a.vehicle.support.height)
+                || !entry::rear_blocked(&a.vehicle.car, back, o)
+        }) {
+            retreat = back;
+            want = a.off;
+        }
+    } else if a.vehicle.car.two_wheel().is_none()
         && still.is_some_and(|o| o.kind == ObstacleKind::Player)
         && still_gap < 3.2
         && (want - a.off).abs() > 0.3
@@ -1485,7 +1784,7 @@ fn step(
         observe(a, SpeedDecision {
             blocker, still, gap, still_gap, room, before_obstacle, after_obstacle,
             after_passing, signal_distance: light.map(|l| l.distance), after_signal,
-            narrow_limit, before_physical, target, crossing_brake,
+            narrow_limit, before_physical, target, crossing_brake, rail_queue,
         });
     }
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
@@ -1543,7 +1842,7 @@ fn step(
         ang -= v.atan2(a.speed.max(1.5));
     }
     if migrated || birth_step {
-        // Only the existing Source rear-clearance decision authorizes backing.
+        // Only a rear-clearance decision authorizes backing.
         // Keep its route cursor at the actual readback, and preview behind on
         // this same leg rather than steering towards a forward-only target.
         let preview = if retreat > 0. {
@@ -1551,6 +1850,56 @@ fn step(
         } else {
             2. + a.speed * 0.4
         } + heavy_reference.map_or(0., |r| r.centre_offset);
+        // A 12 m bus can reach a bend with its front axle already past
+        // the short stop-and-go preview. Steer into the connector before
+        // the outside front corner reaches the opposite kerb. Keep the
+        // rear route reference, stop line and signed speed request intact.
+        let preview = if migrated && retreat == 0. && a.bus.is_some() && a.kerb.is_none()
+            && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
+        {
+            let overhang = (length * 0.5 - bus.axles.front).max(0.);
+            let front = preview + length * 0.5;
+            if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed) {
+                sight
+            } else if let Some(reference) = heavy_reference
+                && a.route.legs()[0].edge().is_some_and(|e| e.two_way() && e.width() <= 8.)
+                && turn_of(c.h, p.ang) > 0.16
+            {
+                // The rear reference can reach a narrow exit while the
+                // bus is still straightening after a left turn. Keep the
+                // target at least as far as the front of the route chord.
+                preview.max(reference.wheelbase)
+            } else {
+                let turn = turn_of(p.ang, a.route.lookahead(preview + overhang).p.ang).abs();
+                preview + overhang * clamp((turn - 0.18) / 0.42, 0., 1.)
+            }
+        } else {
+            preview
+        };
+        // On a sharp left a rigid collection truck can run its nose
+        // into the far kerb before the rear reference reaches the bend.
+        // Look one axle offset farther through that connector, without
+        // changing the reference used for queues or turn speed.
+        let preview = if migrated && retreat == 0. && a.refuse.is_some() && a.kerb.is_none()
+            && let Some(v) = c.four_wheel().filter(|v| v.class == FourWheelClass::Garbage)
+            && let Some(reference) = heavy_reference
+        {
+            let front = preview + reference.centre_offset + v.axles.front;
+            let head = &a.route.legs()[0];
+            if (head.edge().is_none() || head.end() - a.route.station() < front)
+                && a.route.legs().iter().take(2).any(|leg| {
+                    leg.turn().is_some_and(|turn| turn > 1.1)
+                        && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
+                })
+            {
+                front
+            } else {
+                preview
+            }
+        } else {
+            preview
+        };
+        let preview = if rider_bend { preview.max(4.5) } else { preview };
         let ahead = a.route.lookahead(preview).p;
         // Oncoming coaches can close the gap before the lateral slew
         // reaches even half the required clearance. Aim at the bounded

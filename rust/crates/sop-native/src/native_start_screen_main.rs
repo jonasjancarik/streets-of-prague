@@ -128,6 +128,10 @@ impl App {
             if saving { Saved::Reading } else { Saved::Off },
         );
         self.options.launch.screen(&mut self.start.screen);
+        if self.options.stream && !self.options.foundation && self.options.trams && self.options.crowd {
+            self.start.screen.offer_line9();
+            if let Some(dep)=self.start.next_departure.take(){self.start.screen.open_line9(Some(dep));}
+        }
         self.start.screen.enable_native_links(self.update_notice.differs());
         if !self.audio_preferences.beta_seen(){self.start.screen.offer_beta();}
         self.game.paused = true;
@@ -242,7 +246,10 @@ impl App {
             .context("start screen offered VR")?;
         self.game.view = view;
         self.game.camera.fresh = true;
-        self.settings_receipt = Some(self.audio_preferences.set_view(choice.view));
+        // A cab is a trip-local camera. Keep the usual street preference.
+        if choice.departure.is_none() {
+            self.settings_receipt = Some(self.audio_preferences.set_view(choice.view));
+        }
         if self.audio_preferences.audio().on != choice.sound {
             self.set_audio_on(choice.sound)?;
         }
@@ -344,7 +351,30 @@ impl App {
         }
         // Source main.ts: the game begins at the chosen place, so the held
         // start must already be there (start_place_frame re-aims it).
-        if !self.start_place_settled() {
+        if let Some(dep)=choice.departure {
+            use sop_core::trams::line9::Unavailable;
+            if self.tram_service.error.is_some() || self.tram_service.gpu_error.is_some() {
+                self.reject_departure(Unavailable::NoService);
+                return Ok(());
+            }
+            if !self.tram_cold_ready() {
+                self.start.wait=Some("tram fleet");
+                return Ok(());
+            }
+            let mut clock=self.progress.clock;
+            clock.set_time(dep.clock_start());
+            let target=match self.tram_service.departure_point(dep,&clock){
+                Ok(p)=>p,
+                Err(reason)=>{self.reject_departure(reason);return Ok(())}
+            };
+            if self.cold_startup!=Some(target) {
+                if let Err(e)=self.start_retarget(target) {
+                    tracing::warn!(%e,"line 9 platform unavailable");
+                    self.reject_departure(Unavailable::Diagram);
+                }
+                return Ok(());
+            }
+        } else if !self.start_place_settled() {
             self.start.wait = Some("place");
             return Ok(());
         }
@@ -453,6 +483,12 @@ impl App {
         self.start.released = true;
         self.start.wait = Some("restoring");
     }
+    fn reject_departure(&mut self,error:sop_core::trams::line9::Unavailable) {
+        self.start.screen.departure_unavailable(error);
+        self.start.pending=None;
+        self.start.wait=None;
+        if let Some(view)=self.start.screen.view().native_view(){self.game.view=view;}
+    }
     fn start_continue_failed(&mut self, notice: Notice) {
         self.start.screen.continue_failed(notice);
         self.start.pending = None;
@@ -511,6 +547,7 @@ impl App {
             "poster": self.gpu.as_ref().and_then(|gpu|gpu.renderer.start_poster_status()),
             "choice_rows":s.choice_rows(),
             "resuming": s.resuming(),
+            "departure": s.departure(),
             "saved": match s.saved() {
                 Saved::Off => "off",
                 Saved::Reading => "reading",

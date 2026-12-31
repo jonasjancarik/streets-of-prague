@@ -10,6 +10,7 @@ use rapier3d_f64::{
 use sop_world::models::standing_trees::PreparedTrees;
 pub(super) mod root_proxy;
 mod cooking;
+mod prop_sweep;
 use cooking::CookingWood;
 #[cfg(test)]
 mod tests;
@@ -338,10 +339,67 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
         bottom.abs_diff(z).min(GRID_ROWS as u64 - 1) as usize + 1)
 }
 
-// A coarse, closed cover of all swept bodies for certified standing
-// instances. Wrap aliases add candidates only. One extra metre beyond
-// the certified radius covers arithmetic padding at map coordinates.
+// The wrapping masks are a conservative broad phase within a Source. Combining
+// the whole route into one mask aliases e.g. a parked object 8 km back into the
+// city centre. Scope the cover to the actual pivots (which can spill outside
+// the authoring tile). Uncertified rows still bypass the mask in sop-world.
+const CONTACT_WORDS: usize = GRID_ROWS * CONTACT_RADII.len();
+struct ContactCover {
+    columns: ContactWindows,
+    dirty: [u64; CONTACT_WORDS.div_ceil(64)],
+}
 
+impl ContactCover {
+    fn new(work: &mut usize) -> Result<Self, Error> {
+        *work += CONTACT_WORDS + CONTACT_WORDS.div_ceil(64);
+        if *work > 65536 { return Err(Error::Limit); }
+        Ok(Self { columns: [0; CONTACT_WORDS], dirty: [0; CONTACT_WORDS.div_ceil(64)] })
+    }
+
+    fn for_region(
+        &mut self,
+        query: &BodyQuery<'_>,
+        region: Option<[[f64; 2]; 2]>,
+        work: &mut usize,
+    ) -> Result<&ContactWindows, Error> {
+        // Only reset rows touched for the previous Source, including wrapped rows.
+        *work += 2 * self.dirty.len() + 1;
+        if *work > 65536 { return Err(Error::Limit); }
+        for (i, bits) in self.dirty.iter_mut().enumerate() {
+            while *bits != 0 {
+                *work += 2;
+                if *work > 65536 { return Err(Error::Limit); }
+                self.columns[i * 64 + bits.trailing_zeros() as usize] = 0;
+                *bits &= *bits - 1;
+            }
+        }
+        let Some([[left, bottom], [right, top]]) = region else { return Ok(&self.columns); };
+        // Map (x, y) corresponds to physics (x, -z). Include the full largest
+        // certified band before testing the swept bounds, with closed endpoints.
+        let reach = CONTACT_RADII[CONTACT_RADII.len() - 1];
+        let mut bodies = query.candidates(
+            [left - reach, -top - reach, right + reach, -bottom + reach], work,
+        )?;
+        while let Some(b) = bodies.next(work)? {
+            for (band, r) in CONTACT_RADII.into_iter().enumerate() {
+                let (columns, first, count) = grid_range([
+                    b.min.x - r, b.min.z - r, b.max.x + r, b.max.z + r,
+                ], work);
+                *work += 2 * count;
+                if *work > 65536 { return Err(Error::Limit); }
+                for offset in 0..count {
+                    let i = band * GRID_ROWS + (first + offset) % GRID_ROWS;
+                    self.columns[i] |= columns;
+                    self.dirty[i / 64] |= 1_u64 << (i % 64);
+                }
+            }
+        }
+        Ok(&self.columns)
+    }
+}
+
+// Unscoped reference used by the original recorded-query tests.
+#[cfg(test)]
 fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<ContactWindows, Error> {
     let mut cover = [0; GRID_ROWS * CONTACT_RADII.len()];
     *work += cover.len();
@@ -1389,7 +1447,7 @@ impl Trunks {
         }))
     }
     pub(super) fn scratch_bytes()->usize {
-        std::mem::size_of::<Option<ContactWindows>>()
+        std::mem::size_of::<Option<ContactCover>>()
         +std::mem::size_of::<ContactMask>() + 64 // word iterator and current bit
         +std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
@@ -1786,43 +1844,94 @@ impl Scene {
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra))?;
         }
-        for p in self.props.iter().filter(|p| p.detached) {
-            refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
+        let cars = bodies.len;
+        let props = self.props.iter().filter(|p| p.detached && !self.post_suspended(p));
+        let swept = |p: &Prop, speed: f64| -> Result<_, Error> {
             let c = &self.backend.world.colliders[p.body.collider];
             let at = *self.backend.world.bodies[p.body.body].position()
                 * *c.position_wrt_parent().ok_or(Error::Backend)?;
             let aabb = c.shape().compute_aabb(&at);
             let velocity = DVec3::from_array(self.backend.velocity(p.body)).length();
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
-            let extra = (velocity + omega * 2. + primary_speed * 2.5) * DT + 0.25;
+            let (extra, own) = prop_sweep::margins(velocity, omega, speed, || {
+                let half = c.shape().as_cuboid()?.half_extents;
+                let centre = self.backend.world.bodies[p.body.body].center_of_mass();
+                Some((at.translation - centre).length() + half.length())
+            });
+            let area = Bounds {
+                min: DVec3::from_array(aabb.mins.to_array()),
+                max: DVec3::from_array(aabb.maxs.to_array()),
+            };
+            Ok((area.expand(extra), extra, own, velocity, omega))
+        };
+        // A speed alone cannot distinguish a hard impact from a body
+        // falling out of the road scene. Preserve the offending pose and
+        // velocity even when the failed step closes the control port.
+        let refused_prop = |p: &Prop, extra: f64, velocity: f64, omega: f64, speed: f64| {
+            let kind = match p.source {
+                PropSource::Sign(..) => "sign",
+                PropSource::Bin(..) => "bin",
+                PropSource::Board(..) => "board",
+                PropSource::Bench(..) => "bench",
+                PropSource::Pole(..) => "pole",
+                PropSource::Lamp(..) => "lamp",
+            };
+            tracing::error!(target:"sop_physics::standing", extra, velocity, omega,
+                primary_speed, speed, kind, tile=?p.home, row=?p.row, step=self.steps,
+                body=?p.body.body.into_raw_parts(), centre=?self.backend.pose(p.body).0,
+                linear=?self.backend.velocity(p.body), angular=?self.backend.angular_velocity(p.body),
+                "standing prop sweep exceeds supported bound");
+        };
+        let mut refine = false;
+        for p in props.clone() {
+            refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
+            let (area, extra, own, velocity, omega) = swept(p, primary_speed)?;
             refusal.sweep(extra);
-            if !extra.is_finite() || extra > 5. {
-                tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
+            if !extra.is_finite()
+                || extra > 5. && (original.is_some() || own > 5.)
+            {
+                refused_prop(p, extra, velocity, omega, primary_speed);
                 return Err(Error::Limit);
             }
-            bodies.push(
-                Bounds {
-                    min: DVec3::from_array(aabb.mins.to_array()),
-                    max: DVec3::from_array(aabb.maxs.to_array()),
+            refine |= extra > 5.;
+            bodies.push(area)?;
+        }
+        if refine {
+            // With no Original, primary_speed is the fastest of every
+            // local car. Prove separation before discarding a remote
+            // contribution. Never clip a sweep or change vehicle state.
+            let speeds = owned.iter().map(|(c, _)| c.speed())
+                .chain(ridden.iter().flatten().map(|p| p.vehicle.car.speed()));
+            let speed = bodies.prop_contact_speed(cars, speeds, &mut work)?;
+            for (i, p) in props.enumerate() {
+                let (area, extra, _, velocity, omega) = swept(p, speed)?;
+                if !extra.is_finite() || extra > 5. {
+                    refused_prop(p, extra, velocity, omega, speed);
+                    return Err(Error::Limit);
                 }
-                .expand(extra),
-            )?;
+                bodies.bodies[cars + i] = area;
+            }
         }
         let mut selected: [Option<Candidate>; STORAGE_CAPACITY] = [None; STORAGE_CAPACITY];
         // The entire retained node arrays are paid by records_bytes above;
         // also meter their one-time source reads/merges before this frame's
         // ordinary query work. An existing bank never repeats construction.
-        let mut count=0;work=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum());
+        let mut count=0;work+=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum::<usize>());
         refusal.bodies=bodies.len;refusal.stage="body index";
         let body_index_prefix=work;
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
-        let body_index_work=work;
-        let cover = if bank.templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.))
+        let refused_query = QueryRefusal {
+            bodies: body_query.bodies, chunks: &self.chunks, index_work: work,
+            prefix_work: body_index_prefix, sort_work: body_query.sort_work,
+            rank_work: body_query.rank_work, grid_work: body_query.grid_work,
+            epoch: self.epoch, step: self.steps,
+        };
+        let mut cover = if bank.templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.))
             && body_query.bodies.iter().all(|b| b.min.abs().max(b.max.abs()).max_element() < 1e7)
         {
-            Some(contact_windows(body_query.bodies, &mut work)?)
+            Some(ContactCover::new(&mut work)?)
         } else { None };
         for s in bank.slots.iter().flatten().filter(|s|s.fall.active()) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
@@ -1844,10 +1953,16 @@ impl Scene {
             let trees = &standing.instances;
             refusal.tile=Some(chunk.ticket.tile);
             refusal.ordinal=None;
-            let candidates = standing.contact_candidates(cover.as_ref(), &mut mask, &mut work, 65536)
+            let region = cover.as_mut()
+                .map(|cover| cover.for_region(&body_query, standing.post_bounds.region(), &mut work))
+                .transpose().inspect_err(|error| {
+                    tracing::error!(target:"sop_physics::standing", ?error, work, tile=?chunk.ticket.tile,
+                        query=?refused_query, "standing contact region refused");
+                })?;
+            let candidates = standing.contact_candidates(region, &mut mask, &mut work, 65536)
                 .ok_or_else(|| {
                     tracing::error!(target:"sop_physics::standing",work,tile=?chunk.ticket.tile,
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+                        query=?refused_query,
                         "standing contact index refused");
                     Error::Limit
                 })?;
@@ -1858,7 +1973,7 @@ impl Scene {
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+                        query=?refused_query,
                         "standing Source query refused");
                 })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
@@ -1947,7 +2062,7 @@ impl Scene {
             .ok_or(Error::Limit)?;
         let report_large=needed>CAPACITY&&!bank.large_query_reported;
         if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
-            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+            query=?refused_query,
             "standing complete Native selection exceeds historical16; exact body witness");}
         let new_count=selected.iter().flatten().filter(|c|!bank.slots.iter().flatten().any(|s|s.matches(c,&self.chunks))).count();
         if self.trunks.is_none(){self.trunks=cold.take();}

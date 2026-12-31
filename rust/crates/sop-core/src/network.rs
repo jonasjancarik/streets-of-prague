@@ -413,16 +413,147 @@ pub fn junction_trim(e: &DriveEdge, f: &DriveEdge, main: bool) -> f64 {
         .min(e.path().length / 3.)
         .min(f.path().length / 3.)
 }
+/// A divided street can be surveyed as two one-way roads sharing a
+/// junction. Join their through lanes where opposing bodies already
+/// fit side by side, on both entry and exit. On the divided approach
+/// the signal stop is clamped to the last usable point of the lane.
+pub fn junction_stations(
+    from: &DriveEdge, to: &DriveEdge, main: bool, start: f64,
+) -> (f64, f64) {
+    let trim = junction_trim(from, to, main);
+    let (end, next) = junction_extent(from.path(), to.path(), trim, start);
+    if from.raw().oneway == to.raw().oneway || from.raw().level != to.raw().level {
+        return (end, next);
+    }
+    if to.raw().oneway {
+        let split = split_station(to, from.path().at(end), next, false);
+        (end, split.unwrap_or(next))
+    } else {
+        let split = divided_approach_end(from, to, trim);
+        (split.filter(|&s| s >= start && s < end).unwrap_or(end), next)
+    }
+}
+
+/// Last lane point before the two halves of a divided road converge.
+/// New vehicles also need enough room to stop before this point.
+pub(crate) fn divided_approach_end(
+    from: &DriveEdge, to: &DriveEdge, trim: f64,
+) -> Option<f64> {
+    if !from.raw().oneway || to.raw().oneway || from.raw().level != to.raw().level {
+        return None;
+    }
+    split_station(from, to.path().at(trim), trim, true)
+}
+
+fn split_station(edge: &DriveEdge, other: PathPoint, trim: f64, incoming: bool) -> Option<f64> {
+    let single = |e: &DriveEdge| {
+        let r = e.raw();
+        r.oneway && r.lanes == Some(1.) && r.source_lane.as_ref().is_some_and(|s| s.levels.is_none())
+            && !r.bridge && !r.tunnel && r.deck.is_none() && r.levels.is_none()
+    };
+    if !single(edge) || edge.twin().is_none() {
+        return None;
+    }
+    let twin = edge.twin_edge()?;
+    if !single(&twin) || twin.raw().level != edge.raw().level {
+        return None;
+    }
+    let station = |s: f64| if incoming { edge.path().length() - s } else { s };
+    // Compare opposing tangents at equal distances from the split.
+    // A bend, a staggered junction or a change of level is ambiguous.
+    let room = |s: f64| {
+        let b = edge.path().at(station(s));
+        let c = twin.path().at(if incoming { s } else { twin.path().length() - s });
+        let (sy, sx) = b.ang.sin_cos();
+        if turn_of(other.ang, b.ang).abs() >= 0.6 || (b.ang - c.ang).cos() > -0.8 {
+            return None;
+        }
+        let (u, v) = (c.x - b.x, c.y - b.y);
+        if (u * sx + v * sy).abs() > 3. { return None; }
+        Some(v * sx - u * sy)
+    };
+    // Start only if even a single wide vehicle (2.55 m) would have
+    // almost no clearance. Leave a full running lane before joining.
+    let limit = 18_f64.min(edge.path().length().min(twin.path().length()) / 3.);
+    if trim >= limit || room(trim)? >= 2.7 { return None; }
+    for i in 1..=18 {
+        let s = trim + f64::from(i);
+        if s > limit { break; }
+        if room(s)? >= 3.2 {
+            let at = station(s);
+            let p = edge.path().at(at);
+            let (a, b) = if incoming { (p, other) } else { (other, p) };
+            let forward = |h: f64| (b.x - a.x) * h.cos() + (b.y - a.y) * h.sin() > 0.;
+            return (forward(a.ang) && forward(b.ang)).then_some(at);
+        }
+    }
+    None
+}
+/// Trim a turn far enough to avoid starting behind the approach or
+/// finishing past the intended exit. The ordinary third of each edge
+/// stays available for the adjacent junction. Do not straighten U-turns.
+pub fn junction_extent(from: &Polyline, to: &Polyline, trim: f64, start: f64) -> (f64, f64) {
+    let end = (from.length() - trim).max(start);
+    let a = from.at(end);
+    let b = to.at(trim);
+    if !(0.6..SHARP).contains(&turn_of(a.ang, b.ang).abs()) {
+        return (end, trim);
+    }
+    let progress = |a: PathPoint, b: PathPoint, h: f64|
+        (b.x - a.x) * h.cos() + (b.y - a.y) * h.sin();
+    let enter = progress(a, b, a.ang);
+    let leave = progress(a, b, b.ang);
+    if (enter < 0.) == (leave < 0.) {
+        return (end, trim);
+    }
+    // Move only the reversing end. Keep at least a quarter metre of
+    // real lane between neighbouring connectors.
+    let room = 3.;
+    let earlier = if enter < 0. {
+        (end - (room - enter)).max(start.max(from.length() / 3.) + 0.25).min(end)
+    } else { end };
+    let later = if leave < 0. {
+        (trim + (room - leave)).min(to.length() * (2. / 3.) - 0.25).max(trim)
+    } else { trim };
+    let (a, b) = (from.at(earlier), to.at(later));
+    if progress(a, b, a.ang) > 0. && progress(a, b, b.ang) > 0. && turn_of(a.ang, b.ang).abs() <= SHARP {
+        (earlier, later)
+    } else {
+        (end, trim)
+    }
+}
 // network.ts SHARP. Two eight-step S bends and at most twelve
 // circular intervals (the longer sweep is below 2π - 2.4).
 pub(crate) const JUNCTION_POINTS: usize = 29;
 const SHARP: f64 = 2.4;
 const TURNING: f64 = 4.5;
 
+/// On offset streets a very short link can end beyond the far lane.
+/// If both tangents point back through their own lanes by more than
+/// a metre, following the connector would require two reversals.
+pub(crate) fn folds_back(from: &DriveEdge, to: &DriveEdge) -> bool {
+    let trim = junction_trim(from, to, false);
+    let a = from.path().at(from.path().length() - trim);
+    let b = to.path().at(trim);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let behind = |angle: f64| dx * angle.cos() + dy * angle.sin() < -1.;
+    behind(a.ang) && behind(b.ang)
+}
+
+// Use the headings of the actual junction connector. The untrimmed
+// ends of a divided road can make a turning loop look like a bend.
+pub(crate) fn turning_loop(from: &DriveEdge, to: &DriveEdge) -> bool {
+    let trim = junction_trim(from, to, false);
+    let incoming = from.path().at(from.path().length() - trim).ang;
+    turn_of(incoming, to.path().at(trim).ang).abs() > SHARP
+}
+
 fn s_bend(out: &mut [Point], p: Point, d: Point, q: Point) {
     let k = distance(q[0] - p[0], q[1] - p[1]) / 2.;
-    let c1 = [p[0] + d[0] * k, p[1] + d[1] * k];
-    let c2 = [q[0] - d[0] * k, q[1] - d[1] * k];
+    cubic(out, p, q, [p[0] + d[0] * k, p[1] + d[1] * k], [q[0] - d[0] * k, q[1] - d[1] * k]);
+}
+
+fn cubic(out: &mut [Point], p: Point, q: Point, c1: Point, c2: Point) {
     for (i, point) in out.iter_mut().enumerate() {
         let t = i as f64 / 8.;
         let u = 1. - t;
@@ -474,8 +605,27 @@ fn rounded_corner(a: PathPoint, b: PathPoint) -> [Point; 9] {
         mid
     } else {
         let t = ((b.x - a.x) * db[1] - (b.y - a.y) * db[0]) / den;
+        // The intersection must also lie behind the exit along its
+        // tangent. Otherwise the last part of the curve doubles back
+        // and a vehicle can pass the exit while still aimed at the bend.
+        let u = (da[0] * (b.y - a.y) - da[1] * (b.x - a.x)) / den;
         let gap = distance(b.x - a.x, b.y - a.y);
-        if t < 0. || t > gap * 1.5 {
+        if t < 0. || u < 0. || t.max(u) > gap * 1.5 {
+            // On a through movement keep both tangents with short
+            // cubic handles. The middle control edge must also move
+            // forward along both tangents. For an offset turn the
+            // lane trims already account for the available space.
+            // Stick to the chord there to avoid swinging out of it.
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let room = |dir: Point| dx * dir[0] + dy * dir[1];
+            let k = (gap / 3.).min(room(da).min(room(db)) * 0.5);
+            if k > 0. && turn_of(a.ang, b.ang).abs() < 0.6 {
+                let mut out = [[0.; 2]; 9];
+                cubic(&mut out, [a.x, a.y], [b.x, b.y],
+                    [a.x + k * da[0], a.y + k * da[1]],
+                    [b.x - k * db[0], b.y - k * db[1]]);
+                return out;
+            }
             mid
         } else {
             [a.x + da[0] * t, a.y + da[1] * t]

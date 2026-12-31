@@ -284,7 +284,7 @@ impl App {
 
     pub(super) fn loading_rows(&mut self, stage: Option<Stage>) -> Option<([String; 5], f32)> {
         let load = self.loading_page.as_mut()?;
-        let w = self.window.as_ref()?;
+        let w = self.window.as_ref()?.window()?;
         if self.suspended || self.exit_requested || self.generation != 0 {
             return None;
         }

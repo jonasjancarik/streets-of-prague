@@ -15,10 +15,41 @@ struct Entry {
     section: Section,
 }
 
+// The same eight-metre cells as the sorted index. Aliases in this
+// fixed-size mask can only send a query back to the exact search.
+// A fallen section keeps its bit until the next complete rebuild.
+struct Occupied([u64; 128]);
+
+impl Default for Occupied {
+    fn default() -> Self {
+        Self([0; 128])
+    }
+}
+
+impl Occupied {
+    fn from_rows(rows: &[Entry]) -> Self {
+        let mut cells = Self::default();
+        for row in rows {
+            let [x, y] = row.cell;
+            cells.0[x as usize & 127] |= 1_u64 << (y as u32 & 63);
+        }
+        cells
+    }
+
+    fn near(&self, query: &Query) -> bool {
+        let [x, y] = query.low;
+        // The largest permitted radius spans at most four cells.
+        let width = (query.high[1] - y + 1) as u32;
+        let mask = ((1_u64 << width) - 1).rotate_left(y as u32 & 63);
+        (x..=query.high[0]).any(|i| self.0[i as usize & 127] & mask != 0)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Field {
     current: Option<u64>,
     entries: Vec<Entry>,
+    occupied: Occupied,
     credit: Option<TemporaryCpu>,
 }
 
@@ -155,6 +186,7 @@ impl Field {
                 }));
         }
         self.entries.sort_unstable_by_key(|row| row.cell);
+        self.occupied = Occupied::from_rows(&self.entries);
         self.current = Some(revision);
     }
 }
@@ -193,6 +225,9 @@ impl super::Streaming {
         };
         let field = &self.crowd_fences;
         if field.current == Some(self.joined) {
+            if !field.occupied.near(&q) {
+                return Ok(false);
+            }
             return Ok(q.standing(&field.entries, include, &|row| live(row.tile, row.ordinal)));
         }
         for (id, bank) in Field::banks(&self.cache) {
@@ -292,6 +327,24 @@ mod tests {
     }
 
     #[test]
+    fn fence_mask_wraps_both_axes_without_authorizing_a_hit() {
+        for (x, y) in [(-128, -64), (-1, -1), (0, 0), (127, 63), (128, 64)] {
+            let (u, v) = ((x * 8) as f32, (y * 8) as f32);
+            let section = row(TileId(0, 0), [u, v, u + 1., v], 1.2, Kind::Fence);
+            let rows = [section];
+            let cells = Occupied::from_rows(&rows);
+            for offset in [-1., 0., 1.] {
+                let q = Query::new(f64::from(u) + offset, f64::from(v) + offset, 0.15, 0.).unwrap();
+                assert!(cells.near(&q));
+                assert!(!Occupied::from_rows(&[]).near(&q));
+            }
+            let alias = Query::new(f64::from(u) + 1024., f64::from(v) - 512., 8., 0.).unwrap();
+            assert!(cells.near(&alias));
+            assert!(!alias.indexed(&rows, &|_, _| true));
+        }
+    }
+
+    #[test]
     fn indexed_and_scalar_match_on_cell_edges_and_constructor_cohorts() {
         let mut rows: Vec<_> = (-20..=20)
             .flat_map(|i| {
@@ -307,6 +360,7 @@ mod tests {
             })
             .collect();
         rows.sort_unstable_by_key(|r| r.cell);
+        let cells = Occupied::from_rows(&rows);
         for i in -240..=240 {
             let x = f64::from(i) * 0.1;
             for y in [-16., -8., 0., 0.5, 8., 16.] {
@@ -316,7 +370,7 @@ mod tests {
                     let expected = rows
                         .iter()
                         .any(|e| include(e.tile.0, e.tile.1) && q.scalar(&e.section));
-                    assert_eq!(q.indexed(&rows, &include), expected);
+                    assert_eq!(cells.near(&q) && q.indexed(&rows, &include), expected);
                 }
             }
         }

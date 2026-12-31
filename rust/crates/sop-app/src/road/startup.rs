@@ -49,6 +49,56 @@ pub fn select(
         .context("startup street sample bound")
 }
 
+impl Selection {
+    fn along(
+        edge: &Arc<DriveEdge>,
+        revision: u64,
+        station: f64,
+        q: sop_core::network::PathPoint,
+        score: f64,
+        samples: usize,
+    ) -> Result<Self> {
+        let raw = edge.raw();
+        let side = raw.kerb.and_then(|k| k[0]).unwrap_or(raw.width / 2.) + 1.2;
+        let pose = [
+            q.x + q.ang.sin() * (side - 2.3),
+            q.y - q.ang.cos() * (side - 2.3),
+            q.ang,
+        ];
+        ensure!(pose.into_iter().all(f64::is_finite), "invalid startup stock pose");
+        Ok(Self {
+            edge: Arc::clone(edge),
+            revision,
+            station,
+            score,
+            pose,
+            foot_target: [q.x + q.ang.sin() * side, q.y - q.ang.cos() * side],
+            samples,
+        })
+    }
+
+    fn on_tracks(&self, p: &Placement, world: &impl Ground) -> bool {
+        // A fresh start has no vehicle registry yet. Use the same mapped
+        // rail envelope as road traffic, on the actual walking deck. Two
+        // perpendicular probes cover every track direction, including a
+        // parallel rail through the kerb on the outside of a bend.
+        let on_rail = |[x, y]: [f64; 2]| {
+            let level = sop_core::support::Support::default().track(world, x, y);
+            world.crossing_rail(x, y, level, [1., 0.])
+                || world.crossing_rail(x, y, level, [0., 1.])
+        };
+        let overlaps = |car: &Car| {
+            on_rail([car.x, car.y]) || car.world_samples().any(on_rail)
+        };
+        p.foot.is_some_and(on_rail)
+            || p.bike.is_some_and(|[x, y, h]| {
+                Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, x, y, h)
+                    .is_some_and(|bike| overlaps(&bike))
+            })
+            || overlaps(&Car::new(self.pose[0], self.pose[1], self.pose[2]))
+    }
+}
+
 #[derive(Default)]
 struct Cursor {
     edge: usize,
@@ -79,25 +129,7 @@ impl Cursor {
                 };
             ensure!(score.is_finite(), "invalid startup street score");
             if self.best.as_ref().is_none_or(|b| score < b.score) {
-                let side = raw.kerb.and_then(|k| k[0]).unwrap_or(raw.width / 2.) + 1.2;
-                let pose = [
-                    q.x + q.ang.sin() * (side - 2.3),
-                    q.y - q.ang.cos() * (side - 2.3),
-                    q.ang,
-                ];
-                ensure!(
-                    pose.into_iter().all(f64::is_finite),
-                    "invalid startup stock pose"
-                );
-                self.best = Some(Selection {
-                    edge: Arc::clone(edge),
-                    revision,
-                    station: d,
-                    score,
-                    pose,
-                    foot_target: [q.x + q.ang.sin() * side, q.y - q.ang.cos() * side],
-                    samples: 0,
-                });
+                self.best = Some(Selection::along(edge, revision, d, q, score, 0)?);
             }
             self.station += 3.;
             if self.station > edge.path().length() {
@@ -150,6 +182,78 @@ impl StreetSearch {
         Ok(Self { edges, cursor: Cursor::default(), revision, target, _memory: memory })
     }
     pub fn revision(&self) -> u64 { self.revision }
+    /// Reconsider a resolved fresh start before constructing any actors.
+    /// Keep a full pair, the player's original deck and the same street
+    /// whenever no mapped parking bay is offered. Never grow the resident
+    /// graph or change the order of the vehicle or paint draws.
+    pub fn alternative(
+        &self,
+        world: &impl Ground,
+        original: &Selection,
+        placement: &Placement,
+        fresh: bool,
+    ) -> Result<Option<(Selection, Placement)>> {
+        if !placement.ready {
+            return Ok(None);
+        }
+        let missing = placement.omitted.is_some() || placement.bike_omitted.is_some();
+        if !(missing || fresh && original.on_tracks(placement, world)) {
+            return Ok(None);
+        }
+        if let Some(pair) = self.nearby_parking(world, fresh)? {
+            return Ok(Some(pair));
+        }
+        if !fresh || missing {
+            return Ok(None);
+        }
+        let Some([x, y]) = placement.foot else { return Ok(None) };
+        let deck = sop_core::support::Support::default().track(world, x, y);
+        let edge = &original.edge;
+        let penalty = if edge.raw().name.as_ref().is_some_and(|n| !n.is_empty()) { 0. } else { 60. };
+        // Street selection uses 3 m intervals. Near a crossing those can
+        // put every tested bicycle on a bollard, post or dropped kerb.
+        for step in 1..=30 {
+            let d = step as f64;
+            for station in [original.station - d, original.station + d] {
+                if station < 3. || station + 3. > edge.path().length() {
+                    continue;
+                }
+                let q = edge.path().at(station);
+                let score = (q.x - self.target[0]).hypot(q.y - self.target[1]) + penalty;
+                let mut candidate = Selection::along(edge, self.revision, station, q, score, original.samples)?;
+                let [cx, cy, h] = candidate.pose;
+                if !matches!(native_car::starter(&Car::new(cx, cy, h), world),
+                    Ok(native_car::Starter::Clear))
+                {
+                    continue;
+                }
+                // A clear bay does not guarantee a clear footway. A post
+                // can occupy the space next to the driver's door. Check
+                // along the same kerb without changing the car or drawing
+                // a new walking location elsewhere in the city.
+                let [ax, ay] = candidate.foot_target;
+                let (s, c) = h.sin_cos();
+                for shift in [0., -1.5, -3., -4.5, -6., 1.5] {
+                    let (x, y) = (ax + shift * c, ay + shift * s);
+                    if [0., 1.5, 3., 4.].into_iter().any(|d| {
+                        let (px, py) = (x + d * c, y + d * s);
+                        world.road_at(px, py) != Some(false) || !world.starter_bay_clear(px, py)
+                    }) || sop_core::support::Support::default().track(world, x, y) != deck {
+                        continue;
+                    }
+                    candidate.foot_target = [x, y];
+                    let Ok(p) = resolve_fresh_foot(&candidate, world) else { continue };
+                    if p.ready && p.omitted.is_none() && p.bike_omitted.is_none()
+                        && p.foot == Some(candidate.foot_target) && !candidate.on_tracks(&p, world)
+                    {
+                        return Ok(Some((candidate, p)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Only after the preferred pair fails. Keep the same resident graph
     /// and never request distant tiles or draw another vehicle profile.
     pub fn nearby_parking(&self, world: &impl Ground, fresh: bool) -> Result<Option<(Selection, Placement)>> {
@@ -188,6 +292,7 @@ impl StreetSearch {
                     };
                     let Ok(p) = resolve_stock(&candidate, world, None, fresh) else { continue };
                     if p.ready && p.omitted.is_none() && p.bike_omitted.is_none() && p.foot == Some(foot_target) {
+                    if fresh && candidate.on_tracks(&p, world) { continue; }
                         let Some([bx, by, _]) = p.bike else { continue };
                         // Keep the parked bike off kerb ramps above a 2% grade.
                         let dx = world.height(bx + 0.75, by) - world.height(bx - 0.75, by);

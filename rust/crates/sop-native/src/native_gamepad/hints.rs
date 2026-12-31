@@ -49,6 +49,16 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
         }
     }
     let text=match (tram,driving,riding,i,s) {
+        (true,true,_,3,"X OPEN DOORS   E HAND OVER")=>"R3 OPEN DOORS   X HAND OVER",
+        (true,true,_,3,"X OTEVŘÍT DVEŘE   E PŘEDAT")=>"R3 OTEVŘÍT DVEŘE   X PŘEDAT",
+        (true,true,_,3,"W DEPART   X REOPEN   E HAND OVER")=>"RT DEPART   R3 REOPEN   X HAND OVER",
+        (true,true,_,3,"W ODJET   X OTEVŘÍT   E PŘEDAT")=>"RT ODJET   R3 OTEVŘÍT   X PŘEDAT",
+        (true,true,_,3,"X CLOSE DOORS")=>"R3 CLOSE DOORS",
+        (true,true,_,3,"X ZAVŘÍT DVEŘE")=>"R3 ZAVŘÍT DVEŘE",
+        (true,true,_,3,"W POWER   S BRAKE   Q BELL")=>"RT POWER   LT BRAKE   Y BELL",
+        (true,true,_,3,"W TAH   S BRZDA   Q ZVONEK")=>"RT TAH   LT BRZDA   Y ZVONEK",
+        (true,true,_,3,"TERMINUS    E HAND OVER")=>"TERMINUS    X HAND OVER",
+        (true,true,_,3,"KONEČNÁ    E PŘEDAT VŮZ")=>"KONEČNÁ    X PŘEDAT VŮZ",
         (true,true,_,1,"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE")=>"RT ACCELERATE   LT BRAKE   A HARD BRAKE",
         (true,true,_,1,"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO")=>"RT ZRYCHLIT   LT BRZDIT   A PRUDCE BRZDIT",
         (true,true,_,2,"A / D TURN   X DOORS   Q BELL   E GET OFF")=>"LS TURN   R3 DOORS   Y BELL   X GET OFF",
@@ -369,6 +379,26 @@ mod tests {
         transit_hint(false,false,false,2,"PGUP/PGDN 1/3  BUSES FROM PGUP/PGDN",&mut out);
         assert_eq!(out,"R3 1/3  BUSES FROM PGUP/PGDN");
     }
+    #[test]
+    fn line9_pad_hints_follow_the_door_phase_but_never_rename_the_stop(){
+        let mut h=Hints::default();
+        for (in_cab,expected) in [
+            ("X OPEN DOORS   E HAND OVER","R3 OPEN DOORS   X HAND OVER"),
+            ("W TAH   S BRZDA   Q ZVONEK","RT TAH   LT BRZDA   Y ZVONEK"),
+            ("X ZAVŘÍT DVEŘE","R3 ZAVŘÍT DVEŘE"),
+            ("W DEPART   X REOPEN   E HAND OVER","RT DEPART   R3 REOPEN   X HAND OVER"),
+            ("W ODJET   X OTEVŘÍT   E PŘEDAT","RT ODJET   R3 OTEVŘÍT   X PŘEDAT"),
+            ("TERMINUS    E HAND OVER","TERMINUS    X HAND OVER"),
+            ("KONEČNÁ    E PŘEDAT VŮZ","KONEČNÁ    X PŘEDAT VŮZ"),
+        ]{
+            let rows=["9","38/38","09:00   Spojovací B",in_cab,"38"].map(String::from);
+            let pad=h.transit(&rows,true,true,true,true);
+            assert_eq!(pad[2],rows[2]);
+            assert_eq!(pad[3],expected);
+            assert_eq!(h.transit(&rows,false,true,true,true),rows);
+        }
+    }
+
     #[test]
     fn transit_controls_follow_the_current_seat_and_preserve_destination_text() {
         let mut h=Hints::default();

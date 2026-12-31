@@ -806,7 +806,7 @@ impl App {
             .as_ref()
             .map(|t| t.bus_navigation_status())
             .into();
-        status["time"] = self.tram_service.status(None)["time"].clone();
+        status["time"] = self.tram_service.time_status();
         status["captions_ready"] = self
             .bus_service
             .owner

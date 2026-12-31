@@ -491,7 +491,19 @@ impl World {
         let h = if parts.is_empty() { raw() } else {
             self.grades.sample(parts, raw, point, 0, side, reference)
         };
-        crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, reference, h)
+        self.after_grade(point, side, h)
+    }
+
+    // The clipped road and terrain faces at a street-running tram
+    // landing must meet the same profile as the rails and point probes.
+    // Leave ordinary TIN planes and other bridge types alone.
+    pub(super) fn tin_profile(&self, point: [f64; 2], label: u8, h: f64) -> f64 {
+        let z = self.ground_profile(point, Some(label), || h);
+        if label == 0 && self.tram_parts.near_ramp(&[point]) {
+            self.landing_base(point[0], point[1], Some(label), z)
+        } else {
+            z
+        }
     }
 
     /// Source heightSampler clamps its genuine retained lattice at the tile
@@ -696,15 +708,15 @@ impl World {
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
         let lower = |t: &mut [[f64;3];3]| -> Result<()> {
-            if let Some(r) = &k.raster && !r.lowered.is_empty() {
+            if let Some(r) = &k.raster && (!r.lowered.is_empty() || k.has_crossings()) {
                 for p in t {
-                    p[2] -= r.lower_at(p[0],p[1]).map_err(|_|anyhow::anyhow!("crossing ramp"))?;
+                    p[2] -= k.crossing_drop(p[0],p[1]).map_err(|_|anyhow::anyhow!("crossing ramp"))?;
                 }
             }
             Ok(())
         };
         let mut terrain_source=|mut t: [[f64;3];3]| {
-            if !quality { lower(&mut t)?; }
+            if !quality && !k.has_crossings() { lower(&mut t)?; }
             ensure!(!cancelled(), "R1 lattice cancelled");
             push(&mut input, t)
         };
@@ -714,7 +726,7 @@ impl World {
             terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
         } else if let Some(tin)=&self.tin {
             tin.terrain_source(self.index.reference(),
-                &|point, label, h| self.ground_profile(point, Some(label), || h), &mut terrain_source)?;
+                &|point, label, h| self.tin_profile(point, label, h), &mut terrain_source)?;
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
@@ -728,7 +740,10 @@ impl World {
         };
         let mut seeds=Vec::new();
         terrain_mask
-            .clip_source_cancellable_work(&input, cancel, work_diagnostics, |t| {
+            .clip_source_cancellable_work(&input, cancel, work_diagnostics, |mut t| {
+                // The cut, not the coarse input triangle, owns the vertices
+                // that meet the road at the edges of a tram crossing.
+                if !quality && k.has_crossings() { lower(&mut t)?; }
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
                 if quality{push(&mut seeds,t)}else{terrain_picture.render_witness(profile,
                     &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),0,cancel)}
@@ -739,7 +754,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,work_limit,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
+        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),Some(k),cancel,work_limit,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         // Keep the existing bank mask partition on quays. It supplies
@@ -838,7 +853,7 @@ impl World {
             if joined {
                 street.lay = lay;
                 road_phase.kernel_budget(profile,witness.bytes(),raw_road)?
-                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,cancel,work_limit,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
+                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,None,cancel,work_limit,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
                 work+=scans+mask_work;
                 if ordered.get(i+1).is_some_and(|(next,_)|matches!(*next,"sett"|"road")){continue;}
                 drop(seeds);
@@ -870,7 +885,8 @@ impl World {
                 street=ground_render::Street::default();
                 continue;
             }
-            road_phase.kernel_budget(profile,witness.bytes(),raw_road)?.finish(self,&seeds,&mut grade_cache,cancel,work_limit,&mut render_work,&mut|mut t,held|{
+            let gaps = (k.has_crossings() && !matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt")).then_some(k);
+            road_phase.kernel_budget(profile,witness.bytes(),raw_road)?.finish(self,gaps,&seeds,&mut grade_cache,cancel,work_limit,&mut render_work,&mut|mut t,held|{
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}} else { lower(&mut t)?; }
                 road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;

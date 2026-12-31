@@ -18,7 +18,7 @@ pub use overlay::Upload;
 const SIDES: [bool; 1] = [false];
 #[cfg(target_arch="wasm32")]
 const SIDES: [bool; 2] = [false,true];
-const FAMILIES: [(Kind, &str); 10] = [
+const FAMILIES: [(Kind, &str); 11] = [
     (Kind::Rail, "fs_tram_rail"),
     (Kind::Trambed, "fs_tram_gravel"),
     (Kind::DeckMosaic, "fs_tram_mosaic"),
@@ -29,6 +29,9 @@ const FAMILIES: [(Kind, &str); 10] = [
     (Kind::Paint, "fs_deck_paint"),
     (Kind::EndCurtain,"fs_end_curtain"),
     (Kind::PathBorder,"fs_path_border"),
+    // Solid sleepers, fastenings and rails occlude one another. Only
+    // the embedded rails and other surface finishes use a decal bias.
+    (Kind::Tie, "fs_tram_formed"),
 ];
 
 pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
@@ -36,7 +39,7 @@ pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
 // Start the expensive wet mosaic and both gravel shaders together.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPILE_ORDER: [usize; 2 + FAMILIES.len()] = [
-    4, 1, 3, 7, 8, 5, 9, 6, 0, 2, 11, 10,
+    4, 1, 3, 12, 7, 8, 5, 9, 6, 0, 2, 11, 10,
 ];
 // The same gravel receiver can shade both ballast and unpatterned
 // railway strips. Pass a draw-constant material id without extra vertices.
@@ -61,7 +64,10 @@ fn slot(kind:Kind,top_only:bool)->usize {
     if kind==Kind::PathBorder{return 9*SIDES.len()+usize::from(top_only)}
     if kind==Kind::EndCurtain{return 8*SIDES.len()+usize::from(top_only)}
     if kind==Kind::SurveyRail{return slot(Kind::Rail,false)}
-    if instance(kind,0)>=14||matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
+    if matches!(kind,Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead) {
+        return 10 * SIDES.len() + usize::from(top_only);
+    }
+    if instance(kind,0)>=14||matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast){return slot(Kind::Trambed,false)}
     if kind==Kind::SurveyBase{return slot(Kind::SurveyPavement,false)}
     if kind.railway() {
         debug_assert!(top_only);
@@ -588,6 +594,8 @@ impl crate::Renderer {
                             module,
                             entry_point: Some(if kind==Kind::PathBorder {"vs_path_border"}else if kind == Kind::Paint {
                                 "vs_deck_paint"
+                            } else if kind == Kind::Tie {
+                                "vs_tram_formed"
                             } else {
                                 "vs_static_tram"
                             }),
@@ -618,10 +626,10 @@ impl crate::Renderer {
                         },
                         depth_stencil: Some(wgpu::DepthStencilState {
                             format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(kind==Kind::EndCurtain),
+                            depth_write_enabled: Some(matches!(kind, Kind::EndCurtain | Kind::Tie)),
                             depth_compare: Some(wgpu::CompareFunction::LessEqual),
                             stencil: Default::default(),
-                            bias: if kind==Kind::EndCurtain{Default::default()}else{wgpu::DepthBiasState {
+                            bias: if matches!(kind, Kind::EndCurtain | Kind::Tie){Default::default()}else{wgpu::DepthBiasState {
                                 constant: -8,
                                 slope_scale: -2.,
                                 clamp: 0.,

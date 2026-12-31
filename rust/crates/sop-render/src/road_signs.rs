@@ -24,7 +24,8 @@ use std::{
 use wgpu::util::DeviceExt;
 pub type PostPose = (Arc<Post>, bool, [[f32; 4]; 4]);
 pub const PAGES: usize = 51;
-pub const ACTORS: usize = 64;
+// The last retained sign still needs its own rigid draw on a return trip.
+pub const ACTORS: usize = 128;
 pub const CPU_BYTES: usize = 128 * 1024;
 // Slot zero is the standing tile mesh. Detached actors use first_instance i + 1.
 const MODEL_SLOTS: usize = ACTORS + 1;
@@ -150,6 +151,7 @@ fn last_detached_sign_fits_shader_and_upload() {
     assert_eq!(models[0][3][0], 0.);
     assert_eq!(models.last().unwrap()[3][0], 7.);
     assert_eq!(size_of_val(&models), MODEL_UPLOAD_BYTES);
+    assert!(size_of_val(&models) <= 16 * 1024);
     let code = shader().unwrap();
     let module = wgsl::parse_str(&code).unwrap();
     let (_, uniform) = module.global_variables.iter()

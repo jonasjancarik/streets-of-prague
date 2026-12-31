@@ -456,6 +456,10 @@ pub enum Command {
         /// Opt-in positive parked-drive transport; simulation and controls are unchanged.
         #[serde(default)]
         brief_owned_drive: bool,
+        /// Optional transport for a line 9 driver between calls. No change
+        /// to the input, fixed-step cadence or simulation owners.
+        #[serde(default)]
+        brief_tram_drive: bool,
         /// Opt-in positive single-tick ordinary Foot correctness transport.
         #[serde(default)]
         brief_product_step: bool,
@@ -609,7 +613,7 @@ pub enum SavedGamesAction {
 
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous,Takeover,Doors,Left,Straight,Right,Bell}
+pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous,Duty,Takeover,Doors,Left,Straight,Right,Bell}
 
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]

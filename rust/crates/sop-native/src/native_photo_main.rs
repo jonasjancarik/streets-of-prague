@@ -349,7 +349,7 @@ impl App {
     }
     fn photo_save_as(&self) -> Result<Option<PathBuf>> {
         native_save_dialog::select(
-            self.window.as_deref().context("Photo window unavailable")?,
+            self.window.as_ref().and_then(|v| v.window()).context("Photo window unavailable")?,
             self.pause_menu.status().language,
             native_save_dialog::Purpose::Picture,
         ).map_err(|e| anyhow::anyhow!("Photo Save As: {e:?}"))

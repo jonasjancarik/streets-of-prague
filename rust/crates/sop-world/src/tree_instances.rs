@@ -34,8 +34,43 @@ pub struct Plant{
     pub pose:[f32;8],
     pub origin:[f32;3],
 }
+/// Bounds use the actual visibility origins, including plants whose
+/// anchors lie outside the source tile. Rows stay in placement order.
+pub struct Perennials {
+    rows: Vec<Plant>,
+    bounds: [f32; 4],
+}
+impl Perennials {
+    fn new(rows: Vec<Plant>) -> Self {
+        let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for p in &rows {
+            let [x, y, z] = p.origin;
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                b = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+                break;
+            }
+            b = [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)];
+        }
+        Self { rows, bounds: b }
+    }
+    /// Reject a whole bed only when even the outer retention distance
+    /// cannot touch it. Exact 3-D visibility and hysteresis stay per row.
+    pub fn candidates(&self, eye: [f64; 3], radius: f64) -> &[Plant] {
+        let [x, _, z] = eye;
+        let [a, b, c, d] = self.bounds.map(f64::from);
+        if a - x > radius || x - c > radius || b - z > radius || z - d > radius {
+            return &[];
+        }
+        &self.rows
+    }
+}
+impl std::ops::Deref for Perennials {
+    type Target = [Plant];
+    fn deref(&self) -> &Self::Target { &self.rows }
+}
+
 pub struct Instances {
-    pub perennials:Vec<Plant>,
+    pub perennials: Perennials,
     pub matrices: Vec<[f32; 16]>,
     pub colours: Vec<[f32; 3]>,
     pub yearly: Vec<f32>,
@@ -50,7 +85,7 @@ impl Instances {
         self.matrices.len()
     }
     pub fn retained_bytes(&self) -> usize {
-        self.perennials.capacity()*std::mem::size_of::<Plant>() + self.matrices.capacity() * 64
+        self.perennials.rows.capacity()*std::mem::size_of::<Plant>() + self.matrices.capacity() * 64
             + self.colours.capacity() * 12
             + self.yearly.capacity() * 4
             + self.outlines.capacity() * 32
@@ -64,6 +99,20 @@ impl Instances {
         }
     }
 }
+#[test]
+fn perennial_bounds_keep_both_sides_of_the_retention_band() {
+    let bed = Perennials::new(vec![
+        Plant { pose: [0.; 8], origin: [-7., 2., 11.] },
+        Plant { pose: [0.; 8], origin: [39., 5., -15.] },
+    ]);
+    for eye in [[-71., 2., 11.], [102.99, 5., -15.], [-7., 2., 71.], [39., 5., -79.]] {
+        assert_eq!(bed.candidates(eye, 64.).len(), 2);
+    }
+    for eye in [[-72., 2., 11.], [104., 5., -15.], [0., 2., 76.], [39., 5., -80.]] {
+        assert!(bed.candidates(eye, 64.).is_empty());
+    }
+}
+
 pub fn prepare(
     input: Input<'_>,
     environment: &mut impl Environment,

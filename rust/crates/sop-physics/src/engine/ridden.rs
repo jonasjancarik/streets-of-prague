@@ -170,6 +170,23 @@ impl Riders {
                 body: bike.body(),
                 collider: bike.collider(),
             };
+            // The lane follower stores horizontal velocity. At a cold
+            // handoff its supported model already follows the road plane.
+            // Carry that tangent into the initial vertical velocity too:
+            // a horizontal launch into a rising ramp reads as a landing.
+            // A live chassis or stopped import has its own full velocity.
+            let car = &p.vehicle.car;
+            if matches!(p.intent, Some(Intent::Traffic(_))) && car.four_wheel().is_some()
+                && car.physical.is_none() && car.external_motion.is_none()
+            {
+                let b = &mut backend.world.bodies[body.body];
+                let normal = b.rotation() * rapier3d_f64::math::Vector::Y;
+                if normal.y > 0.9 {
+                    let mut velocity = b.linvel();
+                    velocity.y += (normal.z * car.vy - normal.x * car.vx) / normal.y;
+                    b.set_linvel(velocity, false);
+                }
+            }
             let pose = *backend.world.bodies[body.body].position();
             let c = &mut backend.world.colliders[body.collider];
             c.set_position(pose * *c.position_wrt_parent().ok_or(Error::Backend)?);
@@ -214,13 +231,15 @@ impl Riders {
             if !backend.second_half() { r.bike.commit_import(backend,&mut p.vehicle.car)?; }
             let ctl = controls(&p.vehicle.car, p.intent)?;
             let tires = r.bike.tire_targets(&p.vehicle.car,road, ctl.is_some())?;
-            r.bike.update(
-                backend,
-                ctl,
-                tires,
-                &p.vehicle.car,
-                chunks,
-            )?;
+            match (&mut r.bike, p.intent) {
+                (Controller::FourWheel(hatch), Some(Intent::Parked)) => {
+                    hatch.update_parked(backend, tires, &p.vehicle.car, chunks)?;
+                }
+                (Controller::FourWheel(hatch), None) if p.vehicle.crashed_driver() => {
+                    hatch.update_after_contact(backend, tires, &p.vehicle.car, chunks)?;
+                }
+                (bike, _) => bike.update(backend, ctl, tires, &p.vehicle.car, chunks)?,
+            }
         }
         Ok(())
     }
@@ -271,7 +290,6 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
     if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
     }
-    let bus = sop_core::traffic::CityVehicle::supported_bus_body(car);
     let forward = car.vx * car.h.cos() + car.vy * car.h.sin();
     if !i
         .target
@@ -321,15 +339,6 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
             ..Default::default()
         }));
     }
-    if bus {
-        // Source already rate-limits its requested speed from this actual
-        // forward readback. Applying the player's soft cap a second time would
-        // reduce the genuine1.2m/s² bus acceleration to almost idle.
-        let spec=car.four_wheel().ok_or(Error::ForeignSource)?.physical_spec;
-        let acceleration=(i.speed-forward)/DT;
-        let pedal=acceleration/if acceleration>=0.{spec.accel}else{spec.brake};
-        return Ok(Some(Controls{throttle:pedal.clamp(-1.,1.),steer:steer.clamp(-1.,1.),handbrake:i.speed==0.,..Default::default()}));
-    }
     // Source's requested speed already contains its acceleration/brake limit
     // for this actual readback. Translate that delta into the existing physical
     // pedals once; the player's soft cap would attenuate it a second time.
@@ -342,7 +351,13 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         let spec = sop_core::two_wheel::profile(kind).spec();
         (spec.accel, spec.brake)
     };
-    let acceleration = (i.speed - forward) / DT;
+    let mut acceleration = (i.speed - forward) / DT;
+    // The target delta is a net acceleration. On an uphill start a loaded
+    // truck can spend all of its requested 1.2 m/s² overcoming gravity.
+    // Ask for the missing tractive effort through the same bounded pedal.
+    if car.four_wheel().is_some() && i.speed > 0. && !i.braking && acceleration > 0. {
+        acceleration += 9.81 * car.axes[0][2].max(0.);
+    }
     let pedal = acceleration / if acceleration >= 0. { accel } else { brake };
     Ok(Some(Controls {
         throttle: pedal.clamp(-1., 1.),
@@ -377,6 +392,31 @@ mod tests{
     impl sop_core::play::Ground for Flat{
         fn height(&self,_:f64,_:f64)->f64{0.}
         fn solid(&self,_:f64,_:f64)->bool{false}
+    }
+    #[test]
+    fn hill_start_uses_the_pedal_without_releasing_a_hold_or_changing_reverse() {
+        use sop_core::{traffic::MotionIntent, vehicle::{FourWheelClass, profile}};
+        let mut car = Car::from_profile(profile(FourWheelClass::Sedan, None).unwrap(), 0., 0., 0.).unwrap();
+        let pedal = |car: &Car, speed, braking| {
+            controls(car, Some(Intent::Traffic(MotionIntent {
+                target: [12., 0.], heading: 0., speed, braking,
+            }))).unwrap().unwrap()
+        };
+        let request = 1.2 * DT;
+        let level = pedal(&car, request, false).throttle;
+        let reverse = pedal(&car, -request, false).throttle;
+        let (s, c) = 0.1_f64.sin_cos();
+        car.axes[0] = [c, 0., s];
+        car.axes[2] = [-s, 0., c];
+        let uphill = pedal(&car, request, false).throttle;
+        assert!(uphill > level && uphill <= 1.);
+        assert_eq!(pedal(&car, request, true).throttle, level);
+        assert_eq!(pedal(&car, -request, false).throttle, reverse);
+        assert_eq!(pedal(&car, 0., false).throttle, 0.);
+        assert!(pedal(&car, 0., false).handbrake);
+        car.axes[0] = [c, 0., -s];
+        car.axes[2] = [s, 0., c];
+        assert_eq!(pedal(&car, request, false).throttle, level);
     }
     #[test]
     fn captured_finite_sedan_moto_pair_keeps_both_masses_and_same_body_after_ejection(){

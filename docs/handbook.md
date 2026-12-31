@@ -3111,6 +3111,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   (red for yours, the police's white and blue). The rotors turn with the world's time,
   not the screen's, and turning blades leave two faint copies trailing behind them, so
   they read as spinning from above at any frame rate, footage included.
+- **Driving line 9** in the native build is covered in the
+  [tram driving guide](rust-tram-driving.md). A worktree with a prepared
+  native city bank can open the interactive menu with
+  `node scripts/rust-tram-play.mjs`. In the streamed city with trams
+  and crowds, choose **Drive a tram** from the main menu to start a 15T
+  at either end of line 9. The 38-stop duty keeps the normal autosave
+  intact. The [15T reference index](tram-15t-references.md)
+  links the in-service photos, the control diagrams and sources for the cab layout.
 - **Trams** run Prague's real lines (`src/trams.ts`), taken from OSM's route
   relations: each line goes round its whole route there and back. How many trams a line
   has out follows PID's timetable for the game clock's day and hour (`src/clock.ts`):

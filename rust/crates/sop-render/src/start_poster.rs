@@ -536,11 +536,11 @@ impl Bank {
         // Cold stage snapshots start at the age of the loading page.
         // Continue the same motion clock on the interactive menu.
         self.motion.start.get_or_insert(0.);
-        self.update(Some(picture));
+        self.update(Some(picture), false);
         self.inner.status().quads != 0
     }
 
-    fn update(&mut self, picture: Option<Picture>) {
+    fn update(&mut self, picture: Option<Picture>, timetable: bool) {
         if picture.is_none() {
             self.inner.hide();
         }
@@ -576,7 +576,14 @@ impl Bank {
             return;
         }
         let Some(picture) = picture else { return };
-        let rows = self.motion.frame(self.pick, picture);
+        let mut rows = self.motion.frame(self.pick, picture);
+        // Keep the Prague skyline, weather and printed red footer. The
+        // working slip occupies the cast's space on the landscape poster.
+        if timetable && picture.extent[0] as f32 > 0.8 * picture.extent[1] as f32 {
+            for portrait in &mut rows[1..4] {
+                portrait.rect = [0.; 4];
+            }
+        }
         let frame=(rows,self.motion.shown);
         if self.last.as_ref() == Some(&frame) {
             self.inner.show();
@@ -606,7 +613,7 @@ impl crate::Renderer {
             if bank.source.is_none() {
                 return Ok(());
             }
-            bank.update(None);
+            bank.update(None, false);
             self.wait_source_preparation().await?;
         }
         ensure!(
@@ -665,8 +672,11 @@ impl crate::Renderer {
         self.start_poster.as_ref().map(|b| b.inner.status())
     }
     pub fn update_start_poster(&mut self, picture: Option<Picture>) {
+        self.update_start_poster_with_timetable(picture, false);
+    }
+    pub fn update_start_poster_with_timetable(&mut self, picture: Option<Picture>, timetable: bool) {
         if let Some(bank) = &mut self.start_poster {
-            bank.update(picture);
+            bank.update(picture, timetable);
         }
     }
     pub fn release_start_poster(&mut self) {

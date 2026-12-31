@@ -85,6 +85,7 @@ struct Velocity {
 }
 #[derive(Clone, Copy)]
 struct HostVelocities<'a> {
+    trams:Option<&'a crate::native_tram_service::State>,
     turn_pull: Option<&'a crowd::TurnPull<'a>>,
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
@@ -105,6 +106,7 @@ struct NativeEnvironment<'a, G> {
     foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
+    fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.ground.tram_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.traffic?.pedestrian_signals()
     }
@@ -168,6 +170,7 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
                 kind: match circle.kind {
                     sop_core::traffic::ObstacleKind::Car => crowd::ObstructionKind::Car,
                     sop_core::traffic::ObstacleKind::Piece => crowd::ObstructionKind::Piece,
+                    sop_core::traffic::ObstacleKind::Tram => crowd::ObstructionKind::Tram,
                     _ => crowd::ObstructionKind::Other,
                 },
             });
@@ -177,10 +180,26 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
 }
 /// The street with the metro stairs in it, which the map does not know.
 struct Walled<'a, E> {
+    trams:Option<&'a crate::native_tram_service::State>,
     street: E,
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
+    fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)> {
+        let trams = self.trams?;
+        trams.passengers.door_warning(&trams.service, trams.ride.vehicle)
+    }
+    fn rail_paths(&self,visit:&mut dyn FnMut([sop_core::trams::Part;4],f64)) {
+        let Some(trams)=self.trams else{return;};
+        for body in trams.bodies(){
+            let Some(actor)=trams.service.actor(body.key.id()) else {continue;};
+            let front=trams.service.front(actor);
+            // Match the probes used by Service::clear, also on a switch
+            // or on the player's actual detached route.
+            visit(std::array::from_fn(|i|trams.service.path_at(actor,front+1.+i as f64*3.5)),actor.speed);
+        }
+    }
+    fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.street.rail_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.street.signals()
     }
@@ -339,7 +358,7 @@ pub struct NativeCrowd {
     tours_needed:Option<[[f64;2];2]>,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
-    shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
+    shared_people:Vec<Option<(CityActorId,shared_admission::Role)>>,
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
@@ -404,6 +423,7 @@ impl NativeCrowd {
         let records = std::mem::size_of::<Self>() + 64
             + capacity * (2 * std::mem::size_of::<Pose>() + std::mem::size_of::<PersonObstacle>() + std::mem::size_of::<bool>())
             + capacity * std::mem::size_of::<bus_driver::Picture>()
+            + capacity * std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()
             + ambient * std::mem::size_of::<CityActorId>()
             + 2048 * (std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + 1025 * std::mem::size_of::<Threat>()
@@ -460,7 +480,7 @@ impl NativeCrowd {
             waiting_spawn: None,
             driver_pictures: Vec::with_capacity(capacity),
             driver_reserved: false,tram_spawn:None,_tram_memory:tram_memory,
-            shared_people:[None;MAX_CIVILIANS],shared_admission:Default::default(),
+            shared_people:Vec::with_capacity(capacity),shared_admission:Default::default(),
         })
     }
     pub fn future_actor_obligations(&self)->usize{usize::from(self.source_birth_kind().is_some())+usize::from(self.driver_reserved)+self.waiting_future()+self.tram_reserved+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
@@ -631,6 +651,7 @@ impl NativeCrowd {
             + self.tours.as_deref().map_or(0,crowd::tours::Tours::retained_bytes)
             + self.tours_snapshot.as_deref().map_or(0,tours::Snapshot::retained_bytes)
             +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)
+            + self.shared_people.capacity() * std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()
             + std::mem::size_of_val(&self.ambient_pending)
             + usize::from(self.ambient_pending.is_some()) * (std::mem::size_of::<crowd::ParkedPerson>() + 64)
             + 64
@@ -801,6 +822,7 @@ impl NativeCrowd {
         &mut self,
         graph: &WalkGraph,
         turn_pull: Option<&crowd::TurnPull<'_>>,
+        trams:Option<&crate::native_tram_service::State>,
         ground: &impl Ground,
         host: &impl crate::native_motion::HostBodies,
         traffic: &NativeTraffic,
@@ -870,6 +892,7 @@ impl NativeCrowd {
             seen,
             true,
             Some(HostVelocities {
+                trams,
                 turn_pull,
                 original: original.map(|car| [car.vx, car.vy]),
                 city,
@@ -960,7 +983,7 @@ impl NativeCrowd {
                     self.velocity(id, v[0], v[1])?;
                 }
             }
-            let env = Walled { stairs: &self.stairs, street: NativeEnvironment {
+            let env = Walled { trams:host.and_then(|h|h.trams), stairs: &self.stairs, street: NativeEnvironment {
                 ground,
                 traffic: Some(traffic),
                 velocities: Some(&self.velocities),

@@ -215,8 +215,9 @@ impl State {
             Kind::Owned => sop_app::road_startup::resolve(selection, world, Some(target))?,
         };
         if p.ready && let Some(search) = self.search.take()
-            && self.kind != Kind::Owned && (p.omitted.is_some() || p.bike_omitted.is_some())
-            && let Some((alternate, placement)) = search.nearby_parking(world, self.kind == Kind::FreshFoot)?
+            && self.kind != Kind::Owned
+            && let Some((alternate, placement)) =
+                search.alternative(world, selection, &p, self.kind == Kind::FreshFoot)?
         {
             self.selected = Some(alternate);
             p = placement;

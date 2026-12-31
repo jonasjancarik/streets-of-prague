@@ -859,6 +859,62 @@ fn goal_can_require_an_initial_turn_away_from_the_destination() {
 }
 
 #[test]
+fn opposing_streams_clear_both_halves_of_the_andel_track_crossing() {
+    // At Anděl two short footways leave the same vertex on the tracks.
+    // The local path normal flips at that vertex. Approach from both
+    // pavements, keeping the walkers in sight for the whole crossing.
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"south","u":"a","v":"south","hw":"footway","width":3,"pts":[[0,-60],[0,-3.95]]},
+        {"id":"down","u":"rails","v":"south","hw":"footway","width":3,"pts":[[-0.25,0],[-0.17,-1.76],[0,-3.95]]},
+        {"id":"up","u":"rails","v":"north","hw":"footway","width":3,"pts":[[-0.25,0],[-0.43,3.83]]},
+        {"id":"north","u":"b","v":"north","hw":"footway","width":3,"pts":[[-0.43,60],[-0.43,3.83]]}
+    ])).unwrap()).unwrap();
+    const N: usize = 20;
+    for (direction, approach) in [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)] {
+        let ids = CityIds::new(graph.budget(), N).unwrap();
+        let env = Env { def: &Value::Null, obstacles: &Value::Null };
+        let mut crowd = Crowd::new(&graph, Limits { people: N, ..Default::default() }).unwrap();
+        for i in 0..N {
+            let start = Spot {
+                edge: graph.edges()[if i % 2 == direction { 0 } else { 3 }].clone(),
+                station: 54. - (i / 2) as f64 * 1.19,
+            };
+            let lane = [0.18, 0.6, 0.38, 0.74, 0.05][i % 5];
+            let side = match approach {
+                0 => 0.8,
+                1 => 0.2,
+                _ => [0.8, 0.2, 0.2, 0.8][i % 4],
+            };
+            let mut draws = [0.8, side, lane].into_iter();
+            crowd.prepare_at(&graph, &env, start, Wardrobe::default(),
+                &mut || draws.next().unwrap_or(0.5)).unwrap();
+            crowd.admit(&ids, &mut |_| true).unwrap();
+        }
+        let mut clearance = f64::INFINITY;
+        for _ in 0..1800 {
+            crowd.update(&graph, &env, 1./60., &[], None, 1., &mut || 0.5,
+                &mut |_| true, &mut |_, _| true).unwrap();
+            for (i, current) in crowd.people().iter().enumerate() {
+                let a = current.person();
+                for other in &crowd.people()[..i] {
+                    let b = other.person();
+                    clearance = clearance.min((a.x-b.x).hypot(a.y-b.y));
+                }
+            }
+        }
+        let mut crossed = 0;
+        for (i, person) in crowd.people().iter().enumerate() {
+            let p = person.person();
+            let beyond = if i % 2 == direction { p.y } else { -p.y };
+            crossed += usize::from(beyond > 4.);
+        }
+        assert_eq!(crossed, N, "reversal or stall in stream {direction}/{approach}");
+        assert!(clearance >= 0.55, "overlap in stream {direction}/{approach}: {clearance}");
+    }
+}
+
+#[test]
 fn single_file_waits_until_the_other_walker_exits() {
     let mut graph = WalkGraph::default();
     let _batch = graph.add_batch(serde_json::from_value(json!([

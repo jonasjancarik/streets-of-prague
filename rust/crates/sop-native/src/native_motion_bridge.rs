@@ -1637,9 +1637,13 @@ impl NativeMotionBridge {
             + (self.seen.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<CityActorId>()+1)+32
     }
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
+        self.command_status(motion, false)
+    }
+
+    pub(crate) fn command_status(&self, motion: &NativeMotion, brief: bool) -> serde_json::Value {
         let c = motion.counters();
         serde_json::json!({"loose_life":{"sequence":motion.source_loose_life_sequence(),"original_waited":motion.source_original_standing().seconds()},"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
-            "motion_cpu_credit":motion.retained_credit_bytes(),"loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
+            "motion_cpu_credit":motion.retained_credit_bytes(),"loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":native_traffic::CommandPoses(&self.poses, brief),"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},

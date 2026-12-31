@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 #[ignore = "requires surveyed beta SOP_ACTUAL_PRAHA"]
-fn karmelitska_minibus_transfers_before_source_centre_reversal() {
+fn karmelitska_minibus_keeps_a_continuous_reference_across_the_whole_connector() {
     let path = std::path::PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap());
     let tile: serde_json::Value = serde_json::from_slice(
         &std::fs::read(path.join("tiles/51_64.json")).unwrap()
@@ -20,15 +20,48 @@ fn karmelitska_minibus_transfers_before_source_centre_reversal() {
     let car = Car::from_profile(crate::vehicle::profile(FourWheelClass::Minibus,None).unwrap(),0.,0.,0.).unwrap();
     let reference = external_motion::heavy_reference(&car).unwrap();
     assert!(!external_motion::folded_reference(&route, reference, 7.95));
-    // R1186A line 194, using the surveyed lanes and ce295e034 Route.
-    // The full-speed centre calculation below is diagnostic only.
-    let p = route.advance(&graph, 55.460867296652964, &mut choice).unwrap();
-    let (x,y,_) = heavy_centre(&route,p,reference);
-    assert!((x+4430.275934681258).hypot(y-3077.041191046414) < 1e-7);
-    assert!(external_motion::folded_reference(&route, reference, 7.84));
-    let p = route.advance(&graph, 7.86/60., &mut choice).unwrap();
-    let (nx,ny,_) = heavy_centre(&route,p,reference);
-    assert!(((nx-x).hypot(ny-y)*60. - 294.29766802550125).abs() < 1e-6);
+    // R1186A line 194. The last part of the old connector doubled
+    // back, moving the centre at 294 m/s near station 55.46. Follow
+    // both axles from the approach until well onto the outgoing road.
+    let mut before = heavy_centre(&route, route.lookahead(0.).p, reference);
+    let speed = 7.86;
+    for _ in 0..490 {
+        assert!(!external_motion::folded_reference(&route, reference, speed));
+        let p = route.advance(&graph, speed / 60., &mut choice).unwrap();
+        let now = heavy_centre(&route, p, reference);
+        let step = (now.0 - before.0).hypot(now.1 - before.1);
+        assert!(step * 60. < 1.2 * speed, "centre speed {}", step * 60.);
+        assert!((now.2 - before.2).cos() > 0.99);
+        before = now;
+    }
+    assert_eq!(route.head().raw().id, "1307142674>4987281921>0");
+}
+
+#[test]
+fn an_existing_fold_in_a_surveyed_lane_still_requires_the_early_handoff() {
+    // A bend inside a lane never passes through the junction builder.
+    // Preserve the last continuous tick even if the survey itself folds.
+    let mut graph = DriveGraph::default();
+    let pts = [[0., 0.], [30., 0.], [30., 1.], [8., 1.]];
+    let street = serde_json::from_value(serde_json::json!({
+        "id":"a>b>0", "u":"a", "v":"b", "hw":"residential", "oneway":true,
+        "width":3.5, "pts":pts, "sourceLane":{"path":pts, "middle":0., "offset":0., "speed":8.}
+    })).unwrap();
+    let _batch = graph.add_batch(vec![street]).unwrap();
+    let mut choice = RouteChoice { random: &mut || 0.5, pick: None };
+    let mut route = Route::new(&graph, graph.edges()[0].clone(), 25., &mut choice,
+        RouteOptions { main: true, lean: false }, SearchLimits::default()).unwrap();
+    let car = Car::from_profile(crate::vehicle::profile(FourWheelClass::Minibus,None).unwrap(),0.,0.,0.).unwrap();
+    let reference = external_motion::heavy_reference(&car).unwrap();
+    assert!(!external_motion::folded_reference(&route, reference, 7.86));
+    // At 25.97 m the chord is still longer than half a wheelbase,
+    // but will cross that threshold on the following simulation tick.
+    route.advance(&graph, 0.97, &mut choice).unwrap();
+    assert!(external_motion::folded_reference(&route, reference, 7.86));
+    let before = heavy_centre(&route, route.lookahead(0.).p, reference);
+    let p = route.advance(&graph, 7.86 / 60., &mut choice).unwrap();
+    let after = heavy_centre(&route, p, reference);
+    assert!((after.0 - before.0).hypot(after.1 - before.1) > 0.6);
 }
 
 fn actual_graph(tile: &str) -> DriveGraph {

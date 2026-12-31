@@ -29,6 +29,7 @@ pub enum Gate {
     ResumeFirst,
     Unsettled,
     Aircraft,
+    Line9,
     Unsupported,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -69,7 +70,7 @@ pub struct Snapshot {
 }
 impl Snapshot {
     fn return_gate(self) -> Gate {
-        if self.save == Gate::Aircraft { self.load } else { self.save }
+        if matches!(self.save, Gate::Aircraft|Gate::Line9) { self.load } else { self.save }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -440,6 +441,7 @@ impl Menu {
                 Notice::StorageFull => "STORAGE FULL - FREE SPACE AND RETRY",
                 Notice::UnsupportedSave => "THIS SAVE IS NOT SUPPORTED YET",
                 Notice::Unavailable(g) => gate_message(g),
+                Notice::ConfirmNew | Notice::ConfirmReturn if snapshot.save == Gate::Line9 => t("Press Enter again to leave this duty. Your saved game will be kept.", "Dalším stiskem Enter ukončíš službu. Uložená hra zůstane beze změny."),
                 Notice::ConfirmNew => t("Press Enter again to start over. Anything you haven't saved is lost.", "Stiskněte znovu Enter a hra začne od začátku. Neuložený postup se ztratí."),
                 Notice::ConfirmReturn if snapshot.save == Gate::Aircraft => t("You can't save in the air. Press Enter again to leave without saving.", "Ve vzduchu nejde ukládat. Dalším stiskem Enter odejdete bez uložení."),
                 Notice::ConfirmReturn => t("Press Enter again to go to the main menu.", "Stiskněte znovu Enter a vrátíte se do hlavní nabídky."),
@@ -463,6 +465,7 @@ fn gate_message(gate: Gate) -> &'static str {
         Gate::Preparing => "GAME IS STILL GETTING READY",
         Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
         Gate::ResumeFirst => "RESUME PLAY BRIEFLY AND TRY AGAIN",
+        Gate::Line9 => "DUTY SAVING IS OFF",
         Gate::Aircraft => "GET OUT OF THE HELICOPTER BEFORE SAVING",
         Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
         Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
@@ -510,6 +513,28 @@ mod localized_tests {
             }
         }
     }
+    #[test]
+    fn line9_protects_the_auto_slot_and_allows_return_or_load() {
+        let duty = Snapshot { save: Gate::Line9, load: Gate::Ready, operation: Operation::Idle };
+        for lang in [Lang::Cs, Lang::En] {
+            let mut menu = Menu::default();
+            menu.toggle(false, Operation::Idle);
+            menu.set_language(lang);
+            menu.pointer_focus(1);
+            assert_eq!(menu.input(Key::Activate, duty), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::Unavailable(Gate::Line9));
+            let message = text(lang, gate_message(Gate::Line9));
+            assert!(menu.rows(duty).iter().any(|row| row.contains(message)));
+            menu.pointer_focus(2);
+            assert_eq!(menu.input(Key::Activate, duty), Action::LoadManual);
+            menu.pointer_focus(8);
+            assert_eq!(menu.input(Key::Activate, duty), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::ConfirmReturn);
+            assert!(menu.rows(duty)[2].contains(if lang == Lang::Cs {"beze změny"}else{"will be kept"}));
+            assert_eq!(menu.input(Key::Activate, duty), Action::ReturnToMenu);
+        }
+    }
+
     #[test]
     fn in_flight_save_notice_does_not_block_load_or_quit() {
         let flight = Snapshot { save: Gate::Aircraft, load: Gate::Ready, operation: Operation::Idle };

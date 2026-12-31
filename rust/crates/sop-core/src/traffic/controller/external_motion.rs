@@ -94,19 +94,80 @@ fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {
     p
 }
 
-fn physical_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading: f64, reach: f64) -> f64 {
+#[derive(Clone, Copy)]
+struct BusBody {
+    half_width: f64,
+    tail: f64,
+}
+
+impl BusBody {
+    // At a folded junction the rear reference can pass a very short
+    // exit while the closest point still lies on the bend. The final
+    // tangent of that bend can even face backwards. Compare only the
+    // immediate exit, while the rear overhang spans its end plane.
+    fn spans_exit(self, at: [f64; 2], heading: f64, exit: PathPoint, distance: f64) -> bool {
+        let delta = turn_of(heading, exit.ang).abs();
+        if delta >= 0.8 { return false; }
+        let (s, f) = exit.ang.sin_cos();
+        let (dx, dy) = (at[0] - exit.x, at[1] - exit.y);
+        let along = dx * f + dy * s;
+        let side = (dy * f - dx * s).abs();
+        let tail = self.tail * delta.cos() + self.half_width * delta.sin();
+        along > 0. && along <= tail && side <= 3.2 && side < distance
+    }
+}
+
+fn physical_station(
+    head: &RouteLeg,
+    next: &RouteLeg,
+    [x, y]: [f64; 2],
+    heading: f64,
+    reach: f64,
+    bus: Option<BusBody>,
+    car: Option<[f64; 2]>,
+) -> f64 {
     let p = on_leg(head, x, y);
     let end = head.path().at(head.end());
     let near = (x - end.x).hypot(y - end.y) <= reach;
     let returning = head.turn().is_some_and(|t| t >= 3.05)
         && turn_of(heading, next.path().at(next.start()).ang).abs() < 0.8;
+    if let Some(bus) = bus
+        && head.end() - head.start() <= 2. && next.end() - next.start() <= 2.
+        && next.end() > next.start()
+        && (p.s == head.end() || (head.turn().is_some()
+            && turn_of(end.ang, next.path().at(next.start()).ang).abs() > std::f64::consts::FRAC_PI_2))
+        && bus.spans_exit([x, y], heading, next.path().at(next.end()), p.d)
+    {
+        return head.end() + (next.end() - next.start());
+    }
     // A real chassis can miss the 2m endpoint circle on either side of a
     // curve. Require the current leg to be exhausted and the adjacent leg
     // to be closer, forward-facing and within Source's lateral envelope.
     if near || returning || p.s == head.end() {
         let q = on_leg(next, x, y);
+        let angle = turn_of(heading, q.ang).abs();
+        // On the 253 a rear reference 3.5 m from the next arc can
+        // still have its inside wheels in the 3.2 m corridor. Only use
+        // the projected half-width after exhausting the incoming lane.
+        let side = if let Some(bus) = bus
+            && p.s == head.end() && angle < 0.8
+            && head.edge().is_some() && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
+        {
+            bus.half_width * angle.cos()
+        } else if let Some([length, width]) = car
+            && p.s == head.end() && angle < 0.8
+            && head.turn().is_some_and(|t| (1.1..2.4).contains(&t))
+            && next.edge().is_some() && next.end() - next.start() < length
+        {
+            // A wide turn can carry a van's centre past a short exit
+            // while its inner side still overlaps the lane. Compare
+            // the whole projected body only after exhausting the bend.
+            (width * angle.cos() + length * angle.sin()) / 2.
+        } else {
+            0.
+        };
         if q.s > next.start() && q.d < p.d
-            && (near || (q.d <= 3.2 && (returning || turn_of(heading, q.ang).abs() < 0.8)))
+            && (near || (q.d <= 3.2 + side && (returning || angle < 0.8)))
         {
             return head.end() + (q.s - next.start());
         }
@@ -136,7 +197,32 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     // Source places route traffic directly. Every physical driver instead
     // needs the same trimmed comparison against the real chassis reference.
     let station = if let Some(next) = a.route.legs().get(1) {
-        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60.)
+        let bus = (a.bus.is_some()
+            && c.four_wheel().is_some_and(|v| v.class == FourWheelClass::Bus))
+            .then(|| BusBody {
+                half_width: c.dimensions().width / 2.,
+                tail: c.dimensions().length / 2. - offset,
+            });
+        let car = c.four_wheel().filter(|v| v.class.ordinary()).map(|_| {
+            let dims = c.dimensions();
+            [dims.length, dims.width]
+        });
+        let s = physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus, car);
+        // A connector shorter than the bus overhang can disappear
+        // inside a turn together with its short exit lane. Test the
+        // actual exit axis, not the tangent of an intermediate sample.
+        if let Some(bus) = bus
+            && s == head.end() && head.edge().is_some()
+            && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
+            && next.end() - next.start() <= 2.
+            && let Some(exit) = a.route.legs().get(2)
+            && exit.edge().is_some() && exit.end() - exit.start() <= 2.
+            && bus.spans_exit([x, y], c.h, exit.path().at(exit.end()), on_leg(head, x, y).d)
+        {
+            s + (next.end() - next.start()) + (exit.end() - exit.start())
+        } else {
+            s
+        }
     } else {
         let p = on_leg(head, x, y);
         if !p.d.is_finite() {
@@ -250,6 +336,39 @@ fn opposing_buses_share_the_missing_width_and_release_after_passing() {
     assert_eq!(bus_meeting_offset(5., -4., 6., 2.8, 0.), None);
 }
 
+/// A slow driver cannot use a gap in the planned lane to push a stranded
+/// car with the front of the physical body. The bumper and lane direction
+/// can differ by nearly a right angle halfway through a turn.
+pub(super) fn at_front_bumper(
+    [dx, dy]: [f64; 2],
+    [fx, fy]: [f64; 2],
+    length: f64,
+    width: f64,
+    radius: f64,
+) -> bool {
+    let ahead = dx * fx + dy * fy - 0.5 * length;
+    let side = ((dx * fy - dy * fx).abs() - 0.5 * width).max(0.);
+    // Use the rounded end of the other body's collision circle. Do not
+    // hold someone leaving an obstacle behind or passing it on the side.
+    ahead >= 0. && ahead * ahead + side * side < (radius + 0.20).powi(2)
+}
+
+#[test]
+fn strazni_turn_keeps_the_stationary_sedan_at_the_vans_bumper() {
+    let delta = [1229.1775620488272 - 1230.0215986144494,
+                 3649.5399060483173 - 3652.962913467563];
+    let (s, c) = (-1.8269852168207341_f64).sin_cos();
+    let van = |p, axis| at_front_bumper(p, axis, 5.2, 2., 0.93);
+    assert!(van(delta, [c, s]));
+    // Looking along the lane instead would miss the sedan.
+    assert!(!van(delta, [-1., -0.03]));
+    assert!(!van(delta, [-c, -s]));
+    assert!(!van([2.5, 0.], [1., 0.]));
+    assert!(!van([3.8, 0.], [1., 0.]));
+    assert!(!van([3.6, 1.8], [1., 0.]));
+    assert!(van([3.6, 1.3], [1., 0.]));
+}
+
 /// Relative closest approach of two Source collision circles during the
 /// physical braking horizon. Ignore separating pairs and limit straight-line
 /// extrapolation through turns. Stationary queues use the normal gap policy.
@@ -330,6 +449,45 @@ mod junction_tests {
     }
 
     #[test]
+    fn short_exit_must_be_inside_the_rear_overhang_and_aligned() {
+        let bus = BusBody { half_width: 1.275, tail: 3.48 };
+        let end = PathPoint { x: 0., y: 0., ang: 0. };
+        // Rear reference when turning into Opletalova, in the axes
+        // of the trimmed link. Preserve the same limits on both sides.
+        for sign in [-1., 1.] {
+            assert!(bus.spans_exit([3.36, 3.12 * sign], -0.44 * sign, end, 4.5));
+            assert!(!bus.spans_exit([3.36, 3.12 * sign], PI, end, 4.5));
+            assert!(!bus.spans_exit([3.36, 3.12 * sign], 0., end, 2.9));
+            assert!(!bus.spans_exit([3.36, 3.21 * sign], 0., end, 4.5));
+            assert!(!bus.spans_exit([3.49, 0.], 0., end, 4.5));
+            assert!(!bus.spans_exit([-0.01, 0.], 0., end, 4.5));
+        }
+    }
+
+    #[test]
+    fn short_exit_must_overlap_the_body_after_the_turn() {
+        for mirror in [false, true] {
+            let (_graph, _receipt, route) = junction(mirror);
+            let legs = route.legs();
+            let (turn, lane) = (&legs[1], &legs[2]);
+            let p = lane.path().at(lane.start() + 2.6);
+            let side = turn_of(legs[0].path().at(legs[0].end()).ang, p.ang).signum();
+            let at = |d: f64| [p.x + side * d * p.ang.sin(), p.y - side * d * p.ang.cos()];
+            let enters = |d, heading, body| {
+                physical_station(turn, lane, at(d), heading, 2., None, body) > turn.end()
+            };
+            // The centre is outside the 3.2 m corridor. Only an aligned
+            // van spanning the short link can use its projected width.
+            let van = Some([5.2, 2.]);
+            assert!(enters(3.9, p.ang, van));
+            assert!(!enters(3.9, p.ang, None));
+            assert!(!enters(3.9, p.ang, Some([3.6, 2.])));
+            assert!(!enters(3.9, p.ang + PI, van));
+            assert!(!enters(4.3, p.ang, van));
+        }
+    }
+
+    #[test]
     fn short_blocks_keep_the_adjacent_turn_and_refuse_opposite_or_remote_lane() {
         for mirror in [false, true] {
             let (_graph, _receipt, route) = junction(mirror);
@@ -340,21 +498,23 @@ mod junction_tests {
             assert!(lane.end()-lane.start()<4.1 && curve.turn().unwrap()>1.);
             let p = curve.path().at(curve.end()*0.72);
             let at = [p.x,p.y];
-            let s = physical_station(lane, curve, at, p.ang, 2.);
-            assert!(s > lane.end()+2. && s <= lane.end()+curve.end());
-            assert_eq!(physical_station(lane,curve,at,p.ang+PI,2.),lane.end());
-            let far = [p.x+12.*p.ang.cos(),p.y+12.*p.ang.sin()];
-            assert!(physical_station(lane,curve,far,p.ang,2.)<=lane.end());
-            let ahead = lane.path().at(lane.end()-0.6);
-            assert!(physical_station(lane,curve,[ahead.x,ahead.y],ahead.ang,2.)<lane.end());
+            let s = physical_station(lane, curve, at, p.ang, 2., None, None);
+            assert!(s > lane.end() + 2. && s <= lane.end() + curve.end());
+            let far = [p.x + 12. * p.ang.cos(), p.y + 12. * p.ang.sin()];
+            let ahead = lane.path().at(lane.end() - 0.6);
+            for side in [None, Some(BusBody { half_width: 1.275, tail: 3.48 })] {
+                assert_eq!(physical_station(lane, curve, at, p.ang + PI, 2., side, None), lane.end());
+                assert!(physical_station(lane, curve, far, p.ang, 2., side, None) <= lane.end());
+                assert!(physical_station(lane, curve, [ahead.x, ahead.y], ahead.ang, 2., side, None) < lane.end());
+            }
             let exit = &legs[4];
-            let next = exit.path().at(exit.start()+3.);
-            assert!(physical_station(curve,exit,[next.x,next.y],next.ang,2.)>curve.end());
+            let next = exit.path().at(exit.start() + 3.);
+            assert!(physical_station(curve, exit, [next.x, next.y], next.ang, 2., None, None) > curve.end());
             if !mirror {
                 // Step 953, already turning down Drtinova outside the former endpoint gate.
-                let at = [-4550.651234757445,1924.7557072325917];
-                let projected = on_leg(curve,at[0],at[1]);
-                assert!(physical_station(lane,curve,at,projected.ang,2.11)>lane.end());
+                let at = [-4550.651234757445, 1924.7557072325917];
+                let projected = on_leg(curve, at[0], at[1]);
+                assert!(physical_station(lane, curve, at, projected.ang, 2.11, None, None) > lane.end());
             }
         }
     }

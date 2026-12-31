@@ -256,7 +256,15 @@ pub(crate) fn tram(mut s:String,mode:Mode)->Result<String>{
     if mode==Mode::Storage{return Ok(s);}
     replace_one(&mut s,"@group(1) @binding(0) var<storage,read> tram_poses:array<TramPose>;","@group(1) @binding(0) var road_tram_texture:texture_2d<u32>;")?;
     replace_one(&mut s,"tram_poses[i]","road_tram(i)")?;
-    s.push_str(&typed_loader("road_tram","TramPose",6,vec![matrix("road_tram"),load("road_tram",4),load("road_tram",5)]));
+    // All four control words stay integer until the shader, even for
+    // values such as 0xff800000 which would not survive float math.
+    s.push_str(&vec_load("road_tram"));
+    s.push_str(&format!(
+        "fn road_tram(index:u32)->TramPose{{let base=index*6u;let k=base+4u;
+        let c=textureLoad(road_tram_texture,vec2i(i32(k%256u),i32(k/256u)),0);
+        return TramPose({},c.x,c.y,c.z,c.w,{});}}\n",
+        matrix("road_tram"), load("road_tram",5)
+    ));
     Ok(s)
 }
 pub(crate) fn dent_reads(s: &mut String, prefix: &str, name: &str) -> Result<()> {

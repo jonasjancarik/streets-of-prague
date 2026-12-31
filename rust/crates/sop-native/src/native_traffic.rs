@@ -43,11 +43,14 @@ use sop_core::{
         self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
         Emergency, ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
         SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits, VehicleNeed,
+        rail_crossing::{entry, left_turn},
     },
     two_wheel::Kind as CycleKind,
     vehicle::FourWheelClass,
 };
 use std::{cell::RefCell, sync::Arc};
+#[path = "native_traffic_rail_queue.rs"]
+mod rail_queue;
 #[path = "native_traffic_population.rs"]
 mod population;
 #[path="native_traffic_bus.rs"]
@@ -489,6 +492,44 @@ pub struct Pose {
     pub wheel_picture: Option<WheelPicture>,
     pub transform: Transform,
 }
+
+/// Project the same ordered road bodies for a short driving reply.
+/// Colour and wheel artwork are only needed by the full picture. In
+/// particular keep the solved transform, even for an overturned car.
+pub(crate) struct CommandPoses<'a>(pub &'a [Pose], pub bool);
+
+impl Serialize for CommandPoses<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !self.1 {
+            return self.0.serialize(serializer);
+        }
+        #[derive(Serialize)]
+        struct Movement<'a> {
+            id: CityActorId,
+            class: FourWheelClass,
+            x: f64,
+            y: f64,
+            h: f64,
+            height: f64,
+            level: Option<i32>,
+            vx: f64,
+            vy: f64,
+            braking: bool,
+            angular_velocity: f64,
+            loose: bool,
+            seated_after_crash: bool,
+            broken: u8,
+            transform: &'a Transform,
+        }
+        serializer.collect_seq(self.0.iter().map(|p| Movement {
+            id: p.id, class: p.class, x: p.x, y: p.y, h: p.h, height: p.height, level: p.level,
+            vx: p.vx, vy: p.vy, braking: p.braking, angular_velocity: p.angular_velocity,
+            loose: p.loose, seated_after_crash: p.seated_after_crash, broken: p.broken,
+            transform: &p.transform,
+        }))
+    }
+}
+
 struct Pending {
     candidate: SpawnCandidate,
     gate: Option<AdmissionGate>,
@@ -676,7 +717,7 @@ impl Snapshot {
         self.circles
             .sort_unstable_by_key(|c| (c.cell, c.order));
     }
-    fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+    fn visit_combined(&self,parked:&parked_queries::Frozen,p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         self.visit_indexed(parked,p,radius,&mut |circle,_|visit(circle))
     }
     fn query_cells(&self,p:[f64;2],radius:f64)->Result<[[i32;2];2],NetworkError>{
@@ -692,49 +733,66 @@ impl Snapshot {
         let _ = count;
         Ok([lo,hi])
     }
-    fn visit_indexed(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,
+    fn visit_indexed(&self,frozen:&parked_queries::Frozen,p:[f64;2],radius:f64,
         visit:&mut impl FnMut(&Circle,Option<&sop_core::person_contact::Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let [lo,hi]=self.query_cells(p,radius)?;
-        // One mask for this query's 49 immutable homes. It can only omit
-        // banks with no circle in the entire cell range. Bits follow the
-        // original home order, and larger inputs retain the scalar walk.
-        let mut homes = 0u64;
+        let parked = frozen.frames();
         let scalar = parked.len() > u64::BITS as usize;
-        if !scalar {
-            for (i, frame) in parked.iter().enumerate() {
-                if frame.overlaps(lo, hi) {
-                    homes |= 1 << i;
-                }
-            }
-        }
-        // Source SpatialHash.near: cell i outer, j inner, insertion order
-        // per cell. The sorted live snapshot needs one search per column.
+        let homes = if scalar { 0 } else { frozen.homes(lo, hi) };
+        // Source order is (moving/resting, x, y, home, insertion). Each
+        // immutable home now seeks once per x, then advances through the
+        // requested y range. Nothing is retained across queries or leases.
+        let mut cursors = [0usize; u64::BITS as usize];
         for resting in [false, true] {
+            let has_live = if resting {
+                self.circles.last().is_some_and(|c| c.cell.resting())
+            } else {
+                self.circles.first().is_some_and(|c| !c.cell.resting())
+            };
+            if !has_live && (!resting || (!scalar && homes == 0)) { continue; }
             for i in lo[0]..=hi[0] {
                 let start = CellKey::new(resting, [i, lo[1]]);
-                let mut at = self.circles.partition_point(|c| c.cell < start);
-                for j in lo[1]..=hi[1] {
-                    let key = [i, j];
-                    if resting {
+                let end = CellKey::new(resting, [i, hi[1]]);
+                let mut at = if has_live {
+                    self.circles.partition_point(|c| c.cell < start)
+                } else { self.circles.len() };
+                let mut active = 0u64;
+                let mut bits = if resting { homes } else { 0 };
+                while bits != 0 {
+                    let k = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if let Some(first) = parked[k].start_column(start, end) {
+                        cursors[k] = first;
+                        active |= 1 << k;
+                    }
+                }
+                // A moving column never includes parked rows. Once no
+                // home remains, the rest of the live slice is contiguous.
+                if active != 0 || (resting && scalar) {
+                    for j in lo[1]..=hi[1] {
+                        let target = CellKey::new(true, [i, j]);
                         if scalar {
-                            for frame in parked { frame.visit_cell(key, visit)?; }
+                            for frame in parked { frame.visit_cell([i, j], visit)?; }
                         } else {
-                            let mut bits = homes;
+                            let mut bits = active;
                             while bits != 0 {
-                                let index = bits.trailing_zeros() as usize;
+                                let k = bits.trailing_zeros() as usize;
                                 bits &= bits - 1;
-                                parked[index].visit_cell(key, visit)?;
+                                if !parked[k].visit_column_cell(&mut cursors[k], target, end, visit)? {
+                                    active &= !(1 << k);
+                                }
                             }
+                            if active == 0 { break; }
+                        }
+                        while let Some(c) = self.circles.get(at) && c.cell == target {
+                            visit(c, None)?;
+                            at += 1;
                         }
                     }
-                    let target = CellKey::new(resting, key);
-                    while let Some(c) = self.circles.get(at) {
-                        if c.cell != target {
-                            break;
-                        }
-                        visit(c,None)?;
-                        at += 1;
-                    }
+                }
+                for c in &self.circles[at..] {
+                    if c.cell > end { break; }
+                    visit(c, None)?;
                 }
             }
         }
@@ -890,7 +948,7 @@ pub struct NativeTraffic {
     picture: PictureGround,
     pub(crate) reused_ground_fits: u64,
     parking_sources:Vec<std::sync::Arc<parked_queries::Bank>>,
-    parking_frozen:Vec<parked_queries::Frame>,
+    parking_frozen: parked_queries::Frozen,
     _parking_frame_memory:sop_core::network::GraphMemory,
     refuse_birth: Option<refuse::Birth>,
     police_birth:Option<Box<police_birth::Birth>>,
@@ -903,6 +961,8 @@ pub struct NativeTraffic {
     limits: Limits,
     snapshot: Snapshot,
     tram_obstacles: Vec<Obstacle>,
+    tram_courses: Vec<left_turn::Course>,
+    pub(crate) tram_return: Option<traffic::rail_crossing::Corridor>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
     pieces:Vec<Obstacle>,
@@ -1016,7 +1076,7 @@ impl NativeTraffic {
         let query=QueryMarks::new(graph.budget())?;
         let parking_frame_memory=graph.budget().reserve_memory(49*(std::mem::size_of::<std::sync::Arc<parked_queries::Bank>>()+std::mem::size_of::<parked_queries::Frame>())+2*std::mem::size_of::<usize>()+2*std::mem::size_of::<Vec<usize>>())?;
         let mut parking_sources=Vec::new();parking_sources.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked source references"))?;
-        let mut parking_frozen=Vec::new();parking_frozen.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked frozen references"))?;
+        let parking_frozen = parked_queries::Frozen::new()?;
         // Source frame events plus the same bounded loose-car union. Full-ID
         // retirement witnesses survive generation reuse until the frame drains.
         let retired_limit=limits.events+1024;
@@ -1065,6 +1125,8 @@ impl NativeTraffic {
             limits,
             snapshot: Snapshot::new(limits, graph),
             tram_obstacles:Vec::new(),
+            tram_courses:Vec::new(),
+            tram_return:None,
             tram_memory:None,
             tram_passenger:false,
             pieces:Vec::new(),
@@ -1136,11 +1198,21 @@ impl NativeTraffic {
     /// It shares the existing circle/query caps; tram identities are never City IDs.
     pub fn prepare_trams(&mut self, budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
         if self.tram_memory.is_some(){return Ok(())}
-        let count=sop_core::trams::MAX_TRAMS*21;
-        let memory=budget.reserve_memory(count*std::mem::size_of::<Obstacle>())?;
-        let mut values=Vec::new();values.try_reserve_exact(count).map_err(|_|NetworkError::Limit("tram traffic snapshot allocation"))?;
-        if values.capacity()!=count{return Err(NetworkError::Limit("tram traffic snapshot capacity"))}
-        self.tram_obstacles=values;self.tram_memory=Some(memory);Ok(())
+        let cap = sop_core::trams::MAX_TRAMS;
+        let count = cap * 21;
+        let bytes = count * std::mem::size_of::<Obstacle>() + cap * std::mem::size_of::<left_turn::Course>();
+        let memory = budget.reserve_memory(bytes)?;
+        let mut values = Vec::new();
+        let mut courses = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| NetworkError::Limit("tram traffic snapshot allocation"))?;
+        courses.try_reserve_exact(cap).map_err(|_| NetworkError::Limit("tram course allocation"))?;
+        if values.capacity() != count || courses.capacity() != cap {
+            return Err(NetworkError::Limit("tram traffic snapshot capacity"));
+        }
+        self.tram_obstacles = values;
+        self.tram_courses = courses;
+        self.tram_memory = Some(memory);
+        Ok(())
     }
     /// Copy the genuine pre-Traffic frozen rail circles in source order. Complete
     /// validation precedes replacement, so a failed provider retains the last frame.
@@ -1150,7 +1222,20 @@ impl NativeTraffic {
             if v.kind!=ObstacleKind::Tram||v.car_key.is_some()||v.piece_key.is_some()||v.z.is_some()||v.r!=1.25||![v.x,v.y,v.vx,v.vy].into_iter().all(f64::is_finite){return Err(NetworkError::Invalid("actual tram traffic circle"))}
             cell(v.x,v.y)?;
         }
+        self.tram_return=None;
+        self.tram_courses.clear();
         self.tram_obstacles.clear();self.tram_obstacles.extend_from_slice(values);self.tram_passenger=ride.vehicle.is_some();Ok(())
+    }
+    // One prediction per actual frozen tram. Do not feed future
+    // positions into the obstacle or contact solver as extra bodies.
+    pub(crate) fn set_tram_courses(&mut self, course: impl FnMut(usize) -> left_turn::Course) {
+        self.tram_courses.clear();
+        self.tram_courses.extend((0..self.tram_obstacles.len() / 21).map(course));
+    }
+
+    fn tram_bytes(&self) -> usize {
+        self.tram_obstacles.capacity() * std::mem::size_of::<Obstacle>()
+            + self.tram_courses.capacity() * std::mem::size_of::<left_turn::Course>()
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn taxi_boundary(&mut self) -> Result<&mut Traffic,NetworkError> {
@@ -1159,6 +1244,17 @@ impl NativeTraffic {
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn resume_shared_lane(
+        &mut self, graph: &DriveGraph, motion: &mut crate::native_motion::NativeMotion,
+        id: CityActorId, random: &mut dyn FnMut() -> f64,
+    ) -> anyhow::Result<bool> {
+        if self.fault.is_some() || self.pending_population.is_some() || !self.initialized() {
+            return Ok(false);
+        }
+        motion.rejoin_shared_lane(id, &mut self.traffic, graph, random)
+            .map_err(|e| anyhow::anyhow!("shared lane owner: {e:?}"))
     }
     fn walker_obstacle(&self,driving:bool)->bool{
         !driving && !self.tram_passenger && !self.standing_passenger && !self.taxi_passenger && self.bus_passenger.is_none()
@@ -2033,7 +2129,7 @@ impl NativeTraffic {
         self.traffic.hold_unready(&mut admitted);
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
-        self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));
+        self.parking_frozen.publish(self.parking_sources.iter().map(|b|b.frame()));
         for a in self.traffic.agents() {
             self.snapshot.car(
                 &a.vehicle().car,
@@ -2094,6 +2190,7 @@ impl NativeTraffic {
                 piece_key: None,
             })?;
         }
+        let tram_start=self.snapshot.circles.len();
         for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
         stops::insert(world,&self.tram_obstacles,&mut self.snapshot)?;
         for &v in &self.funicular_obstacles {self.snapshot.push(v)?;}
@@ -2125,8 +2222,19 @@ impl NativeTraffic {
         }
         let snapshot = &self.snapshot;
         let parked=&self.parking_frozen;
-        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.visit_combined(parked,p,r,&mut |c|out.push(c.value));
-        let parked_car=|key|parked.iter().find_map(|f|f.car(key));
+        let trams=&self.tram_obstacles;
+        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.visit_combined(parked,p,r,&mut |c|{
+            if c.value.kind==ObstacleKind::Tram {
+                // Insertion order survives the spatial sort. Each seven
+                // points run tail to nose along one frozen section.
+                if let Some(i)=(c.order as usize).checked_sub(tram_start).filter(|&i|i<trams.len()) {
+                    let section=&trams[i/7*7..][..7];
+                    return out.push_rail(c.value,[section[6].x-section[0].x,section[6].y-section[0].y]);
+                }
+            }
+            out.push(c.value)
+        });
+        let parked_car=|key|parked.frames().iter().find_map(|f|f.car(key));
         let signal_time = self.signals.take_time();
         let mut signal_queries = signals::Queries::default();
         let mut signal_query = |route: &sop_core::routing::Route, front, speed, reckless| {
@@ -2143,13 +2251,27 @@ impl NativeTraffic {
             signal_queries.add(result);
             Ok(result)
         };
+        let returning = self.tram_return;
+        let courses = &self.tram_courses;
+        let mut rail_queue=|driver:&traffic::Agent, light|{
+            let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams,courses)?;
+            let gap = returning.and_then(|strip| rail_queue::return_gap(strip, driver));
+            Ok(entry::with_hold(gate, gap))
+        };
+        let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {
             near: &mut near,
             parked_cars:Some(&parked_car), external_cars: &self.external,
             emergencies: &self.emergencies,
-            signals: if self.signals.source.is_some() {
+            signals: if self.tram_memory.is_some() {
+                SignalProvider::Street{
+                    lights:if lights{Some(&mut signal_query)}else{None},
+                    rail_queue:&mut rail_queue,
+                    rail_aim:&|a, point, tangent, right| rail_queue::running_line(a,point,tangent,right,world),
+                }
+            }else if lights{
                 SignalProvider::Driver(&mut signal_query)
-            } else {
+            }else{
                 SignalProvider::Absent
             },
         };
@@ -2185,18 +2307,37 @@ impl NativeTraffic {
         // at the pickup. Observe the actual controller pass at the player too.
         let sequence = self.steps;
         let world_step = self.trace_world_step;
-        let origin = world_step.map(|_| frame.actor());
+        // Optional scripted service observations. Read the actual decision at
+        // most once per simulated second, without a second controller solve.
+        let road_trace = sequence.is_multiple_of(60)
+            && tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG);
+        let origin = (road_trace || world_step.is_some()).then(|| frame.actor());
         let observe = |a: &traffic::Agent, decision: traffic::SpeedDecision| {
             let Some([px,py]) = origin else { return };
             let vehicle = a.vehicle();
             let c = &vehicle.car;
-            if a.taxi_order().is_some() || (c.x-px).hypot(c.y-py) <= 12. {
+            let range = (c.x-px).hypot(c.y-py);
+            // The actor is near the middle of a staffed 15T. A driver
+            // leaving one section free beyond the cab can already be
+            // outside 30 m. Sample that second ring less often so the
+            // whole service still fits in the diagnostic log.
+            if road_trace && (range <= 30. || (range <= 56. && sequence.is_multiple_of(180)))
+                && (decision.target < 1. || c.speed() < 1.)
+            {
+                tracing::debug!(target:"sop_native::tram_lookout", sequence, clock=frame.clock,
+                    slot=vehicle.id().slot(), id=?vehicle.id(), x=c.x, y=c.y, h=c.h, speed=c.speed(),
+                    edge=%a.route().head().raw().id, station=a.route().station(),
+                    turn=?a.route().legs()[0].turn(), kind=?c.kind(), scheduled_bus=a.bus().is_some(),
+                    intent=?a.motion_intent(), queue=?a.queue_observation(), ?decision, "slow road user");
+            }
+            if world_step.is_some() && (a.taxi_order().is_some() || range <= 12.) {
                 tracing::debug!(target:"sop_native::queue", ?world_step, sequence, id=?vehicle.id(),
                     x=c.x, y=c.y, speed=c.speed(), edge=%a.route().head().raw().id,
                     station=a.route().station(), queue=?a.queue_observation(), ?decision, "traffic request");
             }
         };
-        let trace = origin.is_some() && tracing::enabled!(target:"sop_native::queue", tracing::Level::DEBUG);
+        let trace = road_trace || (world_step.is_some()
+            && tracing::enabled!(target:"sop_native::queue", tracing::Level::DEBUG));
         for event in self.traffic.update_observed(
             graph, frame.dt, &mut inputs, random, &mut admitted, &mut external,
             trace.then_some(&observe),
@@ -2575,7 +2716,7 @@ impl NativeTraffic {
     }
     pub(crate) const fn r2_mover_reservation_bytes()->usize{R2Movers::bytes()}
     pub fn scratch_bytes(&self) -> usize {
-        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity()+self.pieces.capacity())*std::mem::size_of::<Obstacle>()
+        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+self.tram_bytes()+(self.funicular_obstacles.capacity()+self.pieces.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -2629,7 +2770,7 @@ impl NativeTraffic {
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"piece_circles":self.pieces.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>(),"scratch_bytes":self.scratch_bytes(),
+            "circles":self.snapshot.circles.len(),"piece_circles":self.pieces.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_bytes(),"scratch_bytes":self.scratch_bytes(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }
@@ -2675,14 +2816,16 @@ pub(crate) fn birth_allowed(world:&impl Ground, [x,y]:[f64;2])->Option<bool>{
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])
 }
+pub(crate) const TRAFFIC_SUPPORT_HALF: f64 = 8.;
 pub(crate) fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
     let [x, y] = p;
-    if world.ready_region([[x - 8., y - 8.], [x + 8., y + 8.]]) { return true; }
+    let h = TRAFFIC_SUPPORT_HALF;
+    if world.ready_region([[x - h, y - h], [x + h, y + h]]) { return true; }
     if !world.ready(x, y) {
         return false;
     }
-    for dx in [-8., 0., 8.] {
-        for dy in [-8., 0., 8.] {
+    for dx in [-h, 0., h] {
+        for dy in [-h, 0., h] {
             if (dx != 0. || dy != 0.) && !world.ready(x + dx, y + dy) {
                 return false;
             }

@@ -195,6 +195,32 @@ impl Prepared<'_> {
         self.scene.trim_shape_credit();
     }
 }
+/// Broad-phase rectangle, support height and a point check on the
+/// actual moving body. The last argument lives only for this visit.
+pub type LampVisitor<'a> = dyn FnMut([f64; 4], f64, &dyn Fn([f64; 2]) -> bool) + 'a;
+
+// A long vehicle at an angle leaves large empty corners in its
+// axis-aligned rectangle. Project its whole local box onto two
+// horizontal axes, including pitch/roll, travel and the same turning
+// and readiness margins. Either separating axis proves a lamp is out
+// of reach. A positive result is still only a potential contact.
+fn reaches_lamp(
+    point: [f64; 2], collider: &Collider, pose: RigidTransform, step: Vector, pad: f64,
+) -> bool {
+    let a = collider.shape().compute_local_aabb();
+    let centre = pose.transform_point(a.center()) + step;
+    let relative = Vector::new(point[0] - centre.x, 0., -point[1] - centre.z);
+    let forward = pose.rotation * Vector::X;
+    let axis = Vector::new(forward.x, 0., forward.z);
+    if axis.length_squared() < 1e-10 { return true; }
+    let x = axis.normalize();
+    [x, Vector::new(-x.z, 0., x.x)].into_iter().all(|n| {
+        let local = pose.rotation.inverse() * n;
+        let support = a.half_extents().dot(local.abs());
+        relative.dot(n).abs() <= support + step.dot(n).abs() + pad + 1e-8
+    })
+}
+
 impl Scene {
     pub fn wire_pole_record_capacity_bytes() -> usize {
         // Live and escaping drain tables, prepared vector and weak descriptor
@@ -226,11 +252,53 @@ impl Scene {
                     .any(|p| of(p).is_some_and(|s| Arc::ptr_eq(&s, w)))
             })
     }
-    /// Preparation follows actual model silhouettes, including long Bus fronts,
-    /// with two fixed steps of linear/angular sweep and a2m readiness margin.
-    /// This does not create a collider or alter the Source contact radius.
-    pub fn visit_post_bounds(&self,visit:&mut dyn FnMut([f64;4],f64)){
-        for(h,b)in self.backend.world.bodies.iter().filter(|(_,b)|b.is_enabled()&&b.is_dynamic()){if self.props.iter().any(|p|p.body.body==h){continue;}for handle in b.colliders(){let c=&self.backend.world.colliders[*handle];if !c.is_enabled()||c.is_sensor(){continue;}let Some(local)=c.position_wrt_parent()else{continue;};let a=c.shape().compute_aabb(&(*b.position()**local));let v=b.linvel();let pad=2.+b.angvel().length()*(a.maxs-a.mins).length()*DT;visit([a.mins.x.min(a.mins.x+v.x*2.*DT)-pad,(-a.maxs.z).min(-a.maxs.z-v.z*2.*DT)-pad,a.maxs.x.max(a.maxs.x+v.x*2.*DT)+pad,(-a.mins.z).max(-a.mins.z-v.z*2.*DT)+pad],b.translation().y);}}
+    /// Keep the common world and sign query on the broad phase.
+    pub fn visit_post_bounds(&self, visit: &mut dyn FnMut([f64; 4], f64)) {
+        self.any_post_sweep(None, |bounds, h, _| {
+            visit(bounds, h);
+            false
+        });
+    }
+
+    pub fn visit_lamp_post_bounds(&self, visit: &mut LampVisitor<'_>) {
+        self.any_post_sweep(None, |bounds, h, reaches| {
+            visit(bounds, h, reaches);
+            false
+        });
+    }
+
+    /// Keep two fixed steps of linear and angular sweep and the 2 m
+    /// preparation margin for all users of the standing post bank.
+    fn any_post_sweep(
+        &self, level: Option<f64>,
+        mut hit: impl FnMut([f64; 4], f64, &dyn Fn([f64; 2]) -> bool) -> bool,
+    ) -> bool {
+        for (h, b) in self.backend.world.bodies.iter() {
+            if !b.is_enabled() || !b.is_dynamic() || self.props.iter().any(|p| p.body.body == h) {
+                continue;
+            }
+            let height = b.translation().y;
+            if level.is_some_and(|g| (height - g).abs() > 2.5) { continue; }
+            for handle in b.colliders() {
+                let c = &self.backend.world.colliders[*handle];
+                if !c.is_enabled() || c.is_sensor() { continue; }
+                let Some(local) = c.position_wrt_parent() else { continue };
+                let pose = *b.position() * *local;
+                let a = c.shape().compute_aabb(&pose);
+                let step = b.linvel() * DT;
+                let pad = 2. + b.angvel().length() * (a.maxs - a.mins).length() * DT;
+                let bounds = [
+                    a.mins.x.min(a.mins.x + 2. * step.x) - pad,
+                    (-a.maxs.z).min(-a.maxs.z - 2. * step.z) - pad,
+                    a.maxs.x.max(a.maxs.x + 2. * step.x) + pad,
+                    (-a.mins.z).max(-a.mins.z - 2. * step.z) + pad,
+                ];
+                if hit(bounds, height, &|point| reaches_lamp(point, c, pose, step, pad)) {
+                    return true;
+                }
+            }
+        }
+        false
     }
     /// One immutable Scene view per source traversal. Never retain a query
     /// across publication or a solve. Larger scenes use the original scan.
@@ -267,41 +335,16 @@ impl Scene {
     }
 
     fn post_body_interest(&self, bounds: [f64; 4], ground: Option<f64>) -> bool {
-        self.backend
-            .world
-            .bodies
-            .iter()
-            .filter(|(h, b)| {
-                b.is_enabled() && b.is_dynamic() && !self.props.iter().any(|p| p.body.body == *h)
-            })
-            .any(|(_, b)| {
-                if ground.is_some_and(|g| (b.translation().y - g).abs() > 2.5) {
-                    return false;
-                }
-                b.colliders().iter().any(|handle| {
-                    let c = &self.backend.world.colliders[*handle];
-                    if !c.is_enabled() || c.is_sensor() {
-                        return false;
-                    }
-                    let Some(local) = c.position_wrt_parent() else {
-                        return false;
-                    };
-                    let a = c.shape().compute_aabb(&(*b.position() * *local));
-                    let v = b.linvel();
-                    let turn = b.angvel().length() * (a.maxs - a.mins).length() * DT;
-                    let pad = 2. + turn;
-                    let swept = [
-                        a.mins.x.min(a.mins.x + v.x * 2. * DT) - pad,
-                        (-a.maxs.z).min(-a.maxs.z - v.z * 2. * DT) - pad,
-                        a.maxs.x.max(a.maxs.x + v.x * 2. * DT) + pad,
-                        (-a.mins.z).max(-a.mins.z - v.z * 2. * DT) + pad,
-                    ];
-                    swept[2] >= bounds[0]
-                        && swept[0] <= bounds[2]
-                        && swept[3] >= bounds[1]
-                        && swept[1] <= bounds[3]
-                })
-            })
+        self.any_post_sweep(ground, |swept, _, _| {
+            swept[2] >= bounds[0] && swept[0] <= bounds[2]
+                && swept[3] >= bounds[1] && swept[1] <= bounds[3]
+        })
+    }
+
+    pub fn lamp_post_interested(&self, [x, y, z]: [f64; 3]) -> bool {
+        self.any_post_sweep(Some(y), |[x0, y0, x1, y1], _, reaches| {
+            x >= x0 && x <= x1 && -z >= y0 && -z <= y1 && reaches([x, -z])
+        })
     }
     pub fn wire_pole_source_interest(&self, bounds: [f64; 4]) -> bool {
         self.post_body_interest(bounds, None)

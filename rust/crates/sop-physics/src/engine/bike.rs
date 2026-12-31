@@ -160,8 +160,11 @@ impl Bike {
         let (_, q, t) = m.to_scale_rotation_translation();
         // Source cycleCranks.ts and driving_cycle::crank_matrices: bottom
         // bracket minus crank reach and half the pedal thickness. The wheel
-        // rays carry the tyres below this rigid envelope.
-        let clearance = if kind == Kind::Bike { 0.30 - 0.17 - 0.020 / 2. } else { 0.08 };
+        // rays carry the tyres below this rigid envelope. In the fitted
+        // motorcycle mesh the discs reach 0.182 m, the bottom of the
+        // engine 0.219 m. A lower belly bridges raised track crossings
+        // at Motol and unloads the driven wheel even at a standstill.
+        let clearance = if kind == Kind::Bike { 0.30 - 0.17 - 0.020 / 2. } else { 0.18 };
         let config = VehicleConfig {
             wheel_count: 2,
             half_extents: Vector::new(d.length / 2., (d.height - clearance) / 2., d.width / 2.),
@@ -647,7 +650,18 @@ mod tests {
                 // Pitch changes the vertical projection, not the physical pedal thickness.
                 let half=glam::Vec3::from_slice(&pedal[4..7]).length()*0.5;
                 f64::from(pedal[13] - half)
-            } else { 0.08 };
+            } else {
+                use sop_world::models::cycles::{Detail, Key, PreparedCycles, SOURCE_SCALE};
+                let cycles = PreparedCycles::prepare().unwrap();
+                let mesh = cycles.mesh(Key { kind, courier: None, detail: Detail::Fitted });
+                // Ignore the 110 mm tyres that are carried by the suspension.
+                // Round the lowest rigid fitting down to a whole centimetre.
+                let lowest = mesh.vertices().iter()
+                    .filter(|v| f64::from(v.position[2]).abs() > 0.06 * SOURCE_SCALE)
+                    .map(|v| f64::from(v.position[1]) / SOURCE_SCALE)
+                    .fold(f64::INFINITY, f64::min);
+                (100. * lowest).floor() / 100.
+            };
             let full = shape.compute_local_aabb().half_extents() * 2.;
             assert!((full - Vector::new(d.length, d.height - clearance, d.width)).length() < 1e-7);
             let body = super::super::Body { body: v.body(), collider: v.collider() };

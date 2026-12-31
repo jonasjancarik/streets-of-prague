@@ -91,7 +91,7 @@ impl Sweeps {
             || !Self::valid(car.x, car.y)
             || self.rows[(Self::cell(car.y) & 127) as usize] & (1u128 << (Self::cell(car.x) & 127))
                 != 0
-            || !(0. ..=Self::PARKED_LENGTH).contains(&car.dimensions().length)
+            || !(0. ..=Self::PARKED_LENGTH).contains(&car.interaction_geometry.length)
             || !(0. ..=Self::PARKED_RADIUS).contains(&probe.radius())
     }
 }
@@ -147,6 +147,8 @@ struct Mover<'a> {
 }
 pub(super) struct Index<'a> {
     slots: [Option<Mover<'a>>; 256],
+    min_y: f64,
+    max_y: f64,
     len: usize,
     radius: f64,
 }
@@ -161,6 +163,8 @@ impl<'a> Index<'a> {
     fn from_movers(vehicles: impl Iterator<Item = &'a CityVehicle>) -> Option<Self> {
         let mut index = Self {
             slots: [None; 256],
+            min_y: f64::INFINITY,
+            max_y: f64::NEG_INFINITY,
             len: 0,
             radius: 0.,
         };
@@ -177,6 +181,8 @@ impl<'a> Index<'a> {
                 radius,
             });
             index.len += 1;
+            index.min_y = index.min_y.min(y);
+            index.max_y = index.max_y.max(y);
             index.radius = index.radius.max(radius);
         }
         index.slots[..index.len].sort_unstable_by(|a, b| a.unwrap().x.total_cmp(&b.unwrap().x));
@@ -191,7 +197,16 @@ impl<'a> Index<'a> {
         if !r.is_finite() || !car.x.is_finite() || !car.y.is_finite() {
             return None;
         }
+        // Most dormant cars are outside the entire resting cohort. Use
+        // the same differences as the row test, keeping exact tangencies.
+        // Empty rosters also exit here without a search for each car.
+        if self.len == 0 || self.min_y - car.y > r || self.max_y - car.y < -r {
+            return Some(false);
+        }
         let rows = &self.slots[..self.len];
+        if rows[0].unwrap().x - car.x > r || rows[self.len - 1].unwrap().x - car.x < -r {
+            return Some(false);
+        }
         let start = rows.partition_point(|v| v.unwrap().x - car.x < -r);
         for row in rows[start..].iter().flatten() {
             let dx = row.x - car.x;
@@ -302,6 +317,28 @@ mod tests {
                 let test =
                     |v: &CityVehicle| driver::contact_query_reachable(&v.car, None, &parked, None);
                 assert_eq!(index.any(driver::ParkedProbe::new(&parked,None), test), Some(vehicles.iter().any(test)));
+            }
+        }
+        // Each extreme is inclusive. Verify the actual visitation order
+        // as well as the result, including parked rows on either side.
+        for n in 0..=vehicles.len() {
+            let ix = Index::from_movers(vehicles[..n].iter()).unwrap();
+            for v in &vehicles {
+                let r = driver::contact_radius(&v.car) + driver::contact_radius(&parked);
+                for offset in [-r-1., -r, 0., r, r+1.] {
+                    for (dx, dy) in [(offset, 0.), (0., offset)] {
+                        parked.x = v.car.x + dx;
+                        parked.y = v.car.y + dy;
+                        let probe = driver::ParkedProbe::new(&parked, None);
+                        let ids = std::cell::RefCell::new(Vec::new());
+                        assert_eq!(ix.any(probe, |p| { ids.borrow_mut().push(p.id()); false }), Some(false));
+                        let expected: Vec<_> = ix.slots[..n].iter().flatten().filter(|row| {
+                            let reach = row.radius + probe.radius();
+                            (row.x - parked.x).abs() <= reach && (row.y - parked.y).abs() <= reach
+                        }).map(|row|row.vehicle.id()).collect();
+                        assert_eq!(ids.into_inner(), expected);
+                    }
+                }
             }
         }
         parked.y = f64::NAN;

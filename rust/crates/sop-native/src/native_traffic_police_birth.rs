@@ -1,6 +1,6 @@
 //! Full-Source patrol publication after the frame's sole physical solve.
 use super::*;
-pub(super) struct Birth{pub id:CityActorId,credit:Reservation}
+pub(super) struct Birth{pub id:CityActorId,credit:Reservation,waiting:bool}
 struct Reservation{epoch:u64,sequence:u64,step:u64,_memory:sop_core::network::GraphMemory}
 pub(crate) struct Staged{actual:traffic::StagedPolice,birth:Reservation}
 impl Staged{pub fn vehicle(&self)->&CityVehicle{self.actual.vehicle()}pub fn vehicle_mut(&mut self)->&mut CityVehicle{self.actual.vehicle_mut()}}
@@ -14,6 +14,13 @@ impl NativeTraffic{
     pub(crate) fn police_birth_pending(&self)->bool{self.police_birth.is_some()}
     #[cfg(target_arch="wasm32")]
     pub(crate) fn police_birth_region(&self)->Result<Option<[[f64;2];2]>,NetworkError>{self.police_birth.as_ref().and_then(|b|self.vehicle(b.id)).map(|v|sop_core::play::native_car::readiness_region(&v.car,0.).map_err(|_|NetworkError::Invalid("Police actual patrol birth bounds"))).transpose()}
+    // Only the already-published, held patrol owns this demand. It is
+    // dropped with the birth, before the next physical step is admitted.
+    pub(crate) fn waiting_patrol(&self) -> Option<[f64; 2]> {
+        let birth = self.police_birth.as_ref().filter(|b| b.waiting)?;
+        let car = &self.vehicle(birth.id)?.car;
+        Some([car.x, car.y])
+    }
     pub(crate) fn police_birth_scope(&self,id:CityActorId)->Option<(u64,u64)>{self.police_birth.as_ref().filter(|birth|birth.id==id).map(|birth|(birth.credit.epoch,birth.credit.sequence))}
     pub(crate) fn stage_source_police(&mut self,graph:&DriveGraph,candidate:SpawnCandidate,scope:(u64,u64),ready:&mut impl FnMut()->bool,random:&mut dyn FnMut()->f64)->Result<Construction,NetworkError>{
         if self.fault.is_some()||self.pending_population.is_some()||self.police_birth.is_some()||scope.0==0||scope.1==0||self.r2_movers.frame!=Some(scope){return Err(NetworkError::Invalid("Police actual sealed constructor phase"));}
@@ -31,19 +38,22 @@ impl NativeTraffic{
         staged.actual.defer_first_physical_step();
         let Staged{actual,birth}=staged;
         match self.traffic.publish_police(graph,actual){
-            Ok(id)=>{self.police_birth=Some(Box::new(Birth{id,credit:birth}));self.event(Event::Spawned(id)).expect("prepaid event room");Ok(id)},
+            Ok(id)=>{self.police_birth=Some(Box::new(Birth{id,credit:birth,waiting:false}));self.event(Event::Spawned(id)).expect("prepaid event room");Ok(id)},
             Err(error)=>Err(PublishError{error:error.error,staged:Staged{actual:error.staged,birth}}),
         }
     }
     pub(super) fn current_police_birth(&self,id:CityActorId)->bool{self.police_birth.as_ref().is_some_and(|birth|birth.id==id)}
     #[cfg(any(feature="rapier-physics",target_arch="wasm32"))]
     pub(crate) fn release_police_birth(&mut self,world:&impl Ground,epoch:u64,next_sequence:u64)->Result<Option<[f64;2]>,NetworkError>{
-        let Some(birth)=&self.police_birth else{return Ok(None)};
+        let Some(birth)=&mut self.police_birth else{return Ok(None)};
         if birth.credit.epoch!=epoch||birth.credit.sequence>=next_sequence||birth.credit.step.checked_add(1)!=Some(self.steps){return Err(NetworkError::Invalid("Police next sole physical birth boundary"));}
         let id=birth.id;
         if let Some(vehicle)=self.traffic.vehicle_mut(id){
             if vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("Police physical birth role/full ID"));}
-            if !traffic_footprint_ready(world,&vehicle.car){return Ok(Some([vehicle.car.x,vehicle.car.y]));}
+            if !traffic_footprint_ready(world,&vehicle.car){
+                birth.waiting = true;
+                return Ok(Some([vehicle.car.x,vehicle.car.y]));
+            }
             vehicle.support.track(world,vehicle.car.x,vehicle.car.y);
             if vehicle.support.height.is_none_or(|h|!h.is_finite()){return Err(NetworkError::Invalid("Police actual next-step support"));}
         }

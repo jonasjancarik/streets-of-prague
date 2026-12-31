@@ -313,6 +313,14 @@ pub(crate) struct EdgeMask {
     pub height: usize,
     pub work: u64,
 }
+impl EdgeMask {
+    pub(crate) fn contains(&self, [x0, y0, ..]: [f64; 4], x: f64, y: f64) -> bool {
+        let i = ((x - x0) * 2. + 1.).floor();
+        let j = ((y - y0) * 2. + 1.).floor();
+        i >= 0. && j >= 0. && i < self.width as f64 && j < self.height as f64
+            && self.cells[j as usize * self.width + i as usize] > 127
+    }
+}
 /// ground.ts kerbs(): same qualified opaque-white/transparent-alpha threshold,
 /// but Source uses two cells/metre and adds ONE PIXEL after multiplication.
 /// The existing kerbDrop picture arithmetic above remains unchanged.
@@ -434,6 +442,13 @@ pub fn prepare(input: Input<'_>, limits: Limits) -> Result<Option<Prepared>, Err
     )
 }
 pub fn prepare_recipe(input: Recipe<'_>, limits: Limits) -> Result<Option<Prepared>, Error> {
+    with_tracks(input, &[], limits)
+}
+pub(crate) fn with_tracks(
+    input: Recipe<'_>,
+    tracks: &[Polygon],
+    limits: Limits,
+) -> Result<Option<Prepared>, Error> {
     if input.structures.len() > limits.polygons {
         return Err(Error::Limit);
     }
@@ -447,7 +462,8 @@ pub fn prepare_recipe(input: Recipe<'_>, limits: Limits) -> Result<Option<Prepar
         .iter()
         .chain(input.sett)
         .chain(input.areas_parking)
-        .chain(input.trambed);
+        .chain(input.trambed)
+        .chain(tracks);
     let joins = input
         .structures
         .iter()

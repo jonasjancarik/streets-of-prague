@@ -2238,12 +2238,12 @@ fn prepare_internal(
         // words during emission so temporary duplicate corners cannot exhaust
         // the stored-vertex cap before lossless finalization can run.
         stats.output_index = Some(OutputIndex::new(&mut meter, &mut stats.output_peak)?);
-        // Keep the original receiver-index admission headroom. Once that real
-        // index is built and paid, an empty output may acquire its complete
-        // existing index bound without copying any initialized prefix. Both
-        // allocations stay charged until the old empty buffer is destroyed.
+        // Full CPU projections store every triangle here. Raster projections
+        // use this buffer only for seam patches. Growing it to the full CPU
+        // bound up front would displace live receivers at Motol depot.
+        // emit_cells_indexed still charges both buffers if patches grow.
         let capacity = limits.output_vertices.checked_mul(3).ok_or(Error::Limit)?;
-        if meter.bytes.checked_add(capacity * size_of::<u32>())
+        if !raster_requested && meter.bytes.checked_add(capacity * size_of::<u32>())
             .is_some_and(|bytes| bytes <= limits.bytes)
         {
             let mut next = Vec::new();

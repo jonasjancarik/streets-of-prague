@@ -722,7 +722,31 @@ impl App {
             }};
             Some((id,&v.car,matrix))
         }else{None};
-        let prepared=crate::native_ridden_host::prepared(ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
+        drop(selected);
+        let mut prepared=crate::native_ridden_host::prepared(ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
+        let sequence=self.physics.r2_next_sequence()?;
+        let clearance=self.tram_service.owner.as_ref().map(|fleet|{
+            let (next,action)=fleet.prepare_clearance(
+                sequence,&world,crate::native_tram_service::clearance::Neighbours{
+                    peers:&prepared,
+                    graph:self.streaming.as_ref().map(|s|&s.navigation.drive),
+                    traffic:self.city_traffic.as_ref(),
+                    motion:self.city_motion.as_ref().map(|m|&m.0),
+                    crowd:self.city_crowd.as_ref(),
+                    parking:self.parking.live.as_deref(),
+                    poles:self.signal_head_placement.as_ref(),
+                    players:[original.map(|(c,_)|c),owned.map(|(_,c,_)|c)],
+                    actors:&input,
+                },
+            );
+            if let Some((i,pedal))=action{
+                // Prepared and the accepted controller must see identical inputs.
+                let intent=Some(crate::native_ridden_host::Intent::Traffic(pedal));
+                prepared[i].as_mut().expect("checked driver").intent=intent;
+                ridden_plan.values[i].as_mut().expect("prepared roster").intent=intent;
+            }
+            next
+        });
         let walker=if let Some(s)=self.player_air.flight_body(){
             Some(([s.matrix[3][0],-s.matrix[3][2]],[s.velocity[0],-s.velocity[2]]))
         }else{(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]))};
@@ -800,7 +824,9 @@ impl App {
                 ids,revisions,
             )?;
         }
-        drop(selected);
+        if let Some((fleet, plan))=self.tram_service.owner.as_mut().zip(clearance){
+            fleet.commit_clearance(plan);
+        }
         std::mem::swap(&mut self.r2_ridden_plan, ridden_plan);
         self.r2_input = Some(input);
         Ok(true)
@@ -1160,8 +1186,8 @@ impl App {
                 if sleeping_overlap(p)? {
                     return Ok(Some("sleeping contact"));
                 }
-                if parked_contacts::beside_resting(resting.as_ref(), motion,
-                    crate::native_physics::driver::ParkedProbe::parked(p), p.support(), &world) {
+                let probe = crate::native_physics::driver::ParkedProbe::parked(p);
+                if parked_contacts::beside_resting(resting.as_ref(), motion, probe, p.support(), &world) {
                     return Ok(Some("resting contact"));
                 }
                 if p.car().requires_external_import() && p.car().external_motion.as_ref().is_some_and(|m|
@@ -1172,8 +1198,7 @@ impl App {
                 if burning && fire_relevant(p.id(), p.car(), p.support(), motion, traffic, provider)? {
                     return Ok(Some("fire"));
                 }
-                relevant(p.id(), crate::native_physics::driver::ParkedProbe::parked(p),
-                    p.support(), motion, traffic, &props, index.as_ref())
+                relevant(p.id(), probe, p.support(), motion, traffic, &props, index.as_ref())
             })?
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}

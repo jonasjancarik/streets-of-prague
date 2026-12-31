@@ -40,6 +40,10 @@ impl PostBounds {
         }
         Ok(())
     }
+    /// Closed map-coordinate bounds of all pivots, including off-tile posts.
+    pub fn region(&self) -> Option<[[f64; 2]; 2]> {
+        (self.lo[0] <= self.hi[0]).then(|| [self.lo.map(f64::from), self.hi.map(f64::from)])
+    }
     pub fn overlaps(&self, region: [[f64; 2]; 2]) -> bool {
         (0..2).all(|i| f64::from(self.lo[i]) <= region[1][i] && f64::from(self.hi[i]) >= region[0][i])
     }

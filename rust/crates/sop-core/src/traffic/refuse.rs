@@ -178,6 +178,111 @@ impl CityVehicleOwner {
         Ok(())
     }
 }
+// Compare the width swept by the outside front corner and inside
+// flank of a rigid body with the surveyed carriageway at the exit.
+// A long street may have a very short throat (Národní to Mikulandská).
+fn too_tight(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> bool {
+    let (end, trim) = junction_stations(from, to, false, 0.);
+    let a = from.path().at(end);
+    let b = to.path().at(trim);
+    let turn = turn_of(a.ang, b.ang);
+    if turn.abs() < 1.1 {
+        return false;
+    }
+    // On a circular bend each end is R*(1-cos(turn)) from the
+    // other end's tangent. Use the tighter end of the actual connector.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let side = turn.signum();
+    let approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
+    let exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
+    let radius = approach.min(exit).max(0.) / (1. - turn.cos());
+    let outer = (radius + width * 0.5).hypot(length * 0.5);
+    // Allow 15 cm at each kerb.
+    outer - (radius - width * 0.5) + 0.3 > to.width()
+}
+
+fn collection_turn(
+    graph: &DriveGraph,
+    from: &DriveEdge,
+    chosen: Arc<DriveEdge>,
+    options: &[Arc<DriveEdge>],
+) -> Arc<DriveEdge> {
+    if options.len() < 2 {
+        return chosen;
+    }
+    let Some(body) = crate::vehicle::saved_body_dimensions("garbage") else {
+        return chosen;
+    };
+    let allowed = |e: &DriveEdge| {
+        let r = e.raw();
+        e.allows_ordinary(false) && crate::refuse::street(&r.hw, r.bridge, r.tunnel)
+    };
+    let impractical = |e: &DriveEdge| {
+        if crate::network::folds_back(from, e) || too_tight(from, e, body)
+            || from.raw().oneway && turning_loop(from, e)
+        {
+            return true;
+        }
+        // On a short median link the rear may still be in the first
+        // turn when the front has to enter the next. Check a forced
+        // second turn before committing to the link (V Jezerách).
+        if !e.raw().oneway || e.path().length() >= 3. * body[0] {
+            return false;
+        }
+        let mut next = graph.outgoing(&e.raw().v).iter().filter(|x| allowed(x));
+        let Some(f) = next.next() else { return false };
+        let (_, start) = junction_stations(from, e, false, 0.);
+        let (end, _) = junction_stations(e, f, false, start);
+        next.next().is_none() && end - start < body[0]
+            && too_tight(e, f, body)
+    };
+    // A forced U-turn across a tram platform is worse than a narrow
+    // exit into a side street. In particular, do not divert a truck
+    // away from a tight bend into a dead end on shared tracks.
+    let penalty = |e: &DriveEdge| {
+        if graph.turns_on_rails(e) { 2 } else { u8::from(impractical(e)) }
+    };
+    let cost = penalty(&chosen);
+    if cost == 0 {
+        return chosen;
+    }
+    let h = from.path().at(from.path().length()).ang;
+    options.iter().filter(|e| {
+        e.serial() != chosen.serial() && Some(e.serial()) != from.twin() && allowed(e)
+    }).filter_map(|e| {
+        let rank = penalty(e);
+        let straight = turn_of(h, e.path().at(0.).ang).abs() < 0.5;
+        (rank < cost).then_some(((rank, !straight, e.raw().name != from.raw().name), e))
+    }).min_by_key(|(key, _)| *key).map(|(_, e)| e.clone()).unwrap_or(chosen)
+}
+
+pub(super) fn new_route(
+    g: &DriveGraph,
+    edge: Arc<DriveEdge>,
+    station: f64,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Route, NetworkError> {
+    let cursor = std::cell::RefCell::new(random);
+    let mut draw = || (*cursor.borrow_mut())();
+    Route::new_with_checked_pick(
+        g, edge, station,
+        &mut RouteChoice { random: &mut draw, pick: None },
+        // A collection round uses the ordinary road network. In particular
+        // the fallback for a single exit must not enter a reserved busway.
+        RouteOptions { main: false, lean: true },
+        SearchLimits::default(),
+        &mut |from, options| {
+            if options.len() < 2 || options.iter().all(|e| !e.allows_ordinary(false)) {
+                return Ok(None);
+            }
+            // Preserve the uniform service draw on unrestricted junctions.
+            let restricted = options.iter().any(|e| !e.allows_ordinary(false));
+            let chosen = g.next_edge(from, sample(&mut **cursor.borrow_mut())?, false, restricted)?;
+            Ok(chosen.map(|e| collection_turn(g, from, e, options)))
+        },
+    )
+}
+
 pub(super) fn advance(
     route: &mut Route,
     g: &DriveGraph,
@@ -193,7 +298,7 @@ pub(super) fn advance(
             random: &mut draw,
             pick: None,
         },
-        &mut |_, options| {
+        &mut |from, options| {
             let street = |e: &&Arc<DriveEdge>| {
                 let r = e.raw();
                 crate::refuse::street(&r.hw, r.bridge, r.tunnel)
@@ -203,7 +308,8 @@ pub(super) fn advance(
                 return Ok(None);
             }
             let at = (sample(&mut **cursor.borrow_mut())? * n as f64).floor() as usize;
-            Ok(options.iter().filter(street).nth(at).cloned())
+            let chosen = options.iter().filter(street).nth(at).cloned();
+            Ok(chosen.map(|e| collection_turn(g, from, e, options)))
         },
     )
 }

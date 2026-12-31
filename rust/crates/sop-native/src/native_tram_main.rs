@@ -101,6 +101,29 @@ fn waiting_keeps_sampled_controls_and_the_next_jump_separate() {
     assert!(!sample_controls(&mut live).jump && !frame.jump);
 }
 
+#[test]
+fn shared_clock_includes_the_same_partial_frame_without_consuming_it() {
+    let mut state = State::default();
+    assert!(state.time_status()["pending"].is_null());
+    state.completed_frames = 10;
+    state.completed_world_steps = 21;
+    state.completed_world_time = 0.35;
+    state.frame = Some(TransitFrame {
+        weather_dt: 0.025,
+        steps: sop_core::trams::WorldSteps::new(1. / 30., 1., false).unwrap(),
+        next: 1,
+        input: Controls::default(),
+    });
+    let clock = state.time_status();
+    assert_eq!(clock["world_steps"], 21);
+    assert_eq!(clock["real_frames"], 10);
+    assert_eq!(clock["world_time"], 0.35);
+    assert_eq!(clock["pending"]["weather_dt"], 0.025);
+    assert_eq!(clock["pending"]["completed"], 1);
+    assert_eq!(clock, state.status(None)["time"]);
+    assert_eq!(clock, state.time_status());
+}
+
 struct TransitFrame {
     weather_dt: f64,
     steps: sop_core::trams::WorldSteps,
@@ -117,6 +140,9 @@ pub struct State {
     pub(crate) takeover:Option<crate::native_tram_driver_main::Takeover>,
     pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
+    pub(super) debrief: crate::native_line9::Debrief,
+    pub(super) obstruction: native_tram_service::blockage::Dispatch,
+    hint: crate::native_tram_labels::Hint,
     sampled: Option<BoardFrame>,
     frame: Option<TransitFrame>,
     pub world_step: bool,
@@ -149,6 +175,9 @@ impl Default for State {
         Self {
             exit:None,takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
+            debrief:Default::default(),
+            obstruction:Default::default(),
+            hint:Default::default(),
             sampled: None,
             frame: None,
             world_step: false,
@@ -180,12 +209,20 @@ impl Default for State {
 }
 impl State {
     pub fn driving(&self)->bool{self.owner.as_ref().is_some_and(|o|o.driving())}
+    pub fn duty_available(&self) -> bool {
+        self.takeover.is_none() && self.takeover_requested.is_none()
+            && self.owner.as_ref().is_some_and(|o| o.ride.vehicle.is_some_and(|id| o.service.can_start_duty(id)))
+    }
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{self.owner.as_ref().map(|o|o.mission(epoch)).transpose().map(Option::flatten)}
     pub(crate) fn frame_pending(&self)->bool{self.frame.is_some() || self.sampled.is_some()}
     pub(crate) fn completed_world_steps(&self) -> u64 { self.completed_world_steps }
     pub(crate) fn completed_frames(&self) -> u64 { self.completed_frames }
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())
+    }
+    pub(super) fn departure_point(&self,departure:sop_core::trams::line9::Departure, clock:&sop_core::clock::Clock) -> Result<[f64;2],sop_core::trams::line9::Unavailable> {
+        let p=self.prepared.as_ref().ok_or(sop_core::trams::line9::Unavailable::NoService)?;
+        departure.origin(&p.service.lines,clock)
     }
     pub fn requested_ready(&self) -> bool {
         self.owner.is_some() && self.error.is_none()
@@ -197,6 +234,8 @@ impl State {
         }
     }
     pub fn publish_candidate(&mut self, candidate: Option<Candidate>) {
+        self.obstruction=Default::default();
+        self.debrief=Default::default();
         let (owner, staging) = match candidate {
             Some(c) => {
                 let (owner, staging) = c.into_parts();
@@ -209,6 +248,8 @@ impl State {
         drop(staging);
     }
     pub fn replace_scene(&mut self, epoch: u32) {
+        self.obstruction=Default::default();
+        self.debrief=Default::default();
         self.wait_scale = 1.;
         self.waiting_for_tram = false;
         if let Some(p) = &self.pending {
@@ -315,19 +356,20 @@ impl State {
             let p = o.service.path_at(v,v.station + i as f64 * 60.);
             Some(([p.x, p.y], [p.x, p.y]))
         });
-        #[cfg(feature="rapier-physics")]
-        let physics=self.owner.iter().flat_map(|o|o.physics_needed()).map(|b|([b[0],b[1]],[b[2],b[3]]));
-        #[cfg(not(feature="rapier-physics"))]
-        let physics=std::iter::empty();
-        missing.into_iter().chain(ahead).chain(physics).chain(self.exit.and_then(|e|e.interest())).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
+        // R2 footprints are mandatory CPU queries in consumer_regions.
+        missing.into_iter().chain(ahead).chain(self.exit.and_then(|e|e.interest())).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
     }
     pub fn rows(
         &mut self,
         door: Option<&str>,
+        platform_duty: bool,
         board: Option<crate::native_touch_timetable::Display>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
+        at_desk:bool,
+        hover:Option<sop_render::tram_service::cab::Button>,
+        clock:f64,
     ) -> Option<(&[String],sop_render::DepartureBadges)> {
         let mut badges=sop_render::DepartureBadges::default();
         use std::fmt::Write;
@@ -355,6 +397,19 @@ impl State {
             if o.driving(){
                 self.rows[1].push_str(if hud.touch {hud.text("DRIVING","ŘÍZENÍ")} else if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
                 let d=v.manual.as_ref()?;
+                if let Some(c) = d.t15 {
+                    let mode = if d.locked { hud.text("DOORS", "DVEŘE") }
+                        else if c.emergency { hud.text("EMERGENCY", "NOUZOVÁ BRZDA") }
+                        else if c.handle > 0. { hud.text("POWER", "TAH") }
+                        else if c.handle < 0. { hud.text("BRAKE", "BRZDA") }
+                        else if v.speed > 0. { hud.text("COAST", "VÝBĚH") }
+                        else { hud.text("HOLD", "STÁNÍ") };
+                    if d.locked {
+                        let _ = write!(self.rows[0], "   15T   {mode}   {:+.1}%", c.grade*100.);
+                    } else {
+                        let _ = write!(self.rows[0], "   15T   {mode} {:.0}%   {:+.1}%", c.handle.abs()*100., c.grade*100.);
+                    }
+                }
                 let junction=crate::native_transit_input::junction(d.junction,d.options.len());
                 hud.tram_controls(&mut self.rows[2],junction,o.passengers.at.is_some(),
                     o.passengers.vehicle.is_some()||o.passengers.open_pending());
@@ -384,6 +439,127 @@ impl State {
                 } else {
                     let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
                 }
+                if let Some(run) = &d.duty {
+                    for row in &mut self.rows[1..9] { row.clear(); }
+                    if at_desk {
+                        self.rows[0].clear();
+                        let _=write!(self.rows[0],"TRAM {}    15T    {:.0} KM/H",line.reference,v.speed*3.6);
+                    }
+                    let gap = line.stop_gap(v);
+                    let _ = write!(self.rows[1], "{}  {}   |   {:.0} km/h", hud.text("DUTY","SLUŽBA"),
+                        o.service.headsign(v), line.consist_limit(o.service.front(v))*3.6);
+                    if let Some(t)=run.timing {
+                        let m=t.departure_minute;
+                        let _=write!(self.rows[2],"{:02}:{:02}   ",m/60,m%60);
+                    }
+                    let _ = write!(self.rows[2], "{}   {gap:.0} m",line.halts[v.halt].name);
+                    if d.t15.is_some_and(|c|c.rescue_latched) {
+                        self.rows[3].push_str(hud.text("RESCUE   CLICK LEFT STOP AT REST","ZÁCHRANNÁ BRZDA   V KLIDU STISKNI LEVÝ STOP"));
+                    } else if d.t15.is_some_and(|c|c.emergency_latched) {
+                        self.rows[3].push_str(hud.text("EMERGENCY   CLICK RIGHT STOP AT REST","NOUZOVÁ BRZDA   V KLIDU STISKNI PRAVÝ STOP"));
+                    } else if d.t15.is_some_and(|c|c.panel.vigilance.tripped) {
+                        self.rows[3].push_str(if v.speed==0. {hud.text("S PARK TO RESET","S ZAPARKOVAT")} else {hud.text("VIGILANCE BRAKE","BRZDA BDĚLOSTI")});
+                    } else if d.t15.is_some_and(|c|c.panel.vigilance.warning()) {
+                        self.rows[3].push_str(hud.text("VIGILANCE   MOVE HANDLE","BDĚLOST   POHNĚTE ŘADIČEM"));
+                    } else if d.t15.is_some_and(|c|c.panel.electrical.low_battery()) {
+                        self.rows[3].push_str(hud.text("LOW BATTERY","PODPĚTÍ BATERIE"));
+                    } else if let Some(c)=d.t15 && c.panel.starting() {
+                        let _=write!(self.rows[3],"{}   {:.0} s",hud.text("STARTING SYSTEMS","SPOUŠTĚNÍ ŘÍZENÍ"),c.panel.startup.boot_s.ceil());
+                    } else if let Some(c)=d.t15 && c.panel.startup.pending_off {
+                        let _=write!(self.rows[3],"{}   {:.0} s",hud.text("HEATERS COOLING","CHLAZENÍ TOPNIC"),c.panel.equipment.cooling_s.ceil());
+                    } else if let Some(c)=d.t15 && c.panel.startup.held_s>0. {
+                        let _=write!(self.rows[3],"{}   {:.1} / 5 s",hud.text("BATTERY","BATERIE"),c.panel.startup.held_s);
+                    } else if let Some(c)=d.t15 && c.panel.interlocked() {
+                        use sop_core::trams::t15::Supply;
+                        self.rows[3].push_str(match c.panel.supply {
+                            Supply::Disconnected=>hud.text("HOLD BATTERY ON FOR 5 s","BATERIE ZAP   DRŽTE 5 s"),
+                            _ if c.panel.rescue_cutout=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
+                            Supply::Off=>hud.text("SELECT STANDBY THEN DRIVE","ZAPNUTO, POTOM TRAKCE"),
+                            _ if c.panel.drives.max_kmh()==0=>hud.text("NO ACTIVE MOTORS","VŠECHNY POHONY VYPNUTY"),
+                            _ if c.panel.drives.needs_hp() && !c.panel.drives.hp_enabled()=>hud.text("STANDBY   F   HP1","ZAPNUTO   F   HP1"),
+                            _ if !c.panel.equipment.powered()=>hud.text("CHECK COLLECTOR","ZKONTROLUJTE SBĚRAČ"),
+                            Supply::Standby=>hud.text("ENABLE TRACTION","ZAPNĚTE TRAKCI"),
+                            Supply::Traction if c.panel.point==0 && c.panel.point_left>0.=>hud.text("POINTS I   RELEASE","VÝHYBKA I   UVOLNI"),
+                            Supply::Traction if c.panel.point!=0=>hud.text("POINTS","VÝHYBKA"),
+                            _=>hud.text("CAB DOOR","DVEŘE KABINY"),
+                        });
+                    } else if run.held!=0 {
+                        let _=write!(self.rows[3],"{} {}    {}",hud.text("DOOR","DVEŘE"),run.held.trailing_zeros()+1,hud.text("X RETRY","X OPAKOVAT"));
+                    } else if run.obstructed != 0 {
+                        let _ = write!(self.rows[3], "{} {}", hud.text("DOOR BLOCKED", "PŘEKÁŽKA VE DVEŘÍCH"), run.obstructed.trailing_zeros()+1);
+                    } else if v.speed <= 0.1 && !d.doors && !d.locked && run.warning <= 0.
+                        && run.caution == 0 && run.closing <= 0.
+                        && self.obstruction.hint(&mut self.rows[3], v.id, cs) {
+                        // Safety warnings above have priority over dispatch.
+                    } else { self.rows[3].push_str(if run.warning > 0. || run.caution!=0 {hud.text("STAND CLEAR", "NEVYSTUPUJTE, NENASTUPUJTE")} else if run.closing > 0. {hud.text("CLOSING", "ZAVÍRÁNÍ")} else if d.doors {hud.text("X CLOSE DOORS","X ZAVŘÍT DVEŘE")}
+                        else if v.speed == 0. && gap.abs() <= 9. && run.exchanged {hud.text("W DEPART   X REOPEN   E HAND OVER","W ODJET   X OTEVŘÍT   E PŘEDAT")}
+                        else if d.t15.is_some_and(|c|c.panel.point_cooldown_s>0.) {hud.text("POINTS I   COOLING","VÝHYBKA I   OCHRANA")}
+                        else if v.speed == 0. && gap.abs() <= 9. {hud.text("X OPEN DOORS   E HAND OVER","X OTEVŘÍT DVEŘE   E PŘEDAT")}
+                        else {hud.text("W POWER   S BRAKE   Q BELL","W TAH   S BRZDA   Q ZVONEK")}); }
+                    if let Some(c)=d.t15 && c.panel.drives.hp_enabled(){
+                        let _=write!(self.rows[4],"HP1   {} km/h   {} {}",c.panel.drives.max_kmh(),hud.text("SERVED","ODBAVENO"),run.served);
+                    }else{
+                        let _=write!(self.rows[4],"{} {}    {} {}",hud.text("SERVED","ODBAVENO"),run.served,hud.text("MISSED","VYNECHÁNO"),run.missed);
+                    }
+                    if let Some(t)=o.service.trip().filter(|t|t.active_for(v.id)){
+                        use sop_core::trams::line9::Phase;
+                        let h=&line.halts[v.halt];
+                        self.rows[1].clear();
+                        self.rows[2].clear();
+                        let _=write!(self.rows[1],"{:02}/38   {}   |   {:.0} km/h",t.position(),t.departure.direction.destination(),line.consist_limit(o.service.front(v))*3.6);
+                        let m=t.calls[t.position()-1].minute;
+                        let _=write!(self.rows[2],"{:02}:{:02}   {}",m/60,m%60,h.name);
+                        if let Some(p)=&h.platform {let _=write!(self.rows[2]," {p}");}
+                        let _=write!(self.rows[2],"   {gap:.0} m");
+                        if t.phase==Phase::Ready {
+                            self.rows[3].clear();
+                            self.rows[3].push_str(hud.text("TERMINUS    E HAND OVER","KONEČNÁ    E PŘEDAT VŮZ"));
+                        }
+                        if !d.t15.is_some_and(|c|c.panel.drives.hp_enabled()){
+                            self.rows[4].clear();
+                            let ahead=t.delta(clock);
+                            if t.halt==t.last && let Some(delta)=t.calls[t.position()-1].arrival_s {
+                                let _=write!(self.rows[4],"{} {delta:+} s",hud.text("ARRIVAL","PŘÍJEZD"));
+                            }else if v.speed==0. && gap.abs()<=9. {
+                                if ahead<0 {
+                                    let _=write!(self.rows[4],"{} {} s",hud.text("DEPART IN","ODJEZD ZA"),-ahead);
+                                }else{
+                                    let _=write!(self.rows[4],"{} {ahead:+} s",hud.text("DEPARTURE","ODJEZD"));
+                                }
+                            }else if let Some(dt)=t.last_delta_s {
+                                let _=write!(self.rows[4],"{} {dt:+} s",hud.text("LAST DEP.","POSL. ODJ."));
+                            }else{
+                                let _=write!(self.rows[4],"{} {ahead:+} s",hud.text("DEPARTURE","ODJEZD"));
+                            }
+                            let _=write!(self.rows[4],"   {} {}    {} {}",hud.text("SERVED","ODBAVENO"),t.served,hud.text("MISSED","VYNECHÁNO"),t.missed);
+                        }
+                    }else if o.service.trip().is_some_and(|t|
+                        t.tram==v.id && t.phase==sop_core::trams::line9::Phase::Overrun
+                    ) {
+                        // This is the next safe landing on the loop. Its
+                        // timetable belongs to a different working.
+                        let h=&line.halts[v.halt];
+                        self.rows[1].clear();
+                        self.rows[2].clear();
+                        let _=write!(self.rows[1],"{}    |    {:.0} km/h",hud.text("MISSED TERMINUS","MINULI JSTE KONEČNOU"),line.consist_limit(o.service.front(v))*3.6);
+                        let _=write!(self.rows[2],"{}",h.name);
+                        if let Some(p)=&h.platform {let _=write!(self.rows[2]," {p}");}
+                        let _=write!(self.rows[2],"   {gap:.0} m");
+                        if gap.abs()>9. || v.speed>0. {
+                            self.rows[4].clear();
+                            self.rows[4].push_str(hud.text("HAND OVER AT THE NEXT STOP","PŘEDEJTE VŮZ V DALŠÍ ZASTÁVCE"));
+                        }
+                    }
+                    // Leaving the pointer on a switch must not hide the
+                    // booked departure or the outcome of the last stop.
+                    if let Some(key)=self.hint.show(hover,clock) {
+                        self.rows[5].push_str(crate::native_tram_labels::caption(key,hud,v.speed*3.6,d.t15.as_ref().map(|c|&c.panel)));
+                    }else if d.doors && let Some(c)=d.t15.as_ref() {
+                        let _=write!(self.rows[5],"{} {}   +{} / -{}",hud.text("ABOARD","VE VOZE"),c.load.aboard(),o.passengers.on,o.passengers.off);
+                    }
+                    let n=if self.rows[5].is_empty(){5}else{6};
+                    return Some((&self.rows[..n],badges));
+                }
                 if let Some(mission) = mission {
                     // This is the actual mission runtime's card, including its
                     // once-only award/terminal note and J cancellation prompt.
@@ -394,7 +570,14 @@ impl State {
                 }
                 return Some((&self.rows[..12],badges));
             }
-            self.rows[1].push_str(if cs {
+            let duty = self.duty_available() && hud.decision.is_none();
+            self.rows[1].push_str(if duty && hud.touch {
+                hud.text("SELECT A STOP OR START DUTY", "VYBERTE ZASTÁVKU NEBO NASTUPTE DO SLUŽBY")
+            } else if duty && hud.pad {
+                hud.text("DPAD UP/DOWN STOP   LB SPEED UP", "DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT")
+            } else if duty {
+                hud.text("W / S DESTINATION   SHIFT SPEED UP WORLD", "W / S CÍL   SHIFT ZRYCHLIT SVĚT")
+            } else if cs {
                 "W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT"
             } else {
                 "W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER"
@@ -408,7 +591,7 @@ impl State {
                 destination:o.ride.destination.and_then(|i|line.halts.get(i)).map(|s|s.name.as_str()),
             }.draw(&mut self.rows,cs,hud.touch);
             self.rows[11].push_str(if cs{"SMĚR "}else{"TO "});
-            self.rows[11].extend(line.headsign(o.service.front(v)).chars().take(56));
+            self.rows[11].extend(o.service.headsign(v).chars().take(56));
             for (i, h) in next[..n].iter().enumerate() {
                 self.rows[3 + i].push_str(if o.ride.destination == Some(*h) {
                     badges.select(3+i);
@@ -421,6 +604,13 @@ impl State {
                 }
             }
             if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].clear();self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
+            if duty {
+                let row = &mut self.rows[crate::native_transit_input::DUTY_ROW];
+                row.clear();
+                row.push_str(if hud.touch { "" } else if hud.pad { "DPAD> " } else { "J " });
+                row.push_str(hud.text("START DUTY  /  9  ", "NASTOUPIT DO SLUŽBY  /  9  "));
+                row.extend(o.service.headsign(v).chars().take(30));
+            }
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {
                 self.rows[1].clear();
@@ -468,6 +658,17 @@ impl State {
                     departure::delay(row, cs, v.late);
                 }
             }
+            // Only advertise the car whose open doorway currently owns E.
+            // A second tram, parcel or nearer bus can have priority here.
+            if platform_duty {
+                self.rows[9].push_str(if hud.touch {
+                    hud.text("15T  /  START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU LZE ŘÍDIT LINKU 9")
+                } else if hud.pad {
+                    hud.text("15T  /  DPAD> START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU DPAD> DO SLUŽBY")
+                } else {
+                    hud.text("15T  /  J START DUTY AFTER BOARDING", "15T  /  PO NÁSTUPU J DO SLUŽBY")
+                });
+            }
             if let Some(board)=board {
                 let mine=o.board.rows().iter().take(6).position(|r|r.mine);
                 let n=board.apply(&mut self.rows[..12],cs,mine);
@@ -476,13 +677,23 @@ impl State {
         }
         Some((&self.rows[..12],badges))
     }
-    pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+    /// Buses, ferries and funiculars report the same clock. Reading it
+    /// does not require serialising the tram fleet or the cab three times.
+    pub(super) fn time_status(&self) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))})
+    }
+    pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+        self.command_status(renderer, false)
+    }
+    fn command_status(&self, renderer: Option<&sop_render::Renderer>, brief: bool) -> serde_json::Value {
+        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":self.time_status(),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
         status["runtime"] = self.owner.as_ref().map(|owner| {
-            let mut runtime = owner.status();
+            let mut runtime = if brief { owner.command_status(true) } else { owner.status() };
             runtime["wait_scale"] = self.wait_scale.into();
+            runtime["result_page"] = self.debrief.page().into();
+            runtime["obstruction"] = self.obstruction.status();
             runtime
         }).into();
         status
@@ -764,6 +975,11 @@ impl App {
         }
         if self.tram_service.active() {
             let id=self.tram_service.owner.as_ref().unwrap().ride.vehicle.context("tram passenger identity")?;
+            let owner = self.tram_service.owner.as_ref().unwrap();
+            let actor = owner.ride.actual(&owner.service)?;
+            if actor.on_duty() && !owner.can_leave()? {
+                return Ok(true);
+            }
             if self.defer_surface_action(native_surface_exit::Action::Tram(id,true)){return Ok(true);}
             if self.tram_service.owner.as_ref().unwrap().can_leave()? {
                 self.tram_alight(true)?;
@@ -945,7 +1161,7 @@ impl App {
             return Ok(());
         }
         let code = match key {
-            TramKey::Takeover=>KeyCode::KeyF,TramKey::Doors=>KeyCode::KeyX,TramKey::Bell=>KeyCode::KeyQ,
+            TramKey::Duty=>KeyCode::KeyJ,TramKey::Takeover=>KeyCode::KeyF,TramKey::Doors=>KeyCode::KeyX,TramKey::Bell=>KeyCode::KeyQ,
             TramKey::Left|TramKey::Straight|TramKey::Right=>unreachable!(),
             TramKey::Interact => KeyCode::KeyE,
             TramKey::Ticket => KeyCode::KeyB,
@@ -966,6 +1182,9 @@ impl App {
         anyhow::ensure!(handled, "No tram action is available here");
         Ok(())
     }
+    pub(super) fn tram_inspection_decision(&self) -> bool {
+        self.police.inspector.as_ref().is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+    }
     pub(super) fn tram_key(&mut self, key: KeyCode) -> Result<bool> {
         if !self.tram_service.active() {
             return Ok(key == KeyCode::Space && self.game.walker.flight.is_none()
@@ -976,6 +1195,16 @@ impl App {
                     .is_some_and(|o| o.board.selected().is_some()));
         }
         if self.tram_service.takeover.is_some(){return Ok(true);}
+        if key == KeyCode::KeyJ && self.tram_service.duty_available() {
+            if self.profile_frame_pending() || self.tram_inspection_decision() { return Ok(false); }
+            let stream = self.streaming.as_ref().context("tram relief navigation")?;
+            self.tram_service.owner.as_mut().unwrap().start_duty(stream.navigation.drive.budget())?;
+            self.tram_service.permit = None;
+            self.tram_service.ride_at = None;
+            if let Some(i) = &mut self.police.inspector { i.cancel_trip(); }
+            self.native_follow.reset().map_err(|e| anyhow::anyhow!("tram relief camera: {e:?}"))?;
+            return Ok(true);
+        }
         if key==KeyCode::KeyF{return self.tram_takeover();}
         if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()){
             return self.tram_driver_key(key);
@@ -1200,7 +1429,7 @@ impl App {
             staging,
             stream.navigation.drive.budget(),
             || {
-                native_tram_service::State::new(
+                let mut owner=native_tram_service::State::new(
                     epoch,
                     epoch.max(1),
                     p.service.clone(),
@@ -1208,14 +1437,29 @@ impl App {
                     stream.navigation.drive.budget(),
                     clock,
                     &mut || random.draw(),
-                )
+                )?;
+                if self.start.released && self.cold_startup.is_some()
+                    && let Some(dep)=self.start.pending.and_then(|c|c.departure) {
+                    owner.service.dispatch_line9(dep,&mut owner.ride,&owner.net,stream.navigation.drive.budget())?;
+                }
+                Ok(owner)
             },
         )?))
     }
+    pub(super) fn line9_session(&self)->bool {
+        self.start.pending.is_some_and(|c|c.departure.is_some())
+            || self.tram_service.owner.as_ref().is_some_and(|o|o.service.trip().is_some())
+    }
     pub(super) fn tram_status(&self) -> serde_json::Value {
-        let mut status = self
-            .tram_service
-            .status(self.gpu.as_ref().map(|g| &g.renderer));
+        self.tram_command_status(false)
+    }
+    pub(super) fn tram_command_status(&self, brief: bool) -> serde_json::Value {
+        let renderer = self.gpu.as_ref().map(|g| &g.renderer);
+        let mut status = if brief {
+            self.tram_service.command_status(renderer, true)
+        } else {
+            self.tram_service.status(renderer)
+        };
         status["requested"] = self.options.trams.into();
         let q=self.graphics_settings.inputs().street;
         status["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":57.*q.few_reach,"keep_m":68.*q.few_reach});
@@ -1238,6 +1482,7 @@ pub(super) fn refresh(
     detail: bool,
     few_reach:f64,
     dt: f64,
+    clock: f64,
 ) -> Result<()> {
     let Some(owner) = owner else { return Ok(()) };
     if renderer.trams_admission(&owner.models).is_ok() {
@@ -1251,6 +1496,7 @@ pub(super) fn refresh(
             detail,
             few_reach,
             dt,
+            clock,
         )?;
     }
     Ok(())

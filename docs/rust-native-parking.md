@@ -17,6 +17,77 @@ JSON, graph, recipe, post snapshots and old/new result overlap stay paid by the
 existing cold worker/Cache owners. Cancellation drops only that actual job;
 replacement publication must authenticate the same map, source and full ticket.
 
+A four-wheel car with [Parked intent](../rust/crates/sop-physics/src/engine/ridden.rs)
+keeps the [mechanical rear brake](../rust/crates/sop-physics/src/engine/hatch.rs)
+when it enters the live physics scene. An empty car keeps unattended tyre
+and weather settings. The brake uses the existing wheel impulses and leaves
+the stop lamps off. A collision can still push the same body, and a driver
+taking it over supplies their own inputs on the next step. This models
+secured parking on both level and sloping roads. It does not sample driver
+habits or model a manual transmission left in gear.
+
+An occupied car after a road contact uses a different brake. When the
+traffic agent has let go, [the recorded driver](../rust/crates/sop-core/src/traffic/contact_release.rs)
+can still be sitting in the cab. A seated driver in a four-wheel car
+applies a 60% service brake and lights the stop lamps after a 45-tick
+reaction (0.75 s). Below 1.5 m/s the driver holds the pedal immediately.
+This also catches a vehicle still rolling at road speed after a collision.
+A lorry at Olšanská had coasted about 250 m while waiting for speed alone
+to trigger the brake. On a test plane with the measured slope, that
+lorry coasted 96.88 m in 10 s with a free pedal. With the new reaction
+it stopped after 24.76 m. The reaction and pedal force are game estimates.
+The force goes through all four tyres, leaving the collision impulse and
+actual road grip in the solve. The hold ends on takeover or departure. It is
+disabled on a burnt car. [The slope tests](../rust/crates/sop-physics/src/engine/parking_brake.rs)
+compare the two brakes and check that the same chassis can drive away.
+
+The [rail crossing geometry](../rust/crates/sop-core/src/traffic/rail_crossing.rs)
+projects each rail segment onto the width of the vehicle and adds space
+for the rear and a 1.7 m rail envelope. The far track of a double crossing
+can set the exit. A long parallel overlap offers no safe short exit.
+The 18 t refuse truck regression uses the heading-relative grade of −3.8%
+and cross slope of −1.6% observed near Národní třída. The truck takes
+normal steering and pedal inputs until its rear clears two rails, then
+the same driver holds the service brake again. On the inclined test
+plane the centre advanced 15.003 m for a 15 m request, with 8 mm lateral
+drift. This test isolates tyres and controls. A city intersection also
+depends on live traffic, road coverage and physical obstacles.
+
+In a streamed city with tram physics, a stopped tram 17 m or less from
+a lightly damaged vehicle can prompt [its seated driver to finish crossing](../rust/crates/sop-native/src/native_tram_clearance.rs).
+The four-second wait advances only on accepted 60 Hz steps. The driver
+has to be at rest, upright on four wheels, at street level, below 35
+damage and across that tram’s booked path. A parked origin, empty seat,
+burnt body or an existing controller request excludes the vehicle.
+One driver at a time may try a straight exit up to 18 m. Before starting,
+the driver checks approaching trams on their actual routes. The remaining
+road must be resident, paved and clear of obstacles. Another road user
+entering the corridor interrupts the 0.9 m/s forward crawl request.
+The seated driver then brakes. After eight seconds at rest, if forward
+travel is still blocked, a vehicle up to 6 m long can also try reversing
+at 0.7 m/s. The driver checks the full path in the other direction,
+including the far track and the space for the front of the vehicle to
+clear it. The original controller engages reverse. The same city identity,
+vehicle, damage and wheel solver remain in control. This behaviour applies
+during ordinary play as well as during diagnostics. The thresholds are
+game estimates. The status field `trams.runtime.rail_clearance` records
+the reaction timer, direction and committed crossing.
+
+The Motol regression uses the observed 5.9 m pickup, queue position and
+two track centre lines. The queue blocks its forward exit. On an empty
+test surface with the observed pitch and roll, the pickup reversed
+12.862 m on a 12.861 m request. Lateral drift was 10 mm, peak speed
+0.719 m/s and final speed below 0.001 m/s. This isolates the manoeuvre
+from incoming road and rail traffic.
+A parallel pile-up, serious damage or no usable exit can leave a
+genuine obstruction in place.
+
+The [Slánská regression](../rust/crates/sop-physics/src/engine/parking_brake.rs)
+uses a 7% hill in both directions with 1.3% crossfall. With only engine drag
+the test hatchback rolls about 14.8 m in ten seconds. With the brake applied
+its largest displacement in thirty seconds is about 1 cm. The test also
+applies a separate impulse, then drives away with the original body.
+
 The completed accepted census funds a separate Parked pool within the same
 CityIds issuer/generation state, alongside unchanged primary and Crowd pools.
 The actual count is logged before any ID publication. No prototype 1024 parked

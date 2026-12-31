@@ -4,6 +4,211 @@ use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[test]
+fn the_divided_exit_waits_for_two_distinct_lanes_without_moving_the_stop_line() {
+    let edge = |id: &str, u: &str, v: &str, points: [[f64; 2]; 2], oneway: bool| -> RawStreetEdge {
+        serde_json::from_value(json!({
+            "id":id, "u":u, "v":v, "pts":points, "hw":"residential", "oneway":oneway,
+            "width":3.2, "lanes":1,
+            "sourceLane":{"path":points,"middle":0.,"offset":0.,"speed":10.}
+        })).unwrap()
+    };
+    let mut g = DriveGraph::default();
+    let _roads = g.add_batch(vec![
+        edge("approach", "a", "b", [[-30., -3.], [0., -3.]], false),
+        edge("return", "b", "a", [[0., 3.], [-30., 3.]], false),
+        edge("east", "b", "c", [[0., 0.], [60., -7.5]], true),
+    ]).unwrap();
+    let a = g.get("approach").unwrap().clone();
+    let b = g.get("east").unwrap().clone();
+    let bounds = || junction_stations(&a, &b, false, 0.);
+    assert_eq!(bounds(), (23., 7.));
+    let west = edge("west", "c", "b", [[60., 7.5], [0., 0.]], true);
+    let loaded = g.add_batch(vec![west.clone()]).unwrap();
+    let (end, split) = bounds();
+    assert_eq!(end, 23.);
+    assert!((13. ..=14.).contains(&split));
+    assert_eq!(b.path().pts()[0], [0., 0.]);
+    let from = g.get("west").unwrap().clone();
+    let exit = g.get("return").unwrap().clone();
+    let (end, next) = junction_stations(&from, &exit, false, 0.);
+    assert_eq!(next, 7.);
+    assert!((from.path().length() - end - split).abs() < 1e-8);
+    // A driver whose route starts in the last few metres cannot
+    // backtrack to an earlier stop line.
+    let inside = from.path().length() - 3.;
+    assert_eq!(junction_stations(&from, &exit, false, inside), (inside, 7.));
+    drop(from);
+    drop(g.release(loaded).unwrap());
+    assert_eq!(bounds(), (23., 7.));
+    let mut elevated = west;
+    elevated.level = Some(1);
+    let _other_deck = g.add_batch(vec![elevated]).unwrap();
+    assert_eq!(bounds(), (23., 7.));
+}
+
+#[test]
+fn overwide_one_way_fit_needs_a_full_lane_of_drift_before_using_the_mapped_road() {
+    let edge: RawStreetEdge = serde_json::from_value(json!({
+        "id":"a>b>0", "u":"a", "v":"b", "pts":[[0.,0.],[32.,0.]],
+        "hw":"residential", "oneway":true, "lanes":1, "width":3.75, "kerb":[4.05,5.35],
+        "sourceLane":{"path":[[0.,4.5],[32.,2.]],"middle":-3.3,"offset":-3.3,
+            "width":6.9,"kerbs":[6.16,3.57],"speed":9.}
+    })).unwrap();
+    let retained = |e: RawStreetEdge| {
+        let mut g = DriveGraph::default();
+        let _batch = g.add_batch(vec![e]).unwrap();
+        let road = g.get("a>b>0").unwrap();
+        if road.raw().source_lane.is_none() {
+            assert_eq!(road.path().pts(), &[[0., 0.], [32., 0.]]);
+            assert_eq!(road.width(), 3.75);
+        }
+        road.raw().source_lane.is_some()
+    };
+    assert!(!retained(edge.clone()));
+    let mut valid = edge.clone();
+    valid.source_lane.as_mut().unwrap().width = Some(SurveyLane::width_limit(valid.width));
+    assert!(retained(valid));
+    let mut aligned = edge.clone();
+    aligned.source_lane.as_mut().unwrap().path[0][1] = 3.5;
+    assert!(retained(aligned));
+    let mut short = edge.clone();
+    short.pts[1][0] = 8.;
+    assert!(retained(short));
+    let mut limited = edge.clone();
+    limited.source_lane.as_mut().unwrap().speed = 5.;
+    assert!(retained(limited));
+    let mut parked = edge;
+    parked.park = Some([Some(ParkingOrientation::Parallel), None]);
+    assert!(retained(parked));
+}
+
+#[test]
+fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
+    let street: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",
+        "width":13.5, "lanes":4, "park":["no","no"], "kerb":[11.4,6.75],
+        "pts":[[-465.57,2549.61],[-469.17,2555.72],[-471.01,2558.83],[-474.51,2564.71]],
+        "sourceLane":{
+            "path":[[-456.98,2554.67],[-458.78,2557.72],[-460.59,2560.79],
+                [-462.44,2563.92],[-464.20,2566.87],[-465.95,2569.81]],
+            "middle":4.90203,"offset":9.96453,"width":13.5,"speed":12
+        }
+    })).unwrap();
+    let mut return_way = street.clone();
+    std::mem::swap(&mut return_way.u, &mut return_way.v);
+    return_way.id = "29403188>29527227>0".into();
+    return_way.pts.reverse();
+    return_way.kerb = Some([Some(6.75), Some(11.53)]);
+    let reverse = return_way.source_lane.as_mut().unwrap();
+    reverse.middle *= -1.;
+    reverse.offset = 0.16047;
+    reverse.path = offset_line(&return_way.pts, reverse.offset);
+
+    let mut g = DriveGraph::default();
+    let _batch = g.add_batch(vec![street.clone(), return_way]).unwrap();
+    let bus = &g.edges()[0];
+    let other = &g.edges()[1];
+    assert_eq!(bus.middle(), -other.middle());
+    assert!((bus.lane_offset() + other.lane_offset() - 10.125).abs() < 1e-6);
+    // Keep room for the bus and both pedestrians waiting on the island.
+    let path = bus.path();
+    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49]] {
+        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+    }
+    // The following surveyed link starts on the far side of the junction.
+    let end = path.at(path.length());
+    assert!((end.x + 468.50).hypot(end.y - 2568.34) < 0.5);
+
+    let preserved = |change: fn(&mut RawStreetEdge)| {
+        let mut edge = street.clone();
+        change(&mut edge);
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(vec![edge.clone()]).unwrap();
+        assert_eq!(graph.edges()[0].path().pts(), edge.source_lane.unwrap().path);
+    };
+    preserved(|e| e.oneway = true);
+    preserved(|e| e.bridge = true);
+    preserved(|e| e.kerb = None);
+    preserved(|e| e.pts[0][1] -= 40.);
+    preserved(|e| e.source_lane.as_mut().unwrap().width = Some(12.));
+    preserved(|e| e.source_lane.as_mut().unwrap().kerbs = Some([6.75, 6.75]));
+    preserved(|e| e.source_lane.as_mut().unwrap().speed = 8.);
+    preserved(|e| e.source_lane.as_mut().unwrap().middle = 1.5);
+    preserved(|e| e.park = Some([Some(ParkingOrientation::Parallel), None]));
+}
+
+#[test]
+fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
+    let mut g = DriveGraph::default();
+    let roads = |v| serde_json::from_value(v).unwrap();
+    let _start = g.add_batch(roads(json!([
+        {"id":"a","u":"p","v":"q","pts":[[0,0],[60,0]],"hw":"primary","oneway":true,"width":9},
+        {"id":"b","u":"q","v":"r","pts":[[60,0],[120,0]],"hw":"busway","oneway":true,"width":6}
+    ]))).unwrap();
+    let start = g.edges()[0].clone();
+    assert!(g.next_edge(&start, 0., false, true).unwrap().is_none());
+    for (main, lean) in [(true, true), (true, false), (false, false)] {
+        assert_eq!(g.next_edge(&start, 0., main, lean).unwrap().unwrap().raw().id, "b");
+    }
+    let _parallel = g.add_batch(roads(json!([
+        {"id":"c","u":"q","v":"s","pts":[[60,0],[120,5]],"hw":"primary","oneway":true,"width":9}
+    ]))).unwrap();
+    for draw in [0., 0.5, 0.999] {
+        assert_eq!(g.next_edge(&start, draw, false, true).unwrap().unwrap().raw().id, "c");
+    }
+}
+
+#[test]
+fn an_offset_turn_borrows_space_only_on_the_reversing_end() {
+    // The short approach runs four metres past the other lane,
+    // as at the turns at both ends of most Legií.
+    let lane = Polyline::new(vec![[0., -5.], [0., 4.]]).unwrap();
+    let exit = Polyline::new(vec![[0., 0.], [10., 0.]]).unwrap();
+    let rev = |p: &Polyline| Polyline::new(p.pts().iter().rev().copied().collect()).unwrap();
+    for (a, b) in [(lane.clone(), exit.clone()), (rev(&exit), rev(&lane))] {
+        let (end, start) = junction_extent(&a, &b, 3., 0.);
+        assert!((end == a.length() - 3.) ^ (start == 3.));
+        assert!(end >= a.length() / 3. + 0.25);
+        assert!(start <= b.length() * (2. / 3.) - 0.25);
+        let (from, to) = (a.at(end), b.at(start));
+        let turn = junction_curve(from, to).unwrap();
+        for w in turn.pts().windows(2) {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            assert!(dx * from.ang.cos() + dy * from.ang.sin() > 0.);
+            assert!(dx * to.ang.cos() + dy * to.ang.sin() > 0.);
+        }
+    }
+    // Never cut back across the preceding junction. Do not invent a
+    // new link if two adjacent curves already consume all the space.
+    assert_eq!(junction_extent(&lane, &exit, 3., 5.9), (6., 3.));
+}
+
+#[test]
+fn the_motol_ramp_does_not_double_back_at_either_end() {
+    // At a shallow junction the tangent intersection lies six metres
+    // beyond the exit. Check forward progress in both directions.
+    let a = PathPoint { x: -9325.533, y: 953.579, ang: -1.449 };
+    let b = PathPoint { x: -9320.875, y: 932.147, ang: -1.793 };
+    let back = |p: PathPoint| PathPoint { ang: p.ang + std::f64::consts::PI, ..p };
+    let rev = junction_curve(back(b), back(a)).unwrap();
+    let fwd = junction_curve(a, b).unwrap();
+    for (p, q) in fwd.pts().iter().zip(rev.pts().iter().rev()) {
+        assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-8);
+    }
+    for (from, to) in [(a, b), (back(b), back(a))] {
+        let path = junction_curve(from, to).unwrap();
+        assert_eq!(path.pts()[0], [from.x, from.y]);
+        assert_eq!(path.pts()[8], [to.x, to.y]);
+        for w in path.pts().windows(2) {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            for h in [from.ang, to.ang] {
+                assert!(dx * h.cos() + dy * h.sin() > 0., "backwards segment {w:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sharp_connectors_mirror_and_do_not_displace_a_wider_bus_exit() {
     let a = PathPoint { x: 0., y: 0., ang: 0. };
     let bend = |side: f64, angle: f64| {

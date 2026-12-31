@@ -1,6 +1,28 @@
 use sop_core::{city_identity::CityIds, network::DriveGraph, traffic::*};
 
 #[test]
+fn a_busway_does_not_spawn_ordinary_cars_beside_the_tram() {
+    let mut graph = DriveGraph::default();
+    let _roads = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"a","u":"p","v":"q","pts":[[0,0],[200,0]],"hw":"busway","oneway":true,"width":6},
+        {"id":"b","u":"r","v":"s","pts":[[0,8],[200,8]],"hw":"primary","oneway":true,"width":6}
+    ])).unwrap()).unwrap();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let traffic = Traffic::new(&graph, ids, TrafficLimits::default()).unwrap();
+    let can_spawn = |edge: usize, kind| {
+        let sampler = SpawnSampler::new(&graph, vec![graph.edges()[edge].clone()], kind).unwrap();
+        traffic
+            .prepare_candidate(&graph, &sampler, &mut || 0.1, &mut |_, _, _| true)
+            .unwrap()
+            .is_some()
+    };
+    assert!(!can_spawn(0, SpawnKind::Ordinary));
+    assert!(can_spawn(1, SpawnKind::Ordinary));
+    assert!(can_spawn(0, SpawnKind::Explicit("bus".into())));
+    assert!(!can_spawn(0, SpawnKind::Explicit("garbage".into())));
+}
+
+#[test]
 fn rosickych_narrow_exclusion_and_bike_birth_on_an_admitted_junction_curve() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../public/data/praha_now/tiles/51_61.json");

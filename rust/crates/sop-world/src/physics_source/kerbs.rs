@@ -89,8 +89,64 @@ pub struct Line {
     pub points: Vec<[f64; 2]>,
     pub right: bool,
 }
+// A path or island may interrupt a tram bed in the pavement survey.
+// The rails still cross it at street height. Fill just their swept strip
+// in the drop raster and reserve it when splitting kerb stones. These
+// strips are never drawn as extra roads or used to generate new kerbs.
+fn tram_crossings(tile: &TileMetadata, street: &kerb_raster::EdgeMask) -> Result<Vec<Polygon>, Error> {
+    let mut tracks = Vec::new();
+    let decks = tile.deck_rails.iter().flatten();
+    let per_pair = 1 + decks.clone().map(|r| r.pts.len()).sum::<usize>();
+    let mut remaining = 64_000_000usize;
+    for line in tile.rails.iter().flatten().filter(|r| r.kind == "tram") {
+        for pair in line.pts.windows(2) {
+            remaining = remaining.checked_sub(per_pair).ok_or(Error::Limit)?;
+            let (a, b) = (pair[0], pair[1]);
+            let (x, y) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+            if decks.clone().any(|r| crate::tram_parts::aligned(a, b, x, y, &r.pts)) {
+                continue;
+            }
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = dx.hypot(dy);
+            if len < 0.01 { continue; }
+            let (u, v) = (dx / len, dy / len);
+            let at = |d: f64, s: f64| {
+                [a[0] + d * u - s * v, a[1] + d * v + s * u]
+            };
+            // A platform lip can run just 1.25 m from the centreline.
+            // If both heads and the space between them already lie on
+            // the carriageway, leave the original kerbs and gutter alone.
+            // Sample at half the mask pixel pitch to catch diagonal cuts.
+            let n = (len * 4.).ceil() as usize;
+            remaining = remaining.checked_sub(n.saturating_mul(3)).ok_or(Error::Limit)?;
+            let step = len / n as f64;
+            let mut start = None;
+            for i in 0..=n {
+                let gap = i < n && [-0.85, 0., 0.85].into_iter().any(|side| {
+                    let [x, y] = at((i as f64 + 0.5) * step, side);
+                    !street.contains(tile.r#box, x, y)
+                });
+                if gap {
+                    start.get_or_insert(i);
+                } else if let Some(first) = start.take() {
+                    if tracks.len() == MAX_LINES { return Err(Error::Limit); }
+                    let from = first as f64 * step - 0.5;
+                    let to = i as f64 * step + 0.5;
+                    tracks.push(vec![vec![
+                        at(from, -1.55), at(from, 1.55), at(to, 1.55), at(to, -1.55),
+                    ]]);
+                }
+            }
+        }
+    }
+    Ok(tracks)
+}
 pub struct Prepared {
     pub raster: Option<Arc<Raster>>,
+    // Kept through both drapes only. On a crossing there may be bare
+    // ground or paving between the lower road polygons. It must meet
+    // the same rail height even where there is no road to render.
+    crossings: Option<kerb_raster::EdgeMask>,
     pub lines: Vec<Line>,
     pub mask_work: u64,
     pub raster_work: u64,
@@ -99,6 +155,30 @@ pub struct Prepared {
     outlined: f64,
 }
 impl Prepared {
+    pub(crate) fn has_crossings(&self) -> bool {
+        self.crossings.is_some()
+    }
+
+    // A long ground edge can bridge the lowered strip with both ends
+    // on high ground. Refine just the edges that enter or leave it.
+    pub(crate) fn crosses_track_edge(&self, a: [f64; 2], b: [f64; 2]) -> bool {
+        let (Some(c), Some(r)) = (&self.crossings, &self.raster) else { return false; };
+        let bounds = r.source().box_;
+        let start = c.contains(bounds, a[0], a[1]);
+        [1., 0.5, 0.25, 0.75].into_iter().any(|t| {
+            let [x, y] = [0, 1].map(|i| a[i] + t * (b[i] - a[i]));
+            c.contains(bounds, x, y) != start
+        })
+    }
+
+    pub(crate) fn crossing_drop(&self, x: f64, y: f64) -> Result<f64, Error> {
+        let Some(r) = self.raster.as_ref() else { return Ok(0.); };
+        if self.crossings.as_ref().is_some_and(|c| c.contains(r.source().box_, x, y)) {
+            return r.drop_at(x, y).map_err(|_| Error::Invalid);
+        }
+        r.lower_at(x, y).map_err(|_| Error::Invalid)
+    }
+
     /// Source tiles.ts recipe. Required roads/areas presence and effective data
     /// selection must be checked before passing this actual decoded tile.
     pub fn prepare(tile: &TileMetadata, cancelled: impl Fn() -> bool) -> Result<Self, Error> {
@@ -115,7 +195,17 @@ impl Prepared {
         }
         let structures = std::iter::once(rail).filter(|p|!p.is_empty()).chain(tile.structures.iter().map(|s|s.polys.as_slice()))
             .collect::<Vec<_>>();
-        let raster = kerb_raster::prepare_recipe(
+        let union = r("road")
+            .iter()
+            .chain(r("sett"))
+            .chain(a("parking"))
+            .chain(r("trambed"))
+            .chain(r("bridge"))
+            .chain(a("bridge"));
+        let mask =
+            kerb_raster::edge_mask(tile.r#box, union, Default::default()).map_err(Error::Raster)?;
+        let tracks = tram_crossings(tile, &mask)?;
+        let raster = kerb_raster::with_tracks(
             kerb_raster::Recipe {
                 box_: tile.r#box,
                 road: r("road"),
@@ -126,6 +216,7 @@ impl Prepared {
                 road_bridge: r("bridge"),
                 area_bridge: a("bridge"),
             },
+            &tracks,
             Default::default(),
         )
         .map_err(Error::Raster)?;
@@ -140,16 +231,14 @@ impl Prepared {
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let union = r("road")
-            .iter()
-            .chain(r("sett"))
-            .chain(a("parking"))
-            .chain(r("trambed"))
-            .chain(r("bridge"))
-            .chain(a("bridge"));
-        let mask =
-            kerb_raster::edge_mask(tile.r#box, union, Default::default()).map_err(Error::Raster)?;
+        let crossings = if tracks.is_empty() {
+            None
+        } else {
+            Some(kerb_raster::edge_mask(tile.r#box, tracks.iter(), Default::default()).map_err(Error::Raster)?)
+        };
+        drop(tracks);
         let [x0, y0, x1, y1] = tile.r#box;
+        let on_track = |[x, y]: [f64; 2]| crossings.as_ref().is_some_and(|c| c.contains(tile.r#box, x, y));
         let carriage = |x: f64, y: f64| {
             let i = ((x - x0) * 2. + 1.).floor();
             let j = ((y - y0) * 2. + 1.).floor();
@@ -261,7 +350,8 @@ impl Prepared {
                     };
                     let shown = |k: usize| {
                         let (p, q) = (at(k), at(k + 1));
-                        !edges.doubled(edge, [(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.])
+                        let mid = [(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.];
+                        !on_track(mid) && !on_track(p) && !on_track(q) && !edges.doubled(edge, mid)
                     };
                     let any = (0..pieces).any(shown);
                     if let Some(bits)=gutter.as_deref_mut(){
@@ -302,7 +392,8 @@ impl Prepared {
         Ok(Self {
             raster,
             lines,
-            mask_work: mask.work,
+            mask_work: mask.work + crossings.as_ref().map_or(0, |c| c.work),
+            crossings,
             raster_work,
             #[cfg(test)]
             outlined: edges.all.iter().map(|e| (e.b[0] - e.a[0]).hypot(e.b[1] - e.a[1])).sum(),
@@ -310,6 +401,7 @@ impl Prepared {
     }
     pub fn owned_bytes(&self) -> usize {
         size_of::<Self>()
+            + self.crossings.as_ref().map_or(0, |c| c.cells.capacity())
             + self.lines.capacity() * size_of::<Line>()
             + self
                 .lines
@@ -489,6 +581,57 @@ pub fn low(tile: &TileMetadata) -> impl Iterator<Item = &Polygon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retain_the_parallel_platform_kerb_on_either_side_of_a_crossing() {
+        let tile: TileMetadata = serde_json::from_value(serde_json::json!({
+            "i": 0, "j": 0, "box": [0,0,40,20],
+            "roads": {"road": [
+                [[[0,6],[19,6],[19,11.3],[0,11.3]]],
+                [[[21,6],[40,6],[40,11.3],[21,11.3]]]
+            ]},
+            "rails": [{"kind": "tram", "pts": [[0,10],[40,10]]}],
+        })).unwrap();
+        let k = Prepared::prepare(&tile, || false).unwrap();
+        let stone = |x, y| k.lines.iter().any(|line| line.points.windows(2).any(|p| {
+            sop_core::network::seg_dist(x, y, p[0], p[1]) < 0.1
+        }));
+        assert!(stone(8., 11.3) && stone(32., 11.3));
+        assert!(!stone(19., 10.) && !stone(21., 10.));
+        assert_eq!(k.crossing_drop(8., 11.4).unwrap(), 0.);
+        assert_eq!(k.crossing_drop(20., 10.).unwrap(), crate::kerb_height::KERB_HEIGHT);
+    }
+
+    #[test]
+    fn a_track_crosses_a_paved_path_at_road_height_unless_on_a_deck() {
+        let mut tile: TileMetadata = serde_json::from_value(serde_json::json!({
+            "i": 0, "j": 0, "box": [0,0,20,20],
+            "roads": {"road": [[[[2,2],[9,2],[9,18],[2,18]]],[[[11,2],[18,2],[18,18],[11,18]]]]},
+            "rails": [{"kind": "tram", "pts": [[1,10],[19,10]]}],
+            "deckRails": [],
+        })).unwrap();
+        let across = |k: &Prepared| k.lines.iter().any(|l| l.points.windows(2).any(|p| {
+            sop_core::network::seg_dist(9., 10., p[0], p[1]) < 0.9
+        }));
+        let k = Prepared::prepare(&tile, || false).unwrap();
+        assert!(!across(&k));
+        assert!(k.crosses_track_edge([10., 5.], [10., 15.]));
+        // Only the interruption needs extra drape vertices. An edge
+        // through it must split even with both ends on the road.
+        assert!(k.crosses_track_edge([6., 10.], [14., 10.]));
+        assert!(!k.crosses_track_edge([3., 10.], [7., 10.]));
+        assert!(!k.crosses_track_edge([9., 10.], [11., 10.]));
+        assert!(!k.lines.is_empty());
+        assert!((k.crossing_drop(10.,10.).unwrap() - crate::kerb_height::KERB_HEIGHT).abs() < 1e-6);
+        assert_eq!(k.crossing_drop(10.,15.).unwrap(), 0.);
+        tile.deck_rails = Some(vec![crate::static_tram::DeckRail {
+            level: 1, pts: vec![[1.,10.],[19.,10.]],
+        }]);
+        let k = Prepared::prepare(&tile, || false).unwrap();
+        assert!(across(&k));
+        assert!(!k.has_crossings());
+        assert_eq!(k.crossing_drop(10.,10.).unwrap(), 0.);
+    }
+
     #[test]
     fn actual_2_1_kerb_inputs_and_missing_height_are_explicit() {
         let root = std::env::var_os("SOP_ACTUAL_UJEZD").map(std::path::PathBuf::from).unwrap_or_else(||

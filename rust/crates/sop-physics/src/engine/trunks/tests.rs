@@ -6,6 +6,90 @@ use std::{
 };
 struct Files(PathBuf);
 
+/// Replay an actual native standing query without putting city data or driver logs in Git.
+/// SOP_TRAM_STANDING_QUERY is the JSON-lines native log from a queued line 9 run.
+#[test]
+#[ignore = "requires installed Prague tiles and the captured Arbesovo namesti query"]
+fn arbesovo_standing_contact_preserves_all_rows_under_budget() {
+    let path = std::env::var_os("SOP_TRAM_STANDING_QUERY").unwrap();
+    let log = std::fs::read_to_string(path).unwrap();
+    let data: serde_json::Value = log.lines().find_map(|line| {
+        let event: serde_json::Value = serde_json::from_str(line).ok()?;
+        if event["target"] != "sop_physics::standing" { return None; }
+        serde_json::from_str(event["fields"]["query"].as_str()?).ok()
+    }).expect("missing standing refusal query");
+    let bodies = data["bounds"].as_array().unwrap().iter().map(|b| {
+        let [min, max]: [[f64; 3]; 2] = serde_json::from_value(b.clone()).unwrap();
+        Some(Bounds { min: DVec3::from_array(min), max: DVec3::from_array(max) })
+    });
+    let mut scratch = body_scratch(bodies);
+    let mut work = 0;
+    let query = body_query(&mut scratch, &mut work).unwrap();
+    // The diagnostic payload already has sorted bodies. Retain the original sort bill.
+    work = work.max(data["index_work"].as_u64().unwrap() as usize);
+    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let source = PreparedTrees::prepare().unwrap();
+    let templates = [Template::prepare(&source, 4).unwrap(), Template::prepare(&source, 5).unwrap()];
+    assert!(templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.)));
+    let mut windows = ContactCover::new(&mut work).unwrap();
+    let mut mask = [0; sop_world::standing_trees::MAX_TREES.div_ceil(64)];
+    work += mask.len();
+    let mut total = 0;
+    let mut used = 0;
+    let mut contacts = 0;
+    let mut lookup = 0;
+    let mut fallback = 0;
+    for home in data["homes"].as_array().unwrap() {
+        if home[4] != true { continue; }
+        let x = serde_json::from_value(home[0].clone()).unwrap();
+        let y = serde_json::from_value(home[1].clone()).unwrap();
+        let tile = ready(TileBytes::fetch(&files, &index, TileId(x, y))).unwrap()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .build_r1(index.clone(), Some(context.clone()), None, || false).unwrap();
+        let standing = tile.world.standing.as_ref().unwrap();
+        let trees = &standing.instances;
+        let start = work;
+        total += trees.count();
+        let policy = |i| if i >= trees.count() - trees.shrubs - trees.conifers {
+                standing.ground(i).map(|ground| RootPolicy {
+                    ground, reach: standing.breakable(i).map(|r| r.reach)
+                })
+            } else { None };
+        assert_eq!(home[3], trees.count(), "Source membership in {x}.{y}");
+        let mut exact = Vec::new();
+        for i in 0..trees.count() {
+            let full = required_tree(&source, &templates, trees, i, &query, &mut 0, policy(i)).unwrap();
+            if full != TreeNeed::Unused { exact.push((i, full)); }
+        }
+        let mut charge = 0;
+        let cover = windows.for_region(&query, standing.post_bounds.region(), &mut charge).unwrap();
+        let selected = standing.contact_candidates(Some(cover), &mut mask, &mut charge, 65536).unwrap();
+        work += charge;
+        lookup += charge;
+        let mut hits = Vec::new();
+        let mut bins = [0; 4];
+        for i in selected {
+            let mut cost = 0;
+            let hit = required_tree(&source, &templates, trees, i, &query, &mut cost, policy(i)).unwrap();
+            bins[if cost <= 16 { 0 } else if cost <= 32 { 1 } else if cost <= 64 { 2 } else { 3 }] += 1;
+            work += cost;
+            used += 1;
+            if standing.unit_wood_contact_cell(i).is_none() { fallback += cost; }
+            if hit != TreeNeed::Unused { hits.push((i, hit)); }
+        }
+        assert_eq!(hits, exact, "{x}.{y} full unfiltered result");
+        contacts += hits.len();
+        eprintln!("standing {x}.{y} index={charge} checks={bins:?} work={}", work - start);
+    }
+    eprintln!("standing total={total} used={used} contacts={contacts} work={work} index={lookup} fallback={fallback}");
+    assert!(total > 0 && !query.bodies.is_empty());
+    assert!(work <= 65536, "standing query costs {work}");
+}
+
 #[test]
 #[ignore = "uses the western route's installed Prague tiles and recorded body centres"]
 fn evropska_standing_contact_query_preserves_source_order() {
@@ -86,6 +170,35 @@ fn evropska_standing_contact_query_preserves_source_order() {
     assert_eq!((total, used, rows.len()), (26254, 869, 5));
     assert!(legacy > 65536);
     assert!(work <= 65536);
+}
+
+#[test]
+fn scoped_cover_keeps_closed_pivot_reach_and_clears_distant_wraps() {
+    for count in [1, 64] {
+        let p = DVec3::new(-1024., 1., -2048.);
+        let b = Bounds { min: p, max: p };
+        let mut scratch = body_scratch(std::iter::repeat_n(Some(b), count));
+        let mut work = 0;
+        let query = body_query(&mut scratch, &mut work).unwrap();
+        let global = contact_windows(&[b], &mut 0).unwrap();
+        let mut cover = ContactCover::new(&mut work).unwrap();
+        // Closed reach in map Y points the opposite way to physics Z. Both
+        // certified bands cross a 1,024 m grid seam at this pivot.
+        let reach = CONTACT_RADII[CONTACT_RADII.len() - 1];
+        for dx in [-reach, reach] {
+            for dy in [-reach, reach] {
+                let pivot = [p.x + dx, -p.z + dy];
+                let remote = [pivot[0] + 1024., pivot[1]];
+                let selected = cover.for_region(&query, Some([pivot; 2]), &mut work).unwrap();
+                assert_eq!(selected, &global);
+                let skipped = cover.for_region(&query, Some([remote; 2]), &mut work).unwrap();
+                assert!(skipped.iter().all(|&row| row == 0));
+            }
+        }
+        let empty = cover.for_region(&query, None, &mut work).unwrap();
+        assert!(empty.iter().all(|&row| row == 0));
+        assert!(matches!(cover.for_region(&query, None, &mut 65536), Err(Error::Limit)));
+    }
 }
 
 #[test]

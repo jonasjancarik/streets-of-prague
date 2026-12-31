@@ -31,7 +31,20 @@ fn actual_source_body(){
     let at=[nearest.parts[1].x,nearest.parts[1].y];let near=|x:f64,y:f64,_:f64|(x-at[0]).abs()<32.&&(y-at[1]).abs()<32.;
     let mut input=crate::native_physics::actors::Inputs::default();
     assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:false},&near,&mut input,0).unwrap(),Some("actual_tram_bogie_support"));assert_eq!(input.len(),0);assert!(!owner.physics.needed.is_empty());
-    assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut input,0).unwrap(),None);assert!(!input.is_empty()&&input.len().is_multiple_of(3));
+    // A held rail preflight must promote its own CPU pages without a
+    // camera, predicted-actor ticket or partial physical publication.
+    let coverage=sop_world::streaming::Coverage::new(&owner.prepared.index);
+    let mut demands=Vec::new();
+    for bounds in owner.physics_support() {
+        coverage.require_source_support(&mut demands,bounds).unwrap();
+    }
+    assert!(demands.iter().all(|d| d.cpu_required && !d.gpu_requested && d.priority==0));
+    let waiting=owner.physics.status()["waiting_at"].clone();
+    let at_missing:[f64;2]=serde_json::from_value(waiting[1].clone()).unwrap();
+    assert!(demands.iter().any(|d| Some(d.tile)==coverage.at(at_missing)));
+    assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut input,0).unwrap(),None);
+    assert!(owner.physics.status()["waiting_at"].is_null());
+    assert!(!input.is_empty()&&input.len().is_multiple_of(3));
     // Cold full-capacity Scene construction and its sole selected-rail step
     // run on this SAME1MiB stack. No dynamic actor/floor is fabricated: the
     // existing no-Original kinematic path needs no invented support surface.

@@ -256,11 +256,24 @@ impl Route {
 #[derive(Clone, Copy, Default)]
 pub struct Controls {
     pub movement: f64,
+    pub grip: super::t15::Lever,
+    pub battery_key: super::t15::BatteryKey,
+    pub wet: f64,
+    pub rain: f32,
+    pub outside_c: f32,
     pub turn: f64,
     pub brake: bool,
     pub aim: Option<(f64, f64)>,
 }
+mod doors;
+mod line9;
+mod timing;
+pub use doors::Duty;
+pub use timing::Timing;
+
 pub struct Drive {
+    pub duty: Option<Duty>,
+    pub t15: Option<super::t15::Controller>,
     pub route: Route,
     pub options: Vec<OptionTurn>,
     pub preference: i8,
@@ -299,6 +312,8 @@ impl Drive {
             return Err(NetworkError::Invalid("tram open initial route"));
         }
         let mut drive = Self {
+            duty: None,
+            t15: None,
             route,
             options: Vec::with_capacity(3),
             preference: 0,
@@ -332,9 +347,11 @@ impl Drive {
         }
     }
     pub fn reserve_step(&mut self) -> Result<()> {
+        if self.duty.is_some() { return Ok(()); }
         self.route.reserve(400)
     }
     fn extend(&mut self, station: f64, net: &TrackNet) -> Result<()> {
+        if self.duty.is_some() { return Ok(()); }
         let front = station + HALF;
         for _ in 0..400 {
             if self.route.length() >= front + 350. {
@@ -413,21 +430,39 @@ impl Drive {
             self.nudge(turn);
         }
         self.turning = turn;
-        if self.locked {
+        if let Some(c) = &mut self.t15 {
+            c.wet = ctl.wet;
+            c.panel.equipment.mirror.advance(dt as f32, ctl.rain, c.panel.heaters[1] > 0.);
+            c.panel.equipment.outside_c = ctl.outside_c;
+            c.panel.equipment.passengers = self.doors;
+            let held = self.duty.as_ref().map_or(0, |d| d.held);
+            c.panel.intercom.advance(dt, held, c.panel.supply);
+            c.tick_panel(dt);
+            let parked = *speed == 0. && ctl.movement <= 0. && ctl.grip.value() <= 0.;
+            c.panel.hold_battery(ctl.battery_key, parked, dt);
+        }
+        if self.locked || self.duty.as_ref().is_some_and(|r|r.terminus_hold) {
+            if let Some(c) = &mut self.t15 {
+                c.park_tick(dt, ctl.movement);
+            }
             *speed = 0.;
             self.extend(*station, net)?;
             return Ok(None);
         }
-        let a = if ctl.brake {
-            -3.2
-        } else if ctl.movement > 0. {
-            1.25 * (1. - 0.6 * *speed / 19.)
-        } else if ctl.movement < 0. {
-            -1.5
+        if let Some(c) = &mut self.t15 {
+            *speed = c.advance(*speed, dt, ctl.movement, ctl.brake,ctl.grip);
         } else {
-            -0.12
-        };
-        *speed = (*speed + a * dt).clamp(0., 19.);
+            let a = if ctl.brake {
+                -3.2
+            } else if ctl.movement > 0. {
+                1.25 * (1. - 0.6 * *speed / 19.)
+            } else if ctl.movement < 0. {
+                -1.5
+            } else {
+                -0.12
+            };
+            *speed = (*speed + a * dt).clamp(0., 19.);
+        }
         let mut travel = *speed * dt;
         let hit = gap(&self.route, *station + HALF, 6. + travel);
         let mut wait = None;

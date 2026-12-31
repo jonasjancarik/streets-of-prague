@@ -6,7 +6,12 @@ use crate::{
     traffic::{CarKey, CarMode, Obstacle, ObstacleKind},
 };
 pub mod board;
+mod crossing;
+mod person;
+pub use person::person_hit;
+pub mod line9;
 pub mod manual;
+pub mod t15;
 mod spatial;
 use std::{mem::size_of, sync::Arc};
 pub const SECTION: f64 = 10.2;
@@ -255,6 +260,25 @@ impl Line {
             &self.from
         }
     }
+    pub fn speed_limit(&self, front: f64) -> f64 {
+        self.limits[self.before(self.wrap(front), false)].1
+    }
+    /// Signed distance to the current stop. Negative values are overruns.
+    pub fn stop_gap(&self, v: &Actor) -> f64 {
+        self.platform_gap(v.station + HALF, v.halt)
+    }
+    fn platform_gap(&self, front: f64, halt: usize) -> f64 {
+        let d = self.ahead(front, self.halts[halt].station);
+        let gap = if d > self.length / 2. { d - self.length } else { d };
+        // At stop zero the rear of the car lives on the previous lap.
+        // Rounding two wraps of a full loop can put the inclusive 9 m
+        // boundary a few ulps outside the door and handover zone.
+        if (gap.abs() - 9.).abs() <= 8. * f64::EPSILON * self.length {
+            9_f64.copysign(gap)
+        } else {
+            gap
+        }
+    }
     fn before(&self, s: f64, halts: bool) -> usize {
         if halts {
             let n = self.halts.partition_point(|h| h.station <= s);
@@ -335,6 +359,31 @@ pub struct Actor {
     pub shove_count: usize,
     moved: bool,
 }
+impl Actor {
+    pub fn on_duty(&self) -> bool {
+        self.manual.as_ref().is_some_and(|d| d.duty.is_some())
+    }
+    pub fn scheduled(&self) -> bool {
+        self.manual.is_none() || self.on_duty()
+    }
+
+    /// A duty keeps dwell set inside the platform zone until the first
+    /// movement. A driver blocking that very movement can already react
+    /// once the last passenger has cleared the doors.
+    pub fn waiting_for_road(&self) -> bool {
+        if self.speed > 0.1 || self.ghost > 0. {
+            return false;
+        }
+        let Some(drive) = self.manual.as_ref() else {
+            return self.dwell <= 0.;
+        };
+        !drive.locked
+            && !drive.doors
+            && drive.duty.as_ref().is_none_or(|run| {
+                !run.terminus_hold && (self.dwell <= 0. || run.exchanged)
+            })
+    }
+}
 fn serialize_shove<S: serde::Serializer>(
     values: &[Option<CarKey>; MAX_SHOVE],
     serializer: S,
@@ -358,6 +407,7 @@ pub struct Service {
     capacity: usize,
     next_id: u64,
     schedule: TramScheduleClock,
+    trip: Option<line9::Trip>,
     fault: Option<NetworkError>,
     budget: GraphBudget,
     rolling: Vec<TramId>,
@@ -426,6 +476,7 @@ impl Service {
             spatial,
             next_id: 0,
             schedule: TramScheduleClock::new(clock),
+            trip: None,
             fault: None,
             budget: budget.clone(),
             rolling: Vec::new(),
@@ -475,17 +526,37 @@ impl Service {
         self.actors.iter_mut().find(|a| a.id == id)
     }
     pub fn front(&self, v: &Actor) -> f64 {
-        if v.manual.is_some() {
+        if !v.scheduled() {
             v.station + HALF
         } else {
             self.line_for(v).wrap(v.station + HALF)
         }
     }
+    /// A working owns its destination through the final exchange. The nose
+    /// can pass the marker before the doors open. Only a cyclic car should
+    /// then advertise the return leg.
+    pub fn headsign(&self, v: &Actor) -> &str {
+        let line = self.line_for(v);
+        if let Some(t) = v.manual.as_ref().and_then(|d| d.duty.as_ref()).and_then(|r| r.timing) {
+            if t.outbound() { &line.to } else { &line.from }
+        } else if v.scheduled() {
+            line.headsign(self.front(v))
+        } else {
+            &line.to
+        }
+    }
     pub fn path_at(&self, v: &Actor, s: f64) -> Part {
         v.manual
             .as_ref()
+            .filter(|d| d.duty.is_none())
             .map_or_else(|| self.line_for(v).at(s), |d| d.route.at(s))
     }
+    /// Predict the actual leading section on the selected track. At a
+    /// bend its centre and heading come from the chord between bogies.
+    pub fn leading_section(&self, v: &Actor, distance: f64) -> Part {
+        section_at(v.station + STEP + distance, |s| self.path_at(v, s))
+    }
+
     pub fn driven(&self, id: TramId) -> bool {
         self.actor(id).is_some_and(|v| v.manual.is_some())
     }
@@ -524,6 +595,36 @@ impl Service {
         self._memory = memory;
         Ok(())
     }
+    /// A platform may advertise relief before the rider has boarded.
+    /// Starting it still requires the actual seat on this same vehicle.
+    pub fn offers_duty(&self, v: &Actor) -> bool {
+        v.manual.is_none() && v.kind == Kind::T15 && self.lines[v.line].reference == "9"
+            && v.speed == 0. && v.dwell > 0.
+    }
+    pub fn can_start_duty(&self, id: TramId) -> bool {
+        self.actor(id).is_some_and(|v| v.rider && self.offers_duty(v))
+    }
+    /// In-cab relief keeps the same train, scheduled slot, position and lateness.
+    pub fn start_duty(&mut self, id: TramId, mut drive: manual::Drive) -> Result<(), NetworkError> {
+        if !self.can_start_duty(id) {
+            return Err(NetworkError::Invalid("line 9 relief requires a stopped 15T"));
+        }
+        let mut controller = t15::Controller::default();
+        let car = self.actor(id).unwrap();
+        controller.locate(self.line_for(car), self.front(car), 0.);
+        drive.t15 = Some(controller);
+        let mut run = manual::Duty::default();
+        run.timing = manual::Timing::for_relief(&self.line_for(car).halts, car.halt,
+            self.schedule.clock_t, car.dwell, car.late);
+        drive.duty = Some(run);
+        drive.options.clear();
+        drive.junction = f64::INFINITY;
+        let v = self.actor_mut(id).unwrap();
+        v.manual = Some(drive);
+        v.hold = false;
+        v.pending = 0.;
+        Ok(())
+    }
     pub fn takeover(
         &mut self,
         id: TramId,
@@ -546,6 +647,10 @@ impl Service {
         }
         let origin = self.lines[line].clone();
         let v = self.actor_mut(id).unwrap();
+        let mut drive = drive;
+        if v.kind == Kind::T15 && origin.reference == "9" {
+            drive.t15 = Some(t15::Controller::default());
+        }
         v.manual = Some(drive);
         v.station = start;
         v.dwell = 0.;
@@ -611,15 +716,28 @@ impl Service {
         net: &manual::TrackNet,
     ) -> Result<(), NetworkError> {
         let spatial = &self.spatial;
+        let lines = &self.lines;
         let v = self
             .actors
             .iter_mut()
             .find(|v| v.id == id)
             .ok_or(NetworkError::Invalid("actual driven tram"))?;
+        let line = &lines[v.line];
+        let duty = v.on_duty();
         let drive = v
             .manual
             .as_mut()
             .ok_or(NetworkError::Invalid("actual private tram track"))?;
+        // Only a booked duty follows the line coordinate past junctions.
+        // Free driving has its own rail path and cannot use this map.
+        if duty && let Some(c) = &mut drive.t15 {
+            c.locate(line, v.station + HALF, ctl.wet);
+        }
+        let mut trip = self.trip.as_mut().filter(|t|t.active_for(id) && t.halt==v.halt);
+        if let Some(run) = &mut drive.duty {
+            run.terminus_hold = trip.as_ref().is_some_and(|t|v.halt==t.last)
+                && run.exchanged && v.speed==0.;
+        }
         let gap_wait = drive.update(
             (&mut v.station, &mut v.speed),
             v.parts[0].angle,
@@ -629,7 +747,7 @@ impl Service {
             |route, front, reach| {
                 let mut d = 1.;
                 while d <= reach {
-                    let p = route.at(front + d);
+                    let p = if duty { line.at(front + d) } else { route.at(front + d) };
                     for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
                         for j in
                             ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64
@@ -641,10 +759,9 @@ impl Service {
                                 let dx = p.x - o.x;
                                 let dy = p.y - o.y;
                                 let along = dx * o.c + dy * o.s;
-                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
-                                    .hypot(dx * o.s - dy * o.c)
-                                    <= 1.5
-                                {
+                                let distance = (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c);
+                                if crossing::clearance(duty, p.angle, o.c, o.s, distance) {
                                     return Some((o.actor, d));
                                 }
                             }
@@ -655,6 +772,42 @@ impl Service {
                 None
             },
         )?;
+        if let Some(c) = &mut drive.t15 {
+            if let Some(t) = &mut trip {
+                t.meters.step(c, dt, v.speed);
+            }
+            c.panel.trip_m += v.speed * dt;
+            c.panel.mileage_m += v.speed * dt;
+            c.panel.alarm.tick(self.schedule.clock_t, dt);
+        }
+        if let Some(run) = &mut drive.duty {
+            v.station = line.wrap(v.station);
+            let front = v.station + HALF;
+            if v.speed > line.consist_limit(front) + 0.28 { run.overspeed_s += dt; }
+            let gap = line.platform_gap(front, v.halt);
+            if let Some(t) = &mut run.timing {
+                t.motion(self.schedule.clock_t, v.speed, run.exchanged);
+            }
+            if let Some(t) = &mut trip {
+                let stopped = v.speed == 0. && gap.abs() <= 9.;
+                t.observe(run, self.schedule.clock_t, stopped, !drive.locked && !drive.doors);
+            }
+            // The first notch may only align a doorway or close a short
+            // gap. Keep this platform and its single passenger exchange until
+            // the front actually leaves the same zone used for handover.
+            if gap < -9. {
+                if !run.exchanged { run.missed += 1; }
+                if let Some(t) = &mut run.timing { t.leave(); }
+                if let Some(t) = trip { t.leave(run.timing.and_then(|m| m.last_delta_s)); }
+                run.exchanged = false;
+                v.halt = (v.halt + 1) % line.halts.len();
+                v.dwell = 0.;
+            } else if v.speed > 0. {
+                v.dwell = 0.;
+            } else if gap.abs() <= 9. {
+                v.dwell = 1.;
+            }
+        }
         // TramDrive.update returns before gapToTram while the doors lock
         // motion. Only that query replaces the mutual junction wait.
         if !drive.locked {
@@ -663,11 +816,27 @@ impl Service {
         Ok(())
     }
     pub fn leave_manual(&mut self, id: TramId) -> Result<(), NetworkError> {
+        self.finish_line9(id, false);
+        if let Some(v) = self.actor(id).filter(|v| v.on_duty()) {
+            let line = self.lines[v.line].clone();
+            let v = self.actor_mut(id).unwrap();
+            v.manual = None;
+            if v.speed == 0. && line.stop_gap(v).abs() <= 9. {
+                v.dwell = 3.;
+            } else {
+                v.dwell = 0.;
+                next_halt_on(&line, v);
+            }
+            return Ok(());
+        }
         let Some(v) = self.actor_mut(id) else {
             return Err(NetworkError::Invalid("actual leaving tram"));
         };
         if let Some(d) = v.manual.as_mut() {
             d.locked = false;
+            // Unoccupied vehicles use the existing rolling model: the last
+            // sampled cab grade must not accelerate them indefinitely.
+            d.t15 = None;
             if v.speed > 0.2 {
                 d.coasting = true;
                 if self.rolling.len() == self.rolling.capacity() {
@@ -790,7 +959,7 @@ impl Service {
             let have = self
                 .actors
                 .iter()
-                .filter(|v| v.line == route && v.manual.is_none())
+                .filter(|v| v.line == route && v.scheduled())
                 .count();
             let n = want.saturating_sub(have);
             let offset = draw(random)? * (line.length / n.max(1) as f64);
@@ -827,7 +996,7 @@ impl Service {
             let mut order = [0usize; MAX_TRAMS];
             let mut have = 0;
             for (i, v) in self.actors.iter().enumerate() {
-                if v.line == route && v.manual.is_none() {
+                if v.line == route && v.scheduled() {
                     order[have] = i;
                     have += 1;
                 }
@@ -980,6 +1149,10 @@ impl Service {
                 self.file(i)?
             }
         }
+        // One immutable view of the current service. Detached free driving
+        // does not claim crossings on the public line.
+        let crossing = self.actors.iter().find(|v| v.on_duty())
+            .map(|v| crossing::Crossing::new(v, &self.lines[v.line]));
         for i in 0..self.actors.len() {
             let (before, current) = self.actors.split_at_mut(i);
             let (v, after) = current.split_first_mut().unwrap();
@@ -992,6 +1165,7 @@ impl Service {
                 line,
                 before,
                 after,
+                crossing: crossing.as_ref(),
                 spatial: &self.spatial,
             };
             let p = v.parts[1];
@@ -1018,22 +1192,23 @@ impl Service {
 fn next_halt_on(line: &Line, v: &mut Actor) {
     v.halt = (line.before(line.wrap(v.station + HALF), true) + 1) % line.halts.len();
 }
+fn section_at(s: f64, path: impl Fn(f64) -> Part) -> Part {
+    let a = path(s - BOGIE);
+    let b = path(s + BOGIE);
+    Part {
+        x: (a.x + b.x) / 2.,
+        y: (a.y + b.y) / 2.,
+        angle: (b.y - a.y).atan2(b.x - a.x),
+    }
+}
 fn place_on(line: &Line, v: &mut Actor) {
     let path = |s| {
         v.manual
             .as_ref()
+            .filter(|d| d.duty.is_none())
             .map_or_else(|| line.at(s), |d| d.route.at(s))
     };
-    let parts = std::array::from_fn(|n| {
-        let o = (n as f64 - 1.) * STEP;
-        let a = path(v.station + o - BOGIE);
-        let b = path(v.station + o + BOGIE);
-        Part {
-            x: (a.x + b.x) / 2.,
-            y: (a.y + b.y) / 2.,
-            angle: (b.y - a.y).atan2(b.x - a.x),
-        }
-    });
+    let parts = std::array::from_fn(|n| section_at(v.station + (n as f64 - 1.) * STEP, path));
     v.parts = parts;
     v.moved = true;
 }
@@ -1044,8 +1219,39 @@ struct RailStep<'a> {
     line: &'a Line,
     before: &'a [Actor],
     after: &'a [Actor],
+    crossing: Option<&'a crossing::Crossing>,
     spatial: &'a spatial::Pool,
 }
+// Road vehicles have continuous extents between the 3.5 m look-ahead
+// stations. A compact car angled across the track can sit between two
+// probes with its bumper inside the swept body at both low and high speed.
+fn road_in_gap(a: Point, b: Point, centre: Point, radius: f64) -> Option<f64> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (x, y) = (centre[0] - a[0], centre[1] - a[1]);
+    let length2 = dx * dx + dy * dy;
+    let dot = dx * x + dy * y;
+    if dot <= 0. || dot >= length2 {
+        return None;
+    }
+    let cross = dx * y - dy * x;
+    (cross * cross < radius * radius * length2).then(|| dot / length2)
+}
+
+#[test]
+fn road_clearance_between_probes_does_not_expand_into_the_parallel_lane() {
+    let a = [1.0_f64, 0.];
+    let b = [4.5, 0.];
+    let p = [2.75, 1.98];
+    let radius = 1.3 + 0.88;
+    assert!((p[0] - a[0]).hypot(p[1] - a[1]) > radius);
+    assert!((p[0] - b[0]).hypot(p[1] - b[1]) > radius);
+    assert_eq!(road_in_gap(a, b, p, radius), Some(0.5));
+    assert_eq!(road_in_gap(b, a, p, radius), Some(0.5));
+    assert!(road_in_gap(a, b, [2.75, 2.19], radius).is_none());
+    assert!(road_in_gap(a, b, [6., 0.], radius).is_none());
+    assert!(road_in_gap(a, a, a, radius).is_none());
+}
+
 impl RailStep<'_> {
     fn actor(&self, id: TramId) -> Option<&Actor> {
         self.before.iter().chain(self.after).find(|a| a.id == id)
@@ -1082,29 +1288,53 @@ impl RailStep<'_> {
         if v.ghost > 0. {
             v.ghost -= dt;
         }
+        let nearby = self.crossing.filter(|c| c.near(v.parts[1], look));
+        let approach = nearby.and_then(|c| {
+            let gap = c.approach(v.speed, look, |d| line.at(front + d))?;
+            Some((c.driver, gap))
+        });
+        let mut previous = if near {
+            let start = line.at(front);
+            [start.x, start.y]
+        } else {
+            [0.; 2]
+        };
         let mut d = 1.;
         while d <= look {
+            if let Some((driver, gap)) = approach && d >= gap {
+                v.wait_for = Some(driver);
+                v.stuck = 0.;
+                v.ghost = 0.;
+                return Ok(gap);
+            }
             let p = line.at(front + d);
-            if v.ghost <= 0. {
+            if v.ghost <= 0. || nearby.is_some() {
                 for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
                     for j in ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64 {
                         {
                             for o in self.spatial.cells(i * 131072 + j) {
-                                if o.actor == v.id {
+                                let duty = nearby.is_some_and(|c| c.driver == o.actor);
+                                if o.actor == v.id || v.ghost > 0. && !duty {
                                     continue;
                                 }
                                 let dx = p.x - o.x;
                                 let dy = p.y - o.y;
                                 let along = dx * o.c + dy * o.s;
-                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
-                                    .hypot(dx * o.s - dy * o.c)
-                                    > 1.5
-                                {
+                                let distance = (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c);
+                                if !crossing::clearance(duty, p.angle, o.c, o.s, distance) {
                                     continue;
                                 }
                                 let other = self
                                     .actor(o.actor)
                                     .ok_or(NetworkError::Invalid("tram spatial owner"))?;
+                                // A timeout or ID tie must never allow an NPC to
+                                // pass through the staffed tram.
+                                if duty {
+                                    v.wait_for = Some(other.id);
+                                    v.stuck = 0.;
+                                    return Ok(d);
+                                }
                                 if other.wait_for == Some(v.id)
                                     && (v.id.0 > other.id.0
                                         || other.manual.is_some() && other.rider)
@@ -1133,13 +1363,23 @@ impl RailStep<'_> {
                 }
             }
             if near {
-                let mut blocked = false;
-                scene.near([p.x, p.y], 3., &mut |o| {
-                    if blocked
-                        || matches!(o.kind, ObstacleKind::Tram | ObstacleKind::Piece)
-                        || (o.x - p.x).hypot(o.y - p.y) >= 1.3 + o.r
-                    {
+                let mut blocked = None;
+                // Query the preceding segment and the usual 3 m
+                // endpoint neighbourhood in one ordered scan.
+                scene.near([p.x, p.y], 6.5, &mut |o| {
+                    if blocked.is_some() || matches!(o.kind, ObstacleKind::Tram | ObstacleKind::Piece) {
                         return Ok(());
+                    }
+                    let radius = 1.3 + o.r;
+                    let mut gap = d;
+                    if (o.x - p.x).hypot(o.y - p.y) >= radius {
+                        if o.kind != ObstacleKind::Car {
+                            return Ok(());
+                        }
+                        let Some(f) = road_in_gap(previous, [p.x, p.y], [o.x, o.y], radius) else {
+                            return Ok(());
+                        };
+                        gap -= (1. - f) * d.min(3.5);
                     }
                     if let Some(k) = o.car_key
                         && old[..count].contains(&Some(k))
@@ -1156,12 +1396,13 @@ impl RailStep<'_> {
                     }
                     v.blocker = o.car_key;
                     v.spotted = if saw { v.spotted + dt } else { 0. };
-                    blocked = true;
+                    blocked = Some(gap);
                     Ok(())
                 })?;
-                if blocked {
-                    return Ok(d);
+                if let Some(gap) = blocked {
+                    return Ok(gap);
                 }
+                previous = [p.x, p.y];
             }
             d += 3.5;
         }
@@ -1328,12 +1569,18 @@ impl Ride {
             .map(|v| v.id)
     }
     pub fn board(&mut self, service: &mut Service, id: TramId) -> Result<(), NetworkError> {
+        if !service.actor(id).is_some_and(|v| v.pictured) {
+            return Err(NetworkError::Invalid("tram actual dwelling/visible body"));
+        }
+        self.take_seat(service,id)
+    }
+    fn take_seat(&mut self, service: &mut Service, id: TramId) -> Result<(), NetworkError> {
         if self.vehicle.is_some() {
             return Err(NetworkError::Invalid("tram passenger already owns a ride"));
         }
         let v = service
             .actor_mut(id)
-            .filter(|v| v.dwell > 0. && v.pictured && !v.rider)
+            .filter(|v| v.dwell > 0. && !v.rider)
             .ok_or(NetworkError::Invalid("tram actual dwelling/visible body"))?;
         v.rider = true;
         self.vehicle = Some(id);
@@ -1386,9 +1633,14 @@ impl Ride {
         Ok(v.dwell > 0. && self.destination == Some(v.halt))
     }
     pub fn can_leave(&self, service: &Service) -> Result<bool, NetworkError> {
-        Ok(self.actual(service)?.manual.is_some()
-            || self.actual(service)?.dwell > 0.
-            || self.held > 10.)
+        let v = self.actual(service)?;
+        if let Some(d) = v.manual.as_ref().filter(|d| d.duty.is_some()) {
+            // Validate again at the actual handover. A pending surface
+            // lookup can outlive the keypress that requested the landing.
+            return Ok(v.speed == 0. && !d.locked && !d.doors
+                && service.line_for(v).stop_gap(v).abs() <= 9.);
+        }
+        Ok(v.manual.is_some() || v.dwell > 0. || self.held > 10.)
     }
     /// Call once per REAL frame, after all scaled world substeps (Source ride.watch).
     pub fn watch(&mut self, service: &Service, real_dt: f64) -> Result<(), NetworkError> {
@@ -1475,7 +1727,11 @@ impl Ride {
         if !self.can_leave(service)? {
             return Err(NetworkError::Invalid("tram cannot leave between stops yet"));
         }
-        service.leave_manual(self.vehicle.unwrap())?;
+        let id=self.vehicle.unwrap();
+        // Manual state is destroyed by leave_manual. Only a genuine alighting
+        // can finish a roster. Forced interruptions count as early relief.
+        service.finish_line9(id,true);
+        service.leave_manual(id)?;
         let v = service
             .actor_mut(self.vehicle.unwrap())
             .ok_or(NetworkError::Invalid("tram actual alight owner"))?;
@@ -1519,61 +1775,4 @@ impl WorldSteps {
             scale,
         })
     }
-}
-/// Source trams.ts pushOutOfTram, factored as a pure first-section probe. The
-/// existing person owner applies `target` only after its actual free-grid check.
-pub fn person_hit(
-    parts: &[Part; 3],
-    heights: &[Option<f64>; 3],
-    point: Point,
-    height: Option<f64>,
-    radius: f64,
-) -> Result<Option<crate::person_contact::Hit>, NetworkError> {
-    if !point
-        .into_iter()
-        .chain(height)
-        .chain([radius])
-        .all(f64::is_finite)
-        || radius < 0.
-        || parts
-            .iter()
-            .any(|p| ![p.x, p.y, p.angle].into_iter().all(f64::is_finite))
-        || heights.iter().flatten().any(|h| !h.is_finite())
-    {
-        return Err(NetworkError::Invalid("tram actual person probe"));
-    }
-    let end = SECTION / 2. - 1.25;
-    let min = 1.25 + radius;
-    for (i, p) in parts.iter().enumerate() {
-        if height
-            .zip(heights[i])
-            .is_some_and(|(a, b)| (a - b).abs() > 3.)
-        {
-            continue;
-        }
-        let (c, s) = (p.angle.cos(), p.angle.sin());
-        let dx = point[0] - p.x;
-        let dy = point[1] - p.y;
-        let along = (dx * c + dy * s).clamp(-end, end);
-        let center = [p.x + c * along, p.y + s * along];
-        let nx = point[0] - center[0];
-        let ny = point[1] - center[1];
-        let d = nx.hypot(ny);
-        if d >= min {
-            continue;
-        }
-        let normal = if d < 1e-6 {
-            let side = if -dx * s + dy * c < 0. { -1. } else { 1. };
-            [-s * side, c * side]
-        } else {
-            [nx / d, ny / d]
-        };
-        return Ok(Some(crate::person_contact::Hit {
-            distance: d,
-            normal,
-            center,
-            target: [center[0] + normal[0] * min, center[1] + normal[1] * min],
-        }));
-    }
-    Ok(None)
 }

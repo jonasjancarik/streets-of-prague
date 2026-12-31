@@ -13,6 +13,17 @@ pub struct Pool {
     pub shape: [f32; 4],
     pub colour: [f32; 4],
 }
+impl Pool {
+    /// Maximum reach of a tram light in the ground-light atlas, in metres.
+    pub const TRAM_REACH: f32 = 32.;
+
+    pub fn valid_tram_light(&self) -> bool {
+        [0., 1., 2., 3.].contains(&self.at[3])
+            && self.shape[2] > 0. && self.shape[2] <= Self::TRAM_REACH
+            && self.shape[3] > 0. && self.shape[3] <= 8.
+            && self.colour.iter().all(|v| (0. ..=8.).contains(v))
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Glow {

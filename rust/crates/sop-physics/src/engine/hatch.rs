@@ -15,6 +15,15 @@ mod skid;
 #[path="police_handoff.rs"]
 mod police_handoff;
 #[path="police_mass.rs"]pub(super) mod police_mass;
+/// The loose chassis still knows who is pressing which brake. Only a
+/// confirmed driver may use the service pedal after a contact.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Free,
+    Parked,
+    Seated,
+}
+
 pub struct Hatch {
     class: FourWheelClass,
     reference_up: f64,
@@ -35,6 +44,7 @@ pub struct Hatch {
     gear: f64,
     reverse_wait: f64,
     braking: bool,
+    contact_driver_ticks: u8,
     rear_lock:f64,
     skid:[f64;2],
     sequence: u64,
@@ -295,6 +305,7 @@ impl Hatch {
             gear: 1.,
             reverse_wait: 0.,
             braking: false,
+            contact_driver_ticks: 0,
             rear_lock:0.,skid:[0.;2],
             sequence: 0,
             tipped_still:0.,
@@ -372,6 +383,44 @@ impl Hatch {
         source:&Car,
         chunks:&[super::Chunk],
     ) -> Result<(), Error> {
+        self.wheel_step(backend, controls, tires, source, chunks, Hold::Free)
+    }
+
+    /// Keep a Source parking brake applied through physical promotion.
+    /// The empty car still uses its unattended tyre/weather targets and
+    /// the ordinary rear axle. It has neither a driver nor a brake lamp.
+    pub(super) fn update_parked(
+        &mut self,
+        backend: &mut Backend,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+    ) -> Result<(), Error> {
+        self.wheel_step(backend, None, tires, source, chunks, Hold::Parked)
+    }
+
+    /// The original driver remains in the cab after contact release.
+    /// Hold a slow car immediately. Give the driver time to react to
+    /// a moving impact before applying the same service brake.
+    pub(super) fn update_after_contact(
+        &mut self,
+        backend: &mut Backend,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+    ) -> Result<(), Error> {
+        self.wheel_step(backend, None, tires, source, chunks, Hold::Seated)
+    }
+
+    fn wheel_step(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+        source: &Car,
+        chunks: &[super::Chunk],
+        hold: Hold,
+    ) -> Result<(), Error> {
         let dt = backend.world.integration_parameters.dt;
         Self::validate_controls(controls)?;
         backend.world.colliders[self.collider()].user_data=super::bridge_opening::source_origin_tag(self.reference_up);
@@ -403,7 +452,19 @@ impl Hatch {
         let forward = body.rotation() * Vector::X;
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
-        let ctl = controls.unwrap_or_default();
+        let ctl = controls.unwrap_or(Controls { handbrake: hold == Hold::Parked, ..Default::default() });
+        // At Olšanská a coasting truck took nearly 250 m to slow to
+        // walking pace. Charge reaction once per city tick, never once
+        // per wheel substep. The solver still owns the entire impulse.
+        const REACTION: u8 = 45;
+        let seated = hold == Hold::Seated && source.burnt != Some(true);
+        if !seated {
+            self.contact_driver_ticks = 0;
+        } else if !backend.second_half() {
+            self.contact_driver_ticks = self.contact_driver_ticks.saturating_add(1).min(REACTION);
+        }
+        let foot = seated && (velocity.length_squared() <= 1.5 * 1.5
+            || self.contact_driver_ticks == REACTION);
         // Per-step driver commands never change the chassis identity used
         // by import, handoff, suspension and damage validation.
         let tune = tires.driver;
@@ -432,7 +493,9 @@ impl Hatch {
                 self.reverse_wait = 0.;
             }
         }
-        let brake = if input != 0. && (direction != self.gear || input * speed < -0.25) {
+        let brake = if foot {
+            0.6
+        } else if input != 0. && (direction != self.gear || input * speed < -0.25) {
             input.abs()
         } else {
             0.
@@ -467,7 +530,7 @@ impl Hatch {
             * (1. - (abs / max).powi(4)).max(0.)
             * self.mass;
         let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
-        self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
+        self.braking = foot || (controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.));
         let braking = self.mass * (brake * spec.brake * 0.62).max((over * 2.).min(3.));
         // Match the unattended 5 m/s² stop in car.ts through the tyre contacts.
         let engine = self.mass * if controls.is_none() {
@@ -628,6 +691,7 @@ mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
     mod parking_approaches { include!("parking_approaches.rs"); }
+    mod parking_brake { include!("parking_brake.rs"); }
     #[test]
     fn spinning_car_sweep_contains_intermediate_refuse_truck_corners() {
         use glam::{DMat4, DQuat, DVec3};

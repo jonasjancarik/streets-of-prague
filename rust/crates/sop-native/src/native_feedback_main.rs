@@ -19,7 +19,7 @@ impl App {
             )?)
         } else {
             native_save_dialog::select(
-                self.window.as_deref().context("feedback window unavailable")?,
+                self.window.as_ref().and_then(|v| v.window()).context("feedback window unavailable")?,
                 self.pause_menu.status().language,
                 native_save_dialog::Purpose::Feedback,
             ).map_err(|error| anyhow::anyhow!("feedback Save As: {error:?}"))?

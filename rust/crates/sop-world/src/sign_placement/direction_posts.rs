@@ -106,6 +106,10 @@ fn gantry(
     let mut z = None;
     for &d in &legs {
         let [x, y] = at(s, dx, dy, d);
+        if posts::on_tracks(e, x, y, b)? {
+            b.bytes -= legs.capacity() * size_of::<f64>();
+            return Ok(None);
+        }
         let h = posts::height(e, x, y, b)?;
         if h.is_finite() {
             z = Some(z.map_or(h, |v| minimum(v, h)));
@@ -237,7 +241,8 @@ pub(super) fn place(
             let cy = at.y + dy * f.w / 2.;
             let mut blocked = false;
             for t in [0., 0.5, 1.] {
-                if posts::inside(e, at.x + dx * f.w * t, at.y + dy * f.w * t, b)? {
+                let (x, y) = (at.x + dx * f.w * t, at.y + dy * f.w * t);
+                if posts::inside(e, x, y, b)? || posts::on_tracks(e, x, y, b)? {
                     blocked = true;
                     break;
                 }

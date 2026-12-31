@@ -10,12 +10,22 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::{mem::size_of, ops::Range, sync::Arc};
-use wgpu::util::DeviceExt;
+pub mod cab;
+pub(crate) mod mirrors;
 mod lights;
+mod saloon;
+mod vertices;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = 80;
-const GPU_LIMIT: u64 = 64 * 1024 * 1024;
+const SALOON: usize = cab::WIPER + 1;
+const CAB_PANE: usize = SALOON + 1;
+const BAYS: usize = CAB_PANE + 1;
+const DRAWS: usize = BAYS + 1;
+const CAB_RANGES: usize = DRAWS - cab::DESK;
+// Original 64 MiB vehicle bank plus a bounded driver desk and camera targets.
+const CAMERA_BYTES: u64 = 3 * crate::source_mirror::OWNER_BUFFER_BYTES + mirrors::SCREEN_BYTES;
+const GPU_LIMIT: u64 = 64 * 1024 * 1024 + mirrors::TARGET_BYTES + CAMERA_BYTES
+    + 2_159_640; // original allowance for desk, mask and indices
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
     (0..MIPS)
@@ -32,6 +42,7 @@ pub enum Surface {
     Fleet,
     Driver,
     Roof,
+    Cab,
 }
 impl Surface {
     // trams.ts sets castShadow on each section. tramStreet.ts swaps the
@@ -49,14 +60,27 @@ pub struct Instance {
     pub draw: usize,
     pub surface: Surface,
     pub model: [[f64; 4]; 4],
+    /// Normalized travel for the two door groups. In the 15T cab the
+    /// same CPU-only pair carries pan/tilt (DESK left, LEVER right)
+    /// or the wiper crank and armrest (WIPER).
     pub opening: f32,
+    pub aft_opening: f32,
+    pub instruments: [f32;8],
+    /// Packs in the 4-byte alignment hole before the model. On the GPU the
+    /// upper 29 bits of the integer surface word are free on cab draws.
+    pub cab_indications: u32,
     pub destination: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
     model: [[f32; 4]; 4],
-    control: [f32; 4],
+    control: u32,
+    surface: u32,
+    // Integer throughout. The desk carries 24 switch bits and an
+    // eight-bit CCTV mask. Vehicle labels use the same word.
+    caption: u32,
+    aft: u32,
     text: [f32; 4],
 }
 const _:()=assert!(size_of::<Packed>()==96);
@@ -71,22 +95,25 @@ pub struct PreparationQuote {
     pub upload_gpu:u64,
 }
 fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQuote>{
-    let vertices=source.vertices.len().checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
+    let vertices=(source.vertices.len() as u64).checked_mul(vertices::STRIDE as u64)
+        .and_then(|b|b.checked_add(cab::BYTES)).context("tram actual vertices invoice")?;
     let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
-    let upload=vertices.checked_add(texture_bytes(source.images.len())).context("tram actual upload invoice")?;
-    let resident=upload.checked_add(pose).context("tram actual resident invoice")?;
+    let upload=vertices.checked_add(texture_bytes(source.images.len()) + cab::mask::BYTES as u64).context("tram actual upload invoice")?;
+    let resident=upload.checked_add(pose + mirrors::TARGET_BYTES + CAMERA_BYTES).context("tram actual resident invoice")?;
     ensure!(resident<=GPU_LIMIT,"tram GPU family byte bound");
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
-        cpu_bytes:size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
-        resident_gpu:resident,recurring_gpu:POSE_BYTES,upload_gpu:upload,
+        // The unpacked cab and packing batch are dropped before the mask is decoded.
+        cpu_bytes:vertices::STAGING.max(cab::mask::BYTES)+size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
+        resident_gpu:resident,recurring_gpu:POSE_BYTES + CAMERA_BYTES,upload_gpu:upload,
     })
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub instances: usize,
     pub actors: usize,
+    pub saloon_figures: usize,
     pub draws: usize,
     pub buffer_bytes: u64,
     pub texture_bytes: u64,
@@ -124,6 +151,9 @@ impl Frame {
                 i.id <= u64::from(u32::MAX)
                     && i.destination < 2
                     && i.route < source.metadata.labels.len()
+                    && i.instruments.iter().all(|v| v.is_finite())
+                    && i.cab_indications < (1<<29)
+                    && (0. ..=1.).contains(&i.aft_opening)
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
                 "tram actual pose fields"
@@ -164,6 +194,7 @@ impl Frame {
                         && s.driver.is_some()
                         && i.draw == source.metadata.driver_draws[(i.id % 2) as usize]
                 }
+                Surface::Cab => i.part == 0 && i.kind == 0 && (cab::DESK..SALOON).contains(&i.draw),
                 Surface::Roof => i.part == 0 && i.draw == source.metadata.roof_draw,
             };
             ensure!(draw && i.draw < DRAWS, "tram Source geometry/material ownership");
@@ -190,38 +221,113 @@ impl Frame {
             *range = first..first;
             first += count;
         }
+        let driver=input.iter().find(|r|r.draw==cab::DESK);
+        let blade=input.iter().find(|r|r.draw==cab::WIPER);
+        let (feeds,counters)=driver.and_then(|desk|input.iter().find(|r|r.draw==cab::LEVER && r.id==desk.id))
+            .map_or((0,0),|r|(mirrors::camera_mask(r.instruments[5] as u32),r.instruments[7] as u32));
+        let load=driver.and_then(|desk|saloon::Load::from_desk(input,desk));
         self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
         for i in input {
             let range = &mut self.ranges[i.draw];
             if range.start == range.end {
                 self.surfaces[i.draw] = i.surface;
             }
+            let fleet_number=||source.metadata.kinds[i.kind].sections[i.part].fleet_series
+                .map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32);
+            // The body still needs both exact f32 door strokes. The
+            // desk uses the same slots as two 24-bit words plus the
+            // two bytes of the clock and odometer, entirely as integers.
+            let (control,aft)=if i.surface==Surface::Cab {
+                let more=match i.draw {
+                    cab::DESK=>counters,
+                    // Wiper crank occupies the full control word. Reuse
+                    // only the spare byte of aft for the armrest angle.
+                    cab::WIPER=>((i.aft_opening*255.).round() as u32)<<8,
+                    _=>0,
+                };
+                let signals=if i.draw==cab::WIPER {i.opening.to_bits()}else{i.instruments[6] as u32};
+                (signals|(more<<24),i.instruments[7] as u32|((more>>8)<<24))
+            }else{(i.opening.to_bits(),i.aft_opening.to_bits())};
+            let interior=if i.surface==Surface::Body && driver.is_some_and(|d|d.id==i.id) {
+                load.map_or(0,|l|1|(u32::from(l.lamps)<<1))
+            }else{0};
             self.rows[range.end as usize] = Packed {
                 model: i.model.map(|c| c.map(|v| v as f32)),
-                control: [
-                    i.opening,
-                    i.surface as u32 as f32,
-                    match i.surface {
-                        Surface::Roof => source.metadata.labels[i.route].roof,
-                        Surface::Fleet => source.metadata.fleet.unwrap(),
-                        _ => {
-                            if i.kind == 1 {
-                                source.metadata.labels[i.route].classic[i.destination]
-                            } else {
-                                source.metadata.labels[i.route].modern[i.destination]
-                            }
+                control,
+                surface: i.surface as u32 | ((i.cab_indications|interior)<<3),
+                caption: match i.surface {
+                    Surface::Cab => {
+                        // The terminal has no live camera mask. Use that byte
+                        // for the hem position: control holds a full f32 crank.
+                        let mask=match i.draw {
+                            cab::DESK=>feeds,
+                            cab::WIPER=>driver.filter(|d|d.id==i.id)
+                                .map_or(0,|d|(d.instruments[6] as u32>>12)&255),
+                            _=>0,
+                        };
+                        i.instruments[4] as u32 | (mask<<24)
+                    }
+                    Surface::Roof => source.metadata.labels[i.route].roof as u32,
+                    Surface::Fleet => source.metadata.fleet.unwrap() as u32,
+                    _ => {
+                        let labels=&source.metadata.labels[i.route];
+                        (if i.kind==1 {labels.classic[i.destination]}
+                            else {labels.modern[i.destination]}) as u32
+                    }
+                },
+                aft,
+                text: if i.surface==Surface::Cab {
+                        let mut text:[f32;4]=i.instruments[..4].try_into().unwrap();
+                        // Negative motion selects the fixed terminal in vs_tram.
+                        // Retain the three pressure bits above the fleet number.
+                        if i.draw==cab::WIPER {
+                            let pressure=text[0] as u32 & (7<<21);
+                            let seat=(i.instruments[6] as u32>>17)&127;
+                            text[0]=-((pressure | seat<<14 | fleet_number() as u32) as f32);
                         }
-                    } as f32,
+                        text
+                    }
+                    else if matches!(i.surface,Surface::Body|Surface::Glass) && i.part==0
+                        && let Some(desk)=driver.filter(|d|d.id==i.id) {
+                        let mut text=[desk.instruments[3],desk.instruments[6]+1.,desk.instruments[1],0.];
+                        if let Some(aux)=blade.filter(|r|r.id==i.id) {
+                            if i.surface==Surface::Glass {
+                                text[3]=aux.instruments[5];
+                                // Rate, mist and illumination of the reflected red lip.
+                                let mist=(aux.instruments[6] as u32 >>9)&255;
+                                let lamps=(desk.instruments[4] as u32 >>21)&3;
+                                text[1]=((lamps | (desk.instruments[6] as u32 & (3<<7)) | (mist<<9))+1) as f32;
+                            } else {
+                                text[3]=(aux.instruments[6] as u32 & 511) as f32;
+                            }
+                        } else {text[3]=511.;}
+                        text
+                    } else { [
+                    fleet_number(),
                     0.,
-                ],
-                text: [
-                    source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
                     0.,
-                    0.,
-                ],
+                ] },
             };
             range.end += 1;
+        }
+        if let Some(load)=load {
+            load.append(&mut self.rows);
+            self.surfaces[SALOON]=Surface::Cab;
+            self.ranges[SALOON]=input.len() as u32..self.rows.len() as u32;
+        }
+        self.status.saloon_figures=self.rows.len()-input.len();
+        if let Some(load)=load {
+            let first=self.rows.len() as u32;
+            load.bays(&mut self.rows);
+            self.surfaces[BAYS]=Surface::Cab;
+            self.ranges[BAYS]=first..self.rows.len() as u32;
+        }
+        if driver.is_some() {
+            // The one transparent cab range uses the very same pose and
+            // door fraction as the opaque leaf. No new instance or upload.
+            self.surfaces[CAB_PANE]=Surface::Glass;
+            self.ranges[CAB_PANE]=self.ranges[cab::DESK].clone();
         }
         self.input.clear();
         self.input.extend_from_slice(input);
@@ -233,6 +339,7 @@ impl Frame {
     }
 }
 pub struct ReadyTrams {
+    pub(crate) mirrors: mirrors::Mirrors,
     asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -243,6 +350,7 @@ pub struct ReadyTrams {
     bind: wgpu::BindGroup,
     environment: Arc<()>,
     _texture: wgpu::Texture,
+    print: wgpu::TextureView,
     opaque: crate::antialiasing::Pipeline,
     glass: crate::antialiasing::Pipeline,
     fleet: crate::antialiasing::Pipeline,
@@ -254,6 +362,12 @@ pub struct Admission<'a> {
     _bank: &'a ReadyTrams,
 }
 impl ReadyTrams {
+    pub(crate) fn cab_view(&self, eye: [f64;3]) -> Option<glam::DMat4> {
+        if self.frame.ranges[cab::DESK].is_empty() { return None; }
+        let row = self.frame.input.iter().find(|r| r.draw == cab::DESK)?;
+        let cab = glam::DMat4::from_cols_array_2d(&row.model);
+        cab::view::inside(cab,eye.into()).then_some(cab)
+    }
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"rail environment owner replaced");
@@ -286,8 +400,10 @@ impl ReadyTrams {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
-        p.set_vertex_buffer(0, self.vertices.slice(..));
+        let body=self.vertices.size()-cab::BYTES;
         for transparent in [false, true] {
+            p.set_vertex_buffer(0, self.vertices.slice(..body));
+            let mut indexed=false;
             p.set_pipeline(if transparent {
                 glass
             } else {
@@ -311,7 +427,19 @@ impl ReadyTrams {
                     );
                 }
                 let (first, count) = self.geometry[d];
-                p.draw(first..first + count, range.clone());
+                if d>=cab::DESK {
+                    // The last draws use cab-relative indices. Rebase
+                    // the slice so the portable path needs no baseVertex.
+                    if !indexed {
+                        let split=body+cab::INDEX_OFFSET;
+                        p.set_vertex_buffer(0,self.vertices.slice(body..split));
+                        p.set_index_buffer(self.vertices.slice(split..),wgpu::IndexFormat::Uint16);
+                        indexed=true;
+                    }
+                    p.draw_indexed(first..first+count,0,range.clone());
+                } else {
+                    p.draw(first..first + count, range.clone());
+                }
                 stats.actor_draws += 1;
                 stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
             }
@@ -347,23 +475,44 @@ pub fn shader() -> Result<String> {
     let at = s
         .find("@vertex fn vs_main")
         .context("tram Source vertex seam")?;
-    // Numbers, boards and gaskets lie millimetres off the body.
-    Ok(format!(
-        "{}\n{}\n{}\n{}",
+    // Keep source comments in the repository, and keep each WGSL line
+    // number in diagnostics. The cold shader envelope also has to fit
+    // the generated portable pose reader and shadow filter.
+    let mut shader = format!(
+        "{}\n{}\n{}\n",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
+    );
+    // Air, ferry and funicular share the wear helpers before fs_tram.
+    // Keep functions involving the driver's TramOutput separate.
+    let cab = concat!(
+        include_str!("tram_service/instruments.wgsl"), "\n",
+        include_str!("tram_service/equipment.wgsl"), "\n",
+        include_str!("tram_service/glass.wgsl"), "\n",
+        include_str!("tram_service/finish.wgsl"), "\n",
+        include_str!("tram_service/saloon.wgsl"), "\n",
         include_str!("tram_service.wgsl")
-    ))
+    );
+    let lines = cab.lines().map(|line| {
+        line.split_once("//").map_or(line, |(code, _)| code).trim()
+    });
+    let bytes = lines.clone().map(|line|line.len()+1).sum::<usize>();
+    shader.reserve_exact(bytes);
+    for line in lines {
+        shader.push_str(line);
+        shader.push('\n');
+    }
+    Ok(shader)
 }
 fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
-pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;3]{
+pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;4]{
     [mode.entry(0,POSE_BYTES),
      wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},count:None},
-     wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None}]
+     wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},cab::mask::ENTRY]
 }
 
 fn pipeline(
@@ -374,7 +523,6 @@ fn pipeline(
     glass: bool,
     fleet: bool,
 ) -> (crate::antialiasing::Pipeline, Option<wgpu::RenderPipeline>) {
-    const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
     let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("Source retained tram family"),
             layout: Some(layout),
@@ -383,9 +531,9 @@ fn pipeline(
                 entry_point: Some("vs_tram"),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 60,
+                    array_stride: vertices::STRIDE as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ATTR,
+                    attributes: &vertices::ATTR,
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -432,11 +580,11 @@ impl Renderer {
     pub fn tram_preparation_quote(&self,source:&PreparedTrams)->Result<PreparationQuote>{
         let mode=crate::road_pose::Mode::for_renderer(self);let q=quote(source,mode)?;
         let l=self.device.limits();
-        ensure!(l.max_inter_stage_shader_variables>=10,"tram actual vertex/fragment interface");
+        ensure!(l.max_inter_stage_shader_variables>=12,"tram actual vertex/fragment interface");
         if mode==crate::road_pose::Mode::Storage{
             ensure!(l.max_storage_buffers_per_shader_stage>=1&&l.max_storage_buffer_binding_size>=POSE_BYTES&&l.max_buffer_size>=POSE_BYTES,"tram storage pose limits");
         }else{
-            ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
+            ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu-mirrors::TARGET_BYTES-CAMERA_BYTES)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
             let frame=pose_layout_entries(mode);let camera=crate::camera_layout_entries();let portable=crate::shared_atmosphere::layout_entries_portable();let storage=crate::shared_atmosphere::layout_entries();
             let atmosphere=if crate::shadow_quality::portable::needed(&self.device){&portable[..]}else{&storage[..]};
             let environment=self.car_environment()?.material_layout_entries(&[]);
@@ -462,7 +610,7 @@ impl Renderer {
         let mode=crate::road_pose::Mode::for_renderer(self);
         ensure!(
             source.images.len() <= self.device.limits().max_texture_array_layers as usize
-                && 448 <= self.device.limits().max_texture_dimension_2d,
+                && cab::mask::WIDTH <= self.device.limits().max_texture_dimension_2d,
             "actual tram atlas exceeds adapter layer/dimension limits"
         );
         let shared = &self
@@ -473,13 +621,20 @@ impl Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let environment = self.car_environment()?;
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let vertices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("complete5-kind Source tram geometry"),
-                contents: bytemuck::cast_slice(&source.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+        let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tram bodies and driver instruments"),
+            size: (source.vertices.len() * vertices::STRIDE) as u64 + cab::BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
+            mapped_at_creation: true,
+        });
+        let cab_ranges;
+        {
+            let mut mapped = vertices.get_mapped_range_mut(..).context("map tram geometry")?;
+            cab_ranges=vertices::write(source,|offset,bytes| {
+                mapped.slice(offset..offset+bytes.len()).copy_from_slice(bytes);
             });
+        }
+        vertices.unmap();
         let poses=crate::road_pose::Bank::new_padded(&self.device,"retained actual tram poses",POSE_BYTES,mode)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("actual Source Canvas tram labels"),
@@ -553,6 +708,7 @@ impl Renderer {
             anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
+        let print = cab::mask::prepare(&self.device,&self.queue)?;
         let frame_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -575,6 +731,7 @@ impl Renderer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::TextureView(&print)},
             ],
         });
         let layout = self
@@ -617,10 +774,12 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
-        frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes();
-        frame.status.texture_bytes = texture_bytes(source.images.len())+poses.texture_bytes();
+        frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes() + CAMERA_BYTES;
+        frame.status.texture_bytes = texture_bytes(source.images.len())+cab::mask::BYTES as u64+poses.texture_bytes()+mirrors::TARGET_BYTES;
         ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
+        let mirrors = mirrors::Mirrors::prepare(self, scene.sample_count()).await?;
         Ok(ReadyTrams {
+            mirrors,
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -631,11 +790,15 @@ impl Renderer {
             bind,
             environment: environment.token.clone(),
             _texture: texture,
+            print,
             opaque,
             glass,
             fleet,
             shell_depth,
             geometry: std::array::from_fn(|i| {
+                if i >= cab::DESK {
+                    return cab_ranges[i-cab::DESK];
+                }
                 let d = &source.metadata.draws[i];
                 (d.first, d.count)
             }),
@@ -735,7 +898,10 @@ mod tests {
     }
     #[test]
     fn coherent_tram_shader_is_valid_without_a_device() {
-        let s = super::shader().unwrap();
+        let tram = super::shader().unwrap();
+        let fallback = super::shader_for(crate::road_pose::Mode::UintTexture).unwrap();
+        eprintln!("tram shader {} bytes, {} bytes with portable poses", tram.len(), fallback.len());
+        for s in [tram, fallback, include_str!("tram_service/mirrors.wgsl").to_owned()] {
         let m = wgpu::naga::front::wgsl::parse_str(&s)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
         wgpu::naga::valid::Validator::new(
@@ -744,6 +910,7 @@ mod tests {
         )
         .validate(&m)
         .unwrap();
+        }
     }
 }
 

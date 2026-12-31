@@ -198,8 +198,8 @@ export function checkCityResidency(c,a){
   assert(within(c.cpu_bytes,a.limit_bytes)&&within(c.gpu_bytes,a.gpu_limit_bytes)&&
     within(c.external_gpu_bytes,a.source_gpu_profile_bytes-c.gpu_bytes),'city cache byte limit exceeded');
 }
-// Legacy Cache49 receipts fund 128. Only the current native Scene with
-// 160 paid slots has 64 signs. All other family quotas remain independent.
+// Legacy Cache49 receipts fund 128. In the 160-slot contact profile a wider
+// sign roster may borrow unused slots. Only an explicit receipt opts in.
 export function scenePropCounts(p,{partial=false}={}){
   const cache49=cache49Profile(p.memory_profile)&&p.scene?.memory_profile==='native_full_city_cache49',limit=cache49&&p.scene.prop_limit===160?160:cache49?128:32;
   if(p.scene?.prop_limit!==undefined)assert.equal(p.scene.prop_limit,limit,'unexpected physical Scene prop capacity');
@@ -211,7 +211,8 @@ export function scenePropCounts(p,{partial=false}={}){
   if(elastic)assert.equal(p.scene.furniture_pool,limit,'unfunded furniture capacity');
   const expanded=p.memory_profile===contactProfile;
   if(expanded)assert(elastic&&limit===160,'expanded boards require paid native prop bank');
-  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',expanded?64:16,expanded?limit:32),benches=count('benches',elastic?limit:32);
+  const signCap=expanded&&p.traffic_sign_posts?.same_prop_pool===128?128:limit===160?64:32;
+  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',signCap),boards=count('boards',expanded?64:16,expanded?limit:32),benches=count('benches',elastic?limit:32);
   // Compact transport omits rosters; absence is unknown, never an empty family.
   const posts=[poles,lamps,signs].every(n=>n!==null)?poles+lamps+signs:null,base=posts===null?null:p.scene.props-posts;
   if(base!==null)assert(base>=0&&base<=(elastic?limit:32),'joint physical prop bank exceeded');

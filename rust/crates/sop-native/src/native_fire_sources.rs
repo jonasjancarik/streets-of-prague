@@ -669,11 +669,15 @@ impl Sources {
             return Err(NetworkError::Invalid("Fire stale Source damage flush"));
         }
         // Validate ALL actual baselines before writing the first callback
-        // result; the complete Source prefix remains linear while held.
-        for entry in self
+        // result. Record the dirty range during this mandatory scan. With
+        // no damage the write pass visits nothing, even on a street with
+        // thousands of logical parked cars.
+        let mut dirty = None;
+        for (i, entry) in self
             .entries
             .iter()
-            .filter(|e| e.baseline != e.body.state.damage)
+            .enumerate()
+            .filter(|(_, e)| e.baseline != e.body.state.damage)
         {
             let key = car_key(entry.body.key);
             let car = host
@@ -691,8 +695,9 @@ impl Sources {
                 .or_else(||match key{CarKey::City(id)=>parked.as_deref().and_then(|p|p.mission_body(id)).map(|b|b.car).or_else(||self.retired_parked.iter().find(|p|p.owner.id()==id).map(|p|p.owner.car())),_=>None})
                 .ok_or(NetworkError::Invalid("Fire Source flush body disappeared"))?;
             Self::validate(entry, car)?;
+            dirty.get_or_insert(i..i).end = i + 1;
         }
-        for i in 0..self.entries.len() {
+        for i in dirty.unwrap_or(0..0) {
             if self.entries[i].baseline == self.entries[i].body.state.damage {
                 continue;
             }

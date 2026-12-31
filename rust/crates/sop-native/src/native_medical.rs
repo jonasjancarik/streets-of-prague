@@ -988,4 +988,6 @@ fn distance(a: Point, b: Point) -> f64 {
 
 /// Presentation/continuation of an actual sealed same-body Source burn only.
 /// Constructors and player admission retain their strict unburnt whitelist.
-pub(crate) fn source_body(id:CityActorId,car:&Car)->bool{CityVehicle::supported_ambulance_body(car)||car.source_burn_owner().is_some_and(|(_,key)|key==sop_core::fire::Key::City(id))&&car.four_wheel().is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Ambulance)&&sop_core::vehicle::matches_car(car)}
+pub(crate) fn source_body(id: CityActorId, car: &Car) -> bool {
+    CityVehicle::retained_ambulance_body(id, car)
+}

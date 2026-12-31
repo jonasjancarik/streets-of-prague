@@ -563,7 +563,7 @@ impl App {
             self.ferries
                 .near([self.game.walker.x, self.game.walker.y], false)
         );
-        status["time"] = self.tram_service.status(None)["time"].clone();
+        status["time"] = self.tram_service.time_status();
         status["lines"] = serde_json::json!(self.ferries.owner.as_ref().map(|o| o.data.ferries()));
         status
     }

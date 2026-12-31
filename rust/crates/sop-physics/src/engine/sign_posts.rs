@@ -13,7 +13,11 @@ pub struct LiveSource<'a> {
 use std::{mem::size_of, sync::Weak};
 /// (detached, actual rigid delta, sleeping).
 pub type PostState = (bool, [[f32; 4]; 4], bool);
-pub const CAPACITY: usize = 64;
+/// The native arena prepays this many slots as part of its 160 shared props.
+/// Keep a wider identity bank for detached signs along long city runs. Each
+/// extra post still needs a free slot in that exact same physical arena.
+pub const NATIVE_SLOTS: usize = 64;
+pub const CAPACITY: usize = 2 * NATIVE_SLOTS;
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -589,6 +593,10 @@ pub(super) fn detach(
         );
     }
     backend.detach_reshaped_post(prop.body);
+    // A flat sign can be thicker than a tram's underfloor clearance.
+    // Resolve both contacts together before a passing section can push
+    // the sign through the one-sided road mesh at low vertical speed.
+    backend.world.bodies[prop.body.body].set_additional_solver_iterations(2);
     backend.world.bodies[car.body].set_linvel(slowed, true);
     // signFalls.start supplies neither keep nor by. looseFurniture.launch
     // uses its own defaults here. Lamp and wire posts explicitly set keep.

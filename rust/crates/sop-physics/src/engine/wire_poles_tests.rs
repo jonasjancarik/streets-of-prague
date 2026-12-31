@@ -34,7 +34,8 @@ fn ready<F: Future>(f: F) -> F::Output {
 #[test]
 fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache = Cache::new(Budget {
@@ -100,7 +101,17 @@ fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     assert_eq!(strong, Arc::strong_count(world), "no birth World pin");
     assert!(pole.matches_receipt(ticket, world, &receipt));
     assert_eq!(pole.vertices(), 0..240);
-    assert_eq!(pole.span(), 876..912);
+    // The original 1_2 fixture starts this span after 146 contact
+    // segments (876 vertices in the single-ribbon reference). The
+    // native mesh has two crossed ribbons per segment and nine rods
+    // per arm. Both ends share the complete breakable span.
+    let [x, y, _] = pole.point();
+    assert!((x + 172.210_006_521).abs() < 1e-5 && (y - 2.366_942_277).abs() < 1e-5,
+        "first pole at ({x}, {y})");
+    let first = 146 * 12;
+    let count = (6 + 2 * 9) * 12;
+    assert_eq!(pole.span(), first..first + count);
+    assert_eq!(receipt.geometry.standing[1].span, pole.span());
     // The real admitted long Bus body crosses this authenticated tile edge
     // before its model root is within the former5m preparation radius.
     let edge = [world.bounds[0], pole.point()[1]];

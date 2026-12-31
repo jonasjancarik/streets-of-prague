@@ -256,6 +256,12 @@ impl Pool{
     }
     #[cfg(test)]pub fn new(models:&PreparedBuses)->Self{Self{inner:Arc::new(std::sync::Mutex::new(Inner::new(models)))}}
     pub fn owns(&self,models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->bool{let inner=self.inner.lock().expect("bus pool");inner.check(models).is_ok()&&inner.budget.as_ref().is_some_and(|b|b.same_owner(budget))}
+    /// A completed worker can still be in the event queue. Gate replay
+    /// on the actual owner acknowledgement, including a retired slot.
+    #[cfg(any(not(target_arch="wasm32"),test))]
+    pub(crate) fn decoding(&self)->bool{
+        self.inner.lock().expect("bus pool").slots.iter().any(|slot|slot.pending)
+    }
     pub fn spare(&self)->usize{self.inner.lock().expect("bus pool").spare()}
     pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route,self.clone())}
     pub fn work(&mut self,l:&Lease,models:Arc<PreparedBuses>,cpu:TemporaryCpu)->Result<Work>{self.inner.lock().expect("bus pool").work(l,models,cpu)}
@@ -290,7 +296,10 @@ mod tests {
         assert!(!cold.inner.lock().unwrap().has_uploads(&models,&mut|_,_|panic!("undecoded caption queried GPU")).unwrap());
         let work=cold.work(&first,models.clone(),cold_cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
         assert!(!cold.needs_work(&first));
-        assert!(cold.complete(work.run()).unwrap());
+        let completed=work.run();
+        assert!(cold.decoding(),"a decoded but unacknowledged slot must hold replay");
+        assert!(cold.complete(completed).unwrap());
+        assert!(!cold.decoding());
         assert!(cold.cpu_ready(&first));
         assert!(cold.inner.lock().unwrap().has_uploads(&models,&mut|slot,route|{assert_eq!((slot,route),(first.slot(),153));false}).unwrap());
         // Renderer readiness is read-only here; this CPU case does not claim
@@ -320,7 +329,9 @@ mod tests {
             63,
             "retired work must keep its exact slot pinned until acknowledgement"
         );
+        assert!(pool.decoding());
         assert!(!pool.complete(work.run()).unwrap());
+        assert!(!pool.decoding());
         assert_eq!(pool.spare(), 64);
         let next = pool.reserve(&models, 153).unwrap();
         assert!(!pool.cpu_ready(&next));

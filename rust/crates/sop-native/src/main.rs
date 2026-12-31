@@ -83,6 +83,7 @@ mod native_physics_io;
 mod native_gpu_retirement;
 mod native_backend;
 mod native_surface;
+mod native_viewport;
 #[cfg(windows)]
 mod native_nr;
 mod native_police_gpu;
@@ -141,8 +142,10 @@ mod native_uia;
 #[cfg(any(not(windows),test))]
 mod native_speech;
 mod native_scripted_wait;
+mod native_tram_drive_reply;
 mod native_scripted_batch;
 mod native_replay_pump;
+mod native_replay_motion;
 mod native_scripted_fault;
 mod native_scripted_foot_guard;
 mod native_scripted_foot_guard_main;
@@ -380,11 +383,13 @@ mod native_tram;
 mod native_tram_service;
 #[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
 mod native_tram_picture;
+mod native_tram_labels;
 #[allow(dead_code)]
 mod native_tram_environment;
 #[allow(dead_code)]
 mod native_tram_assets;
 mod native_tram_main;
+mod native_line9;
 mod native_transit_input;
 mod native_waiting_view;
 mod native_fares;
@@ -679,6 +684,11 @@ struct Options {
     /// Advance simulation only through the opt-in test API
     #[arg(long)]
     scripted: bool,
+    /// Run the streamed city's fixed-step API without a window or frame draws.
+    /// The normal city renderer still owns the residency and upload budgets.
+    #[arg(long, requires_all=["scripted","mute","stream","test_port"],
+          conflicts_with_all=["capture","lifecycle_smoke"])]
+    headless: bool,
     /// Draw even fully hidden street chunks (Source ?cull=0 comparison).
     #[arg(long)]
     no_street_culling: bool,
@@ -723,7 +733,7 @@ struct Options {
     /// The save, wall clock, mixer and all real-time ticks still use normal paths.
     #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
     profile_population_time_ms: Option<i64>,
-    /// Lightweight live feedback for driving input/status and walking aim input.
+    /// Lightweight live feedback for driving input/status, tram input and walking aim.
     /// Full inspection refreshes the world and serializes every owner.
     #[arg(long, requires_all=["profile_population_time_ms","rapier_r2"])]
     profile_drive_telemetry: bool,
@@ -1178,7 +1188,7 @@ struct App {
     runtime: tokio::runtime::Runtime,
     proxy: EventLoopProxy<Event>,
     display: winit::event_loop::OwnedDisplayHandle,
-    window: Option<Arc<Window>>,
+    window: Option<native_viewport::Viewport>,
     live_status: native_uia::Live,
     scene: Option<Arc<Scene>>,
     mvp: Option<Arc<Mvp>>,
@@ -2267,7 +2277,9 @@ impl App {
                 c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
             });
         Snapshot {
-            save: if gate == Gate::Ready && self.player_air.active() {
+            save: if gate == Gate::Ready && self.line9_session() {
+                Gate::Line9
+            } else if gate == Gate::Ready && self.player_air.active() {
                 Gate::Aircraft
             } else if gate == Gate::Ready && self.game.driving && !supported_car {
                 Gate::Unsupported
@@ -2355,6 +2367,7 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        self.pointer.cancel_lever();
         self.profile_axes = None;
         #[cfg(feature="rapier-physics")]
         { self.launch_drive = None; }
@@ -4021,6 +4034,11 @@ impl App {
         let listener = self.source_listener();
         if let Some(aloft)=aloft {self.police_sirens(listener,aloft);}
         self.police_rotors(listener);
+        if let Some(sound)=&self.sound {
+            let frame=self.tram_service.owner.as_ref().filter(|_|running)
+                .and_then(|owner| owner.desk_audio(self.progress.clock.t));
+            sound.tram_desk(frame);
+        }
         if let (Some(owner),Some(sound),Some(aloft))=(&mut self.tram_service.owner,&mut self.sound,aloft){
             sound.tram_environment(aloft);
             match owner.audio(){Ok(sources)=>{sound.trams(audio::TramFrame{dt,listener:audio::TramListener{x:listener.x,y:listener.y,right:listener.right},sources});},Err(error)=>self.tram_service.error=Some(format!("tram audio owner: {error:#}"))}
@@ -4477,6 +4495,17 @@ impl App {
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
+            if let (Some(fleet), Some(t), Some((motion, _)), Some(stream)) = (
+                &mut self.tram_service.owner, &mut self.city_traffic, &mut self.city_motion, &self.streaming,
+            ) {
+                // Commit after the actual solve and before publishing the movement
+                // receipts. A held or repeated preparation never transfers a body.
+                fleet.resume_shared_lane(stamp, motion, t, &stream.navigation.drive, |id| {
+                    self.r2_ridden_plan.ids().any(|k| k == id)
+                        && !self.physics.r2_contacts().any(|c| c.source == Some(id)
+                            || c.key == native_physics::actors::Key::Car(Some(id)))
+                }, &mut || self.random.draw())?;
+            }
             if let Some(t)=self.city_traffic.as_mut(){t.install_r2_movers(stamp.0,stamp.1,self.r2_ridden_plan.ids()).map_err(|e|anyhow::anyhow!("R2 Traffic readback: {e:?}"))?;}
             if let Some(p)=self.police.owner.as_mut(){p.install_r2_movers(stamp.0,stamp.1,self.physics.r2_police_ids()).map_err(|e|anyhow::anyhow!("R2 Police readback: {e:?}"))?;}
             if let Some(m)=self.medical.owner.as_deref_mut(){let mut ids=[None;sop_core::ambulance::RETAINED_RIGS];let mut len=0;for id in self.physics.r2_ridden_ids(){if m.vehicle(id).is_some(){anyhow::ensure!(len<ids.len(),"actual medical mover full-ID envelope");ids[len]=Some(id);len+=1;}}m.install_r2_movers(stamp.0,stamp.1,ids.into_iter().flatten())?;}
@@ -5102,6 +5131,7 @@ impl App {
         let pistol_blocked=self.pistol.armed&&(self.police.active()||self.recovery.state.wasted_t>0.||self.recovery.state.frozen>0.
             ||self.player_air.active()||self.tram_service.active()||self.boats.active()||self.funicular.active()
             ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active()||self.metro_walk.below());
+        let at_driver_eye = self.game.view == View::Eye && !self.game.paused;
         let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
@@ -5122,7 +5152,10 @@ impl App {
         if !tail_resume{
         traffic.taxi_passenger=self.taxi.riding();
         traffic.set_bus_passenger(self.bus_service.owner.as_ref().map(|o|&o.ride))?;
-        if let Some(trams)=&mut self.tram_service.owner{trams.freeze_bodies(at,430.)?;traffic.set_trams(trams.obstacles(),&trams.ride)?;}
+        if let Some(trams) = &mut self.tram_service.owner {
+            trams.freeze_bodies(at, 430.)?;
+            trams.copy_traffic(traffic)?;
+        }
         if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),self.funicular.active()||self.ferries.active()||self.boats.active(),at,stream.navigation.drive.budget())?;}
         }
         let initialized=contact_frame.map_or_else(||traffic.initialized(),|f|f.initialized);
@@ -5672,10 +5705,43 @@ impl App {
         }
         if !contacts_resume&&!tours_resume&&initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
             let seen=|p:[f64;2]|(p[0]-centre[0]).hypot(p[1]-centre[1])<=radius;
-            trams.controls=sop_core::trams::manual::Controls{movement:self.input.throttle,turn:self.input.steer,brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag))};
+            let weather=self.progress.weather.conditions();
+            let outside_c=if trams.ride.vehicle.is_some(){
+                sop_core::trams::t15::Equipment::ambient(
+                    self.progress.season_day,self.progress.clock.t,weather.wet,weather.snow)
+            } else {0.};
+            let grip=self.pointer.lever_input(self.scene_epoch,trams.ride.vehicle,
+                at_driver_eye && !self.photo.active()
+                && self.input.throttle==0. && !self.input.handbrake && !self.suspended && !self.occluded);
+            let desk_enabled=at_driver_eye && !self.photo.active() && !self.suspended && !self.occluded;
+            let battery_key=self.pointer.battery_input(self.scene_epoch,trams.ride.vehicle,desk_enabled);
+            if !doors_resume {
+                self.pointer.advance_glance(self.scene_epoch,trams.ride.vehicle,desk_enabled,dt);
+            }
+            trams.controls=sop_core::trams::manual::Controls{
+                outside_c,wet:weather.wet,rain:weather.rain as f32,movement:self.input.throttle,turn:self.input.steer,
+                grip,battery_key,
+                brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag)),
+            };
             if let Some(crowd)=&mut self.city_crowd{
-                let protected=traffic.mounted_riders()+motion.mounted_riders();let waiting=trams.ride.vehicle.is_some_and(|id|self.stop_waiting.waiting_for_tram(id));
-                let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,waiting,&mut random,&mut|p|{
+                // A suspended alighter resumes the same door step. It must
+                // not count the same tick twice towards the grab release.
+                if !doors_resume {
+                    if trams.passengers.vehicle.is_some() && (trams.controls.movement>0. || trams.controls.grip.value()>0.) {
+                        trams.passengers.cancel_unused(&mut trams.service,crowd)?;
+                    }
+                    let contact=self.pointer.cab_contact(self.scene_epoch,trams.ride.vehicle,desk_enabled);
+                    let vehicle=trams.ride.vehicle;
+                    let mut drive=vehicle.and_then(|id|trams.service.actor_mut(id)).and_then(|v|v.manual.as_mut());
+                    self.pointer.hold_mirror(self.scene_epoch,vehicle,desk_enabled,
+                        drive.as_deref_mut().and_then(|d|d.t15.as_mut()),dt);
+                    if drive.is_some_and(|d|contact.apply(d,dt))
+                        && trams.open_doors(sop_render::tram_service::cab::Button::RailRelease,crowd,&mut random)? {
+                        self.statistics.did(crate::native_statistics::Event::Doors);
+                    }
+                }
+                let protected=traffic.mounted_riders()+motion.mounted_riders();let requests=self.stop_waiting.tram_requests(trams,crowd);
+                let complete=trams.passengers.update(&mut trams.service,trams.ride.vehicle,crowd,&stream.navigation.walk,&world,dt,wardrobe,protected,requests,&mut random,&mut|p|{
                     gpu.renderer.simple_people_ready()&&(self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)))
                 })?;
                 if !complete{
@@ -5756,6 +5822,7 @@ impl App {
                     crowd.update_owned_before_contacts(
                         &stream.navigation.walk,
                         if weighted {Some(&turn_density)} else {None},
+                        self.tram_service.owner.as_ref(),
                         $ground,
                         &bodies,
                         traffic,
@@ -6040,6 +6107,25 @@ impl App {
                 let contact_sequence=traffic.step_sequence();
                 #[cfg(feature="rapier-physics")]
                 let contact_sequence=if self.options.rapier_r2{self.physics.r2_contacts_stamp()?.1}else{contact_sequence};
+                // A car seen blocking the next junction can have lost
+                // its driver route long before the cab reached it. Log
+                // the ownership change with both actors at the impact.
+                if tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG) {
+                    for hit in motion.events().iter().filter(|h|
+                        h.detached.is_some() || h.detached_source.is_some())
+                    {
+                        tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
+                            clock=self.progress.clock.t, a=?hit.a, b=?hit.b,
+                            detached=?hit.detached, source=?hit.detached_source,
+                            point=?hit.contact.point, speed=hit.contact.hit, "road contact release");
+                    }
+                    for hit in motion.tram_events().iter().filter(|h| h.detached.is_some()) {
+                        tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
+                            clock=self.progress.clock.t, tram=?hit.tram.id(), car=?hit.car,
+                            point=?hit.contact.point, speed=hit.contact.hit, shove=hit.rigid_shove,
+                            "tram contact release");
+                    }
+                }
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 && let Some(world_step) = traffic.trace_world_step
                     && tracing::enabled!(target:"sop_native::cab",tracing::Level::DEBUG)
@@ -6298,6 +6384,7 @@ impl App {
             #[cfg(not(feature="rapier-physics"))]
             let physical=None;
             let mut original_retirement=None;
+            let mut dispatch_receipt = None;
             let on_city_life=|life:&native_traffic::CityLife,random:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut native_traffic::NativeTraffic,bridge:&mut native_motion_bridge::NativeMotionBridge|{
                     {
                         let mut parking=life_parking.borrow_mut();
@@ -6306,7 +6393,13 @@ impl App {
                         let mut life_offscreen=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius;
                         let result=native_loose_life::run(life,stream.index(),&stream.cache,self.scene_epoch,physical,&life_physics,&bodies,actual,motion,bridge,
                             parking.live.as_deref_mut(),self.shared_bikes.as_deref_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
-                            |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
+                            |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original,
+                            native_tram_service::blockage::Check {
+                                owner: self.tram_service.owner.as_ref(),
+                                dispatch: &mut self.tram_service.obstruction,
+                                now: self.progress.clock.t,
+                                receipt: &mut dispatch_receipt,
+                            })
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
                         if let Some(proof)=result{original_retirement=Some(proof);return Ok(false);}
                     }
@@ -6368,6 +6461,9 @@ impl App {
                 };
                 bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,Some(&mut refill),&mut retired,&mut pavement)
             }else{bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,None,&mut retired,&mut pavement)}.map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
+            if let Some(receipt) = dispatch_receipt && let Some(owner) = self.tram_service.owner.as_mut() {
+                receipt.apply(owner);
+            }
             let original_boundary=original_retirement.is_some();
             if let Some((proof,removal))=original_retirement{
                 match bodies.base.source_original_retirement_current(u64::from(self.scene_epoch),&proof){
@@ -6418,12 +6514,13 @@ impl App {
     // Source only enables automatic captures after the ordinary start
     // screen. A --go session may still make explicit manual saves.
     fn autosave_enabled(&self) -> bool {
-        self.saves.enabled() && !self.options.go
+        self.saves.enabled() && !self.options.go && !self.line9_session()
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         self.request_save_for_menu(slot, None)
     }
     fn request_save_for_menu(&mut self, slot: Option<String>, menu: Option<native_live_new_game::Stamp>) -> Result<()> {
+        anyhow::ensure!(!self.line9_session(), "standalone tram session preserves the original profile");
         anyhow::ensure!(!self.player_air.active(),"Get out of the helicopter before saving");
         anyhow::ensure!(!self.player_air.pending(),"aircraft Source phase is preparing");
         anyhow::ensure!(!self.profile_frame_pending(),"city Source phase is preparing");
@@ -6519,6 +6616,12 @@ impl App {
     // current Source credit waits for support, then run normal validation
     // and capture exactly once at the first complete frame in this scene.
     fn manual_save_key(&mut self) {
+        if self.line9_session() {
+            self.saves.message=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
+                "SLUŽBA SE NEUKLÁDÁ"
+            }else{"DUTY SAVING IS OFF"}.into();
+            return;
+        }
         if !self.options.scripted && self.saves.enabled() && !self.saves.busy()
             && (self.retained_r2_frame() || self.metro_trip.arrival.is_some()) && !self.fixed_frame_held()
             && self.options.rapier_r1
@@ -6975,6 +7078,8 @@ impl App {
         let Some(window) = &self.window else {
             return;
         };
+        let size = window.inner_size();
+        let device_ratio=window.scale_factor();
         if self.scene.is_none() && self.mvp.is_none() {
             return;
         }
@@ -6982,8 +7087,7 @@ impl App {
             stream.refresh_before_renderer();
         }
         self.initializing = true;
-        let window = window.clone();
-        let show_loading = self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
+        let show_loading = !self.options.headless && self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
         if show_loading { self.loading_rows(Some(sop_app::load_progress::Stage::Graphics)); }
         let scene = self.scene.clone();
         let mvp = self.mvp.clone();
@@ -7215,8 +7319,6 @@ impl App {
         let dlss_nr = self.options.dlss_nr;
         #[cfg(all(windows,feature="nr-direct"))]
         let nr_settings = self.settings_panel.neural();
-        let size = window.inner_size();
-        let device_ratio=window.scale_factor();
         let target_inputs=(||->Result<_>{
             let render_samples=if source_atmosphere{sop_render::antialiasing::Choice::from_source(self.graphics_settings.inputs().samples)?.physical_samples()}else{1};
             let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?.with_scale(self.render_percent());
@@ -7406,9 +7508,9 @@ impl App {
                 if prepare_city {
                     renderer.prepare_city_cars(mvp.as_ref().and_then(|m|m.traffic_bodies.as_deref()).context("ordinary traffic bodies absent")?).await?;
                 }
-                if show_loading {surface.configure(&renderer.device,&config);}
-                let mut surface = native_loading::Surface::Ready(surface);
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface.as_ref().context("loading page has no window")?.configure(&renderer.device,&config);}
+                let mut surface = surface.map(native_loading::Surface::Ready);
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                 let mut sky_source = cached_sky;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
@@ -7467,7 +7569,7 @@ impl App {
                             .await?;
                         renderer.install_atmosphere(ready)?;
                         stage("gpu_city_atmosphere");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                         let mut materials = match preload {
                             Some(task) => {
                                 let result=task.await.context("local production materials worker")?;
@@ -7625,7 +7727,7 @@ impl App {
                         SourceProfile::BaseLightingNoPost
                     };
                     stage("gpu_streets");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, render_samples,
                     ).await?;
@@ -7715,7 +7817,7 @@ impl App {
                     renderer.install_native_wires(ready)?;
                 }
                 stage("gpu_effects");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface,&mut cold_poster).await?;}
+                if show_loading {surface=Some(native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface.take().context("loading surface")?,&mut cold_poster).await?);}
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -7854,12 +7956,17 @@ impl App {
                 }
                 stage("gpu_retained_actors");
                 renderer.set_profiling(profiling, repeat);
-                let surface = surface.reclaim(&mut renderer).await?;
-                if !show_loading {surface.configure(&renderer.device, &config);}
                 let info = renderer.adapter.get_info();
                 let software_graphics = native_start_screen::software_adapter(info.device_type, &info.name);
-                let surface = native_surface::Surface::new(surface,info.backend,config.present_mode,dx_wait)?;
-                stage("gpu_surface_ready");
+                let surface = if let Some(page) = surface {
+                    let raw = page.reclaim(&mut renderer).await?;
+                    if !show_loading {raw.configure(&renderer.device, &config);}
+                    stage("gpu_surface_ready");
+                    native_surface::Surface::new(raw,info.backend,config.present_mode,dx_wait)?
+                } else {
+                    stage("gpu_headless_ready");
+                    native_surface::Surface::headless()
+                };
                 let depth = if source_target.is_some() {
                     None
                 } else {
@@ -8289,7 +8396,7 @@ impl App {
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
-            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean || metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+            let packet=packet.with_all_street_chunks(all_street_chunks).with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64()).max(self.tram_service.obstruction.fade(self.progress.clock.t))})?.with_overlays(if clean || metro_joins {sop_render::source_scene::SourceOverlays::None}else{overlays}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 target,
                 OutputAttachment {
@@ -9207,6 +9314,10 @@ impl App {
         } else {
             (key, repeat)
         };
+        if self.tram_service.debrief.visible() {
+            if state == ElementState::Pressed && !repeat {self.line9_key(key);}
+            return;
+        }
         // Source start screen: the keyboard and controller panel keys reach it
         // first; nothing else (play, F1/F10/F11, pause) acts underneath.
         if self.start.screen.is_open() {
@@ -9668,7 +9779,8 @@ impl App {
         }
         let start = self.start.screen.is_open();
         let photo = self.photo.active();
-        let other_panel = start || photo || self.navigation_map.active() || self.pause_menu.is_open()
+        let other_panel = start || photo || self.tram_service.debrief.visible()
+            || self.navigation_map.active() || self.pause_menu.is_open()
             || self.settings_panel.is_open() || self.weather.borrow().open
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
@@ -9701,6 +9813,7 @@ impl App {
         let tab = frame.panel_shortcut().filter(|button| matches!(button, 4 | 5) && focused)
             .is_some_and(|button| self.step_settings_tab(button == 4, event_loop));
         let shortcut = frame.panel_shortcut().filter(|_| !tab).and_then(|button| match self.visible_panel(focused) {
+            native_pointer::Panel::Line9 if button == 3 => Some(KeyCode::KeyM),
             native_pointer::Panel::Start if button == 3 && !self.start.screen.picker_open() => Some(KeyCode::KeyL),
             native_pointer::Panel::Start => match button {
                 4 => Some(KeyCode::KeyN),
@@ -10436,7 +10549,7 @@ impl App {
         }
         let transit_view=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),250.);
         let transit_quality=self.model_quality();
-        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
+        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25),self.progress.clock.t){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
         Self::apply_camera_jitter(self.camera_jitter,self.camera.as_mut().filter(|_|shake_view));
         self.eye_error = None;
@@ -10521,7 +10634,29 @@ impl App {
             }
         }
         if self.game.view==View::Eye&&let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()){
-            match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;let pitch=self.game.orbit_pitch;let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
+            match owner.driver_frame(&world){
+                Ok(Some(frame))=>{
+                    let v=owner.ride.actual(&owner.service).expect("actual cab owner");
+                    let mut camera=self.camera.unwrap();
+                    if let Some(desk)=v.manual.as_ref().and_then(|d|d.t15.as_ref()) {
+                        sop_render::tram_service::cab::view::apply_seated(&mut camera,frame,
+                            owner.cab_zoom,self.game.orbit_yaw,self.game.orbit_pitch,desk.panel.chair.offset());
+                        if let Some((side,phase))=self.pointer.glance_for(self.scene_epoch,v.id) {
+                            side.look(&mut camera,frame,phase);
+                        }
+                    } else {
+                        let eye=frame.w_axis.truncate();
+                        camera.eye=eye.to_array();
+                        let pitch=self.game.orbit_pitch.clamp(-1.54,1.54);
+                        let h=v.parts[2].angle+self.game.orbit_yaw;
+                        camera.target=(eye+glam::dvec3(h.cos()*pitch.cos(),pitch.sin(),-h.sin()*pitch.cos())).to_array();
+                        camera.up=[0.,1.,0.];
+                    }
+                    self.camera=Some(camera);
+                }
+                Ok(None)=>{self.camera=previous_camera;return;}
+                Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}
+            }
         }
         // Source upgrades can replace a Scene ticket while an unrelated car
         // still awaits presentation support. Publish the matching bench/static
@@ -10804,6 +10939,8 @@ impl App {
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
         let weather_height = self.camera.map(|camera| self.weather_view(camera).1);
+        let at_desk=self.game.view==View::Eye && self.tram_service.driving();
+        let cab_hover=if at_desk && !self.pad.using_pad(){self.tram_hover()}else{None};
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -10821,7 +10958,9 @@ impl App {
         let district_title=if self.game.paused || self.photo.active() {None}
             else if gi_notice.is_some() {gi_notice}
             else if notice.is_some() {notice}
-            else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
+            // Keep the road and signals unobscured from the driver's seat.
+            // The street name stays on the duty card. Leave notices intact.
+            else if at_desk || self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()};
         gpu.renderer.district_title(district_title);
         gpu.renderer.first_person_avatar(self.game.view==View::Eye && !self.game.driving && !self.photo.active());
@@ -10870,12 +11009,17 @@ impl App {
             g.walker_support.level
         };
         let (x,y)=if g.driving {(g.car.x,g.car.y)}else{(g.walker.x,g.walker.y)};
-        let cut_earth=!self.metro_walk.below()&&level.is_some_and(|l|world.needs_tunnel_cut(x,y,l));
+        // A low camera can see into the tram passage from the street,
+        // before the vehicle or pedestrian has reached the tunnel floor.
+        let rail_portal = inside_view
+            && self.camera.is_some_and(|cam| world.sees_tram_portal(cam.eye));
+        let cut_earth = !self.metro_walk.below()
+            && (rail_portal || level.is_some_and(|l| world.needs_tunnel_cut(x, y, l)));
         gpu.renderer.world_view_with_ground_picture(render_detail,cut_earth,inside_view||through_deck);
         gpu.renderer.from_stairs(inside_view&&self.metro_walk.below());
         gpu.renderer.ground_depth_view(street_lens||through_deck);
         if render_life_size && !self.options.no_street_culling && !self.metro_trip.active()
-            && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
+            && !rail_portal && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
             let _phase=native_cpu_phase("street_visibility");
             gpu.renderer.prepare_street_visibility(camera,&stream.cache,self.game.paused);
         }
@@ -10897,7 +11041,11 @@ impl App {
             if let Some(frame)=&mut live {frame.stars=stars;}
             feedback.blink_dim=self.game_hud.wanted(stars,seen,self.launched.elapsed());
             // index.html hides #tally on the street and on all touch layouts.
-            if !street_foot && !self.street_touch.enabled() {
+            // A city-wide traffic tally includes crashes far from the
+            // driver's tram. Only the duty ledger scores this working.
+            let duty=self.tram_service.owner.as_ref().is_some_and(|o|
+                o.ride.vehicle.and_then(|id|o.service.actor(id)).is_some_and(|v|v.on_duty()));
+            if !street_foot && !self.street_touch.enabled() && !duty {
                 feedback.tally=[self.wrecked,self.police.arrest.as_ref().map_or(0,|a|a.busted),self.recovery.wasted];
             }
             self.live_status.gauges(if self.start.screen.is_open() { Default::default() } else { feedback });
@@ -11074,6 +11222,7 @@ impl App {
         let tram_board = self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
         let board = (page_sign.is_some() || tram_board).then_some((tram_board, self.tram_service.wait_scale));
         let mut touch_tram=false;
+        let mut platform_duty=false;
         let mut touch_bus=false;
         let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && board.is_some()) {
             self.boarding_hint.clear();
@@ -11094,6 +11243,7 @@ impl App {
                     let actor = owner.service.actor(owner.boardable(g)?)?;
                     let line = owner.service.line_for(actor);
                     touch_tram=true;
+                    platform_duty=owner.service.offers_duty(actor);
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
@@ -11129,14 +11279,21 @@ impl App {
             let illustrated = !self.start.screen.picker_open() && (self.start.screen.phase()==sop_app::start::Phase::Choosing
                 || gpu.renderer.start_poster_status().is_some_and(|s|s.quads!=0));
             let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
+            let departure=self.start.screen.departure();
             let rows = if illustrated||self.start.screen.picker_open(){self.start.screen.portrait_rows(ready)}else{self.start.screen.rows(ready)};
             let rows=self.pad_hints.rows(rows,self.pad.using_pad(),first);
             pointer_layout=if illustrated {
-                gpu.renderer.start_hud(rows,gpu.config.width,gpu.config.height,cs)
+                gpu.renderer.start_hud_with_duty(rows,gpu.config.width,gpu.config.height,cs,departure)
             }else{
                 gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height)
             };
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
+        } else if self.tram_service.debrief.visible()
+            && let Some(o)=&self.tram_service.owner && let Some(trip)=o.service.trip() {
+            let lang=self.pause_menu.status().language;
+            let sheet=self.tram_service.debrief.sheet(trip,lang);
+            let rows=self.tram_service.debrief.rows(trip,&o.service.lines()[trip.line],lang,self.pad.using_pad());
+            pointer_layout=gpu.renderer.line9_hud(rows,gpu.config.width,gpu.config.height,sheet);
         } else if modal {
             paint_modal!(gpu,pointer_layout);
         } else if self.metro_trip.active() {
@@ -11276,12 +11433,13 @@ impl App {
                 }
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
-            let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()) {
+            let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driver_mission_card()) {
                 match self.missions.as_mut().map(|m|m.rows()).transpose() {
                     Ok(rows) => rows,
                     Err(error) => { self.failure=Some(format!("tram mission card: {error}")); return; }
                 }
             } else { None };
+            let show_mission=mission.is_some();
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
@@ -11291,10 +11449,11 @@ impl App {
                 Some(RideGuide::TramDriver)
             } else {
                 Some(RideGuide::TramPassenger {
-                    takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none(),
+                    takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none()
+                        && !self.tram_service.duty_available(),
                 })
             };
-            if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
+            if let Some((rows,badges))=self.tram_service.rows(door,platform_duty,timetable,passenger_hud,self.progress.wallet.balance,mission,at_desk,cab_hover,self.progress.clock.t){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
@@ -11319,7 +11478,7 @@ impl App {
                 }
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
-                if driving && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
+                if driving && show_mission && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
                 }
             }
@@ -11951,8 +12110,8 @@ impl App {
     }
     // The SAME producers feed full replies and the existing exact compact
     // validation. No event/tick/refresh can intervene between this and fallback.
-    fn append_command_validation(&self,value:&mut serde_json::Value){
-        value["trams"] = self.tram_status();
+    fn append_command_validation(&self,value:&mut serde_json::Value,brief_tram:bool){
+        value["trams"] = self.tram_command_status(brief_tram);
         if self.options.watch_transit {
             value["waiting_view"]=serde_json::json!({"origin":self.waiting_view.platform,"approaching":self.waiting_view.target,"missing":self.waiting_view.missing});
         }
@@ -11962,14 +12121,16 @@ impl App {
         value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["fire"]=self.fire_status();
         value["settings"] = self.settings_status();
         value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
-        value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
-        value["crowd"] = self.crowd_status();
+        value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.command_status(m, brief_tram)).into();
+        value["crowd"] = if brief_tram {
+            self.tram_drive_crowd()
+        } else { self.crowd_status() };
         value["cycles"] = self.cycle_status();
         value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();value["boat"]=self.boat_status();
         value["player_vehicle"] = self.player_vehicle_status();
-        value["physics"] = self.physics_status();
+        value["physics"] = if brief_tram { self.tram_drive_physics() } else { self.physics_status() };
         value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
-        "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
+        "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|native_traffic::CommandPoses(t.poses(), brief_tram)),
         "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
         "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
         "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
@@ -11984,7 +12145,7 @@ impl App {
                 gpu.renderer.device_loss().is_lost()));
         }
         let poll_only=self.gpu.as_ref().is_some_and(|gpu|native_scripted_batch::queue_poll_only(
-            self.options.scripted,self.options.mute,self.options.test_render_hz.is_some(),
+            self.options.scripted,self.options.mute,self.options.headless||self.options.test_render_hz.is_some(),
             gpu.renderer.source_simple_queue_waiting_on_gpu(),gpu.renderer.device_loss().is_lost(),self.options.test_queue_redraw));
         self.scripted_queue_poll.record(poll_only)
     }
@@ -12005,6 +12166,9 @@ impl App {
     }
 
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        if self.options.headless && matches!(&command,Command::Capture{..}) {
+            return serde_json::json!({"error":"capture is unavailable without a display"});
+        }
         if let Some((target, count, busy)) = self.replay_boundary()
             && !matches!(&command,Command::Status|Command::Shutdown|Command::Metrics)
         {
@@ -12021,12 +12185,19 @@ impl App {
         let step_reply=matches!(&command,Command::Step{..});
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
+        let brief_tram=matches!(&command,Command::Step{brief_tram_drive:true,brief_owned_drive:false,
+            brief_product_step:false,product_foot_guard:None,..})
+            && self.options.headless && self.options.scripted && !self.options.test_replay_trace
+            && self.options.trams && self.options.rapier_r2 && self.streaming.is_some();
         let brief_product=matches!(&command,Command::Step{brief_product_step:true,count:Some(1),..})
             &&self.options.scripted&&self.options.mute&&self.options.rapier_r1&&self.options.rapier_r2&&self.streaming.is_some();
         if self.options.test_wallet_trace {
             self.progress.wallet.observe_writes();
         }
         let mut value = self.execute_command(command, event_loop);
+        if self.options.headless && value.is_object() {
+            value["headless"] = true.into();
+        }
         if self.options.test_wallet_trace && value.get("game").is_some() {
             value["wallet_sequence"] = self.progress.wallet.observe_writes().into();
         }
@@ -12038,7 +12209,17 @@ impl App {
         if value.get("drive_telemetry").is_some() { return value; }
         let outer_status_at=(step_reply&&value.get("batch").is_some_and(serde_json::Value::is_object)).then(Instant::now);
         if value.get("game").is_some() {
-            self.append_command_validation(&mut value);
+            let compact=brief_tram && native_tram_drive_reply::candidate(&value);
+            self.append_command_validation(&mut value,compact);
+            if compact {
+                if native_tram_drive_reply::clean(&value) {
+                    self.complete_tram_drive_reply(&mut value);
+                    native_scripted_wait::record_outer_status(&mut value,outer_status_at);
+                    return value;
+                }
+                // Restore all ordinary projections for the full error report.
+                self.append_command_validation(&mut value, false);
+            }
             native_scripted_wait::record_outer_status(&mut value,outer_status_at);
             if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}
             // Same Status refresh(0) and validation producers above; only the
@@ -12357,7 +12538,7 @@ impl App {
         } else if self.options.rapier_r1 && native_physics_main::clock::FixedClock::scripted(dt).is_err() {
             error=Some("R1 scripted steps require exactly1/60s".into());
         } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
-            if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),pad.is_some()) {
+            if native_scripted_batch::structured(explicit_count,count,self.options.headless||self.options.test_render_hz.is_some(),pad.is_some()) {
                 let budget=match native_scripted_batch::budget(self.options.test_step_budget_ms,self.options.scripted,self.options.mute){Ok(v)=>v,Err(error)=>return serde_json::json!({"error":error})};
                 let at = Instant::now();
                 let elapsed_before = self.game.elapsed;
@@ -12367,6 +12548,10 @@ impl App {
                 let foot_start = (self.options.test_replay_trace && count == 1 && !self.game.driving
                     && self.game.walker.flight.is_none()).then_some([self.game.walker.x,self.game.walker.y]);
                 let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
+                let mut motion_trace = (trace.is_some() && native_replay_pump::observes_scene(
+                    self.options.test_startup_publications, self.replay_epoch, self.scene_epoch,
+                ))
+                    .then(|| Vec::with_capacity(usize::from(count)));
                 let mut wallets = self.options.test_wallet_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
@@ -12416,6 +12601,9 @@ impl App {
                     if let Some(trace) = &mut trace {
                         trace.push((self.replay_controls.take(),self.random.draws(),self.random.state()));
                     }
+                    if let Some(rows) = &mut motion_trace {
+                        rows.push(self.replay_motion());
+                    }
                     if let Some(rows) = &mut wallets {
                         rows.push(self.wallet_sample(true));
                     }
@@ -12462,6 +12650,9 @@ impl App {
                 }
                 if let Some(trace) = trace {
                     result["batch"]["controls_draws_state"] = serde_json::json!(trace);
+                    if let Some(rows) = motion_trace {
+                        result["batch"]["motion_trace"] = serde_json::json!(rows);
+                    }
                     if completed == 1 && !self.game.driving && self.game.walker.flight.is_none()
                         && let Some(before) = foot_start && let Some(world) = &self.streaming
                     {
@@ -12497,9 +12688,10 @@ impl App {
     ) -> serde_json::Value {
         // A replay startup poll must observe the last real extraction. Even a
         // zero-dt refresh publishes a picture, making network latency an input.
+        let cab = self.profile_cab();
         let control_telemetry = self.options.profile_drive_telemetry
             && match &command {
-                Command::Input { input } => self.game.driving || input.aim.is_some(),
+                Command::Input { input } => self.game.driving || input.aim.is_some() || (cab.is_some() && valid_controls(input)),
                 Command::Status => self.game.driving,
                 _ => false,
             }
@@ -12800,7 +12992,7 @@ impl App {
                     if self.options.profile_population_time_ms.is_some() {
                         self.profile_axes = ((self.game.driving || control_telemetry) && self.input_focused
                             && !self.game.paused && !self.photo.active())
-                            .then(|| profiling::Axes::from_input(input, self.game.driving))
+                            .then(|| profiling::Axes::from_input(input, self.game.driving, cab))
                             .flatten().map(|axes| (Instant::now(), axes));
                     }
                     self.profiler.input("api");
@@ -13099,6 +13291,9 @@ impl App {
         }
         self.maybe_autosave();
         if control_telemetry {
+            if cab.is_some() {
+                return self.tram_profile_reply();
+            }
             let car = &self.game.car;
             let walker = &self.game.walker;
             return serde_json::json!({
@@ -13166,6 +13361,11 @@ impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
         self.observe_visibility();
+        if self.options.headless && self.window.is_none() {
+            let size = PhysicalSize::new(self.options.width, self.options.height);
+            self.window = Some(native_viewport::Viewport::Headless(size));
+            tracing::info!(?size, "headless viewport without window or swap chain");
+        }
         if self.window.is_none() {
             let fullscreen = self.options.interactive_display() && !self.options.windowed
                 && self.audio_preferences.fullscreen();
@@ -13177,7 +13377,7 @@ impl ApplicationHandler<Event> for App {
             ) {
                 Ok(window) => {
                     self.live_status.attach(&window);
-                    self.window = Some(Arc::new(window));
+                    self.window = Some(native_viewport::Viewport::Desktop(Arc::new(window)));
                 },
                 Err(e) => {
                     self.fail(event_loop, e.to_string());
@@ -14040,6 +14240,30 @@ impl ApplicationHandler<Event> for App {
         self.latch_scripted_product_error();
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.handle_view_event(event_loop, event);
+    }
+
+    fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
+        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
+    }
+    fn exiting(&mut self,_:&ActiveEventLoop){
+        self.statistics.collect(&mut self.progress.wallet);
+        self.statistics.milestone(native_statistics::Milestone::Left);
+        self.statistics.finish(&self.runtime);
+        // A rejected final write returns to the same live city.
+        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
+        if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
+        self.release_look();
+    }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.wait_for_work(event_loop);
+    }
+}
+
+impl App {
+    // All admission, streaming, fixed-step and publication work stays
+    // here. Only the desktop continues into extraction for presentation.
+    fn handle_view_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         self.latch_scripted_product_error();
         if let WindowEvent::KeyboardInput { event, is_synthetic, .. } = &event
             && !self.desktop.keyboard_event(
@@ -14281,7 +14505,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some((sent, axes)) = self.profile_axes
                     && (!self.input_focused || self.game.paused || self.photo.active()
                         || self.visibility.hidden() || sent.elapsed() >= Duration::from_millis(750)
-                        || !axes.apply(&mut self.input, self.game.driving))
+                        || !axes.apply(self.game.driving, self.profile_cab(), &mut self.input))
                 {
                     self.profile_axes = None;
                 }
@@ -14340,7 +14564,7 @@ impl ApplicationHandler<Event> for App {
                         self.profiler.input("benchmark");
                     }
                     if let Some(size) = resize
-                        && let Some(w) = &self.window
+                        && let Some(w) = self.window.as_ref().and_then(|v| v.window())
                     {
                         let _ = w.request_inner_size(PhysicalSize::new(size[0], size[1]));
                     }
@@ -14539,6 +14763,15 @@ impl ApplicationHandler<Event> for App {
                             .and_then(|p| p.person_floor)
                             .map(|(_, point)| Ok(Some(native_crowd::support_bounds(point))))
                     );
+                    // A rail actor selected by R2 may be next to a retained
+                    // car or prop well outside the driver's view. Its three
+                    // bogie pairs need CPU terrain even when optional city
+                    // predictions are suspended by this very same wait.
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_regions = consumer_regions.chain(
+                        self.tram_service.owner.iter().flat_map(|o|o.physics_support())
+                            .map(|bounds| Ok(Some(bounds)))
+                    );
                     // A car search extends 52m on each side. The ordinary
                     // passenger target only requests 24m and is speculative.
                     let consumer_regions=consumer_regions.chain(self.missions.iter()
@@ -14547,7 +14780,9 @@ impl ApplicationHandler<Event> for App {
                     if let Some(point)=self.car_areas.take_place_query() {
                         stream.request_country_place(u64::from(self.scene_epoch),point);
                     }
-                    if self.options.test_startup_publications.is_some() || self.replay_epoch==Some(self.scene_epoch) {
+                    if native_replay_pump::observes_scene(
+                        self.options.test_startup_publications, self.replay_epoch, self.scene_epoch,
+                    ) {
                         stream.replay_demand();
                     }
                     let covered = stream.covered_pose_hints(
@@ -14561,6 +14796,7 @@ impl ApplicationHandler<Event> for App {
                             overhead_load,
                             precipitation_origin,
                             photo_target,
+                            waiting_patrol:self.city_traffic.as_ref().and_then(|t|t.waiting_patrol()),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
@@ -14656,6 +14892,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some(m)=&mut measure {m.installed();}
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
+                self.line9_frame();
                 if let Err(e) = self.apply_launch_situation() {
                     self.fail(event_loop, format!("launch situation: {e:#}"));
                     return;
@@ -14720,8 +14957,17 @@ impl ApplicationHandler<Event> for App {
                     self.poll_radio_media();
                 }
                 sample.audio_ms = elapsed(audio_clock);
+                if self.options.headless {
+                    // refresh() can enqueue support/pose uploads needed by
+                    // the next fixed step. Submit them even without a render
+                    // pass and keep the ordinary completion/retirement path.
+                    if let Some(gpu) = &self.gpu {
+                        gpu.renderer.queue.submit([]);
+                    }
+                    return;
+                }
                 let paint_clock = self.profiler.clock();
-                let Some(window) = self.window.clone() else {
+                let Some(window) = self.window.as_ref().and_then(|v| v.window()).cloned() else {
                     return;
                 };
                 let size = window.inner_size();
@@ -14911,7 +15157,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()).max(self.tram_service.obstruction.fade(self.progress.clock.t)))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(if metro_joins {sop_render::source_scene::SourceOverlays::None} else {self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -15188,19 +15434,21 @@ impl ApplicationHandler<Event> for App {
             _ => {}
         }
     }
-    fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
-        if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
+    fn frame_ready_for_input(&self) -> bool {
+        native_scripted_batch::presentation_settled(
+            self.started.is_some(),
+            self.initializing || self.menu_loading || self.startup_pending()
+                // A retained real fixed credit still needs required
+                // preparation even after the menu/Cache gates clear.
+                || self.city_step_held()
+                // The resident page can still be drawable while its
+                // mandatory successor needs actual per-frame uploads.
+                || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),
+            self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
+        )
     }
-    fn exiting(&mut self,_:&ActiveEventLoop){
-        self.statistics.collect(&mut self.progress.wallet);
-        self.statistics.milestone(native_statistics::Milestone::Left);
-        self.statistics.finish(&self.runtime);
-        // A rejected final write returns to the same live city.
-        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
-        if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
-        self.release_look();
-    }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+
+    fn wait_for_work(&mut self, event_loop: &ActiveEventLoop) {
         let _wait = native_cpu_phase("event_poll");
         #[cfg(windows)]
         self.uia_settings(event_loop);
@@ -15241,20 +15489,20 @@ impl ApplicationHandler<Event> for App {
             let elapsed = start.elapsed().as_millis();
             match self.smoke_step {
                 0 if elapsed > 500 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         let _ = w.request_inner_size(PhysicalSize::new(960, 540));
                     }
                     self.smoke_step = 1;
                 }
                 1 if elapsed > 1000 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         w.set_minimized(true);
                     }
                     self.smoke_step = 2;
                     tracing::info!("smoke: minimized");
                 }
                 2 if elapsed > 1500 => {
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.as_ref().and_then(|v| v.window()) {
                         w.set_minimized(false);
                     }
                     self.smoke_step = 3;
@@ -15284,8 +15532,12 @@ impl ApplicationHandler<Event> for App {
                     && self.window.as_ref().is_some_and(|w| w.is_minimized()!=Some(true)
                         && w.inner_size().width>0 && w.inner_size().height>0) => {},
                 Ok(false) => {
-                    let delay = if self.options.scripted { 8 } else { 1 };
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
+                    if self.options.headless {
+                        event_loop.set_control_flow(ControlFlow::Poll);
+                    } else {
+                        let delay = if self.options.scripted { 8 } else { 1 };
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
+                    }
                     if self.source_queue_needs_redraw() && let Some(window) = &self.window {
                         window.request_redraw();
                     }
@@ -15313,7 +15565,7 @@ impl ApplicationHandler<Event> for App {
             && (self.startup_pending() || (self.frames == 0 && self.options.stream
                 && (!self.physics.ready() || self.streaming.as_ref().is_some_and(|s|
                     !s.can_tick_with_options(&self.game, self.play_options())))))
-            && let Some(id) = self.window.as_ref().map(|w| w.id())
+            && let Some(id) = self.window.as_ref().and_then(|v| v.window()).map(|w| w.id())
         {
             let interval = Duration::from_millis(32);
             if self.last_frame.elapsed() >= interval {
@@ -15348,22 +15600,30 @@ impl ApplicationHandler<Event> for App {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
                 return;
             }
+            if self.options.headless {
+                // In scripted mode this services actual worker completions
+                // and the menu without ever advancing the fixed clock.
+                self.handle_view_event(event_loop, WindowEvent::RedrawRequested);
+                if self.failure.is_some() {
+                    event_loop.exit();
+                    return;
+                }
+                // A TCP command or worker event wakes a settled viewport.
+                // A buffered command has already sent its wake. Service it
+                // after this publication without waiting for another event.
+                let waiting = self.replay_pump.idle() && match self.replay_boundary() {
+                    Some((target, n, _)) => n == target,
+                    None => self.frame_ready_for_input(),
+                };
+                event_loop.set_control_flow(if waiting { ControlFlow::Wait } else { ControlFlow::Poll });
+                return;
+            }
             if let Some(hz) = self.options.test_render_hz {
                 // Optional detail work must not turn a scripted presentation
                 // limit into FIFO rendering. Actual required pages/lifecycle
                 // retain the fast pump; explicit preparation redraws and the
                 // Source simple Queue ACK poll above remain independent.
-                let settled = native_scripted_batch::presentation_settled(
-                    self.started.is_some(),
-                    self.initializing || self.menu_loading || self.startup_pending()
-                        // A retained real fixed credit still needs required
-                        // preparation even after the menu/Cache gates clear.
-                        || self.city_step_held()
-                        // The resident page can still be drawable while its
-                        // mandatory successor needs actual per-frame uploads.
-                        || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),
-                    self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
-                );
+                let settled = self.frame_ready_for_input();
                 if settled {
                     let period = Duration::from_secs_f64(1. / hz);
                     let due = self.last_redraw.map_or(Instant::now(), |at| at + period);
@@ -15440,6 +15700,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
     );
     options.validate_resume()?;
+    anyhow::ensure!(!options.headless || (options.frames == 0 && options.present == "fifo"
+        && options.width > 0 && options.height > 0 && options.diagnostics != "gpu"),
+        "--headless requires a nonzero viewport, default present mode and no frame/GPU capture");
     native_scripted_batch::budget(options.test_step_budget_ms,options.scripted,options.mute).map_err(anyhow::Error::msg)?;
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(

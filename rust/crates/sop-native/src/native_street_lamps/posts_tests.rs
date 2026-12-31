@@ -166,8 +166,16 @@ fn evropska_lamp_mask_without_a_finite_sample_is_not_a_pending_street() {
     let owners = state.sync_owners(Some(std::iter::once(&world))).unwrap();
     state.prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.).unwrap();
     let placed = state.placed.iter().find(|p| p.row.id == row.id).unwrap();
+    let bounds = [x - 0.2, y - 0.2, x + 0.2, y + 0.2];
+    let outside = state.post_offers(
+        &loaded, &env, 0, |visit| visit(bounds, deck, &|_| false), &[]
+    ).unwrap();
+    assert!(outside.is_empty());
+    assert!(state.post_offers(
+        &loaded, &env, 0, |visit| visit(bounds, deck, &|_| true), &[]
+    ).is_err());
     let offers = state.post_offers(
-        &loaded, &env, 32, |visit| visit([x - 0.2, y - 0.2, x + 0.2, y + 0.2], deck), &[]
+        &loaded, &env, 32, |visit| visit(bounds, deck, &|_| true), &[]
     ).unwrap();
     assert_eq!(offers.len(), 1);
     assert_eq!(offers[0].ground(), terrain);
@@ -236,7 +244,7 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
                         row.point[0] + 0.2,
                         row.point[1] + 0.2,
                     ],
-                    sample.z,
+                    sample.z, &|_| true,
                 )
             },
             &[],
@@ -257,7 +265,7 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
                         row.point[0] + 0.2,
                         row.point[1] + 0.2,
                     ],
-                    sample.z,
+                    sample.z, &|_| true,
                 )
             },
             &offers,

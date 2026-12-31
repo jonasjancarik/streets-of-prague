@@ -209,26 +209,54 @@ impl Models<'_> {
             && self.origin == index.origin
     }
 }
+// A standing tree's slot can outlive several versions of its render page.
+// Resolve the small, embedded garden recipe from the same placed-site manifest
+// used by site_grades, before the GLB and collision geometry are resident.
+#[derive(Default)]
+pub(crate) struct GardenPlan(Vec<(&'static str, &'static Garden)>);
+
 impl crate::landmarks::Outcome {
-    fn gardens(&self) -> impl Iterator<Item = (&'static str, &'static Garden)> + '_ {
-        self.sites().filter_map(|s| {
-            let m = model(&s.model.name)?;
-            if m.name != "libensky-zamek" && s.tile != s.home {
-                return None;
-            }
-            Some((m.name, m.garden.as_ref()?))
-        })
-    }
-    pub(crate) fn landscape(
+    pub(crate) fn garden_plan(
         &self,
         index: &crate::MapIndex,
-        tile: &mut crate::TileMetadata,
-    ) -> anyhow::Result<usize> {
+        sources: Option<&crate::tile_sources::TileSources>,
+        tile: &crate::TileMetadata,
+    ) -> anyhow::Result<GardenPlan> {
+        let mut plan = GardenPlan::default();
         if !MODELS.matches(index) {
-            return Ok(0);
+            return Ok(plan);
         }
+        let id = crate::streaming::TileId(tile.i, tile.j);
+        let mut include = |name: &str, home| {
+            if (home || name == "libensky-zamek")
+                && let Some(m) = model(name)
+                && let Some(garden) = &m.garden
+            {
+                plan.0.push((m.name, garden));
+            }
+        };
+        if let Some(sources) = sources.filter(|s| s.known()) {
+            for s in sources.landmark_entries(id)?.filter(|s| s.placed && s.applies(tile)) {
+                if let Some(home) = s.home {
+                    include(&s.name, home == id);
+                }
+            }
+        } else {
+            for s in self.sites() {
+                include(&s.model.name, s.tile == s.home);
+            }
+        }
+        Ok(plan)
+    }
+}
+
+impl GardenPlan {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.0.capacity() * size_of::<(&str, &Garden)>()
+    }
+    pub(crate) fn landscape(&self, tile: &mut crate::TileMetadata) -> anyhow::Result<usize> {
         let mut added = 0;
-        for (name, g) in self.gardens() {
+        for &(name, g) in &self.0 {
             let before = crate::sound_surface::effective_areas::areas_bytes(&tile.areas)?;
             for (k, v) in &g.areas {
                 tile.areas
@@ -253,17 +281,13 @@ impl crate::landmarks::Outcome {
         }
         Ok(added)
     }
-    pub(crate) fn planting(
+    pub(crate) fn plant(
         &self,
-        index: &crate::MapIndex,
         bounds: [f64; 4],
         trees: &mut Vec<Vec<f64>>,
         shrubs: &mut Vec<[f64; 2]>,
     ) {
-        if !MODELS.matches(index) {
-            return;
-        }
-        for (name, g) in self.gardens() {
+        for &(name, g) in &self.0 {
             let [w, s, e, n] = bounds;
             if name != "rangherka" {
                 let bed = &g.areas["no_trees"][0];

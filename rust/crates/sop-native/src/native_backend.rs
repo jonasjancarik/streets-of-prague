@@ -3,7 +3,7 @@ use super::{App, Event, EventLoopProxy, PhysicalSize, Profile, Renderer};
 use anyhow::{Context, Result};
 use wgpu::{Backends, Instance, Surface, SurfaceConfiguration};
 
-type Candidate = (Instance, Surface<'static>);
+type Candidate = (Instance, Option<Surface<'static>>);
 pub type Reply = tokio::sync::oneshot::Sender<Result<Candidate>>;
 
 pub fn plan(request: &str, windows: bool) -> (Option<Backends>, bool) {
@@ -22,7 +22,12 @@ impl App {
         backend: Option<Backends>,
         dx_wait: bool,
     ) -> Result<Candidate> {
-        let window = self.window.clone().context("window unavailable")?;
+        let window = self
+            .window
+            .as_ref()
+            .context("viewport unavailable")?
+            .window()
+            .cloned();
         let mut descriptor =
             wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone()));
         descriptor.flags = sop_render::native_device_flags(self.options.debug_shaders);
@@ -34,8 +39,9 @@ impl App {
                 wgpu::Dx12UseFrameLatencyWaitableObject::None;
         }
         let instance = Instance::new(descriptor);
-        let surface = instance
-            .create_surface(window)
+        let surface = window
+            .map(|w| instance.create_surface(w))
+            .transpose()
             .context("create window surface")?;
         Ok((instance, surface))
     }
@@ -52,7 +58,11 @@ pub struct Setup {
     pub dlss_nr: bool,
 }
 
-type Ready = (Box<Renderer>, Surface<'static>, SurfaceConfiguration);
+type Ready = (
+    Box<Renderer>,
+    Option<Surface<'static>>,
+    SurfaceConfiguration,
+);
 
 impl Setup {
     pub async fn open(
@@ -75,9 +85,11 @@ impl Setup {
             .send_event(Event::Dx12Surface(generation, self.dx_wait, reply))
             .map_err(|_| anyhow::anyhow!("event loop closed during GPU setup"))?;
         let candidate = receive.await.context("GPU setup cancelled")?;
-        Box::pin(self.try_open(candidate, mesh)).await.with_context(|| {
-            format!("Vulkan initialization failed ({error:#}), DX12 fallback failed")
-        })
+        Box::pin(self.try_open(candidate, mesh))
+            .await
+            .with_context(|| {
+                format!("Vulkan initialization failed ({error:#}), DX12 fallback failed")
+            })
     }
 
     async fn try_open(
@@ -89,14 +101,14 @@ impl Setup {
         #[cfg(windows)]
         let renderer = Renderer::new_with_nr_device(
             &instance,
-            Some(&surface),
+            surface.as_ref(),
             mesh,
             self.profile,
             self.dlss_nr,
         )
         .await?;
         #[cfg(not(windows))]
-        let renderer = Renderer::new(&instance, Some(&surface), mesh, self.profile).await?;
+        let renderer = Renderer::new(&instance, surface.as_ref(), mesh, self.profile).await?;
         let Self {
             size,
             immediate,
@@ -104,13 +116,18 @@ impl Setup {
             source_lighting,
             ..
         } = *self;
-        let mut config = surface
-            .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
-            .context("surface capabilities")?;
+        let mut config = match surface.as_ref() {
+            Some(w) => w
+                .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
+                .context("surface capabilities")?,
+            None => super::native_viewport::surface_config(size, renderer.format),
+        };
         config.format = renderer.format;
         if immediate {
             anyhow::ensure!(
                 surface
+                    .as_ref()
+                    .context("immediate mode requires a window")?
                     .get_capabilities(&renderer.adapter)
                     .present_modes
                     .contains(&wgpu::PresentMode::Immediate),
@@ -120,6 +137,8 @@ impl Setup {
         if mailbox {
             anyhow::ensure!(
                 surface
+                    .as_ref()
+                    .context("mailbox mode requires a window")?
                     .get_capabilities(&renderer.adapter)
                     .present_modes
                     .contains(&wgpu::PresentMode::Mailbox),

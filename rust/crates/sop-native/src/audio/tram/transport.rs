@@ -193,6 +193,8 @@ pub(super) struct Shared {
     pub clack: Arc<[f32]>,
     pub state: AtomicU32,
     pub wake: AtomicU64,
+    pub desk: AtomicU32,
+    pub key: AtomicU32,
     pub outstanding: AtomicUsize,
     pub retired: AtomicU64,
     full: AtomicU64,
@@ -337,6 +339,8 @@ impl Control {
             clack,
             state: AtomicU32::new(0),
             wake: AtomicU64::new(0),
+            desk: AtomicU32::new(0),
+            key: AtomicU32::new(0),
             outstanding: AtomicUsize::new(0),
             retired: AtomicU64::new(0),
             full: AtomicU64::new(0),
@@ -405,11 +409,28 @@ impl Control {
     pub fn set_state(&self, gate: Gate) {
         let state = u32::from(gate.running) | (u32::from(gate.on) << 1);
         let old = self.shared.state.swap(state, Ordering::AcqRel);
+        if state & (RUN | ON) != (RUN | ON) && old != state {
+            self.desk(None);
+        }
         if old & RUN == 0 && state & RUN != 0 {
             self.shared.wake.fetch_add(1, Ordering::Release);
         }
     }
-    pub fn begin_epoch(&mut self, _epoch: u64) {}
+    pub fn begin_epoch(&mut self, _epoch: u64) {
+        self.desk(None);
+    }
+    pub fn desk(&self, frame: Option<super::cab::Frame>) {
+        let word = frame.map_or(0, super::cab::Frame::bits);
+        if word == 0 {
+            self.shared.key.store(0, Ordering::Release);
+        }
+        self.shared.desk.store(word, Ordering::Release);
+    }
+    pub fn key(&self, key: super::cab::Key) {
+        if self.shared.state.load(Ordering::Acquire) & (RUN | ON) == (RUN | ON) {
+            self.shared.key.store(key as u32, Ordering::Release);
+        }
+    }
     pub fn submit(
         &mut self,
         frame: Frame<'_>,

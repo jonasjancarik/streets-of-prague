@@ -1,4 +1,169 @@
 use super::*;
+
+#[test]
+fn collection_truck_uses_a_straight_exit_only_for_a_tight_turn() {
+    let edge = |u: i32, v: i32, end: [f64; 2], width: f64, hw: &str| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{u}>{v}"), "u":u.to_string(), "v":v.to_string(),
+            "name": if v == 5 { "Side" } else { "Main" },
+            "hw":hw, "lanes":1, "oneway":true, "width":width,
+            "pts":[[u * 30, 0], end]
+        })).unwrap()
+    };
+    let right = [120., -8.];
+    let back = [112., -5.7]; // Táboritská at the end of the divided road
+    for (end, width, oneway, exit, expected) in [
+        (back, 10., true, Some("residential"), "4>6"),
+        (back, 10., true, None, "4>5"),
+        (right, 3.75, true, Some("residential"), "4>6"),
+        (right, 6., true, Some("residential"), "4>5"),
+        (right, 3.75, true, Some("busway"), "4>5"),
+        (right, 3.75, true, None, "4>5"),
+        // A narrow two-way street can have just a single traffic
+        // lane between the kerbs, as at Malostranské nábřeží.
+        (right, 3.75, false, Some("residential"), "4>6"),
+        (right, 6., false, Some("residential"), "4>5"),
+        (right, 3.75, false, None, "4>5"),
+        // A long block does not make the entrance wider. With a
+        // shallower turn the original draw remains feasible.
+        ([120., -100.], 3.75, true, Some("residential"), "4>6"),
+        ([120., -100.], 4.5, true, Some("residential"), "4>5"),
+        ([180., -80.], 3.75, true, Some("residential"), "4>5"),
+        ([120., -100.], 3.75, true, Some("busway"), "4>5"),
+        ([120., -100.], 3.75, true, None, "4>5"),
+    ] {
+        let mut roads: Vec<_> = (0..4).map(|i| {
+            edge(i, i + 1, [((i + 1) * 30) as f64, 0.], 5., "residential")
+        }).collect();
+        let mut turn = edge(4, 5, end, width, "residential");
+        turn.oneway = oneway;
+        roads.push(turn);
+        if let Some(hw) = exit {
+            roads.push(edge(4, 6, [150., 0.], 5., hw));
+        }
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(roads).unwrap();
+        // Exercise both initial choice and extending a round already in motion.
+        for start in [0, 3] {
+            let mut draws = 0;
+            let mut draw = || { draws += 1; 0.1 };
+            let mut route = refuse::new_route(&graph, graph.edges()[start].clone(), 0., &mut draw).unwrap();
+            refuse::advance(&mut route, &graph, 1_000., &mut draw).unwrap();
+            assert_eq!(route.head().raw().id, expected);
+            assert_eq!(draws, 4 - start);
+        }
+    }
+}
+
+#[test]
+fn short_offset_connector_keeps_only_usable_local_alternatives() {
+    // At Opletalova the approach between the two junction nodes is only
+    // 1.24 m. The trimmed right turn points behind both road tangents.
+    let road = |a: i32, b: i32, hw: &str, from: [f64; 2], to: [f64; 2]| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+            "hw":hw, "lanes":1, "oneway":true, "width":6., "pts":[from,to]
+        })).unwrap()
+    };
+    for (alternative, selected) in [(None, "1>2"), (Some("busway"), "1>2"), (Some("residential"), "1>3")] {
+        let mut edges = vec![
+            road(0, 1, "tertiary", [-2217.82, 2953.94], [-2218.39, 2952.84]),
+            road(1, 2, "residential", [-2212.82, 2956.11], [-2242.97, 2955.27]),
+        ];
+        if let Some(hw) = alternative {
+            edges.push(road(1, 3, hw, [-2210.37, 2946.69], [-2235.52, 2923.71]));
+        }
+        let mut g = DriveGraph::default();
+        let tile = g.add_batch(edges).unwrap();
+        let head = &tile.edges()[0];
+        assert!(crate::network::folds_back(head, &tile.edges()[1]));
+        let next = |lean| g.next_edge(head, 0.01, false, lean).unwrap().unwrap();
+        assert_eq!(next(false).raw().id, "1>2");
+        assert_eq!(next(true).raw().id, selected);
+        let route = refuse::new_route(&g, head.clone(), 0., &mut || 0.01).unwrap();
+        assert_eq!(route.legs()[2].edge().unwrap().raw().id, selected);
+    }
+}
+
+#[test]
+fn collection_round_checks_the_shared_return_lane_when_extending() {
+    struct Track;
+    impl crate::play::Ground for Track {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn crossing_rail(&self, x: f64, _: f64, _: i32, along: [f64; 2]) -> bool {
+            x > 140. && along[1].abs() > 0.9
+        }
+    }
+
+    let edge = |u: i32, v: i32, end: [i32; 2], hw: &str| {
+        serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+            "id":format!("{u}>{v}"), "u":u.to_string(), "v":v.to_string(),
+            "hw":hw, "lanes":2, "width":8., "pts":[[u * 30, 0], end]
+        })).unwrap()
+    };
+    for exit in [None, Some("busway"), Some("residential")] {
+        let mut roads: Vec<_> = (0..5).map(|i| {
+            edge(i, i + 1, [(i + 1) * 30, 0], "residential")
+        }).collect();
+        roads.push(edge(5, 4, [120, 0], "residential"));
+        if let Some(hw) = exit {
+            roads.push(edge(4, 6, [150, 30], hw));
+        }
+        let mut graph = DriveGraph::default();
+        let streets = graph.add_batch(roads).unwrap();
+        for shared in [false, true] {
+            if shared { streets.record_shared_lanes(&Track); }
+            for start in [0, 3] {
+                let mut draw = || 0.1;
+                let mut route = refuse::new_route(&graph, graph.edges()[start].clone(), 0., &mut draw).unwrap();
+                // From edge 0 the fork lies beyond the initial four edges.
+                if start == 0 { refuse::advance(&mut route, &graph, 36., &mut draw).unwrap(); }
+                let exit_leg = route.legs().iter().filter_map(|l| l.edge())
+                    .find(|e| e.raw().u == "4").unwrap();
+                let divert = shared && exit == Some("residential");
+                assert_eq!(exit_leg.raw().id, if divert { "4>6" } else { "4>5" });
+            }
+        }
+    }
+}
+
+#[test]
+fn jana_zelivskeho_collection_round_leaves_the_reserved_tracks_to_buses() {
+    // At Jeseniova the northbound collection truck and the southbound
+    // 133 met on the adjacent reserved tracks. Use the actual fork.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../public/data/praha_now/tiles/70_64.json");
+    let tile: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let streets: Vec<RawStreetEdge> = serde_json::from_value(tile["drive"].clone()).unwrap();
+    let approach = "10567878472>11267251944>0";
+    let lanes = ["11267251944>10567878473>0", "11267251944>4142343071>0"];
+    for parallel in [false, true] {
+        let mut g = DriveGraph::default();
+        let _batch = g.add_batch(streets.iter().filter(|e| {
+            e.id == approach || e.id == lanes[1] || parallel && e.id == lanes[0]
+        }).cloned().collect()).unwrap();
+        let edge = |id: &str| g.edges().iter().find(|e| e.raw().id == id).unwrap();
+        let busway = edge(lanes[1]);
+        assert!(busway.path().length() > 100.);
+        let at = crate::network::project(busway.path(), 242.73, 3188.56, 0., busway.path().length());
+        assert!(at.d < 0.3);
+        assert!(!crate::refuse::street(&busway.raw().hw, false, false));
+        if !parallel {
+            let bus = g.next_edge(edge(approach), 0.99, true, true).unwrap().unwrap();
+            assert_eq!(bus.raw().id, lanes[1]);
+        }
+        for sample in [0., 0.25, 0.99] {
+            let mut draws = 0;
+            let mut draw = || { draws += 1; sample };
+            let mut route = refuse::new_route(&g, edge(approach).clone(), 0., &mut draw).unwrap();
+            refuse::advance(&mut route, &g, 300., &mut draw).unwrap();
+            assert_eq!(route.head().raw().id, if parallel { lanes[0] } else { approach });
+            assert_eq!(draws, 1);
+        }
+    }
+}
+
 fn actual() -> (DriveGraph, DriveBatch, CityIds, Traffic, RefuseCart) {
     let f: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();

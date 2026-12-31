@@ -1,4 +1,5 @@
 //! Short resident-graph trips for ambient pedestrians. No route holds tile ownership.
+mod kerb;
 use super::*;
 type Point = [f64; 2];
 fn dist(a: Point, b: Point) -> f64 {
@@ -6,6 +7,13 @@ fn dist(a: Point, b: Point) -> f64 {
 }
 fn mix(a: Point, b: Point, t: f64) -> Point {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+// The whole walk to a refuge has to fit beside the queue. Someone
+// already inside the personal space of a neighbour can still move away.
+fn encroaches(a: Point, end: Point, neighbour: Point) -> bool {
+    let (x, y) = (end[0] - a[0], end[1] - a[1]);
+    let along = (neighbour[0] - a[0]) * x + (neighbour[1] - a[1]) * y;
+    along > 0. && dist(neighbour, mix(a, end, (along / (x * x + y * y)).min(1.))) < 0.6
 }
 fn ground(e: &WalkEdge) -> bool {
     !e.raw().bridge && !e.raw().tunnel && e.raw().level.unwrap_or(0) == 0
@@ -20,7 +28,12 @@ pub(super) struct Journey {
     retry: f64,
     pub(super) gate: f64,
     traffic: f64,
+    pub(super) wait: kerb::Wait,
     leg: Option<Leg>,
+    /// Remaining avoidance updates to keep a two-way footway lane.
+    pub(super) passing: u8,
+    /// Direction of an unfinished side step between two stationary trams.
+    pub(super) rail_exit: [i8;2],
 }
 impl Journey {
     pub(super) fn crossing(&self) -> bool { self.leg.is_some_and(|leg| leg.crossing) }
@@ -484,6 +497,33 @@ impl Crowd {
         Some(leg)
     }
 
+    fn local_crowding(&self, q: &Queries<'_>, p: &Person, a: Point, next: Point) -> Option<bool> {
+        // One walking step or a kerb retreat of at most 4.5 m.
+        // The middle cell and its neighbours cover 2.25 + 0.6 m.
+        let mid = mix(a, next, 0.5);
+        let mut busy = false;
+        for i in -1..=1 {
+            for j in -1..=1 {
+                let mut n = self.heads[bucket_cell(
+                    (mid[0] / 3.).floor() as i32 + i,
+                    (mid[1] / 3.).floor() as i32 + j,
+                )];
+                while n >= 0 {
+                    if !q.charge() {
+                        return None;
+                    }
+                    let o = &self.people[n as usize].data;
+                    n = self.links[n as usize];
+                    let pos = [o.x, o.y];
+                    if o.serial != p.serial && encroaches(a, next, pos) {
+                        busy = true
+                    }
+                }
+            }
+        }
+        Some(busy)
+    }
+
     fn advance_leg(&mut self, q: &Queries<'_>, p: &mut Person, mut leg: Leg, dt: f64) -> bool {
         p.journey.leg = None;
         let Ok(idx) = self
@@ -500,29 +540,7 @@ impl Crowd {
         if q.blocked(next[0], next[1], 0.) {
             return false;
         }
-        let mut busy = false;
-        for i in -1..=1 {
-            for j in -1..=1 {
-                let mut n = self.heads[bucket_cell(
-                    (next[0] / 3.).floor() as i32 + i,
-                    (next[1] / 3.).floor() as i32 + j,
-                )];
-                while n >= 0 {
-                    if !q.charge() {
-                        return false;
-                    }
-                    let o = &self.people[n as usize].data;
-                    n = self.links[n as usize];
-                    let pos = [o.x, o.y];
-                    if o.serial != p.serial
-                        && dist(next, pos) < 0.6
-                        && dist(a, pos) > dist(next, pos)
-                    {
-                        busy = true
-                    }
-                }
-            }
-        }
+        let Some(busy) = self.local_crowding(q, p, a, next) else { return false };
         // A vehicle can arrive during the walk to the kerb. Recheck there,
         // before committing the first step onto the road.
         let entering = leg.crossing

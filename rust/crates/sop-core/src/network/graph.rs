@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
 };
 #[derive(Clone, Copy, Debug)]
@@ -250,12 +250,19 @@ pub struct DriveEdge {
     speed: f64,
     n: EdgeSerial,
     refs: AtomicU32,
+    starts_on_rails: AtomicBool,
     twin: AtomicU64,
     twin_ref: Mutex<Weak<DriveEdge>>,
     owner: Arc<()>,
     _lease: Lease,
 }
 impl DriveEdge {
+    // A busway can share the tram reservation even when the map draws
+    // separate lanes for general traffic right beside it.
+    pub(crate) fn allows_ordinary(&self, bus: bool) -> bool {
+        bus || self.raw.hw != "busway"
+    }
+
     fn set_twin(&self, edge: Option<&Arc<Self>>) {
         self.twin.store(edge.map_or(0, |e| e.n.0), Relaxed);
         *self.twin_ref.lock().expect("graph twin mutation") =
@@ -270,6 +277,11 @@ impl DriveEdge {
     pub fn middle(&self)->f64{self.middle}
     pub fn twin_edge(&self)->Option<Arc<Self>>{
         self.twin_ref.lock().expect("graph twin query").upgrade()
+    }
+    /// The start of the opposing lane is at our exit. Use the same
+    /// double sample on the loaded map as the rail U-turn check.
+    pub(crate) fn opposing_track_at_exit(&self) -> bool {
+        !self.raw.oneway && self.twin_edge().is_some_and(|e| e.starts_on_rails.load(Relaxed))
     }
     pub fn two_way(&self)->bool{!self.raw.oneway && self.twin_edge().is_some_and(|t|!t.raw.oneway)}
     pub fn lane_offset(&self) -> f64 {
@@ -332,6 +344,28 @@ pub struct DriveBatch {
 impl DriveBatch {
     pub fn edges(&self) -> &[Arc<DriveEdge>] {
         &self.edges
+    }
+    // The road graph may come from navigation metadata before the actual
+    // tracks load. Remember only positive evidence from the matching map.
+    // Two samples along the lane exclude a single transverse crossing.
+    pub fn record_shared_lanes(&self, ground: &impl crate::play::Ground) {
+        for edge in &self.edges {
+            let r = edge.raw();
+            if r.oneway || r.bridge || r.tunnel || r.level.unwrap_or(0) != 0
+                || r.levels.is_some() || r.deck.is_some() || edge.path.length() < 6.
+                || edge.starts_on_rails.load(Relaxed)
+            {
+                continue;
+            }
+            if [1., 5.].into_iter().all(|d| {
+                let p = edge.path.at(d);
+                let (s, c) = p.ang.sin_cos();
+                ground.crossing_rail(p.x, p.y, 0, [-s, c])
+                    && !ground.crossing_rail(p.x, p.y, 0, [c, s])
+            }) {
+                edge.starts_on_rails.store(true, Relaxed);
+            }
+        }
     }
     /// Conservative owned receipt/edge charge, including repeated references.
     /// Edge leases remain charged until their actual final Arc is dropped.
@@ -552,8 +586,11 @@ impl DriveGraph {
     pub fn outgoing(&self, node: &str) -> &[Arc<DriveEdge>] {
         self.out.get(node).map_or(&[], Vec::as_slice)
     }
-    pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
+    pub fn add_batch(&mut self, mut list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
         validate(&list, self.budget.0.limits, false)?;
+        for e in &mut list {
+            lanes::check_junction_middle(e);
+        }
         let receipt = self.budget.acquire(
             0,
             0,
@@ -610,6 +647,7 @@ impl DriveGraph {
                     speed,
                     n,
                     refs: AtomicU32::new(0),
+                    starts_on_rails: AtomicBool::new(false),
                     twin: AtomicU64::new(0),
                     twin_ref: Mutex::new(Weak::new()),
                     owner: self.owner.clone(),
@@ -691,8 +729,47 @@ impl DriveGraph {
         self.edges.retain(|e| !removed.contains(&e.n));
         Ok(gone)
     }
+    // At Václavské náměstí and Jindřišská the tracks continue beyond
+    // the last exit for general traffic. A side street feeding into the
+    // shared lane can split it without offering a way out. Look through
+    // those splits from the last real choice, within the ordinary route
+    // horizon. Check live exits as another tile may open the road.
+    pub(crate) fn turns_on_rails(&self, e: &DriveEdge) -> bool {
+        let mut lane = e;
+        for _ in 0..4 {
+            let exits = self.outgoing(&lane.raw.v);
+            let Some(twin) = lane.twin() else { return false };
+            if let [back] = exits {
+                return back.n == twin && back.starts_on_rails.load(Relaxed);
+            }
+            if !lane.starts_on_rails.load(Relaxed) || exits.len() > self.budget.0.limits.candidates {
+                return false;
+            }
+            let mut onward = exits.iter().filter(|f| f.n != twin && f.allows_ordinary(false));
+            let Some(next) = onward.next() else {
+                return exits.iter().any(|f| f.n == twin && f.starts_on_rails.load(Relaxed));
+            };
+            if onward.next().is_some() || !next.starts_on_rails.load(Relaxed) {
+                return false;
+            }
+            lane = next;
+        }
+        false
+    }
+
     pub fn next_edge(
         &self,
+        e: &DriveEdge,
+        random: f64,
+        main: bool,
+        lean: bool,
+    ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
+        self.next_after(None, e, random, main, lean)
+    }
+
+    pub(crate) fn next_after(
+        &self,
+        previous: Option<&DriveEdge>,
         e: &DriveEdge,
         random: f64,
         main: bool,
@@ -711,14 +788,31 @@ impl DriveGraph {
         // Source nextEdge removes avoidable hairpins before applying bus
         // road preference. Retain the original order and single random draw.
         let twin = e.twin();
-        let forward = all.iter().filter(|f| Some(f.n) != twin).take(2).count();
+        // Weighted ambient routes use lean, buses use main. Explicit
+        // services and emergency routing retain the complete graph.
+        let allowed = |f: &DriveEdge| !lean || f.allows_ordinary(main);
+        let onward = |f: &DriveEdge| Some(f.n) != twin && allowed(f);
+        let forward = all.iter().filter(|f| onward(f)).take(2).count();
         let end = (forward > 1).then(|| e.path().at(e.path().length()).ang);
-        let wide = |f: &DriveEdge| end.is_some_and(|a| turn_of(a, f.path().at(0.).ang).abs() <= 2.6);
-        let avoid = forward > 1 && all.iter().any(|f| Some(f.n) != twin && wide(f));
-        let candidate = |f: &DriveEdge| Some(f.n) != twin && (!avoid || wide(f));
+        let wide = |f: &DriveEdge| end.is_some_and(|a| {
+            if turn_of(a, f.path().at(0.).ang).abs() > 2.6 {
+                return false;
+            }
+            if lean && !main && folds_back(e, f) {
+                return false;
+            }
+            if lean && !main && e.raw.oneway && f.raw.oneway
+                && e.raw.name.is_some() && e.raw.name == f.raw.name
+            {
+                return !turning_loop(e, f);
+            }
+            true
+        });
+        let avoid = forward > 1 && all.iter().any(|f| onward(f) && wide(f));
+        let candidate = |f: &DriveEdge| onward(f) && (!avoid || wide(f));
         let prefer = main && all.iter().any(|f| candidate(f) && main_road(&f.raw.hw));
         let eligible = |f: &&Arc<DriveEdge>| {
-            forward == 0 || (candidate(f) && (!prefer || main_road(&f.raw.hw)))
+            if forward == 0 { allowed(f) } else { candidate(f) && (!prefer || main_road(&f.raw.hw)) }
         };
         if !lean {
             let count = all.iter().filter(eligible).count();
@@ -728,14 +822,26 @@ impl DriveGraph {
                 .nth((random * count as f64).floor() as usize)
                 .cloned());
         }
+        // The three short arms of a single junction can form a loop.
+        // At Spojovací this sends ordinary cars back across the same
+        // double track into the path of the departing tram. Prefer an
+        // exit only among the choices already allowed above. Keep the
+        // same random draw and let a sole continuation close the loop.
+        let back = previous.filter(|p| !main && p.path.length() < 12. && e.path.length() < 12.);
+        let loop_back = |f: &DriveEdge| {
+            back.is_some_and(|p| f.raw.v == p.raw.u && f.path.length() < 12.)
+                || (!main && !f.raw.oneway && self.turns_on_rails(f))
+        };
+        let exit = !main && forward > 1 && all.iter().filter(eligible).any(|f| !loop_back(f));
+        let weighted = |f: &&Arc<DriveEdge>| eligible(f) && (!exit || !loop_back(f));
         let total: f64 = all
             .iter()
-            .filter(eligible)
+            .filter(weighted)
             .map(|f| road_weight(&f.raw.hw).sqrt())
             .sum();
         let mut x = random * total;
         let mut last = None;
-        for f in all.iter().filter(eligible) {
+        for f in all.iter().filter(weighted) {
             last = Some(f);
             x -= road_weight(&f.raw.hw).sqrt();
             if x < 0. {

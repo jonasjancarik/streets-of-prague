@@ -24,6 +24,14 @@ pub struct SurveyLane {
     pub levels: Option<Vec<(f64, i32)>>,
 }
 impl SurveyLane {
+    /// A kerb fit needs samples outside both six-metre junction mouths.
+    pub const MIN_LENGTH: f64 = 16.;
+
+    /// A much wider strip probably includes a neighbouring carriageway.
+    pub fn width_limit(mapped: f64) -> f64 {
+        (mapped * 1.65).max(6.)
+    }
+
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + self.path.capacity() * 16
@@ -75,6 +83,56 @@ impl SurveyLane {
             })
     }
 }
+
+/// At some short junction links the survey has no fitted kerbs and
+/// borrows a centre from a different arm of the junction. At Olšanské
+/// náměstí this shifted both directions by 4.9 m, aiming buses at the
+/// pedestrian island. For a shift larger than a full traffic lane, use
+/// the same paired kerb calculation as an unsurveyed road. Keep variable
+/// cross sections, changes of level and distinct speed limits.
+pub(super) fn check_junction_middle(e: &mut RawStreetEdge) {
+    let Some(lane) = &e.source_lane else { return };
+    let length = || e.pts.windows(2)
+        .map(|w| distance(w[1][0] - w[0][0], w[1][1] - w[0][1])).sum::<f64>();
+    let unmeasured = !e.oneway && lane.middle.abs() > 3.5
+        && lane.kerbs.is_none() && lane.width == Some(e.width) && length() <= 30.;
+    // An older fit can merge two separate one-way streets into a single
+    // carriageway. Require both a failed width check and an entry a full
+    // lane left of the mapped street. Keep short junction links as drawn.
+    let merged = e.oneway && e.lanes == Some(1.) && lane.kerbs.is_some()
+        && lane.middle < 0. && lane.offset == lane.middle
+        && lane.width.is_some_and(|w| w > SurveyLane::width_limit(e.width))
+        && length() >= SurveyLane::MIN_LENGTH && {
+            let [x, y] = e.pts[0];
+            let (dx, dy) = (e.pts[1][0] - x, e.pts[1][1] - y);
+            let [u, v] = lane.path[0];
+            (u - x) * dy - (v - y) * dx < -e.width * distance(dx, dy)
+        };
+    if !(unmeasured || merged)
+        || lane.rel.is_some()
+        || lane.stretches.is_some()
+        || lane.levels.is_some()
+        || e.bridge
+        || e.tunnel
+        || e.level.unwrap_or(0) != 0
+        || e.levels.is_some()
+        || e.deck.is_some()
+        || !matches!(e.kerb, Some([Some(_), Some(_)]))
+        || e.park
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|p| p != ParkingOrientation::No)
+    {
+        return;
+    }
+    if let Some(lane) = e.source_lane.take()
+        && lane.speed != drive_speed(e)
+    {
+        e.source_lane = Some(lane);
+    }
+}
+
 pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
     if let Some(lane) = &e.source_lane {
         return lane.middle;

@@ -376,11 +376,8 @@ fn lay(
     for (i, e) in edges.iter().enumerate() {
         let next = edges.get(i + 1);
         let p = e.path();
-        let trim = next.map_or(0., |f| junction_trim(e, f, false));
-        let to = from.max(if next.is_some() {
-            p.length() - trim
-        } else {
-            s1
+        let (to, trim) = next.map_or((from.max(s1), 0.), |f| {
+            junction_stations(e, f, false, from)
         });
         let a = p.at(from);
         put(

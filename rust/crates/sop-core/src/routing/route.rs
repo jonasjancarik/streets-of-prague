@@ -10,6 +10,90 @@ pub struct RouteChoice<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn postovka_extends_the_last_lane_when_the_adjacent_tile_arrives() {
+        let road = |a: i32, b: i32, hw: &str| {
+            serde_json::from_value::<crate::network::RawStreetEdge>(serde_json::json!({
+                "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+                "hw":hw, "oneway":true, "lanes":1, "width":3.75, "pts":[[30*a,0],[30*b,0]]
+            })).unwrap()
+        };
+        let mut g = DriveGraph::default();
+        let tile = g.add_batch(vec![road(0, 1, "primary")]).unwrap();
+        let mut route = Route::new(
+            &g, tile.edges()[0].clone(), 30.,
+            &mut RouteChoice { random: &mut || panic!("no exits"), pick: None },
+            RouteOptions { main: false, lean: true }, SearchLimits::default(),
+        ).unwrap();
+        assert!(route.awaiting_exit(&g, &mut || panic!("still loading")).unwrap());
+        let _reserved = g.add_batch(vec![road(1, 3, "busway")]).unwrap();
+        assert!(route.awaiting_exit(&g, &mut || panic!("reserved lane")).unwrap());
+        let _exit = g.add_batch(vec![road(1, 2, "primary")]).unwrap();
+        let mut draws = 0;
+        assert!(!route.awaiting_exit(&g, &mut || { draws += 1; 0. }).unwrap());
+        assert_eq!(draws, 1);
+        assert!(route.legs()[0].edge().is_none());
+        assert!((route.lookahead(0.).p.x - 30.).abs() < 0.01);
+        assert!((route.lookahead(5.).p.x - 35.).abs() < 0.01);
+        assert_eq!(route.head().raw().id, "1>2");
+        assert!(!route.awaiting_exit(&g, &mut || panic!("duplicate draw")).unwrap());
+    }
+
+    #[test]
+    fn through_road_loaded_after_fallback_turn_has_priority_before_commitment() {
+        let edges = |tile: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../../public/data/praha_now/tiles/{tile}.json"));
+            let t: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            serde_json::from_value::<Vec<crate::network::RawStreetEdge>>(t["drive"].clone()).unwrap()
+        };
+        // The middle tile of most Legií contains both directions of the
+        // bridge, but neither continuation. Reproduce both approaches.
+        for (tile, incoming, outgoing) in [
+            ("54_61", "1225419809>299059749>0", "299059749>8810430>0"),
+            ("52_61", "299059749>1225419809>0", "1225419809>25674704>0"),
+        ] {
+            let mut g = DriveGraph::default();
+            let bridge = g.add_batch(edges("53_61")).unwrap();
+            let start = bridge.edges().iter().find(|e| e.raw().id == incoming).unwrap();
+            let make = |g: &DriveGraph, lean| Route::new(
+                g, start.clone(), start.path().length() - 24.,
+                &mut RouteChoice { random: &mut || 0.25, pick: None },
+                RouteOptions { main: false, lean }, SearchLimits::default(),
+            ).unwrap();
+            let mut route = make(&g, true);
+            let mut explicit = make(&g, false);
+            let mut turning = make(&g, true);
+            let mut planned = make(&g, true);
+            let back = route.legs()[2].edge().unwrap().clone();
+            assert_eq!(Some(back.serial()), start.twin());
+            assert!(!route.awaiting_exit(&g, &mut || panic!("unloaded")).unwrap());
+            let mut choice = RouteChoice { random: &mut || 0.25, pick: None };
+            planned.follow(&g, Some(vec![back.clone()]), &mut choice).unwrap();
+            turning.advance(&g, 18., &mut choice).unwrap();
+            assert!(turning.legs()[0].edge().is_none());
+            if tile == "54_61" {
+                // Both the MPV and its predecessor were observed on this turn.
+                for (s, x, y) in [(8.36, -3772.5, 2415.7), (15.82, -3769.8, 2420.9)] {
+                    let p = route.legs()[1].path().at(s);
+                    assert!((p.x-x).hypot(p.y-y) < 1.5, "recorded approach: {} {}", p.x, p.y);
+                }
+            }
+            let _bank = g.add_batch(edges(tile)).unwrap();
+            let before = route.lookahead(0.).p;
+            assert!(!route.awaiting_exit(&g, &mut || 0.25).unwrap());
+            assert_eq!(route.legs()[2].edge().unwrap().raw().id, outgoing);
+            let after = route.lookahead(0.).p;
+            assert_eq!([before.x, before.y, before.ang], [after.x, after.y, after.ang]);
+            for other in [&mut explicit, &mut planned, &mut turning] {
+                assert!(!other.awaiting_exit(&g, &mut || panic!("preserve turn")).unwrap());
+                let next = if other.legs()[0].edge().is_some() { 2 } else { 1 };
+                assert_eq!(other.legs()[next].edge().unwrap().serial(), back.serial());
+            }
+            assert!(!route.awaiting_exit(&g, &mut || panic!("already updated")).unwrap());
+        }
+    }
+
+    #[test]
     fn actual_source_ahead_omits_exact_world_zero_but_retains_tiny_nonzero_pieces() {
         let fixture: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../../../tests/fixtures/routing.json"))
@@ -245,7 +329,14 @@ impl Route {
                 } else if g.outgoing(&e.raw().v).is_empty() {
                     None
                 } else {
-                    g.next_edge(&e, (choice.random)(), self.options.main, self.options.lean)?
+                    let previous = self.legs.iter().rev().filter_map(RouteLeg::edge).nth(1);
+                    g.next_after(
+                        previous.map(Arc::as_ref),
+                        &e,
+                        (choice.random)(),
+                        self.options.main,
+                        self.options.lean,
+                    )?
                 }
             };
             let Some(f) = next else {
@@ -262,11 +353,25 @@ impl Route {
         Ok(())
     }
     fn append_turn(&mut self,e:Arc<DriveEdge>,f:Arc<DriveEdge>)->Result<(),NetworkError>{
-        let trim = junction_trim(&e, &f, self.options.main);
         let last = self.legs.back().unwrap();
-        let to = last.s0.max(e.path().length() - trim);
+        let (to, trim) = junction_stations(&e, &f, self.options.main, last.s0);
         let a = e.path().at(to);
-        let b = f.path().at(trim);
+        // A short central link can leave the exit lane a road width
+        // to the side. Give a through driver space on the long outgoing
+        // lane to make that shift, keeping the whole approach intact.
+        let mut b = f.path().at(trim);
+        let mut trim = trim;
+        if self.options.lean && !self.options.main && e.path().length() < 6.
+            && turn_of(a.ang, b.ang).abs() < 0.6
+        {
+            let (s, c) = a.ang.sin_cos();
+            let (x, y) = (b.x - a.x, b.y - a.y);
+            let across = (y*c - x*s).abs();
+            if across > 4. && (x*c + y*s).abs() < 0.5*across {
+                trim = trim.max(7_f64.min(f.path().length() / 3.));
+                b = f.path().at(trim);
+            }
+        }
         let turn = turn_of(a.ang, b.ang).abs();
         // Charge actual retained connectors before allocating the new
         // Polyline. The 2 KiB per lane pair covers even the longest bend.
@@ -357,6 +462,50 @@ impl Route {
         }
         f64::INFINITY
     }
+    pub(crate) fn can_choose_exit(&self) -> bool {
+        !self.ended && self.plan.is_none() && self.options.lean && !self.options.main
+    }
+    // A physical car can reach the last point of a lane before its
+    // neighbours were known to navigation. Projection clamps to that
+    // point, so waiting for an overshoot will never extend this route.
+    // Retry an ordinary driver's choice only once a legal exit exists.
+    pub(crate) fn awaiting_exit(
+        &mut self,
+        g: &DriveGraph,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool, NetworkError> {
+        if !self.can_choose_exit() {
+            return Ok(false);
+        }
+        let missing = self.dead && self.legs.len() == 1;
+        // A two-way road on a tile boundary may have offered only the
+        // reverse lane when this route was drawn. Revisit that choice on
+        // the incoming lane, never after starting the actual connector.
+        let back = if !missing {
+            let Some(from) = self.legs[0].edge() else { return Ok(false) };
+            let Some(to) = self.legs.get(2).and_then(RouteLeg::edge) else { return Ok(false) };
+            if Some(to.serial()) != from.twin() {
+                return Ok(false);
+            }
+            Some(to.serial())
+        } else {
+            None
+        };
+        let exits = g.outgoing(&self.head().raw().v);
+        if exits.len() > g.budget().limits().candidates {
+            return Err(NetworkError::Limit("next edge candidates"));
+        }
+        if !exits.iter().any(|e| Some(e.serial()) != back && e.allows_ordinary(false)) {
+            return Ok(missing);
+        }
+        let mut choice = RouteChoice { random, pick: None };
+        self.follow(g, None, &mut choice)?;
+        // A late tile can even arrive inside the trimmed connector.
+        // Transfer any excess station, leaving the rigid body untouched.
+        self.advance(g, 0., &mut choice)?;
+        Ok(false)
+    }
+
     pub fn advance(
         &mut self,
         g: &DriveGraph,

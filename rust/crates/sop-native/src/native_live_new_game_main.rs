@@ -43,10 +43,11 @@ impl Session {
 }
 impl App {
     pub(super) fn begin_live_new_game(&mut self) -> Result<()> {
+        if self.line9_session(){return self.begin_return_to_menu();}
         self.begin_held_menu(native_live_new_game::Intent::New)
     }
     pub(super) fn begin_return_to_menu(&mut self) -> Result<()> {
-        self.begin_held_menu(native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go))
+        self.begin_held_menu(native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go || self.line9_session()))
     }
     fn begin_held_menu(&mut self, intent: native_live_new_game::Intent) -> Result<()> {
         anyhow::ensure!(
@@ -54,13 +55,13 @@ impl App {
             "Main menu requires the ordinary streamed game"
         );
         anyhow::ensure!(
-            self.pause_menu.is_open() && self.game.paused && !self.start.screen.is_open(),
+            (self.pause_menu.is_open() || self.tram_service.debrief.visible()) && self.game.paused && !self.start.screen.is_open(),
             "Main menu requires the ordinary pause menu"
         );
         anyhow::ensure!(
             !self.profile_frame_pending() && self.player_settled()
                 && (intent == native_live_new_game::Intent::New
-                    || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go))
+                    || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go || self.line9_session()))
                 && self.tram_service.takeover.is_none(),
             "finish the current Source phase first"
         );
@@ -76,7 +77,8 @@ impl App {
                 && !self.exit_requested,
             "profile operation is busy"
         );
-        let root = self.options.save_dir.clone().context("saving is off")?;
+        let root = self.options.save_dir.clone();
+        anyhow::ensure!(root.is_some() || intent==native_live_new_game::Intent::KeepAuto, "saving is off");
         let stream = self
             .streaming
             .as_ref()
@@ -124,7 +126,13 @@ impl App {
         let now = self.civil_clock.now()?;
         let progress = self.options.launch.new_game(now, self.options.source_atmosphere)?;
         let mut game = Game::default();
-        game.view = self.game.view;
+        // The duty sets Eye for this cab without changing the saved street
+        // camera. Opening the normal menu again must honour that preference.
+        game.view = if self.line9_session() {
+            self.audio_preferences.startup_view().unwrap_or(game.view)
+        } else {
+            self.game.view
+        };
         game.paused = true;
         game.walker.x = target[0];
         game.walker.y = target[1];
@@ -202,6 +210,7 @@ impl App {
         self.menu_loading = true;
         self.clear_play_input();
         if intent == native_live_new_game::Intent::New {
+            let root=root.expect("New requires a profile");
             let proxy = self.proxy.clone();
             self.runtime.spawn_blocking(move || {
                 let result = native_live_new_game::clear_auto(&root).map_err(|e| e.to_string());

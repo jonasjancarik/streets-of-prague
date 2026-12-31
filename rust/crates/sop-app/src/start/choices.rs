@@ -3,7 +3,7 @@
 use super::*;
 
 const BASE: usize = 32;
-const _: () = assert!(ITEM_ROW + MAX_ITEMS + 3 <= ROWS - 3 && character::COUNT + 1 < BASE);
+const _: () = assert!(ITEM_ROW + MAX_ITEMS + 3 <= ROWS - 2 && character::COUNT + 1 < BASE);
 impl Screen {
     fn chip_live(&self) -> Option<Kind> {
         self.report
@@ -12,6 +12,8 @@ impl Screen {
     }
     fn grid(&self, item: Item) -> (usize, usize) {
         match item {
+            Item::Direction => (2,2),
+            Item::Departure => (line9::TIMES.len(),3),
             Item::Place => (self.place_chips().1, 1),
             Item::Character => (2, 1),
             Item::View => (VIEWS.len(), 2),
@@ -135,6 +137,15 @@ impl Screen {
     fn chip_label(&self, item: Item, i: usize) -> (String, bool) {
         let t = |s| text(self.lang, s).to_owned();
         match item {
+            Item::Direction => {
+                use sop_core::trams::line9::Direction::*;
+                let dir = [ToSpojovaci,ToRepy][i];
+                (dir.destination().into(), self.departure().unwrap().direction==dir)
+            }
+            Item::Departure => {
+                let m=line9::TIMES[i];
+                (line9::clock(m), self.departure().unwrap().minute==m)
+            }
             Item::Place => {
                 let place = self.place_chips().0[i];
                 let label = match place {
