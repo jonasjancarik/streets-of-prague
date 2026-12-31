@@ -27,13 +27,16 @@ pub(super) struct Journey {
     expires: f64,
     retry: f64,
     pub(super) gate: f64,
-    traffic: f64,
+    pub(super) traffic: f64,
     pub(super) wait: kerb::Wait,
     leg: Option<Leg>,
     /// Remaining avoidance updates to keep a two-way footway lane.
     pub(super) passing: u8,
     /// Direction of an unfinished side step between two stationary trams.
     pub(super) rail_exit: [i8;2],
+    /// Normal of the crossing already in progress, independent of
+    /// the order in which the map recorded each track.
+    pub(super) across: [i8; 2],
 }
 impl Journey {
     pub(super) fn crossing(&self) -> bool { self.leg.is_some_and(|leg| leg.crossing) }
@@ -497,7 +500,7 @@ impl Crowd {
         Some(leg)
     }
 
-    fn local_crowding(&self, q: &Queries<'_>, p: &Person, a: Point, next: Point) -> Option<bool> {
+    pub(super) fn local_crowding(&self, q: &Queries<'_>, p: &Person, a: Point, next: Point) -> Option<bool> {
         // One walking step or a kerb retreat of at most 4.5 m.
         // The middle cell and its neighbours cover 2.25 + 0.6 m.
         let mid = mix(a, next, 0.5);
@@ -603,7 +606,7 @@ fn clear(q: &Queries<'_>, a: Point, b: Point) -> Option<bool> {
 }
 
 // Closest approach of the walker and each vehicle over the crossing interval.
-fn gap(q: &Queries<'_>, p: &Person, a: Point, b: Point, traffic: bool) -> bool {
+pub(super) fn gap(q: &Queries<'_>, p: &Person, a: Point, b: Point, traffic: bool) -> bool {
     let t = (dist(a, b) / p.speed.max(0.6)).max(0.05);
     let mid = mix(a, b, 0.5);
     let mut free = true;

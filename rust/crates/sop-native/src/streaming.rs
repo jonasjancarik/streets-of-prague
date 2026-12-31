@@ -3312,6 +3312,9 @@ fn actor_demands_with_current_support(
 /// absent/unprepared Source cells stay solid. It supplies no playable support.
 pub(crate) struct ConstructorGrid<'a>(pub(crate) &'a Streaming);
 impl Ground for ConstructorGrid<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.0.tram_track(x, y, level)
+    }
     fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
         self.0.walker_fence(x,y,up,ground)
     }
@@ -3348,6 +3351,9 @@ impl<'a> PreparedGround<'a> {
     }
 }
 impl Ground for PreparedGround<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.world(x, y)?.tram_track(x, y, level)
+    }
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool{self.world(x,y).is_some_and(|w|w.crossing_rail(x,y,level,along))}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{self.world(x,y).map_or(&[],|w|w.tram_stop_lanes(x,y))}
@@ -3455,6 +3461,12 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        match self {
+            Self::Stream(w) => w.tram_track(x, y, level),
+            Self::Bounded(w) => w.tram_track(x, y, level),
+        }
+    }
     fn starter_furniture_clear(&self, car: &sop_core::driving::Car, z: f64) -> bool {
         let Self::Stream(stream) = self else { return true };
         stream.cache.residents().all(|row| {
@@ -3608,6 +3620,9 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.world(x, y)?.tram_track(x, y, level)
+    }
     fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool{self.world(x,y).is_some_and(|w|w.crossing_rail(x,y,level,along))}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{self.world(x,y).map_or(&[],|w|w.tram_stop_lanes(x,y))}

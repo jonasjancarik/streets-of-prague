@@ -2386,6 +2386,33 @@ nine walking directions per person. All 27 walks clear the first probe
 without touching either car. A person already touching the side can
 move away, and a tram on a separate deck does not block the step.
 
+Ambient walkers use the tram centreline even between services. The same
+1.65 m half-width and deck check apply to road traffic and pedestrian
+placement. A kerb on the track bed sends a walker to nearby pavement.
+Short walk edges sometimes end at the last rail. Check both approaches
+and the other pavement before accepting a new walker.
+
+A crossing needs both a transverse route and an actual step across
+the track. Before entering, look for a gap in traffic and space to
+land beyond the tracks. Keep the chosen direction across opposite
+map tangents. A pause or a change of edge on the crossing cannot
+turn the rails into a waiting area. A pedestrian already on the track
+can pass a neighbour diagonally. Someone in front of a moving tram
+less than 2.5 seconds away can jog clear. Traffic lights, obstacles,
+closing doors, collisions and the tram's brake checks still apply.
+
+The Spojovací regression uses the paths and lights at Učňovská. A
+separate test covers the short Chmelnice crossing and the Ohrada fork.
+In four dense one-minute trials on the first kilometre, 26 of 1,588
+walkers used to travel at least 2 m along the rails and 84 started
+inside the band. With the new checks both counts were zero and 570
+crossings spanned more than 5 m across the tracks. Three people waited
+longer than a second in the band, up to 5.2 s. The same test with one
+walker in seven kept 88 crossings and no such waits. These trials use
+the actual crowd and signal simulation with no road or tram traffic.
+A separate moving-tram test checks both the pace and the jogging
+animation.
+
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

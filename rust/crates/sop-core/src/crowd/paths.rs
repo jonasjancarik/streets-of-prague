@@ -478,6 +478,7 @@ impl Crowd {
             x = point.x + nx * (lane + dodge);
             y = point.y + ny * (lane + dodge)
         }
+        let [x, y] = q.walk_target(p, [x, y], [nx, ny], lane + dodge);
         (
             x,
             y,
@@ -589,24 +590,11 @@ impl Crowd {
         p.cap = f64::INFINITY;
         p.dodge = 0.;
         p.dodge_to = 0.;
-        let mut point = self.spot(q, p, 0.);
-        let station = p.station;
-        for k in 1..=20 {
-            if !q.blocked(point.0, point.1, 0.) {
-                break;
-            }
-            p.station = clamp(
-                station + if k % 2 == 1 { 1. } else { -1. } * ((k as f64) / 2.).ceil(),
-                0.,
-                p.edge.path().length(),
-            );
-            point = self.spot(q, p, 0.)
-        }
-        (p.x, p.y, p.heading) = point;
+        self.position_walker(q, p);
     }
     pub(super) fn past_corner(&mut self,q:&Queries<'_>,p:&mut Person,r:&mut dyn FnMut()->f64){
         p.stuck=0.;p.dodge=0.;p.dodge_to=0.;let station=p.station;
-        for ahead in [1.,1.6,2.2]{p.station=clamp(station+if p.forward{ahead}else{-ahead},0.,p.edge.path().length());let point=self.spot(q,p,0.);if !q.blocked(point.0,point.1,0.){p.x=point.0;p.y=point.1;return;}}
+        for ahead in [1.,1.6,2.2]{p.station=clamp(station+if p.forward{ahead}else{-ahead},0.,p.edge.path().length());let point=self.spot(q,p,0.);if q.standing_room(p,point.0,point.1){p.x=point.0;p.y=point.1;return;}}
         p.station=station;p.pause=1.+q.random(r)*1.5;
     }
     pub(super) fn follow(&mut self, q: &Queries<'_>, p: &mut Person, dt: f64) {
@@ -674,6 +662,9 @@ impl Crowd {
         let Some(head) = signals.crossing([point.x, point.y], direction) else {
             return self.yield_to_traffic(q, p);
         };
+        if q.leads_to_signal(p, head.point) {
+            return self.yield_to_traffic(q, p);
+        }
         let green = q.get(false, || Ok(signals.light(head.junction, head.phase, time)?
             == crate::signals::Light::Green));
         if green {

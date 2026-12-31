@@ -104,7 +104,7 @@ impl Tours {
                         let p = Crowd::spot_using(&q, &mut candidate.data, 0., |p, s| {
                             Crowd::lane_using(&mut room, p, s, *table)
                         });
-                        if !q.blocked(p.0, p.1, 0.) {
+                        if q.standing_room(&candidate.data, p.0, p.1) {
                             point = Some([p.0, p.1]);
                             break;
                         }

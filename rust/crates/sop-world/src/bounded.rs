@@ -2627,6 +2627,20 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
+            return None;
+        }
+        let tile = self.tiles.iter().find(|t| {
+            let [a, b, c, d] = t.metadata.r#box;
+            x >= a && x < c && y >= b && y < d
+        })?;
+        let rails = tile.metadata.rails.as_ref()?;
+        let (_, track) = rails.iter()
+            .filter_map(|r| r.track(x, y))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (self.tram_level(x, y).unwrap_or(0) == level).then_some(track)
+    }
     fn crossing_rail(&self,x:f64,y:f64,level:i32,along:[f64;2])->bool {
         if self.lane_cells.as_ref().is_some_and(|cells| !cells.near(x, y)) {
             return false;

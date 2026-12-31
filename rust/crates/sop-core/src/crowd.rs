@@ -13,6 +13,7 @@ mod population_topology;
 pub use population_topology::PopulationTopology;
 mod avoidance;
 mod trams;
+mod track;
 mod arrival;
 mod ejection;
 mod spawn_cursor;
@@ -72,6 +73,8 @@ impl Default for Limits {
 pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
 pub type RailBodyVisitor<'a> = dyn FnMut(&[crate::trams::Part; 3], &[Option<f64>; 3]) + 'a;
 pub trait Environment {
+    /// Static track geometry is available even between tram services.
+    fn tram_track(&self, _x: f64, _y: f64, _level: i32) -> Option<crate::play::TramTrack> { None }
     /// Local bodies used for pedestrian contact, in tail-to-nose order.
     fn rail_bodies(&self, _visit: &mut RailBodyVisitor<'_>) {}
     /// Points on the actual rail path at 1, 4.5, 8 and 11.5 m from the nose.
@@ -940,6 +943,7 @@ impl Crowd {
                     }
                     self.follow(&q, &mut p, dt);
                 }
+                self.cross_tracks(&q, &self.people[i].data, &mut p, red, dt);
                 if p.stuck > 1.5 {
                     let routed=tours.as_deref().is_some_and(|t|t.has_route(self.people[i].id(),p.serial));
                     let candidate = if seen(p.x, p.y)||routed {

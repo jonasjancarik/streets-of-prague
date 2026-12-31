@@ -88,22 +88,46 @@ impl LaneCells {
 impl Rail {
     /// Keep a road junction clear of queues. Cars following a shared
     /// tram lane are ordinary longitudinal traffic, including on bends.
-    pub fn crosses_lane(&self, x:f64, y:f64, along:[f64;2]) -> bool {
-        if self.kind != "tram" { return false; }
-        const R: f64 = CROSSING_RADIUS;
-        self.pts.windows(2).any(|p|{
-            let ([a,b],[u,v])=(p[0],p[1]);
-            if x<a.min(u)-R || x>a.max(u)+R || y<b.min(v)-R || y>b.max(v)+R {
-                return false;
-            }
-            let (dx,dy)=(u-a,v-b);
-            let d2=dx*dx+dy*dy;
-            let cross=along[0]*dy-along[1]*dx;
-            if d2<1e-8 || cross*cross<0.25*d2 { return false; }
-            let t=(((x-a)*dx+(y-b)*dy)/d2).clamp(0.,1.);
-            let (ex,ey)=(x-a-dx*t,y-b-dy*t);
-            ex*ex+ey*ey<=R*R
+    pub fn crosses_lane(&self, x: f64, y: f64, along: [f64; 2]) -> bool {
+        self.kind == "tram" && self.pts.windows(2).any(|p| {
+            Self::project(p, x, y, Some(along)).is_some()
         })
+    }
+
+    pub(crate) fn track(&self, x: f64, y: f64) -> Option<(f64, sop_core::play::TramTrack)> {
+        if self.kind != "tram" { return None; }
+        let (distance, [dx, dy], side) = self.pts.windows(2)
+            .filter_map(|p| Self::project(p, x, y, None))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let inv = (dx * dx + dy * dy).sqrt().recip();
+        Some((distance, sop_core::play::TramTrack {
+            along: [dx * inv, dy * inv],
+            side: side * inv,
+        }))
+    }
+
+    // Use the same band, inclusive endpoints and degenerate segment
+    // test for drivers and pedestrians. Normalise only the closest hit.
+    #[inline]
+    fn project(
+        p: &[[f64; 2]], x: f64, y: f64, lane: Option<[f64; 2]>,
+    ) -> Option<(f64, [f64; 2], f64)> {
+        const R: f64 = CROSSING_RADIUS;
+        let ([a, b], [u, v]) = (p[0], p[1]);
+        if x < a.min(u) - R || x > a.max(u) + R || y < b.min(v) - R || y > b.max(v) + R {
+            return None;
+        }
+        let (dx, dy) = (u - a, v - b);
+        let d2 = dx * dx + dy * dy;
+        if d2 < 1e-8 { return None; }
+        if let Some([fx, fy]) = lane {
+            let cross = fx * dy - fy * dx;
+            if cross * cross < 0.25 * d2 { return None; }
+        }
+        let t = (((x - a) * dx + (y - b) * dy) / d2).clamp(0., 1.);
+        let (ex, ey) = (x - a - dx * t, y - b - dy * t);
+        let distance = ex * ex + ey * ey;
+        (distance <= R * R).then_some((distance, [dx, dy], ex * dy - ey * dx))
     }
 }
 #[derive(Clone, Debug, serde::Deserialize)]

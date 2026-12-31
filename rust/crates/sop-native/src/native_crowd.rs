@@ -113,6 +113,9 @@ struct NativeEnvironment<'a, G> {
     foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.ground.tram_track(x, y, level)
+    }
     fn rail_level(&self,x:f64,y:f64)->Option<i32> {self.ground.tram_level(x,y)}
     fn signals(&self) -> Option<(&sop_core::signals::Catalogue, f64)> {
         self.traffic?.pedestrian_signals()
@@ -192,6 +195,9 @@ struct Walled<'a, E> {
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        self.street.tram_track(x, y, level)
+    }
     fn rail_bodies(&self, visit: &mut crowd::RailBodyVisitor<'_>) {
         if let Some(trams) = self.trams {
             trams.rail_bodies(visit);

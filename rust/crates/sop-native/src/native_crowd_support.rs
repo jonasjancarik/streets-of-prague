@@ -210,6 +210,10 @@ pub(super) struct ConstructorGround<'a, G> {
     tickets: &'a [Ticket],
 }
 impl<G: sop_core::play::Ground> sop_core::play::Ground for ConstructorGround<'_, G> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        if !self.ready(x, y) { return None; }
+        self.ground.tram_track(x, y, level)
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         self.coverage
             .at([x, y])

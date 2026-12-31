@@ -1,6 +1,6 @@
 //! A pedestrian waiting at a crossing can already be on the tracks. The
 //! ordinary crossing check would then wait forever for the stopped tram to
-//! pass. Move off the line at walking pace, keeping the route and the signal.
+//! pass. Clear the track on foot, hurrying for a close moving tram.
 //! No changes to the tram's obstacle tests, collisions or departure rules.
 use super::{Error, ObstructionKind, Person, Queries};
 use crate::trams::{MAX_TRAMS, Part};
@@ -11,7 +11,7 @@ struct Approach {
     forward: [f64; 2],
     reach: f64,
     level: i32,
-    stopped: bool,
+    speed: f64,
 }
 impl Approach {
     // Do not extrapolate the long, rigid front section. On Anděl's curve
@@ -144,7 +144,7 @@ impl Approaches {
                 forward: [p.angle.cos(), p.angle.sin()],
                 reach: (4.6 + speed * 1.35).min(11.5),
                 level,
-                stopped: speed == 0.,
+                speed,
             };
             out.count += 1;
         });
@@ -204,6 +204,7 @@ impl Approaches {
         // walker back and forth every time their relative positions changed.
         let spread = (serial.wrapping_mul(2654435761) % 997) as f64 / 997.;
         let mut holds_probe = false;
+        let mut hurry = false;
         let mut nearest = [(f64::INFINITY, [0.; 2], 0., false, [0.; 2]); 2];
         for row in &self.rows[..self.count] {
             let Some((ahead, side, [fx, fy])) = row.crossing(x, y, level) else {
@@ -221,14 +222,17 @@ impl Approaches {
                 side.abs(),
                 [fy * sign, -fx * sign],
                 ahead,
-                row.stopped,
+                row.speed == 0.,
                 row.forward,
             );
             if entry.0 < nearest[0].0 {
                 // Match Service::clear's first circle exactly. Along a curve
                 // the chord projection alone is not the distance to the probe.
                 let [px, py] = row.points[0];
-                holds_probe = row.stopped && (x - px).hypot(y - py) < 1.3 + 0.4;
+                holds_probe = row.speed == 0. && (x - px).hypot(y - py) < 1.3 + 0.4;
+                // Jog only while actually in the path of a closing tram.
+                hurry = row.speed > 1. && ahead > 0. && ahead < row.speed * 2.5
+                    && side.abs() <= 1.65;
                 nearest[1] = nearest[0];
                 nearest[0] = entry;
             } else {
@@ -240,7 +244,12 @@ impl Approaches {
             (other, second, beyond, still, b),
         ] = nearest;
         let heading = std::mem::take(exit);
-        let stride = (dt * (speed * 1.45).clamp(1.45, 2.4)).clamp(0., 0.18);
+        let pace = if hurry {
+            (speed * 2.2).clamp(2.9, 3.3)
+        } else {
+            (speed * 1.45).clamp(1.45, 2.4)
+        };
+        let stride = (dt * pace).clamp(0., 0.18);
         let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
         // At some crossings the centres are only three metres apart.
         // There is no waiting spot between the two clearance envelopes.
@@ -370,6 +379,10 @@ enum Block {
     StillCar,
     Other,
 }
+pub(super) fn step_free(q: &Queries<'_>, start: [f64; 2], end: [f64; 2], height: Option<f64>) -> bool {
+    step_blocker(q, start, end, height).is_none()
+}
+
 fn step_blocker(
     q: &Queries<'_>,
     [x, y]: [f64; 2],
@@ -839,6 +852,29 @@ mod tests {
         }
     }
     #[test]
+    fn run_off_the_rails_only_in_front_of_a_close_moving_tram() {
+        let street = Street::default();
+        let q = Queries::new(&street, 10000);
+        let mut rail = Approaches::new(&q).unwrap();
+        for (tram, at, running) in [
+            (0., [1., 0.5], false),
+            (0.5, [1., 0.5], false),
+            (1.5, [4., 0.5], false),
+            (4., [4., 0.5], true),
+            (4., [4., -1.6], true),
+            (4., [4., -1.8], false),
+            (4., [-0.5, 0.5], false),
+        ] {
+            rail.rows[0].speed = tram;
+            let [x, y] = rail
+                .displacement(&q, at, 0, None, 234, 1.3, 1. / 60., &mut [0; 2])
+                .unwrap();
+            let pace = x.hypot(y) * 60.;
+            assert_eq!(pace > 2.8, running, "{tram} {at:?} {pace}");
+            assert!(pace <= 3.31 && y * at[1] > 0.);
+        }
+    }
+    #[test]
     fn andel_curve_leaves_the_first_rail_probe_unobstructed() {
         let street = Street {
             curve: true,
@@ -925,7 +961,7 @@ mod tests {
                         // The other tram can now advance, so a change in
                         // the second nearest path must not reverse the step.
                         let other = if at[1] < start[1] { 1 } else { 0 };
-                        rail.rows[other].stopped = false;
+                        rail.rows[other].speed = 0.5;
                     }
                     let [dx, dy] = rail
                         .displacement(&q, at, 0, None, serial, 1.3, 1. / 60., &mut dir)

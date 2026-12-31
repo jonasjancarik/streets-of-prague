@@ -1745,6 +1745,13 @@ impl SourceGround<'_>{
     }
 }
 impl Ground for SourceGround<'_>{
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        if self.ground.ready(x, y) {
+            self.ground.tram_track(x, y, level)
+        } else {
+            self.donor(x, y)?.1.tram_track(x, y, level)
+        }
+    }
     fn ready(&self,x:f64,y:f64)->bool{self.ground.ready(x,y)||self.donor(x,y).is_some()}
     fn ready_region(&self,b:[[f64;2];2])->bool{
         if !b.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|b[0][a]>b[1][a]){return false;}
@@ -1782,6 +1789,9 @@ impl<'a> View<'a> {
 }
 macro_rules! delegate {($self:ident,$method:ident($($arg:expr),*))=>{match $self {Self::Legacy(w)=>w.$method($($arg),*),Self::Source(w)=>w.$method($($arg),*)}}}
 impl Ground for View<'_> {
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        delegate!(self, tram_track(x, y, level))
+    }
     fn ready_region(&self, b: [[f64; 2]; 2]) -> bool {
         delegate!(self, ready_region(b))
     }
