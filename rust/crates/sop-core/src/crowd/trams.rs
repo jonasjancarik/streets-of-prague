@@ -380,9 +380,17 @@ fn step_blocker(
         return Some(Block::Other);
     }
     let mut blocked = None;
+    let mut near_tram = false;
+    let mut block = |obstacle| {
+        blocked = Some(if blocked.is_none_or(|b| b == obstacle) {
+            obstacle
+        } else {
+            Block::Other
+        });
+    };
     if let Err(e) = q.env.obstacles(nx, ny, 3., &mut |o| {
         if !q.charge() {
-            blocked = Some(Block::Other);
+            block(Block::Other);
             return;
         }
         if o.height
@@ -392,6 +400,9 @@ fn step_blocker(
             return;
         }
         let d = (o.x - nx).hypot(o.y - ny);
+        // At a joint the nearest circle can be 1.375 m along the
+        // body from a walker already touching the side.
+        near_tram |= o.kind == ObstructionKind::Tram && d < o.radius + 1.;
         if d < o.radius + 0.42 && d < (o.x - x).hypot(o.y - y) {
             // A detour needs a single kind of obstruction. Never steer
             // around live traffic, into overlapping bodies or on a fault.
@@ -402,25 +413,102 @@ fn step_blocker(
                 }
                 _ => Block::Other,
             };
-            blocked = Some(if blocked.is_none_or(|b| b == obstacle) {
-                obstacle
-            } else {
-                Block::Other
-            });
+            block(obstacle);
         }
     }) {
         q.fault.set(Some(e));
         return Some(Block::Other);
     }
-    blocked
+    // The seven circles per section leave gaps at the bellows and
+    // corners. Reject the same inward stride that contact resolution
+    // would undo. A person already touching the car can still walk out.
+    if near_tram {
+        q.env.rail_bodies(&mut |parts, heights| {
+            let mid = parts[1];
+            if (mid.x - nx).abs() > 18. || (mid.y - ny).abs() > 18. {
+                return;
+            }
+            if let Some(hit) = q.get(None, || {
+                crate::trams::person_hit(parts, heights, [nx, ny], height, 0.3)
+            }) && (nx - x) * hit.normal[0] + (ny - y) * hit.normal[1] < -1e-10 {
+                block(Block::Tram);
+            }
+        });
+    }
+    if q.fault.get().is_some() { Some(Block::Other) } else { blocked }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::crowd::{Environment, Obstruction};
+    // Two pairs of passing trams around Václavské náměstí. The
+    // opposing flank is alongside the first 1 m brake probe in each case.
+    #[derive(Clone, Copy)]
+    struct Passing {
+        parts: [Part; 3],
+        path: [Part; 4],
+    }
+
+    const CAR_18: Passing = Passing {
+        parts: [
+            Part { x: -2870.2655069772463, y: 2468.4361515342853, angle: -2.1745874224302386 },
+            Part { x: -2876.240055245045, y: 2459.862646207599, angle: -2.183738570718128 },
+            Part { x: -2882.2516955209157, y: 2451.3149751099563, angle: -2.1837385707181807 },
+        ],
+        path: [
+            Part { x: -2885.7608826676046, y: 2446.325425474001, angle: -2.1837385707181562 },
+            Part { x: -2887.7806683160793, y: 2443.4670993238287, angle: -2.202041188140526 },
+            Part { x: -2889.846193957984, y: 2440.6415721477697, angle: -2.202041188140526 },
+            Part { x: -2891.911719599887, y: 2437.8160449717125, angle: -2.202041188140526 },
+        ],
+    };
+
+    const CAR_41: Passing = Passing {
+        parts: [
+            Part { x: -2893.326733324826, y: 2430.7784335877313, angle: 0.9393986020816875 },
+            Part { x: -2887.158374391828, y: 2439.213707624396, angle: 0.939398602081635 },
+            Part { x: -2881.09403441735, y: 2447.723537884582, angle: 0.9584273025323546 },
+        ],
+        path: [
+            Part { x: -2877.587707954955, y: 2452.7150982357934, angle: 0.9584273025323431 },
+            Part { x: -2875.575881296222, y: 2455.5791082733476, angle: 0.9584273025323431 },
+            Part { x: -2873.564054637488, y: 2458.443118310903, angle: 0.9584273025323431 },
+            Part { x: -2871.552227978755, y: 2461.307128348458, angle: 0.9584273025323431 },
+        ],
+    };
+
+    const CAR_50: Passing = Passing {
+        parts: [
+            Part { x: -2818.2895547673497, y: 2543.3344055848993, angle: -2.2083217243626634 },
+            Part { x: -2824.424361948531, y: 2534.8762317825704, angle: -2.17842265852235 },
+            Part { x: -2830.368451314583, y: 2526.2817132026553, angle: -2.1745874224302386 },
+        ],
+        path: [
+            Part { x: -2833.831832055126, y: 2521.2602598427375, angle: -2.1745874224302497 },
+            Part { x: -2835.819017725935, y: 2518.379098078842, angle: -2.1745874224302497 },
+            Part { x: -2837.8062033967435, y: 2515.497936314947, angle: -2.1745874224302497 },
+            Part { x: -2839.793389067552, y: 2512.6167745510515, angle: -2.1745874224302497 },
+        ],
+    };
+
+    const CAR_55: Passing = Passing {
+        parts: [
+            Part { x: -2834.7373599914945, y: 2514.70462480708, angle: 0.9674086742111299 },
+            Part { x: -2828.8076623771467, y: 2523.3093436405115, angle: 0.9674086742111299 },
+            Part { x: -2822.8166065779806, y: 2531.8712525532683, angle: 0.9558157272907725 },
+        ],
+        path: [
+            Part { x: -2819.2474504550514, y: 2536.817272330238, angle: 0.9244041242256058 },
+            Part { x: -2817.1393641800937, y: 2539.611189339982, angle: 0.9244041242256058 },
+            Part { x: -2815.0312779051364, y: 2542.405106349726, angle: 0.9244041242256058 },
+            Part { x: -2812.922881527721, y: 2545.1987807897226, angle: 0.8895727934028227 },
+        ],
+    };
+
     #[derive(Default)]
     struct Street {
+        joints: Option<[Passing; 2]>,
         wall: bool,
         car: bool,
         curve: bool,
@@ -454,8 +542,19 @@ mod tests {
         }
     }
     impl Environment for Street {
+        fn rail_bodies(&self, visit: &mut crate::crowd::RailBodyVisitor<'_>) {
+            if let Some(pair) = &self.joints {
+                for car in pair {
+                    visit(&car.parts, &[Some(17.); 3]);
+                }
+            }
+        }
         fn rail_paths(&self, visit: &mut dyn FnMut([Part; 4], f64)) {
-            if let Some(speed) = self.passing {
+            if let Some(pair) = self.joints {
+                for car in pair {
+                    visit(car.path, 0.);
+                }
+            } else if let Some(speed) = self.passing {
                 for (x, y, angle) in self.sections() {
                     visit(
                         std::array::from_fn(|i| {
@@ -553,6 +652,23 @@ mod tests {
             _: f64,
             visit: &mut dyn FnMut(Obstruction),
         ) -> Result<(), Error> {
+            if let Some(pair) = self.joints {
+                for car in pair {
+                    for p in car.parts {
+                        for d in [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85] {
+                            visit(Obstruction {
+                                x: p.x + d * p.angle.cos(),
+                                y: p.y + d * p.angle.sin(),
+                                vx: 0.,
+                                vy: 0.,
+                                height: Some(17.),
+                                radius: 1.25,
+                                kind: ObstructionKind::Tram,
+                            });
+                        }
+                    }
+                }
+            }
             if let Some(speed) = self.passing {
                 for (x, y, angle) in self.sections() {
                     for section in [0., -10.45, -20.90] {
@@ -598,6 +714,53 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn walkers_clear_stopped_noses_beside_the_other_trams_joints() {
+        for (pair, slot, start, pace) in [
+            ([CAR_55, CAR_50], 1179, [-2820.552905083468, 2537.728621980494], 1.3914317722858078),
+            ([CAR_18, CAR_41], 1689, [-2884.9886948982517, 2444.875704705069], 1.3686757883376799),
+            ([CAR_50, CAR_55], 2127, [-2832.6685678266435, 2520.4382856300344], 1.3992141539692948),
+        ] {
+            let street = Street { joints: Some(pair), ..Street::default() };
+            for serial in [slot, 0, 1, 2, 3, 4, 5, 6, 7] {
+                let q = Queries::new(&street, 100_000);
+                let rail = Approaches::new(&q).unwrap();
+                let probe = pair[0].path[0];
+                let gap = |[x, y]: [f64; 2]| (x - probe.x).hypot(y - probe.y);
+                assert!(gap(start) < 1.7);
+                let mut at = start;
+                let mut dir = [0; 2];
+                for _ in 0..180 {
+                    let [dx, dy] = rail
+                        .displacement(&q, at, 0, Some(17.), serial, pace, 1. / 60., &mut dir)
+                        .unwrap_or_default();
+                    assert!(dx.hypot(dy) < 0.04);
+                    at[0] += dx;
+                    at[1] += dy;
+                    for car in pair {
+                        let hit = crate::trams::person_hit(
+                            &car.parts, &[Some(17.); 3], at, Some(17.), 0.3,
+                        ).unwrap();
+                        assert!(hit.is_none(), "walked into the flank at {at:?}");
+                    }
+                }
+                assert!(gap(at) > 1.9, "walker {slot}/{serial} stuck at {at:?}");
+                assert!(q.fault.get().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn bellows_block_only_inward_steps_on_the_same_deck() {
+        let street = Street { joints: Some([CAR_50, CAR_55]), ..Street::default() };
+        let q = Queries::new(&street, 1000);
+        let at = [-2820.552905083468, 2537.728621980494];
+        let inside = [at[0] - 0.0268, at[1] + 0.0202];
+        assert!(step_blocker(&q, at, inside, Some(17.)) == Some(Block::Tram));
+        assert!(step_blocker(&q, inside, at, Some(17.)).is_none());
+        assert!(step_blocker(&q, at, inside, Some(21.)).is_none());
+    }
+
     #[test]
     fn vaclavske_walker_leaves_the_first_beam_during_the_closing_warning() {
         // First right-hand threshold and a walker waiting by the crossing.

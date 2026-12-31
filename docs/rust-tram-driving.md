@@ -2367,6 +2367,16 @@ the observed shoulder and checks the first outward push. These are game
 collision dimensions shared by all three-part trams. The diagnostic waist
 sample against a rectangular physics box can also flag free space outside
 the rounded skin. It is separate from the game's incident counter.
+
+When a pedestrian steps aside near a tram, check the candidate step
+against that same continuous outline. The seven obstacle circles per
+section leave small gaps at the joints. At Václavské náměstí three people
+tried to walk into those gaps and contact resolution cancelled each step.
+The regression replays the two pairs of trams, including both bends, with
+nine walking directions per person. All 27 walks clear the first probe
+without touching either car. A person already touching the side can
+move away, and a tram on a separate deck does not block the step.
+
 This is a scripted, muted correctness run with live traffic. The `--route`
 and `--pilot` runs start duty with J. The cab test clicks the duty offer
 using the current passenger card's on-screen rectangle. Use `--desk`

@@ -123,6 +123,12 @@ pub struct State {
     _memory: GraphMemory,
 }
 impl crate::native_crowd::TramView for State {
+    fn rail_bodies(&self, visit: &mut sop_core::crowd::RailBodyVisitor<'_>) {
+        for t in self.bodies() {
+            visit(&t.parts, &t.heights);
+        }
+    }
+
     fn rail_doors(&self) -> Option<([Part; 6], u8)> {
         self.passengers.door_warning(&self.service, self.ride.vehicle)
     }

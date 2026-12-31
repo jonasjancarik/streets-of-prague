@@ -70,7 +70,10 @@ impl Default for Limits {
 /// explicitly supply its existing collision policy without source-grid claims.
 /// Source Footfall.pull at a walking edge midpoint, borrowed only for this step.
 pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
+pub type RailBodyVisitor<'a> = dyn FnMut(&[crate::trams::Part; 3], &[Option<f64>; 3]) + 'a;
 pub trait Environment {
+    /// Local bodies used for pedestrian contact, in tail-to-nose order.
+    fn rail_bodies(&self, _visit: &mut RailBodyVisitor<'_>) {}
     /// Points on the actual rail path at 1, 4.5, 8 and 11.5 m from the nose.
     fn rail_paths(&self, _visit:&mut dyn FnMut([crate::trams::Part;4],f64)) {}
     /// The stationary driver's active close warning and open strokes.

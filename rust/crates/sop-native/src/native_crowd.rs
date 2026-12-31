@@ -86,6 +86,7 @@ struct Velocity {
 /// The browser and standalone crowd simulations have no tram service.
 /// Borrow the live warnings and paths only when the host runs one.
 pub(crate) trait TramView {
+    fn rail_bodies(&self, visit: &mut crowd::RailBodyVisitor<'_>);
     fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)>;
     fn rail_paths(&self, visit: &mut dyn FnMut([sop_core::trams::Part; 4], f64));
 }
@@ -191,6 +192,11 @@ struct Walled<'a, E> {
     stairs: &'a [Stairs],
 }
 impl<E: Environment> Environment for Walled<'_, E> {
+    fn rail_bodies(&self, visit: &mut crowd::RailBodyVisitor<'_>) {
+        if let Some(trams) = self.trams {
+            trams.rail_bodies(visit);
+        }
+    }
     fn rail_doors(&self) -> Option<([sop_core::trams::Part; 6], u8)> {
         self.trams?.rail_doors()
     }
