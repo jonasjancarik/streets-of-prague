@@ -7,6 +7,7 @@ use web_time::Instant;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DrawStats {
+    pub street_temporal_passes: u64,
     pub car_probe_passes:u64,pub car_probe_facade_draws:u64,pub car_probe_triangles:u64,
     pub ironwork_draws:u64,pub ironwork_instances:u64,
     pub rubbish_draws:u64,pub rubbish_instances:u64,

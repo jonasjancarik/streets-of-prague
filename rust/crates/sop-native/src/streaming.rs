@@ -349,7 +349,7 @@ impl Streaming {
                 >= sop_render::start_poster::GPU_BYTES
     }
     pub(crate) fn parking_cache_spare(&self) -> bool {
-        !self.memory.pressure() && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES
+        !self.memory.cpu_pressure() && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES
     }
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
@@ -399,7 +399,7 @@ impl Streaming {
         // parsing and constructor credit when the full quote fits twice.
         // Completed::retain refunds the unused balance after the worker joins.
         let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
-        let pressure = self.memory.pressure();
+        let pressure = self.memory.cpu_pressure();
         let spare = !pressure && self.cache.cpu_headroom() >= 2 * full;
         let quote = if spare { bytes.max(full) } else { bytes };
         *quoted = Some(quote);
@@ -901,7 +901,7 @@ impl Streaming {
         let ticket = cache.requests()[0];
         let bytes = seed.cpu_budget_bytes;
         cache.finish(ticket, Ok((seed, bytes)));
-        let mut navigation = if r2{crate::navigation::Navigation::full_city(&index)?}else{crate::navigation::Navigation::default()};
+        let mut navigation = if r2{crate::navigation::Navigation::full_city_cached(&index, &cache)?}else{crate::navigation::Navigation::default()};
         navigation.queue(ticket);
         let mut wires = crate::native_stream_wires::State::new()?;
         wires.reconcile(&cache)?;
@@ -1055,16 +1055,19 @@ impl Streaming {
             ||self.signs_requested&&self.sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some());
         worker_pool::source_budget(source_ground,false,false,self.facades.is_some(),self.source.inner.dynamic_country().is_some())
     }
-    fn retained_cpu_limits(&self) -> (usize, usize) {
+    fn building_cpu_bytes(&self) -> usize {
         let city = self.physics_jobs.values().map(|(_, p)| p.bytes()).max().unwrap_or_default();
         #[cfg(feature="rapier-physics")]
         let city = city.max(self.upgrades.replacement_worker_bytes(&self.cache));
+        city.max(self.worker_pool.optional_bytes())
+    }
+    fn retained_cpu_limits(&self) -> (usize, usize) {
         // The parking/close worker can add typed scratch after its first
         // reservation. A private replacement can also retain its whole
         // construction loan until publication. Neither is steady residency.
         let settling = self.worker_pool.optional_jobs() != 0
             || self.upgrades.awaiting_publication(&self.cache);
-        let building = city.max(self.worker_pool.optional_bytes());
+        let building = self.building_cpu_bytes();
         let keep = self.memory.retained_cpu_limit(
             &self.cache, self.worker_pool.idle.as_ref(), building, settling,
         );
@@ -1122,7 +1125,7 @@ impl Streaming {
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
         }))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory,"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":true,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory.evidence(),"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":true,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),"constructor_source_pending":self.constructor_source_pending(),"scatter_pending":self.scatter_pending,"source_retirement_ready":self.source_retirement_ready,
@@ -1165,7 +1168,7 @@ impl Streaming {
         if self.memory.collision_lookahead().is_none() || !self.physics_jobs.is_empty()
             || self.cache.counts().pending_jobs!=0
             || physics.pending_jobs()!=0 || self.optional_source_jobs()!=0 {return Ok(());}
-        if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
+        if !self.memory.below_cpu_target(self.cache.counts()){return Ok(());}
         // Finish the player's requested streets first. Cook their nearby
         // collision sources before speculative support for more distant
         // streets uses the remaining CPU target. The optional donors can
@@ -1212,7 +1215,7 @@ impl Streaming {
         // Never pass a capture, paid retry or country generation in the queue.
         let mut pairable=self.signs_requested && self.source.inner.dynamic_country().is_none()
             && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
-            && !self.memory.pressure() && self.parking_wire_priority().is_none();
+            && !self.memory.cpu_pressure() && self.parking_wire_priority().is_none();
         let now = Instant::now();
         let driving = !cold && game.driving && destination.is_none() && !self.scatter_pending
             && !scatter_handoff && constructor_support.is_none() && self.rider_support.is_none()
@@ -1512,7 +1515,7 @@ impl Streaming {
                 && physics.is_some_and(|p|p.requested()) && signs_requested
                 && land_use_request == sop_world::land_use::Request::Requested
                 && source.inner.dynamic_country().is_none()
-                && self.parking_wire_priority().is_none() && !self.memory.pressure()
+                && self.parking_wire_priority().is_none() && !self.memory.cpu_pressure()
                 && remote(player) && destination.is_none_or(|(point,_)|remote(point))
                 && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
                 && std::env::var_os("SOP_DEFER_PEDESTRIAN_LAND").as_deref()==Some(std::ffi::OsStr::new("1"));
@@ -1526,7 +1529,7 @@ impl Streaming {
                 && initial_models.is_none()
                 && !defer_land && donor.is_none() && staged.is_none() && retry_permit.is_none()
                 && physics.is_some_and(|p| p.requested()) && signs_requested
-                && source.inner.dynamic_country().is_none() && !self.memory.pressure()
+                && source.inner.dynamic_country().is_none() && !self.memory.cpu_pressure()
                 && self.parking_wire_priority().is_none()
                 && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
                 && std::env::var_os("SOP_LAND_BANK").is_some();
@@ -1992,22 +1995,20 @@ impl Streaming {
             // target alone still permits already paid CPU pages up to
             // the projected limit. GPU and worker credit stay separate.
             let blocked = self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
-                || self.poles_need_room() || self.actor_gpu_waiting() || parking_pressure || !density_ready;
-            let needs_room = blocked || self.memory.needs_world_room(
-                &self.cache, self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
-                retention_limit,
-            );
-            let mandatory_residency = needs_room || self.memory.pressure() || parking.is_some()
+                || self.poles_need_room() || parking_pressure || !density_ready;
+            let needs_room = blocked || self.memory.needs_cpu_room(&self.cache, retention_limit);
+            // An image shortage has a separate, fenced retirement path.
+            // It must not cancel paid CPU workers or drop support identities.
+            let mandatory_residency = needs_room || self.memory.cpu_pressure() || parking.is_some()
                 || self.worker_pool.priority() || self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
                 let parking_only = parking.is_some() && !self.worker_pool.priority()
                     && self.rider_support.is_none() && self.worker_pool.optional_jobs() != 0;
-                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only, retention_limit);
-                if self.worker_pool.priority()||self.actor_gpu_waiting(){
+                support_residency::retain(&self.cache, &mut demand, pinned, blocked, parking_only, retention_limit);
+                if self.worker_pool.priority(){
                     // A CPU support pin may also occur in the ordinary optional
-                    // camera ring. The same applies to a refused actual actor
-                    // buffer quote: its next real loan precedes optional art.
+                    // camera ring. Its next real loan precedes optional art.
                     // Do not let that incidental overlap fill GPU
                     // credit ahead of the Source/collider replacement that is
                     // holding the sole solve. Near-view/actor pages and an
@@ -2295,7 +2296,7 @@ impl Streaming {
                             close=self.close.pending_jobs(), optional=self.worker_pool.optional_jobs(),
                             shades=self.shades.pending_jobs(), wires=self.wires.pending_jobs(),
                             cap=companion.map_or(0, |c| c.1), target_bytes=self.memory.collision_cpu_target(),
-                            headroom=self.cache.cpu_headroom(), pressure=self.memory.pressure(),
+                            headroom=self.cache.cpu_headroom(), pressure=self.memory.cpu_pressure(),
                             "collision wait");
                     }
                     self.collision_wait = wait;
@@ -2397,7 +2398,7 @@ impl Streaming {
         static ROAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let road = if game.driving && *ROAD.get_or_init(|| std::env::var_os("SOP_ROAD_AHEAD").as_deref()==Some(std::ffi::OsStr::new("1")))
             && !options.car_absent && options.player_air.is_none() && load_target.is_none()
-            && !self.scatter_pending && !self.memory.pressure() && !self.worker_pool.priority()
+            && !self.scatter_pending && !self.memory.cpu_pressure() && !self.worker_pool.priority()
             && !self.upgrades.active() && self.source.inner.dynamic_country().is_none()
             && game.car.vx.hypot(game.car.vy)>=6.
             && self.cache.counts().pending_jobs+external < self.cache.job_limit()
@@ -2422,13 +2423,17 @@ impl Streaming {
             self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),Some(page.ticket))?;
         }
         if external==0 {self.start_wire_job(runtime,proxy,false)?;}
-        self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs(),None)?;
-        // Then the rest, once the tiles above have had their pick of the slots.
-        if self.overlay_ground.current(&self.cache)
-            && (self.cache.counts().pending_jobs==0 || self.tram_turn(physics.as_deref())) {
-            self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),way,f64::INFINITY)?;
+        // This idle pass issues the same optional CPU + GPU work as
+        // the priority paths above. Respect both pressure signals here too.
+        if !self.memory.pressure() {
+            self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs(),None)?;
+            // Then the rest, once the tiles above have had their pick of the slots.
+            if self.overlay_ground.current(&self.cache)
+                && (self.cache.counts().pending_jobs==0 || self.tram_turn(physics.as_deref())) {
+                self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),way,f64::INFINITY)?;
+            }
+            self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
         }
-        self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
         let idle = external == 0 && self.cache.counts().pending_jobs == 0
             && self.physics_jobs.is_empty() && !self.upgrades.active()
             && self.navigation.pending_metadata_jobs() == 0
@@ -2477,17 +2482,20 @@ impl Streaming {
             && page.gpu_requested() && matches!(page.readiness, Readiness::Coarse | Readiness::Fine)
         {
             let home_ticket = page.ticket;
+            let allowance = self.projection_bytes(bytes_left);
+            let mut remaining = allowance;
             let only = Some(home_ticket);
-            self.water.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
-            self.tram_rails.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
-            self.tram_bed.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
+            self.water.upload(&mut self.cache, renderer, &mut remaining, only)?;
+            self.tram_rails.upload(&mut self.cache, renderer, &mut remaining, only)?;
+            self.tram_bed.upload(&mut self.cache, renderer, &mut remaining, only)?;
             for bank in [&mut self.tram_rails, &mut self.tram_bed] {
-                if bytes_left != 0 && let Some(ticket) = bank.crossing(
+                if remaining != 0 && let Some(ticket) = bank.crossing(
                     &self.cache, home_ticket, point, |t| renderer.static_tram_page_ready(t),
                 ) {
-                    bank.upload(&mut self.cache, renderer, &mut bytes_left, Some(ticket))?;
+                    bank.upload(&mut self.cache, renderer, &mut remaining, Some(ticket))?;
                 }
             }
+            bytes_left -= allowance - remaining;
         }
         drop(_project_jobs);
         let _project_primary=phase("project_primary");
@@ -2522,6 +2530,13 @@ impl Streaming {
                 .unwrap();
             if tile.deferred_land.is_some() {continue;}
             let total = view_distance::page_gpu_bytes(tile,renderer)?;
+            if resident.gpu_bytes == 0 && !resident.required() && !self.required_gpu.protected(ticket)
+                && self.upgrades.fallback_ticket(&self.cache,ticket).is_none()
+                && !self.initial_source_upload_required(physics.as_deref(),ticket)
+                && !self.memory.optional_image_fits(self.charged_gpu_bytes(), total)
+            {
+                continue;
+            }
             let admitted=if self.upgrades.fallback_ticket(&self.cache,ticket).is_some(){self.cache.reserve_upload(ticket,total)}else if self.required_gpu.protected(ticket){self.required_gpu.claim.as_mut().is_some_and(|claim|self.cache.reserve_upload_from_claim(ticket,total,claim))}else{self.cache.reserve_upload(ticket,total)};
             if !admitted {continue;}
             let tile = self
@@ -2614,11 +2629,12 @@ impl Streaming {
         // update. Optional fine banks must not race it while still refused;
         // all current geometry/CPU/physics owners stay retained and drawable.
         if self.required_gpu.complete && !self.actor_gpu_waiting() && self.shadow_wait.is_none() {
-        self.upload_wires(renderer, &mut bytes_left)?;
-        self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
-        self.water.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
-        self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
-        self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
+            let mut remaining = self.projection_bytes(bytes_left);
+            self.upload_wires(renderer, &mut remaining)?;
+            self.shades.upload(&mut self.cache,renderer,&mut remaining)?;
+            self.water.upload(&mut self.cache,renderer,&mut remaining,None)?;
+            self.tram_rails.upload(&mut self.cache,renderer,&mut remaining,None)?;
+            self.tram_bed.upload(&mut self.cache,renderer,&mut remaining,None)?;
         }
         drop(_project_extras);
         drop(projection_phase);
@@ -2704,7 +2720,7 @@ impl Streaming {
             .filter_map(|r| {
                 // Capacity is visible backpressure, never a Source/data error.
                 // Impossible single packets remain explicit terminal errors.
-                if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=r.limit_bytes){return None;}
+                if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=self.cache.cpu_limit()){return None;}
                 r.error
                     .as_ref()
                     .map(|e| serde_json::json!({"ticket":r.ticket,"error":e}))
@@ -2715,7 +2731,7 @@ impl Streaming {
         if let Some(error)=self.upgrades.scripted_first_error(){return Some(("physics.io.upgrade.error",error));}
         if let Some(error)=self.navigation.scripted_error(){return Some(error);}
         for r in self.cache.residents(){
-            if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=r.limit_bytes){continue;}
+            if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=self.cache.cpu_limit()){continue;}
             if let Some(error)=r.error.as_deref(){return Some(("tile_errors",error));}
         }
         None
@@ -2738,22 +2754,52 @@ impl Streaming {
         self.tram_bed.retire_render(ticket, renderer);
         renderer.detach_tile(ticket)
     }
+    fn memory_reservations(&self) -> gpu_profile::Reservations {
+        let idle = self.worker_pool.idle_bytes();
+        let unused_gpu = self.required_gpu.bytes();
+        gpu_profile::Reservations {
+            idle_cpu: idle.saturating_add(self.navigation.idle_graph_credit()),
+            unused_gpu,
+            paid_worker: idle.max(self.building_cpu_bytes()),
+            // The required render quote includes its unused claim. Actors
+            // ask for a new loan, while signs resize an existing one.
+            requested_gpu: self.required_gpu.outstanding.max(unused_gpu)
+                .saturating_add(self.required_actor_gpu_wait.unwrap_or_default())
+                .saturating_add(self.required_sign_gpu_wait.unwrap_or_default()
+                    .saturating_sub(self.reserved_sign_gpu.as_ref().map_or(0, |p| p.bytes()))),
+        }
+    }
+    fn projection_bytes(&self, frame: usize) -> usize {
+        self.memory.projection_bytes(frame, self.gpu_profile.bytes(), || self.charged_gpu_bytes())
+    }
+    fn charged_gpu_bytes(&self) -> usize {
+        let carve = self.gpu_profile.bytes() - self.cache.gpu_capacity();
+        gpu_profile::Governor::charged(self.cache.counts(), carve)[1]
+    }
     pub(super) fn release_donors(&mut self){self.donors.clear();}
     pub(crate) fn refresh_memory(&mut self,adapter:&wgpu::Adapter,choice:sop_app::persistence::graphics::Choice,settings:&sop_app::persistence::graphics::Effective,half:bool,chip:u8,now:std::time::Instant) {
         let demand=gpu_profile::Demand::accepted(choice,settings,half,chip);
-        let before = self.memory.pressure();
-        self.memory.update(&mut self.gpu_profile, &mut self.cache, adapter, demand, now);
+        let before = self.memory.pressures();
+        let reservations = self.memory_reservations();
+        self.memory.update(&mut self.gpu_profile, &mut self.cache, adapter, reservations, demand, now);
+        if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_))
+            && self.navigation.refresh_memory(&self.cache, self.memory.background_cpu_target())
+        {
+            // Retry a metadata admission if capacity grew while usage stayed constant.
+            self.navigation_attempt_bytes = None;
+        }
         if self.memory.collision_lookahead().is_none() {
             self.release_donors();
         } else {
             self.trim_cold_support();
         }
-        if before != self.memory.pressure() {
+        if before != self.memory.pressures() {
             self.last_demand = None;
         }
     }
     pub(crate) fn refresh_before_renderer(&mut self) {
-        self.gpu_profile.before_renderer(&mut self.cache);
+        let reservations = self.memory_reservations();
+        self.gpu_profile.before_renderer(&mut self.cache, reservations);
     }
 
     pub(crate) fn bind_cold_memory(&mut self, adapter: &wgpu::Adapter) -> Result<()> {
@@ -2765,13 +2811,15 @@ impl Streaming {
     pub(crate) fn bind_memory(&mut self, adapter: &wgpu::Adapter) -> Result<()> {
         if matches!(self.gpu_profile, gpu_profile::Profile::Historical) { return Ok(()); }
         let carve = self.gpu_profile.bytes().checked_sub(self.cache.gpu_capacity()).context("fixed renderer carve")?;
-        let next = gpu_profile::Profile::rebind(adapter,gpu_profile::Governor::charged(self.cache.counts(),carve));
-        let capacity = next.bytes().checked_sub(carve).context("available device budget below renderer carve")?;
+        let held = gpu_profile::Governor::charged(self.cache.counts(), carve);
+        let reservations = self.memory_reservations();
+        let next = gpu_profile::Profile::rebind(adapter, held, reservations);
         if self.memory.cold_adapter.take().as_ref() == Some(adapter)
-            && self.memory.publish_cold(&mut self.gpu_profile, &mut self.cache, next, std::time::Instant::now())
+            && self.memory.publish_cold(&mut self.gpu_profile, &mut self.cache, next, reservations, std::time::Instant::now())
         {
             return Ok(());
         }
+        let capacity = next.bytes().checked_sub(carve).context("available device budget below renderer carve")?;
         self.cache.set_memory_limits(next.cpu(), capacity)?;
         self.gpu_profile = next;
         self.memory=Default::default();
@@ -2826,7 +2874,7 @@ impl Streaming {
         let peer = if pending == 0 {
             None
         } else {
-            if !posts_only || self.memory.pressure() || self.upgrades.active()
+            if !posts_only || self.memory.cpu_pressure() || self.upgrades.active()
                 || self.physics_jobs.len() != 1
                 || self.source.inner.dynamic_country().is_some()
             {

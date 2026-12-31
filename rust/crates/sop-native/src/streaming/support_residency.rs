@@ -10,7 +10,7 @@ pub(super) fn retain<T>(
     cache: &Cache<T>,
     demand: &mut Vec<Demand>,
     pinned: Option<TileId>,
-    needs_room: bool,
+    refused: bool,
     parking_only: bool,
     limit: usize,
 ) {
@@ -19,7 +19,7 @@ pub(super) fn retain<T>(
             .iter()
             .filter(|d| d.required || d.cpu_required)
             .all(|d| cache.resident(d.tile).is_some_and(|r| r.payload.is_some()));
-    let blocked = needs_room || cache.residents().any(|r| r.cpu_rejection.is_some());
+    let blocked = refused || cache.residents().any(|r| r.cpu_rejection.is_some());
     let spare = occupied || cache.counts().cpu_bytes <= limit;
     demand.retain_mut(|row| {
         if row.required || row.cpu_required || Some(row.tile) == pinned {
@@ -37,7 +37,7 @@ pub(super) fn retain<T>(
             row.gpu_requested = false;
             return true;
         }
-        if !spare || resident.payload.is_none() || resident.readiness == Readiness::Failed {
+        if resident.payload.is_none() || resident.readiness == Readiness::Failed {
             return false;
         }
         // A partly installed page already owns its complete reservation.
@@ -46,6 +46,41 @@ pub(super) fn retain<T>(
             || matches!(resident.readiness, Readiness::Coarse | Readiness::Fine);
         true
     });
+    if !spare && !blocked {
+        trim_optional_cpu(cache, demand, pinned, limit);
+    }
+}
+
+// A smaller target has a known shortfall. Account for omitted streets
+// first, then shed only enough optional payloads to cover the balance.
+// Keep the render investment when an equally useful CPU-only row can go.
+// This is a retention decision. Actual admission still waits for release.
+fn trim_optional_cpu<T>(
+    cache: &Cache<T>, demand: &mut Vec<Demand>, pinned: Option<TileId>, limit: usize,
+) {
+    let mut excess = cache.counts().cpu_bytes.saturating_sub(limit);
+    let mut candidates = arrayvec::ArrayVec::<_, { super::CPU_WORLDS }>::new();
+    for r in cache.residents() {
+        if excess == 0 { return; }
+        if r.cpu_bytes == 0 || pinned == Some(r.ticket.tile) { continue; }
+        let mut roles = demand.iter().filter(|d| d.tile == r.ticket.tile).peekable();
+        if roles.peek().is_none() {
+            excess = excess.saturating_sub(r.cpu_bytes);
+            continue;
+        }
+        let Some(priority) = roles.try_fold(u64::MAX, |p, d| {
+            (!d.required && !d.cpu_required).then_some(p.min(d.priority))
+        }) else { continue };
+        candidates.push((r, priority));
+    }
+    candidates.sort_unstable_by_key(|(r, priority)| (
+        std::cmp::Reverse(*priority), r.gpu_bytes != 0, r.ticket.generation,
+    ));
+    for (r, _) in candidates {
+        if excess == 0 { break; }
+        demand.retain(|d| d.tile != r.ticket.tile);
+        excess = excess.saturating_sub(r.cpu_bytes);
+    }
 }
 
 /// A busy cook alone must not retire an already admitted image. A real
@@ -841,10 +876,14 @@ mod tests {
         }
         assert_eq!(plan(&cache, true).len(), 3);
         let loan = cache.reserve_temporary_cpu(1).unwrap();
-        assert_eq!(plan(&cache, false).len(), 3);
+        // A one-byte shortage retires one CPU-only payload. The other
+        // street already has an image and remains useful.
+        let shrunk = plan(&cache, false);
+        assert_eq!(shrunk.len(), 4);
+        assert!(shrunk.iter().any(|d| d.tile == ready.tile && d.gpu_requested));
         let mut waiting = kept.clone();
         retain(&cache, &mut waiting, None, false, true, limit(&cache));
-        assert_eq!(waiting.len(), 2);
+        assert_eq!(waiting.len(), 3);
         let mut paid = vec![row(3), row(4)];
         paid[0].cpu_required = true;
         retain(&cache, &mut paid, None, false, true, limit(&cache));

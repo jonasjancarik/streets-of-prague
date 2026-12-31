@@ -113,6 +113,101 @@ Model and strength changes take effect during play and are stored per save
 profile. The first launch uses Lite with all four strengths at 100%. Explicit
 `full` and `lite` launch choices override the saved model for that launch.
 
+### Rust city memory
+
+In native full-city play, leave **Advanced settings → Image quality →
+Streaming memory** on **Auto** to let the city use available RAM and
+graphics memory. A 64-bit build has no fixed cache maximum when both
+probes work. Quality and view distance determine what the game requests.
+The game allocates memory as it needs it.
+
+Under **Custom**, 2, 3, 4 and 6 GiB set optional retention targets for each
+resource. For example, 3 GiB permits up to 3 GiB of cached data in RAM and
+3 GiB in graphics memory if both fit. Required terrain, physics and images
+can exceed a target within the active budgets. Other allocations also
+contribute to total process memory.
+
+The [native governor](../rust/crates/sop-native/src/streaming/gpu_profile.rs)
+checks charges every 250 ms and samples the OS every five seconds, or once
+a second under pressure or after a settings change. A graphics shortage
+defers new optional images and retires pages through the GPU queue.
+Undrawn pages go first. If a required upload still cannot fit or the
+cache exceeds its target, previously shown streets behind the camera can
+give up their images. The active view, shadow casters, reflections and
+other required uses stay protected. CPU tiles, parking work and collision
+lookahead can continue.
+A RAM shortage trims optional CPU data and defers speculative workers.
+An operation that needs both resources waits for both. Each side resumes
+independently after recovering 128 MiB of headroom.
+
+On a discrete GPU the RAM and graphics budgets can change independently.
+The game leaves one eighth of physical memory free, with that reserve
+bounded between 2 and 3 GiB. It leaves 256 MiB of the driver budget for
+uploads and other graphics work. Windows also needs 1 GiB of spare commit
+on a discrete adapter. On Windows with shared memory, the RAM reserve
+applies to the smaller of available RAM and commit.
+
+On a shared adapter the game keeps one RAM pool. It preserves current
+charges when possible, splits the remaining space 60/40 between CPU and
+GPU, and returns unused shares to the other side. If the pool shrinks
+below current usage, the two sides yield space in proportion to their
+claims. Both limits must fit before a transfer takes effect. On unified
+Macs, normal OS memory pressure allows a quarter of RAM for the combined
+pool even when file caches depress the free count. This floor disappears
+when macOS reports pressure.
+
+If the graphics driver supplies no budget, the game starts with a
+1,280 MiB graphics target. A required upload can borrow its exact
+shortfall, rounded to whole MiB, from the measured RAM pool. The CPU
+allowance falls by the same amount, and the space returns when those
+images retire. Optional images keep the original target. The game
+never treats an unpaid request as extra free memory. If both probes
+fail, there is no measured pool to borrow from.
+
+| Scope | What the limit controls |
+|---|---|
+| [Native R2 city cache](../rust/crates/sop-native/src/streaming/gpu_profile/memory.rs) | Available physical memory and the adapter budget, with space for the system and transient allocations. Windows also checks remaining commit. With no RAM reading the CPU fallback is 2,048 MiB. Without either reading the graphics fallback stays at 1,280 MiB. On 32-bit builds each side is limited to 2 GiB. |
+| [Historical native profile](../rust/crates/sop-native/src/streaming/gpu_profile.rs) | Native streaming without R2 uses fixed CPU/GPU ceilings of 768/1,024 MiB. |
+| [Tile and worker slots](../rust/crates/sop-world/src/streaming.rs) | Native R2 allows 81 CPU tiles including two 16-tile support regions, 49 render tiles and two concurrent tile jobs. The physics scene has its own 49-chunk bound. A free slot still needs byte capacity. |
+| [Worker memory](../rust/crates/sop-world/src/tile_job/physics_budget.rs) | A full worker reserves up to 384 MiB inside the CPU cache. Smaller jobs use their own checked bounds. Keep room for the next required worker when retaining optional tiles. |
+| [Native R2 physics](../rust/crates/sop-native/src/native_physics_main.rs) | The CPU cache prepays 192 MiB for shapes and 22 MiB for records. Extra shapes must obtain further cache credit. |
+| [Native navigation](../rust/crates/sop-native/src/navigation_memory.rs) | The full-city graph has a guaranteed 192 MiB plus map and tram contact storage. Larger graphs borrow spare cache RAM for the next metadata batch. Active routes and workers keep their credit until release. Edge, point and reference counts still apply. |
+| [Browser](../rust/crates/sop-web/src/source.rs) | Nine tiles and one job. Fixed assets add to the 768/512 MiB CPU/GPU bases, bringing the totals to about 780/626 MiB. The browser traffic graph reserves 32 MiB inside this CPU budget per city. |
+
+`SOP_CITY_CPU_MIB` and `SOP_CITY_GPU_MIB` optionally lower the native R2
+budgets, including for required work. Neither can raise the OS allowance.
+The Rust browser accepts `cityCpuMiB` and `cityGpuMiB` in the URL. Use
+positive whole MiB. A very low ceiling can prevent startup or leave a
+required view waiting for images. The GPU ceiling
+includes fixed renderer allowances, page storage, other reservations and
+resources waiting for the GPU queue to finish.
+
+When diagnosing a refusal, inspect `physics.io.cpu_admission`. Compare
+`charged_now` with `memory_policy.targets` in CPU/GPU order. Look at
+`memory_policy.pressure_by_resource` to see which side is tight.
+`memory_plan` records the inputs behind the active limits. Its `charged`
+field belongs to the last OS sample. The game excludes unused worker,
+navigation and required image reservations when estimating how much of
+its own memory to add back to the free counters. When present,
+`memory_plan.policy.gpu_request_bytes` records the cost of outstanding
+required work on an adapter without a measured budget.
+`memory_policy.pending` and `resize_wait` show a new sample and which
+owners must finish before the limits can shrink. The GPU page limit already
+excludes fixed allowances and external reservations. The cache includes
+worker reservations and any `navigation.cache_credit_bytes`. Use the process
+and GPU allocator samples in `--metrics-out` for actual memory trends.
+
+Keep the [shared cache](../rust/crates/sop-world/src/streaming.rs) responsible
+for byte reservations through cancellation, replacement and queue retirement.
+Keep item counts and input bounds with the subsystem that needs them. When
+changing the native policy, check the [shared examples](../rust/tests/fixtures/city-memory.json)
+with both the Rust tests and the independent route checker.
+
+```sh
+node scripts/rust-worktree.mjs test-native-fast streaming::gpu_profile:: streaming::support_residency:: streaming::required_gpu:: navigation::memory::
+node --test scripts/rust-city-memory.test.mjs
+```
+
 ## Historical implementation notes
 
 The sections below describe the original web game and the map pipeline.
@@ -170,6 +265,14 @@ with all required tiles. Each run starts a new process. Driver shader caches
 may persist between launches, so record the first run separately.
 The shared queue prioritizes benchmarks. There is no fixed delay between runs.
 Memory checks, reserved quiet periods and the four-load limit still apply.
+
+Advanced graphics in the native game enables temporal anti-aliasing on
+street-level ground. It reprojects the previous HDR image using camera motion
+and depth to reduce shimmer on paving. The HUD, overhead view and metro rides
+skip the filter. Classic graphics leaves it off. Set `SOP_STREET_TAA=0` or
+`SOP_STREET_TAA=1` before launch to override the default. The filter uses two
+passes and reserves 16 bytes per render pixel for history (about 22 MiB at
+1600 × 900). Neural rendering always uses its own history instead.
 
 On Windows x64, `--dlss-nr` enables the optional Vulkan pass before the HUD.
 With the optional `nr-direct` build and [local SDK setup](dlss5-signed-vulkan.md),

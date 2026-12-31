@@ -130,6 +130,12 @@ impl State {
             turn.record(&demand[previous..]);
         }
     }
+    // A turn leaves old pages renderable inside the load circle. Only
+    // off-cone history can yield, never an in-progress preview or recovery.
+    pub(super) fn may_release_history(&self, id: TileId) -> bool {
+        self.candidate.is_none() && self.first_picture.is_none() && self.error.is_none()
+            && self.current.is_some_and(|view| !view.in_cone(id))
+    }
     pub(super) fn recovering(&self, ticket: Ticket) -> bool {
         self.recovery.contains(ticket)
     }
@@ -556,6 +562,27 @@ mod preview_tests {
         assert!(needs_view_image(false, v, 399.));
         assert!(needs_view_image(true, v, 125.));
         assert!(!needs_view_image(true, v, 399.));
+    }
+
+    #[test]
+    fn a_turn_can_reclaim_only_offscreen_history_outside_preview_and_recovery() {
+        let v = StreetView::new([125., 125.], [1., 0.], 60., 16./9., 400, 250., [0., 0.]).unwrap();
+        let old = TileId(-2, 0);
+        assert!(v.drawn(old, true) && !v.drawn(old, false));
+        let mut state = State::default();
+        assert!(!state.may_release_history(old));
+        state.current = Some(v);
+        assert!(state.may_release_history(old));
+        assert!(!state.may_release_history(TileId(2, 0)));
+        assert!(!state.may_release_history(TileId(0, 0)));
+        state.candidate = Some(StreetView { distance: 700, ..v });
+        assert!(!state.may_release_history(old));
+        state.candidate = None;
+        state.first_picture = Some(Default::default());
+        assert!(!state.may_release_history(old));
+        state.first_picture = None;
+        state.error = Some("refused preview");
+        assert!(!state.may_release_history(old));
     }
 
     #[test]

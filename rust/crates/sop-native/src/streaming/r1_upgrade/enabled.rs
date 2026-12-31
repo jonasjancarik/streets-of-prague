@@ -1498,7 +1498,7 @@ impl Streaming {
         #[cfg(feature = "rapier-physics")]
         let (wire_ground, wire_source) = if capture && scene && work.neighbors.is_empty()
             && budget == WorkerBudget::Generated && self.source.inner.dynamic_country().is_none()
-            && !self.memory.pressure()
+            && !self.memory.cpu_pressure()
         {
             use sop_world::tile_job::physics_budget::WORKER_BYTES;
             let room = WorkerRoom::new(&self.cache, self.memory.collision_cpu_target())

@@ -45,6 +45,44 @@ fn parking_homes<T>(
     anyhow::bail!("Source parking needs more than 49 protected or pictured World owners")
 }
 
+// Do not introduce a CPU-only fetch just because a speculative image
+// was deferred. A real CPU owner or existing build keeps its ticket.
+fn defer_unpaid_images<T>(
+    cache: &Cache<T>, demand: &mut Vec<Demand>, protected: impl Fn(TileId) -> bool,
+) -> usize {
+    let mut deferred = 0;
+    demand.retain_mut(|row| {
+        if row.required || !row.gpu_requested || protected(row.tile) {
+            return true;
+        }
+        let resident = cache.resident(row.tile);
+        if resident.is_some_and(|r| r.gpu_bytes != 0) {
+            return true;
+        }
+        deferred += 1;
+        row.gpu_requested = false;
+        row.cpu_required || resident.is_some_and(|r| r.payload.is_some() || r.readiness == Readiness::Loading)
+    });
+    deferred
+}
+
+// Undrawn images yield first, then offscreen history. A second owner
+// (even a CPU-only physics capture needing its first upload) always wins.
+fn optional_image_victim<T>(
+    cache: &Cache<T>, protected: &Tiles, allow_shown: bool,
+    pinned: impl Fn(Ticket) -> bool, shown: impl Fn(Ticket) -> bool,
+) -> Option<Ticket> {
+    cache.residents()
+        .filter(|r| r.gpu_bytes != 0 && !r.required() && !protected.contains(r.ticket.tile)
+            && !pinned(r.ticket))
+        .filter_map(|r| {
+            let drawn = shown(r.ticket);
+            (!drawn || allow_shown).then_some((!drawn, r.priority(), r.ticket))
+        })
+        .max()
+        .map(|(_, _, ticket)| ticket)
+}
+
 // The ranked ring can fill all 49 slots before a late caster, a new
 // landmark owner or a turn is known. A full ring needs the same treatment
 // as memory pressure. Defer only speculative pictures. Never drop a CPU
@@ -250,6 +288,69 @@ mod tests {
     }
 
     #[test]
+    fn gpu_pressure_keeps_cpu_tickets_and_paid_images_and_defers_only_new_art() -> Result<()> {
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 10, jobs: 2, cpu_bytes: 4096, gpu_bytes: 4096,
+        })?;
+        let mut rows: Vec<_> = (0..7).map(|id| Demand {
+            tile: TileId(id, 0), priority: id as u64, required: id == 5,
+            cpu_required: id == 4, gpu_requested: true,
+        }).collect();
+        cache.reconcile(rows[..3].iter().copied())?;
+        let first = cache.requests();
+        assert_eq!(first.len(), 2);
+        for &ticket in &first { assert!(cache.finish(ticket, Ok(((), 256)))); }
+        assert!(cache.coarse_ready(first[0], 1024));
+        let building = cache.requests()[0];
+        let before = cache.counts();
+        assert_eq!(defer_unpaid_images(&cache, &mut rows, |id| id == TileId(6, 0)), 4);
+        assert_eq!(rows.iter().map(|r| (r.tile.0, r.gpu_requested)).collect::<Vec<_>>(),
+            [(0, true), (1, false), (2, false), (4, false), (5, true), (6, true)]);
+        assert!(cache.reconcile(rows)?.is_empty());
+        assert_eq!(cache.counts().cpu_bytes, before.cpu_bytes);
+        assert_eq!(cache.counts().gpu_bytes, before.gpu_bytes);
+        assert!(cache.finish(building, Ok(((), 256))));
+        assert_eq!(cache.resident(building.tile).unwrap().ticket, building);
+        Ok(())
+    }
+
+    #[test]
+    fn history_yields_after_spare_images_but_never_before_a_live_owner() -> Result<()> {
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 5, jobs: 2, cpu_bytes: 4096, gpu_bytes: 5 * 100,
+        })?;
+        cache.reconcile((0..5).map(|id| Demand {
+            tile: TileId(id, 0), priority: id as u64, required: id == 4,
+            cpu_required: true, gpu_requested: true,
+        }))?;
+        for _ in 0..3 {
+            for t in cache.requests() {
+                assert!(cache.finish(t, Ok(((), 128))));
+                assert!(cache.coarse_ready(t, 100));
+            }
+        }
+        let mut protected = Tiles::default();
+        protected.add(TileId(3, 0))?; // An independent caster behind the camera.
+        let pick = |cache: &Cache<()>, allow| optional_image_victim(cache, &protected, allow,
+            |t| t.tile.0 == 2, |t| t.tile.0 != 0);
+        let spare = pick(&cache, true).unwrap();
+        assert_eq!(spare.tile.0, 0);
+        assert!(cache.defer_optional_render(spare));
+        drop(cache.retire_render(spare)?);
+        assert!(pick(&cache, false).is_none());
+        let history = pick(&cache, true).unwrap();
+        assert_eq!(history.tile.0, 1);
+        assert!(cache.defer_optional_render(history));
+        let fence = cache.retire_render(history)?;
+        assert!(pick(&cache, true).is_none());
+        assert_eq!(cache.counts().cpu_bytes, 5 * 128);
+        assert!(cache.reserve_temporary_gpu(101).is_none());
+        drop(fence);
+        assert!(cache.reserve_temporary_gpu(200).is_some());
+        Ok(())
+    }
+
+    #[test]
     fn off_keep_render_retirement_keeps_cpu_and_charges_the_actual_gpu_handoff()->Result<()> {
         use sop_world::streaming::{Budget,Cache,Demand};
         let tile=TileId(50,63);let mut cache=Cache::<()>::new(Budget{tiles:49,jobs:2,cpu_bytes:128*1024,gpu_bytes:4096})?;
@@ -425,7 +526,12 @@ impl Streaming {
         renderer: &Renderer,
         demand: Option<&[Demand]>,
         overhead: Option<([f64;2],f64)>,
+        gpu_pressure: bool,
     ) -> Result<Tiles> {
+        // Use the same set for demand and uploads throughout a pressure
+        // episode. A newly funded claim must not immediately pin old
+        // streets again and re-request their associated landmark pages.
+        let reclaim_history = gpu_pressure && overhead.is_none();
         let mut out = Tiles::default();
         if let Some(demand) = demand {
             for row in demand.iter().filter(|d| d.required) {
@@ -433,10 +539,19 @@ impl Streaming {
             }
         }
         for r in self.cache.residents() {
+            // Turning around leaves previously drawn pages enabled in the
+            // whole load circle. Under GPU pressure that history alone
+            // must not pin the whole circle. All independent owners below
+            // still protect casters, reflections and shared landmarks.
+            let fallback = self.upgrades.fallback_ticket(&self.cache, r.ticket);
+            let shown = fallback.unwrap_or(r.ticket);
+            let history_only = reclaim_history && fallback.is_none()
+                && renderer.source_primary_history(shown)
+                && self.view_distance.may_release_history(r.ticket.tile);
             if demand.is_none() && r.required()
                 || (r.gpu_bytes!=0 && self.retains_platform(r.ticket.tile))
                 || self.view_distance.recovering(r.ticket)
-                || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
+                || !history_only && renderer.source_view_page_drawn(shown)
                     && keep_overhead_page(&self.coverage,overhead,r.ticket.tile)?
                 || self.upgrades.render_pin() == Some(r.ticket)
             {
@@ -495,18 +610,26 @@ impl Streaming {
         demand: &mut Vec<Demand>,
         overhead: Option<([f64;2],f64)>,
     ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
-        let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
+        let tiles = self.collect_render_union(renderer, Some(demand), overhead, self.memory.gpu_pressure())?;
         // The view-distance pass runs after support residency and can restore
         // optional off-cone requests. Remove only speculative interest, after
         // identifying independent casters, reflections and replacement owners.
-        self.view_distance.deferred += defer_preload(
-            demand, self.memory.pressure(), self.view_distance.deferred,
-            |tile| tiles.contains(tile)
-                || physics.is_some_and(|p| p.capture_required(tile))
-                || self.cache.resident(tile).is_some_and(|r|
-                    self.required_gpu.protected(r.ticket)
-                    || self.initial_source_upload_required(physics,r.ticket)
-                    || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))),
+        let protected = |tile| tiles.contains(tile)
+            || physics.is_some_and(|p| p.capture_required(tile))
+            || self.cache.resident(tile).is_some_and(|r|
+                self.required_gpu.protected(r.ticket)
+                || self.initial_source_upload_required(physics,r.ticket)
+                || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket)));
+        let overflow = self.view_distance.deferred;
+        let skipped = if self.memory.gpu_pressure() || self.actor_gpu_waiting() {
+            // A GPU shortage must not cancel paid CPU work. Preserve paid
+            // images until sync_required_gpu chooses a real eviction victim.
+            let pinned = self.upgrades.render_pin().map(|t| t.tile);
+            defer_unpaid_images(&self.cache, demand, |tile| pinned == Some(tile) || protected(tile))
+        } else { 0 };
+        self.view_distance.deferred += skipped + defer_preload(
+            demand, self.memory.cpu_pressure(), overflow,
+            |tile| protected(tile) || (overflow == 0 && self.cache.resident(tile).is_some_and(|r| r.gpu_bytes != 0)),
         );
         let mut retiring = None;
         let ground = match overlay_ground::Plan::prepare(
@@ -633,7 +756,7 @@ impl Streaming {
     pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,physics:Option<&crate::native_physics_main::State>,continuation:Option<(u64,u64)>,overhead:Option<([f64;2],f64)>) -> Result<()> {
         let scene_cpu_pending=physics.is_some_and(|p|p.needs_cpu_preparation(&self.cache));
         self.required_gpu.scene_cpu_pending=scene_cpu_pending;
-        let tiles = match self.collect_render_union(renderer, None,overhead) {
+        let tiles = match self.collect_render_union(renderer, None, overhead, self.memory.gpu_pressure()) {
             Ok(v) => v,
             Err(_) => {
                 self.required_gpu.wait = Some("complete independent render owner limit");
@@ -747,28 +870,31 @@ impl Streaming {
         let close_room = self.required_gpu.complete && funded
             && source_priority::close_needs_room(&self.cache, self.close.gpu_wait, total,
                 |id| tiles.contains(id));
-        if (funded && !self.actor_gpu_waiting()&&!source_cpu_room && !close_room) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
+        let required = !funded || self.actor_gpu_waiting() || source_cpu_room || close_room;
+        // One optional image per acknowledged fence. The queue retains its
+        // full byte charge until then. Never turn background trimming into
+        // a reason for the player to wait for an otherwise complete scene.
+        if self.retiring_images() || (!required && !self.memory.needs_image_room(|| self.charged_gpu_bytes())) {
             return Ok(());
         }
         // Only genuinely optional pages can yield. In particular required=false
         // sun/fence casters, probe directions and accepted main images are kept.
         // Keep the paid initial-image prerequisite until captured IR exists;
         // thereafter CPU source/cook work no longer needs that GPU reservation.
-        let victim = self
-            .cache
-            .residents()
-            .filter(|r| r.gpu_bytes != 0 && !tiles.contains(r.ticket.tile)&&!self.initial_source_upload_required(physics,r.ticket))
-            .max_by_key(|r| (r.priority(), r.ticket))
-            .map(|r| r.ticket);
+        let over_target = self.memory.above_gpu_target(|| self.charged_gpu_bytes());
+        let victim = optional_image_victim(&self.cache, &tiles, required || over_target,
+            |t| self.initial_source_upload_required(physics, t) || self.upgrades.render_pin() == Some(t),
+            |t| renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache, t).unwrap_or(t)),
+        );
         let Some(ticket) = victim else {
             return Ok(());
         };
         let Some(cpu) = self.cache.reserve_temporary_cpu(RETIRE_CPU) else {
-            self.required_gpu.wait = Some("required render retirement callback CPU credit");
+            if required { self.required_gpu.wait = Some("required render retirement callback CPU credit"); }
             return Ok(());
         };
         self.retire_optional_image(renderer, ticket, cpu)?;
-        self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
+        if required { self.required_gpu.wait = Some("optional GPU retirement acknowledgement"); }
         Ok(())
     }
 
@@ -780,7 +906,7 @@ impl Streaming {
         physics: &crate::native_physics_main::State, quote: usize) -> Result<bool> {
         if !self.required_gpu.complete || self.actor_gpu_waiting() || self.retiring_images()
             || self.close.gpu_wait.is_some() { return Ok(false); }
-        let current = self.collect_render_union(renderer, None, None)?;
+        let current = self.collect_render_union(renderer, None, None, false)?;
         let Some(ticket) = source_priority::shadow_victim(&self.cache, quote, |t| {
             current.contains(t.tile) || self.required_gpu.protected(t)
                 || self.initial_source_upload_required(Some(physics), t)
@@ -820,7 +946,7 @@ impl Streaming {
         Ok(())
     }
     pub(crate) fn parking_semantic_keep(&self,renderer:&Renderer,circles:&[([f64;2],f64)]) -> Result<[Option<TileId>;49]> {
-        let protected=self.collect_render_union(renderer,None,None)?;
+        let protected=self.collect_render_union(renderer, None, None, false)?;
         parking_homes(
             &self.cache,
             |id| protected.contains(id) || self.retains_platform(id),

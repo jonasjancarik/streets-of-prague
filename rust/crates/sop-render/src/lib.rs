@@ -85,6 +85,8 @@ mod nr_share;
 pub mod dlss_nr;
 #[cfg(not(target_arch = "wasm32"))]
 mod solstice;
+#[cfg(not(target_arch = "wasm32"))]
+mod street_taa;
 pub mod source_host;
 pub mod source_viewpoint;
 pub mod source_material_assets;

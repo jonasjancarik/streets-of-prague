@@ -398,7 +398,6 @@ impl Registry {
     pub fn home_active_at(&self,home:usize,row:usize)->Option<CityActorId>{self.homes[home].cars.get(row).and_then(|e|e.active)}
     #[cfg(feature="rapier-physics")]
     pub fn home_logical(&self,home:usize)->impl Iterator<Item=&ParkedCar>{self.homes[home].cars.iter().filter_map(|e|e.owner.as_ref())}
-    #[cfg(feature="rapier-physics")]
     pub fn home_count(&self,home:usize)->usize{self.homes[home].cars.len()}
     #[cfg(feature="rapier-physics")]
     pub fn retire_home(&mut self,home:usize)->Result<()>{

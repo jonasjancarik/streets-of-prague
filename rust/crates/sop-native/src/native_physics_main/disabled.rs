@@ -16,6 +16,8 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    // The scripted guard rejects zero. There is no physics scene to attest.
+    pub fn epoch(&self) -> u64 { 0 }
     pub(crate) fn scripted_sequence(&self)->Option<u64>{None}
     pub(crate) fn scripted_error(&self)->Option<&str>{None}
     pub(crate) fn scripted_resource_check(&self,_original_present:bool)->Result<(),(&'static str,usize,usize)>{Err(("physics.compiled",0,1))}

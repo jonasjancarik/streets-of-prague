@@ -49,13 +49,14 @@ impl<T> Cache<T> {
         self.budget.cpu_bytes.saturating_sub(used)
     }
     /// A queued retry still carries the measured requirement. The host MUST
-    /// reserve it in requests_admitted before Loading; no rebuild on a timer.
+    /// reserve it in requests_admitted before Loading. Test the live limit:
+    /// the original sample remains diagnostic evidence even after growth.
     pub fn requeue_cpu_capacity(&mut self) -> usize {
         let mut count = 0;
         for e in self.entries.values_mut() {
             if e.readiness == Readiness::Failed
                 && e.cpu_rejection
-                    .is_some_and(|r| r.needed_bytes <= r.limit_bytes)
+                    .is_some_and(|r| r.needed_bytes <= self.budget.cpu_bytes)
             {
                 e.readiness = Readiness::Queued;
                 e.error = None;
@@ -332,6 +333,31 @@ mod tests {
         assert!(c.finish_reserved(t, Ok((payload(&dropped), 80)), permit));
         assert_eq!(c.counts().cpu_bytes, 80);
     }
+    #[test]
+    fn growth_retries_a_previously_oversized_packet_only_with_real_credit() {
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 1, cpu_bytes: 64, gpu_bytes: 64,
+        }).unwrap();
+        let tile = TileId(1, 3);
+        cache.reconcile([Demand {
+            tile, priority: 0, required: false, cpu_required: true, gpu_requested: false,
+        }]).unwrap();
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 80))));
+        assert_eq!(cache.requeue_cpu_capacity(), 0);
+        let busy = cache.reserve_temporary_cpu(24).unwrap();
+        cache.set_memory_limits(96, 64).unwrap();
+        assert_eq!(cache.requeue_cpu_capacity(), 1);
+        assert_eq!(cache.resident(tile).unwrap().cpu_rejection.unwrap().limit_bytes, 64);
+        assert!(cache.reserve_retained_retry(ticket).is_none());
+        drop(busy);
+        let permit = cache.reserve_retained_retry(ticket).unwrap();
+        assert_eq!(cache.requests(), [ticket]);
+        assert!(cache.finish_reserved(ticket, Ok(((), 80)), permit));
+        assert_eq!(cache.counts().cpu_bytes, 80);
+        assert!(cache.resident(tile).unwrap().cpu_rejection.is_none());
+    }
+
     #[test]
     fn semantic_error_even_with_matching_text_is_never_auto_retried() {
         let (mut c, t, block, _) = blocked();

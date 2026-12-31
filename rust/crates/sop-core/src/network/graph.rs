@@ -1,4 +1,5 @@
 use super::*;
+use crate::cpu_lease::CpuLease;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -41,6 +42,9 @@ pub struct BudgetUsage {
 #[derive(Debug)]
 struct Budget {
     limits: GraphLimits,
+    // Optional real CPU credit above the normal graph allowance. The
+    // budget outlives every published edge, worker and escaping route.
+    extra: Option<Mutex<CpuLease>>,
     edges: AtomicUsize,
     points: AtomicUsize,
     bytes: AtomicUsize,
@@ -87,7 +91,36 @@ impl GraphBudget {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn limits(&self) -> GraphLimits {
-        self.0.limits
+        let mut limits = self.0.limits;
+        limits.bytes += self.extra_bytes();
+        limits
+    }
+    pub fn guaranteed_bytes(&self) -> usize {
+        self.0.limits.bytes
+    }
+    pub fn extra_bytes(&self) -> usize {
+        self.0.extra.as_ref().map_or(0, |m| m.lock().unwrap().bytes())
+    }
+    /// Lend only prepaid, same-ledger capacity. A refused loan refunds
+    /// itself and cannot change the active budget.
+    pub fn lend(&self, mut credit: CpuLease) -> Result<(), NetworkError> {
+        let extra = self.0.extra.as_ref().ok_or(NetworkError::Limit("fixed graph budget"))?;
+        let mut held = extra.lock().unwrap();
+        let n = credit.bytes();
+        self.0.limits.bytes.checked_add(held.bytes()).and_then(|b| b.checked_add(n))
+            .ok_or(NetworkError::Limit("graph credit overflow"))?;
+        credit.move_bytes_to(&mut held, n).map_err(|_| NetworkError::Limit("foreign graph credit"))
+    }
+    /// A concurrent acquisition above the base must hold this lock too.
+    /// Releases and ordinary reservations below the base remain lock-free.
+    pub fn trim_extra(&self, requested: usize) {
+        let Some(extra) = &self.0.extra else { return };
+        let mut held = extra.lock().unwrap();
+        let live = self.0.bytes.load(Relaxed).saturating_sub(self.0.limits.bytes);
+        let keep = requested.max(live);
+        if keep < held.bytes() {
+            held.shrink_to(keep).expect("only release unused graph credit");
+        }
     }
     pub fn reserve_memory(&self, bytes: usize) -> Result<GraphMemory, NetworkError> {
         Ok(GraphMemory {
@@ -98,8 +131,17 @@ impl GraphBudget {
         self.acquire(0, points, bytes, 0)
     }
     pub fn new(limits: GraphLimits) -> Self {
+        Self::with_budget(limits, None)
+    }
+    /// Bind an elastic graph to its cache before any owner can escape.
+    pub fn with_cpu_ledger(limits: GraphLimits, seed: CpuLease) -> Self {
+        assert_eq!(seed.bytes(), 0, "graph ledger seed must not reserve memory");
+        Self::with_budget(limits, Some(Mutex::new(seed)))
+    }
+    fn with_budget(limits: GraphLimits, extra: Option<Mutex<CpuLease>>) -> Self {
         Self(Arc::new(Budget {
             limits,
+            extra,
             edges: AtomicUsize::new(0),
             points: AtomicUsize::new(0),
             bytes: AtomicUsize::new(0),
@@ -124,23 +166,24 @@ impl GraphBudget {
         // Reservations are bounded even across graph owners sharing this budget.
         // A failed multi-counter acquisition returns every partial reservation.
         let pairs = [
-            (&self.0.edges, edges, self.0.limits.edges),
-            (&self.0.points, points, self.0.limits.points),
-            (&self.0.bytes, bytes, self.0.limits.bytes),
-            (&self.0.references, references, self.0.limits.references),
+            (&self.0.edges, edges, self.0.limits.edges, None),
+            (&self.0.points, points, self.0.limits.points, None),
+            (&self.0.bytes, bytes, self.0.limits.bytes, self.0.extra.as_ref()),
+            (&self.0.references, references, self.0.limits.references, None),
         ];
-        for (reserved, (counter, n, max)) in pairs.into_iter().enumerate() {
-            if counter
-                .try_update(Relaxed, Relaxed, |used| {
-                    used.checked_add(n).filter(|v| *v <= max)
-                })
-                .is_err()
-            {
-                for (counter, n, _) in &pairs[..reserved] {
-                    counter.fetch_sub(*n, Relaxed);
-                }
-                return Err(NetworkError::Limit("retained graph budget"));
+        for (reserved, (counter, n, max, extra)) in pairs.into_iter().enumerate() {
+            let claim = |limit| counter.try_update(Relaxed, Relaxed, |used| {
+                used.checked_add(n).filter(|v| *v <= limit)
+            }).is_ok();
+            if claim(max) { continue; }
+            if let Some(extra) = extra {
+                let held = extra.lock().unwrap();
+                if claim(max + held.bytes()) { continue; }
             }
+            for (counter, n, _, _) in &pairs[..reserved] {
+                counter.fetch_sub(*n, Relaxed);
+            }
+            return Err(NetworkError::Limit("retained graph budget"));
         }
         Ok(Lease {
             budget: self.clone(),
@@ -1079,6 +1122,40 @@ impl DriveGraph {
 mod local_receipt_tests {
     use super::*;
     fn raw()->RawStreetEdge{serde_json::from_str(r#"{"id":"a","u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6}"#).unwrap()}
+    #[test]
+    fn elastic_graph_credit_survives_concurrent_acquisition_and_failed_growth() {
+        let used = Arc::new(AtomicUsize::new(0));
+        let grant = |n| CpuLease::try_reserve(&used, 1000, n).unwrap();
+        let graph = GraphBudget::with_cpu_ledger(
+            GraphLimits { bytes: 100, references: 0, ..Default::default() }, grant(0)
+        );
+        let base = graph.reserve_memory(100).unwrap();
+        graph.lend(grant(80)).unwrap();
+        assert!(graph.acquire(1, 1, 80, 1).is_err());
+        assert_eq!((graph.usage().bytes, graph.usage().points, graph.usage().edges), (100, 0, 0));
+        let worker = graph.clone();
+        let (ready, owned) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let job = std::thread::spawn(move || {
+            let mut active = worker.reserve_memory(50).unwrap();
+            assert!(active.grow_to(81).is_err());
+            ready.send(()).unwrap();
+            wait.recv().unwrap();
+            assert!(active.grow_to(51).is_err());
+            drop(active);
+        });
+        owned.recv().unwrap();
+        graph.trim_extra(0);
+        assert_eq!(graph.limits().bytes, 150);
+        assert_eq!(used.load(Relaxed), 50);
+        release.send(()).unwrap();
+        job.join().unwrap();
+        graph.trim_extra(0);
+        assert_eq!(used.load(Relaxed), 0);
+        assert_eq!(graph.usage().bytes, 100);
+        drop(base);
+    }
+
     #[test]
     fn in_place_growth_requires_only_the_new_bytes_and_refunds_once() {
         let budget = GraphBudget::new(GraphLimits { bytes: 100, ..Default::default() });

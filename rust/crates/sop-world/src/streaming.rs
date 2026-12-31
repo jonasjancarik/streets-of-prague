@@ -84,6 +84,38 @@ pub fn capped_bytes(platform: usize, mib: Option<&str>) -> usize {
 }
 
 #[test]
+fn graph_credit_is_real_and_survives_escaped_owners() {
+    use sop_core::network::{GraphBudget, GraphLimits};
+    let budget = Budget { cpu_bytes: 4096, ..Default::default() };
+    let cache = Cache::<()>::new(budget).unwrap();
+    let other = Cache::<()>::new(budget).unwrap();
+    let limits = GraphLimits { bytes: 100, ..Default::default() };
+    let fixed = GraphBudget::new(limits);
+    assert!(!cache.lend_graph(&fixed, 200, 1));
+    let graph = cache.elastic_graph(limits);
+    let base = graph.reserve_memory(100).unwrap();
+    assert!(graph.reserve_memory(1).is_err());
+    assert!(!other.lend_graph(&graph, 100, 1));
+    assert_eq!(other.cpu_headroom(), 4096);
+    assert!(!cache.lend_graph(&graph, 200, 3897));
+    assert_eq!(cache.cpu_headroom(), 4096);
+    assert!(cache.lend_graph(&graph, 200, 3896));
+    let escaped = graph.reserve_memory(150).unwrap();
+    assert!(cache.reserve_temporary_cpu(3897).is_none());
+    graph.trim_extra(0);
+    assert_eq!(graph.limits().bytes, 250);
+    assert_eq!(cache.cpu_headroom(), 3946);
+    drop(base);
+    graph.trim_extra(0);
+    assert_eq!(graph.extra_bytes(), 50);
+    assert_eq!(cache.cpu_headroom(), 4046);
+    drop(graph);
+    assert_eq!(cache.cpu_headroom(), 4046);
+    drop(escaped);
+    assert_eq!(cache.cpu_headroom(), 4096);
+}
+
+#[test]
 fn memory_caps_and_overlapping_loans() {
     let mib = 1024 * 1024;
     for input in [None, Some("0"), Some("6"), Some("bad"), Some("18446744073709551615")] {
@@ -266,6 +298,18 @@ impl<T> Cache<T> {
         let mut loan = self.reserve_temporary_cpu(peak.checked_add(protected)?)?;
         if protected != 0 { loan.shrink_to(peak).ok()?; }
         Some(loan)
+    }
+    /// Bind an elastic graph to this exact CPU ledger. Its usual allowance
+    /// stays independent. Only additional capacity costs cache credit.
+    pub fn elastic_graph(&self, limits: sop_core::network::GraphLimits) -> sop_core::network::GraphBudget {
+        let seed = self.reserve_temporary_cpu(0).expect("zero-byte graph ledger identity");
+        sop_core::network::GraphBudget::with_cpu_ledger(limits, seed.into_core())
+    }
+    /// The graph may escape the host through routes and worker results.
+    /// Transfer the whole loan to its owner before raising the graph limit.
+    pub fn lend_graph(&self, graph: &sop_core::network::GraphBudget, bytes: usize, protected: usize) -> bool {
+        self.reserve_background_cpu(bytes, protected)
+            .is_some_and(|credit| graph.lend(credit.into_core()).is_ok())
     }
     /// Immutable declared admission limit, independent of concurrent loans.
     pub fn job_limit(&self)->usize { self.budget.jobs }
