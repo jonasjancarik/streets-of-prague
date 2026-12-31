@@ -8,6 +8,8 @@ use crate::{
 };
 use super::Corridor;
 
+const MAX_OVERHANG: f64 = 1.6;
+
 /// Samples of a driver's own connector from the first rail to the place
 /// at which the whole vehicle could wait clear on the far side.
 pub type Path = [Point; 9];
@@ -49,7 +51,7 @@ impl Entry {
             let [x, y] = body.at(d, side);
             world.crossing_rail(x, y, level, [body.c, body.s])
         });
-        if !over(body.half) || over(0.) || over(body.half - 1.6) || over(-body.half - 0.35) {
+        if !over(body.half) || over(0.) || over(body.half - MAX_OVERHANG) || over(-body.half - 0.35) {
             return hold;
         }
         // Only a stopped tram facing the obstruction. The rear section of
@@ -76,6 +78,26 @@ impl Entry {
             hold
         }
     }
+}
+
+/// A straight road sometimes continues across a junction on a connector.
+/// Only back on it if the whole withdrawal, including the rear bumper,
+/// stays on this same straight stretch. Never reverse around a turn.
+pub(crate) fn can_withdraw(car: &Car, route: &crate::routing::Route) -> bool {
+    let leg = &route.legs()[0];
+    if leg.edge().is_some() {
+        return true;
+    }
+    let body = Corridor::new(car);
+    let reach = body.half + MAX_OVERHANG + 0.35;
+    if route.station() - leg.start() < reach || !leg.turn().is_some_and(|t| t.abs() < 0.2) {
+        return false;
+    }
+    [0., MAX_OVERHANG, reach].into_iter().all(|d| {
+        let p = leg.path().at(route.station() - d);
+        let [along, side] = body.local(p.x, p.y);
+        (p.ang - car.h).cos() > 0.98 && (along + d).abs() < 0.35 && side.abs() < 0.35
+    })
 }
 
 /// Check the rear bumper and both corners against the frozen bodies and

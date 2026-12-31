@@ -1599,6 +1599,15 @@ rear bumper. The sedan waited for the pedestrian before reversing.
 It left 0.33 m between its front corner and the swept path in dry and wet
 conditions, with no damage to either car.
 
+Near Kotlářka a hatchback held the tram for 332.4 s while waiting
+on a short piece of Plzeňská between two junctions. Its front corner
+initially overlapped the tram by 0.55 m. The route stored this straight
+stretch as a connector with a change of heading of only 0.024 rad.
+A driver can now use the same short reverse there if the route stays
+aligned with the body over the entire withdrawal, including the rear
+bumper. The replay starts on that exact connector. The car backed
+less than a metre and left 0.37 m of clearance on both wet and dry roads.
+
 Sometimes the narrow turn is the only exit. At the end of Štefánikova,
 a collection truck has to turn left onto náměstí 14. října. The tram
 tracks continue straight through a pedestrian zone. On sharp left turns

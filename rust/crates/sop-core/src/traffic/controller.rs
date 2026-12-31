@@ -1602,8 +1602,9 @@ fn step(
         held=true;target=target.min(max);
     }
     let set_back = a.controller.crossing.set_back(
-        migrated && !held && !app && a.speed < 0.15 && a.route.legs()[0].edge().is_some()
-            && matches!(rail_entry, Some(entry::Entry::NoseAcross)),
+        migrated && !held && !app && a.speed < 0.15
+            && matches!(rail_entry, Some(entry::Entry::NoseAcross))
+            && entry::can_withdraw(&a.vehicle.car, &a.route),
         dt,
     );
     let rail_queue = rail_entry.and_then(|gate| {

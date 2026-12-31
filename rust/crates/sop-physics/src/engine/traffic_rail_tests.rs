@@ -1465,6 +1465,86 @@ fn step_pair(
     drain(scene);
 }
 
+fn stopped_tram_on_straight(tx: f64, ty: f64, angle: f64) -> [sop_core::traffic::Obstacle; 21] {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let (s, f) = angle.sin_cos();
+    std::array::from_fn(|i| {
+        let d = (i / 7) as f64 * sop_core::trams::STEP - 2. * sop_core::trams::STEP
+            + ((i % 7) as f64 - 3.) * (5.1 - 1.25) / 3.;
+        Obstacle { x: tx + f * d, y: ty + s * d, vx: 0., vy: 0., z: None, r: 1.25,
+            kind: ObstacleKind::Tram, car_key: None, piece_key: None }
+    })
+}
+
+#[test]
+fn actual_kotlarka_hatch_backs_clear_on_the_straight_connector() {
+    use sop_core::{
+        traffic::{MotionIntent, rail_crossing::entry::Entry},
+        vehicle::RoadConditions,
+    };
+    let (tx, ty, angle) = (-7464.69723, 1104.78867, 0.04285269_f64);
+    let (s, f) = angle.sin_cos();
+    let tram = stopped_tram_on_straight(tx, ty, angle);
+    for wet in [0., 1.] {
+        let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+            street_driver(TileId(39, 56), "331519202>67386334>0", "hatch", 0.16);
+        let world = world.as_ref();
+        assert_eq!(traffic.agents()[0].route().legs()[2].edge().unwrap().raw().id, "67386334>67386332>0");
+        _roads.record_shared_lanes(world);
+        let road = RoadConditions { wet, ..Default::default() };
+        let c = &mut traffic.vehicle_mut(actor).unwrap().car;
+        (c.x, c.y, c.h, c.vx, c.vy, c.w) = (-7451.20479, 1102.55609, 1.87559, 0., 0., 0.);
+        let hold = MotionIntent {
+            heading: c.h, target: [c.x, c.y], speed: 0., braking: true,
+        };
+        let mut reversed = false;
+        for i in 0..420 {
+            traffic.track_support(world).unwrap();
+            let c = &traffic.agents()[0].vehicle().car;
+            if i == 0 {
+                step_driver_on(&mut scene, &mut traffic, actor, world, &input, hold, road);
+                drain(&mut scene);
+                continue;
+            }
+            if i == 2 {
+                let route = traffic.agents()[0].route();
+                assert!((route.legs()[0].turn().unwrap() - 0.02439849).abs() < 0.001);
+                assert!((route.station() - 7.5).abs() < 0.1);
+                assert!(matches!(Entry::occupied(0., c, world, 0, &tram), Entry::NoseAcross));
+            }
+            let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+                for &o in &tram { buffer.push_rail(o, [f, s])?; }
+                Ok(())
+            };
+            let mut source = ControllerInputs {
+                near: &mut near, parked_cars: None, external_cars: &[], emergencies: &[],
+                signals: SignalProvider::Street {
+                    lights: None,
+                    rail_queue: &mut |a, _| Ok(Some(Entry::occupied(0., &a.vehicle().car, world, 0, &tram))),
+                    rail_aim: &|_, _, _, _| None,
+                },
+            };
+            traffic.update_guarded_with_external(
+                &graph, DT, &mut source, &mut || 0.16,
+                &mut |_| true, &mut |a| a.vehicle().id() == actor,
+            ).unwrap();
+            let request = traffic.agents()[0].motion_intent();
+            if i < 150 { assert!(request.speed >= 0.); }
+            reversed |= request.speed < 0.;
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);
+            drain(&mut scene);
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let (sin, cos) = (c.h - angle).sin_cos();
+        let d = c.dimensions();
+        let gap = ((c.y - ty) * f - (c.x - tx) * s).abs()
+            - 0.5 * (sin.abs() * d.length + cos.abs() * d.width) - 1.25;
+        assert!((1102.55609 - c.y).abs() < 1.6);
+        assert!(reversed && gap > 0.2 && c.speed() < 0.08, "wet={wet}, gap={gap}");
+        assert_eq!(c.damage, 0.);
+    }
+}
+
 #[test]
 fn actual_jungmannova_sedan_makes_room_for_the_tram_only_after_the_walker_passes() {
     use sop_core::{
@@ -1474,12 +1554,7 @@ fn actual_jungmannova_sedan_makes_room_for_the_tram_only_after_the_walker_passes
     };
     let (tx, ty, angle) = (-3095.43956, 2194.19254, -2.41432189_f64);
     let (s, f) = angle.sin_cos();
-    let tram: [Obstacle; 21] = std::array::from_fn(|i| {
-        let d = (i / 7) as f64 * sop_core::trams::STEP - 2. * sop_core::trams::STEP
-            + ((i % 7) as f64 - 3.) * (5.1 - 1.25) / 3.;
-        Obstacle { x: tx + f * d, y: ty + s * d, vx: 0., vy: 0., z: None, r: 1.25,
-            kind: ObstacleKind::Tram, car_key: None, piece_key: None }
-    });
+    let tram = stopped_tram_on_straight(tx, ty, angle);
     for wet in [0., 1.] {
         let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
             street_driver(TileId(56, 61), "290034580>9062547291>0", "sedan", 0.578);
