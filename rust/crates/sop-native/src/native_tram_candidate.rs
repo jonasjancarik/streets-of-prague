@@ -64,8 +64,7 @@ impl Candidate {
         // and picture support cannot change before publication. freeze_bodies
         // reads no Ground/world revision. Reuse ONLY this successful snapshot;
         // all real constructor callbacks and the later live phases still run.
-        traffic.set_trams(self.owner.obstacles(), &self.owner.ride)?;
-        Ok(())
+        self.owner.copy_traffic(traffic)
     }
 
     pub(crate) fn into_parts(self) -> (native_tram_service::State, Option<TemporaryCpu>) {

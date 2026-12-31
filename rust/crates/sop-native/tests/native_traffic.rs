@@ -5,6 +5,8 @@
 mod native_traffic;
 // Use the genuine shared foreground proof required by the production module.
 mod native_player_vehicle { pub use sop_app::road_player::OriginalRetired; }
+#[cfg(feature = "rapier-physics")]
+mod native_motion { pub use sop_app::road_motion::NativeMotion; }
 use native_traffic::*;
 use sop_core::{
     city_identity::CityIds,
@@ -1465,7 +1467,10 @@ fn actual_rail_snapshot_is_bounded_atomic_and_never_uses_city_ids(){
     let obstacles=std::array::from_fn::<_,21,_>(|i|Obstacle{x:i as f64,y:0.,z:None,r:1.25,vx:5.,vy:0.,kind:ObstacleKind::Tram,car_key:None,piece_key:None});
     assert!(traffic.set_trams(&obstacles,&Ride::default()).is_err());
     let before=graph.budget().usage().bytes;
-    let bank_bytes=sop_core::trams::MAX_TRAMS*21*std::mem::size_of::<Obstacle>();
+    let bank_bytes = sop_core::trams::MAX_TRAMS * (
+        21 * std::mem::size_of::<Obstacle>()
+        + std::mem::size_of::<sop_core::traffic::rail_crossing::left_turn::Course>()
+    );
     traffic.prepare_trams(graph.budget()).unwrap();
     assert_eq!(graph.budget().usage().bytes,before+bank_bytes);
     traffic.prepare_trams(graph.budget()).unwrap();

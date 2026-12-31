@@ -483,6 +483,23 @@ impl State {
     pub fn obstacles(&self) -> &[sop_core::traffic::Obstacle] {
         &self.obstacles
     }
+    pub(crate) fn copy_traffic(&self, traffic: &mut crate::native_traffic::NativeTraffic) -> Result<()> {
+        use sop_core::traffic::rail_crossing::left_turn::Course;
+        traffic.set_trams(self.obstacles(), &self.ride)?;
+        traffic.set_tram_courses(|i| {
+            let body = &self.bodies[i];
+            let actor = self.service.actor(body.key.id()).expect("just frozen tram");
+            let front = self.service.front(actor);
+            let speed = if actor.ghost > 0. { 0. } else { actor.speed };
+            Course::new(body.heights[2], speed, |d| {
+                let p = self.service.path_at(actor, front + d);
+                [p.x, p.y]
+            })
+        });
+        #[cfg(feature = "rapier-physics")]
+        { traffic.tram_return = self.returning_driver(); }
+        Ok(())
+    }
     /// Actual Traffic/Crowd providers and the one shared RNG; rail motion only.
     #[allow(clippy::too_many_arguments)]
     pub fn step(

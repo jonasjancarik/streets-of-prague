@@ -5,6 +5,7 @@ use super::MotionIntent;
 use crate::{driving::Car, play::Ground};
 
 pub mod entry;
+pub mod left_turn;
 pub mod reposition;
 
 const MAX_TRAVEL: f64 = 18.;

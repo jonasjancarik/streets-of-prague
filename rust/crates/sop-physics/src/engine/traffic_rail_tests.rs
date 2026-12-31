@@ -542,22 +542,7 @@ fn drive_near_tram_on(
         let c = &a.vehicle().car;
         drain(&mut scene);
         for &(x, y, h) in sections {
-            let (s, f) = h.sin_cos();
-            let (sin, cos) = (c.h - h).sin_cos();
-            let d = c.dimensions();
-            let along = ((c.x - x) * f + (c.y - y) * s).abs()
-                - 5.1
-                - 0.5 * (cos.abs() * d.length + sin.abs() * d.width);
-            let across = ((c.y - y) * f - (c.x - x) * s).abs()
-                - 1.25
-                - 0.5 * (sin.abs() * d.length + cos.abs() * d.width);
-            // A corner can have its nose beside the tram and its
-            // tail across the track. Test the axes of both rectangles.
-            let bu = ((c.x-x) * c.h.cos() + (c.y-y) * c.h.sin()).abs()
-                - d.length * 0.5 - 5.1 * cos.abs() - 1.25 * sin.abs();
-            let bv = ((c.y-y) * c.h.cos() - (c.x-x) * c.h.sin()).abs()
-                - d.width * 0.5 - 5.1 * sin.abs() - 1.25 * cos.abs();
-            let gap = along.max(across).max(bu).max(bv);
+            let gap = gap_to_section(c, (x, y, h));
             minimum = minimum.min(gap);
         }
         if passed(a) {
@@ -568,6 +553,133 @@ fn drive_near_tram_on(
     }
     let c = &traffic.agents()[0].vehicle().car;
     panic!("did not pass the tram at {}, {}, h={}, minimum clearance {minimum}", c.x, c.y, c.h);
+}
+
+fn gap_to_section(c: &sop_core::driving::Car, (x, y, h): (f64, f64, f64)) -> f64 {
+    let (s, f) = h.sin_cos();
+    let (sin, cos) = (c.h - h).sin_cos();
+    let d = c.dimensions();
+    let along = ((c.x - x) * f + (c.y - y) * s).abs()
+        - 5.1
+        - 0.5 * (cos.abs() * d.length + sin.abs() * d.width);
+    let across = ((c.y - y) * f - (c.x - x) * s).abs()
+        - 1.25
+        - 0.5 * (sin.abs() * d.length + cos.abs() * d.width);
+    // A corner can have its nose beside the tram and its
+    // tail across the track. Test the axes of both rectangles.
+    let bu = ((c.x-x) * c.h.cos() + (c.y-y) * c.h.sin()).abs()
+        - d.length * 0.5 - 5.1 * cos.abs() - 1.25 * sin.abs();
+    let bv = ((c.y-y) * c.h.cos() - (c.x-x) * c.h.sin()).abs()
+        - d.width * 0.5 - 5.1 * sin.abs() - 1.25 * cos.abs();
+    along.max(across).max(bu).max(bv)
+}
+
+#[test]
+fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
+    use sop_core::{network::Polyline, traffic::{Obstacle, ObstacleKind, rail_crossing::left_turn}, trams::STEP};
+    // The front reached 23189.10 m at 4.93 m/s when first observed
+    // opposite the eastbound bus. Let the tram continue through the bend.
+    let track = Polyline::new(vec![
+        [-2121.03, 2905.71], [-2195.54, 2945.30], [-2205.59, 2949.43],
+        [-2212.70, 2951.43], [-2225.17, 2953.27], [-2236.76, 2953.15],
+        [-2244.85, 2952.34], [-2252.38, 2951.21], [-2260.43, 2949.41],
+        [-2266.81, 2947.52], [-2329.40, 2925.68],
+    ]).unwrap();
+    for (wet, starting) in [(0., false), (1., false), (0., true), (1., true)] {
+        let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
+            TileId(60, 64), "AE", "Náměstí Republiky", |graph, line| {
+                let edge = graph.edges().iter().find(|e| e.raw().id == "25655180>8346382207>0").unwrap();
+                sop_core::buses::Start { line, edge: edge.clone(), station: 6.5, along: 464.5 }
+            },
+        );
+        let world = world.as_ref();
+        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+        let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+        (c.vx, c.vy) = (6.2 * c.h.cos(), 6.2 * c.h.sin());
+        traffic.track_support(world).unwrap();
+        let input = actors::Inputs::default();
+        scene.prepare_r2_original(1, None, &input).unwrap();
+        let mut min_gap = f64::INFINITY;
+        let mut held = 0;
+        let mut passed = false;
+        let mut checked = false;
+        for frame in 0..1800 {
+            let t = frame as f64 * DT;
+            let (front, speed) = if starting {
+                // Departure from the preceding stop, including the
+                // measured acceleration before the two drivers meet.
+                let seconds = t + 1.94;
+                let rolling = (seconds - 3.85).max(0.);
+                (71.84 + 0.64 * seconds.min(3.85).powi(2) + rolling * 4.93, (1.28 * seconds).min(4.93))
+            } else {
+                (72. + t * 5., 5.)
+            };
+            let sections: [_; 3] = std::array::from_fn(|i| {
+                let s = front - 5.1 - (2 - i) as f64 * STEP;
+                let (a, b) = (track.at(s - 3.5), track.at(s + 3.5));
+                (0.5 * (a.x + b.x), 0.5 * (a.y + b.y), (b.y - a.y).atan2(b.x - a.x))
+            });
+            let circles: [Obstacle; 21] = std::array::from_fn(|i| {
+                let (x, y, h) = sections[i / 7];
+                let d = ((i % 7) as f64 - 3.) * (5.1 - 1.25) / 3.;
+                Obstacle { x: x + d * h.cos(), y: y + d * h.sin(), z: None, r: 1.25,
+                    vx: speed * sections[1].2.cos(), vy: speed * sections[1].2.sin(),
+                    kind: ObstacleKind::Tram, car_key: None, piece_key: None }
+            });
+            let forecast = left_turn::Course::new(Some(16.1), speed, |d| {
+                let p = track.at(front + d);
+                [p.x, p.y]
+            });
+            let current = traffic.bus_agent(bus).unwrap();
+            let check = |t| left_turn::before_left(current, std::slice::from_ref(&t), &circles);
+            if frame == 110 {
+                // A stopped tram short of the intersection, a tram on
+                // another deck and one turning away present no conflict.
+                let at = |d| { let p = track.at(front + d); [p.x, p.y] };
+                assert!(check(left_turn::Course::new(Some(16.1), 0., at)).is_none());
+                assert!(check(left_turn::Course::new(Some(22.1), speed, at)).is_none());
+                assert!(check(left_turn::Course::new(Some(16.1), speed, |d| {
+                    let [x, y] = at(0.);
+                    [x, y - d]
+                })).is_none());
+                assert!(check(left_turn::Course::new(Some(16.1), speed, at)).is_some());
+                checked = true;
+            }
+            let request = current.motion_intent();
+            step_driver_on(&mut scene, &mut traffic, bus, world, &input, request, road);
+            let mut source = ControllerInputs {
+                near: &mut |_, _, buffer: &mut ObstacleBuffer| {
+                    for (i, o) in circles.iter().enumerate() {
+                        let h = sections[i / 7].2;
+                        buffer.push_rail(*o, [h.cos(), h.sin()])?;
+                    }
+                    Ok(())
+                },
+                parked_cars: None, external_cars: &[], emergencies: &[],
+                signals: SignalProvider::Street {
+                    lights: None,
+                    rail_queue: &mut |a, _| Ok(left_turn::before_left(a, std::slice::from_ref(&forecast), &circles)
+                        .map(sop_core::traffic::rail_crossing::entry::Entry::Occupied)),
+                    rail_aim: &|a, at, tangent, right| {
+                        sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
+                    },
+                },
+            };
+            traffic.update_guarded_with_external(
+                &graph, DT, &mut source, &mut || 0.5, &mut |_| true,
+                &mut |a| a.vehicle().id() == bus,
+            ).unwrap();
+            drain(&mut scene);
+            let a = traffic.bus_agent(bus).unwrap();
+            let c = &a.vehicle().car;
+            if c.speed() < 0.2 { held += 1; }
+            let g = sections.iter().map(|&p| gap_to_section(c, p)).fold(f64::INFINITY, f64::min);
+            min_gap = min_gap.min(g);
+            if c.y > 2962. { passed = true; break; }
+        }
+        eprintln!("AE wet {wet} starting {starting} held {held} min_gap {min_gap:.3}");
+        assert!(checked && passed && held > 60 && held < 900 && min_gap > 0.25);
+    }
 }
 
 #[test]

@@ -1667,6 +1667,34 @@ record the drivers, the active clearance request and any automated tram
 pushing those vehicles in the `queue` samples of `pilot.jsonl`. A missing
 vehicle on release does not establish how the queue cleared.
 
+An estate after a contact on Senovážné náměstí had its nose over
+the kerb on the wrong side of a street with two tracks. It could not
+go forwards. A seated driver in that position can reverse into the
+running lane on the right. First check that the street has no turnout
+or parking strip along the manoeuvre and the driver can rejoin the
+road there. The tyre path and body corners must stay on the road.
+Only the part already over the kerb can withdraw over the old footprint.
+
+A car arriving from behind has to be able to stop before the manoeuvre
+begins. The driver has priority over that strip until stopped in the
+lane. The host checks for people, vehicles, poles and trams throughout.
+The original estate retains its body, wheels, damage and identity.
+The dry and wet tests measured a 1.09 m gap to the stationary tram
+as the estate passed.
+
+An eastbound AE bus had to turn left towards Opletalova. The two
+tracks bend together before the turn. Projecting the tram along its
+current heading misses the conflict. Road users now check up to 45 m
+of the approaching tram's own route, including the case where the rear
+axle is still on the previous connector. This preview influences only
+the speed request. A stationary tram occupies its actual sections.
+
+In the test the tram continues around the bend at 5 m/s or accelerates
+out of Hlavní nádraží. Before the change the projected bodies overlapped
+by 1.62 m in the dry, constant-speed case. With the new check the bus
+waits for all three sections and completes the turn. The minimum
+separation was 0.94 m dry and 0.70 m wet with both approaches.
+
 At Hlušičkova the last bend before Plzeňská starts inside the
 incoming lane. Physical two-wheelers slow to a target of at most
 4.5 m/s for a sharp bend and look through

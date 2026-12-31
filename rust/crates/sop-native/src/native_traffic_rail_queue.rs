@@ -32,10 +32,10 @@ impl super::NativeTraffic {
     }
 }
 
-// A reversing driver occupies the return lane until the normal
-// controller takes over again. Keep the nearer stop of the two, and
+// For a return to the lane or an oncoming tram, keep the nearer stop.
+// A closed exit still takes priority. In particular,
 // never replace a request to withdraw a nose from an occupied crossing.
-pub(super) fn with_return(
+pub(super) fn with_hold(
     gate: Option<entry::Entry>,
     gap: Option<f64>,
 ) -> Option<entry::Entry> {
@@ -466,6 +466,48 @@ mod tests {
     use sop_world::static_tram::Rail;
 
     #[test]
+    fn forecast_matches_accepted_bodies_and_stays_inside_the_snapshot_budget() {
+        use super::super::NativeTraffic;
+        use sop_core::{city_identity::CityIds, network::DriveGraph, trams::{MAX_TRAMS, Ride}};
+        use sop_core::traffic::rail_crossing::left_turn::Course;
+        let g = DriveGraph::default();
+        let ids = CityIds::new(g.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&g, ids, Default::default()).unwrap();
+        traffic.prepare_trams(g.budget()).unwrap();
+        let bytes = traffic.tram_bytes();
+        let before = g.budget().usage().bytes;
+        let circle = Obstacle {
+            x: 0., y: 1., z: None, vx: 5., vy: 0., r: 1.25, kind: ObstacleKind::Tram,
+            car_key: None, piece_key: None,
+        };
+        let full = vec![circle; MAX_TRAMS * 21];
+        let ride = Ride::default();
+        traffic.set_trams(&full, &ride).unwrap();
+        let mut seen = 0;
+        traffic.set_tram_courses(|i| {
+            assert_eq!(seen, i);
+            seen += 1;
+            Course::new(None, 5., |d| [d, 1.])
+        });
+        assert_eq!(seen, MAX_TRAMS);
+        assert!(traffic.set_trams(&full[..20], &ride).is_err());
+        assert_eq!(traffic.tram_courses.len(), MAX_TRAMS);
+        assert_eq!(traffic.tram_obstacles.len(), full.len());
+        traffic.set_trams(&full[..21], &ride).unwrap();
+        assert!(traffic.tram_courses.is_empty());
+        traffic.set_tram_courses(|i| {
+            assert_eq!(i, 0);
+            Course::new(None, 0., |d| [d, 1.])
+        });
+        assert_eq!(traffic.tram_courses.len(), 1);
+        traffic.set_trams(&[], &ride).unwrap();
+        traffic.set_tram_courses(|_| panic!("no stale courses"));
+        assert!(traffic.tram_courses.is_empty());
+        assert_eq!(traffic.tram_bytes(), bytes);
+        assert_eq!(g.budget().usage().bytes, before);
+    }
+
+    #[test]
     fn accept_a_gap_only_if_approaching_traffic_can_still_stop() {
         assert!(can_yield(12., 6.));
         assert!(!can_yield(12., 10.));
@@ -475,14 +517,14 @@ mod tests {
     }
 
     #[test]
-    fn returning_driver_cannot_cancel_an_earlier_stop_or_an_occupied_exit() {
+    fn another_hold_cannot_cancel_an_earlier_stop_or_an_occupied_exit() {
         use entry::Entry::{NoseAcross, Occupied, Open};
         let open = || Open { line: 12., level: 0, path: [[0., 0.]; 9] };
-        assert!(matches!(with_return(None, Some(7.)), Some(Occupied(7.))));
-        assert!(matches!(with_return(Some(open()), None), Some(Open { .. })));
-        assert!(matches!(with_return(Some(open()), Some(7.)), Some(Occupied(7.))));
-        assert!(matches!(with_return(Some(Occupied(3.)), Some(7.)), Some(Occupied(3.))));
-        assert!(matches!(with_return(Some(NoseAcross), Some(7.)), Some(NoseAcross)));
+        assert!(matches!(with_hold(None, Some(7.)), Some(Occupied(7.))));
+        assert!(matches!(with_hold(Some(open()), None), Some(Open { .. })));
+        assert!(matches!(with_hold(Some(open()), Some(7.)), Some(Occupied(7.))));
+        assert!(matches!(with_hold(Some(Occupied(3.)), Some(7.)), Some(Occupied(3.))));
+        assert!(matches!(with_hold(Some(NoseAcross), Some(7.)), Some(NoseAcross)));
     }
 
     struct Street(Vec<Rail>);
@@ -714,7 +756,7 @@ mod tests {
             let (s, c) = (-2.86671_f64).sin_cos();
             std::array::from_fn(|i| {
                 let d = (i / 7) as f64 * sop_core::trams::STEP
-                    + crate::native_tram_service::ALONG[i % 7] + shift;
+                    + [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85][i % 7] + shift;
                 Obstacle {
                     x: 215.75575 + d * c - side * s, y: 3427.13509 + d * s + side * c,
                     vx: speed * c, vy: speed * s, z: None, kind: ObstacleKind::Tram,

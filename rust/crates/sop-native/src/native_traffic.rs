@@ -43,6 +43,7 @@ use sop_core::{
         self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
         Emergency, ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
         SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits, VehicleNeed,
+        rail_crossing::left_turn,
     },
     two_wheel::Kind as CycleKind,
     vehicle::FourWheelClass,
@@ -960,6 +961,7 @@ pub struct NativeTraffic {
     limits: Limits,
     snapshot: Snapshot,
     tram_obstacles: Vec<Obstacle>,
+    tram_courses: Vec<left_turn::Course>,
     pub(crate) tram_return: Option<traffic::rail_crossing::Corridor>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
@@ -1123,6 +1125,7 @@ impl NativeTraffic {
             limits,
             snapshot: Snapshot::new(limits, graph),
             tram_obstacles:Vec::new(),
+            tram_courses:Vec::new(),
             tram_return:None,
             tram_memory:None,
             tram_passenger:false,
@@ -1195,11 +1198,21 @@ impl NativeTraffic {
     /// It shares the existing circle/query caps; tram identities are never City IDs.
     pub fn prepare_trams(&mut self, budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
         if self.tram_memory.is_some(){return Ok(())}
-        let count=sop_core::trams::MAX_TRAMS*21;
-        let memory=budget.reserve_memory(count*std::mem::size_of::<Obstacle>())?;
-        let mut values=Vec::new();values.try_reserve_exact(count).map_err(|_|NetworkError::Limit("tram traffic snapshot allocation"))?;
-        if values.capacity()!=count{return Err(NetworkError::Limit("tram traffic snapshot capacity"))}
-        self.tram_obstacles=values;self.tram_memory=Some(memory);Ok(())
+        let cap = sop_core::trams::MAX_TRAMS;
+        let count = cap * 21;
+        let bytes = count * std::mem::size_of::<Obstacle>() + cap * std::mem::size_of::<left_turn::Course>();
+        let memory = budget.reserve_memory(bytes)?;
+        let mut values = Vec::new();
+        let mut courses = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| NetworkError::Limit("tram traffic snapshot allocation"))?;
+        courses.try_reserve_exact(cap).map_err(|_| NetworkError::Limit("tram course allocation"))?;
+        if values.capacity() != count || courses.capacity() != cap {
+            return Err(NetworkError::Limit("tram traffic snapshot capacity"));
+        }
+        self.tram_obstacles = values;
+        self.tram_courses = courses;
+        self.tram_memory = Some(memory);
+        Ok(())
     }
     /// Copy the genuine pre-Traffic frozen rail circles in source order. Complete
     /// validation precedes replacement, so a failed provider retains the last frame.
@@ -1210,7 +1223,19 @@ impl NativeTraffic {
             cell(v.x,v.y)?;
         }
         self.tram_return=None;
+        self.tram_courses.clear();
         self.tram_obstacles.clear();self.tram_obstacles.extend_from_slice(values);self.tram_passenger=ride.vehicle.is_some();Ok(())
+    }
+    // One prediction per actual frozen tram. Do not feed future
+    // positions into the obstacle or contact solver as extra bodies.
+    pub(crate) fn set_tram_courses(&mut self, course: impl FnMut(usize) -> left_turn::Course) {
+        self.tram_courses.clear();
+        self.tram_courses.extend((0..self.tram_obstacles.len() / 21).map(course));
+    }
+
+    fn tram_bytes(&self) -> usize {
+        self.tram_obstacles.capacity() * std::mem::size_of::<Obstacle>()
+            + self.tram_courses.capacity() * std::mem::size_of::<left_turn::Course>()
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn taxi_boundary(&mut self) -> Result<&mut Traffic,NetworkError> {
@@ -2227,10 +2252,12 @@ impl NativeTraffic {
             Ok(result)
         };
         let returning = self.tram_return;
+        let courses = &self.tram_courses;
         let mut rail_queue=|driver:&traffic::Agent, light|{
             let gate = rail_queue::wait_at(driver,light,world,snapshot,parked,trams)?;
             let gap = returning.and_then(|strip| rail_queue::return_gap(strip, driver));
-            Ok(rail_queue::with_return(gate, gap))
+            let gate = rail_queue::with_hold(gate, gap);
+            Ok(rail_queue::with_hold(gate, left_turn::before_left(driver, courses, trams)))
         };
         let lights=self.signals.source.is_some();
         let mut inputs = ControllerInputs {
@@ -2690,7 +2717,7 @@ impl NativeTraffic {
     }
     pub(crate) const fn r2_mover_reservation_bytes()->usize{R2Movers::bytes()}
     pub fn scratch_bytes(&self) -> usize {
-        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity()+self.pieces.capacity())*std::mem::size_of::<Obstacle>()
+        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+self.tram_bytes()+(self.funicular_obstacles.capacity()+self.pieces.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -2744,7 +2771,7 @@ impl NativeTraffic {
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"piece_circles":self.pieces.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>(),"scratch_bytes":self.scratch_bytes(),
+            "circles":self.snapshot.circles.len(),"piece_circles":self.pieces.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_bytes(),"scratch_bytes":self.scratch_bytes(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }

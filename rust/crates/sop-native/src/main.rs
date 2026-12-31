@@ -5148,9 +5148,7 @@ impl App {
         traffic.set_bus_passenger(self.bus_service.owner.as_ref().map(|o|&o.ride))?;
         if let Some(trams) = &mut self.tram_service.owner {
             trams.freeze_bodies(at, 430.)?;
-            traffic.set_trams(trams.obstacles(), &trams.ride)?;
-            #[cfg(feature = "rapier-physics")]
-            { traffic.tram_return = trams.returning_driver(); }
+            trams.copy_traffic(traffic)?;
         }
         if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),self.funicular.active()||self.ferries.active()||self.boats.active(),at,stream.navigation.drive.budget())?;}
         }
