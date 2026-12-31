@@ -155,7 +155,12 @@ pub fn kerb_middle(e: &RawStreetEdge) -> f64 {
             return 0.;
         };
         let l = left - parked(1);
-        if r + l > w + 5. {
+        // A wide junction can include another lane beside an island
+        // in one kerb estimate. When the mapped lanes fit on both
+        // sides, don't shift them towards that extra strip.
+        let extra_lane = e.lanes.is_some_and(|n| n >= 3.
+            && r.min(l) >= w / 2. && (r - l).abs() > w / n);
+        if r + l > w + 5. || extra_lane {
             return 0.;
         }
         (r - l) / 2.

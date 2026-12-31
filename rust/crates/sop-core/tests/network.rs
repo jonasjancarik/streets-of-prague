@@ -133,19 +133,38 @@ fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     reverse.path = offset_line(&return_way.pts, reverse.offset);
 
     let mut g = DriveGraph::default();
-    let _batch = g.add_batch(vec![street.clone(), return_way]).unwrap();
+    let exit: RawStreetEdge = serde_json::from_value(json!({
+        "id":"29403188>1483392071>0", "u":"29403188", "v":"1483392071", "hw":"tertiary",
+        "width":10.25,"lanes":3,"pts":[[-474.51,2564.71],[-488.53,2588.59]],
+        "sourceLane":{
+            "path":[[-468.50,2568.34],[-470.19,2571.10],[-472.01,2573.90],[-475.46,2579.00],
+                [-477.93,2582.25],[-480.27,2585.33],[-482.53,2588.29],[-484.61,2591.34]],
+            "middle":0.05,"offset":6.13,"speed":12
+        }
+    })).unwrap();
+    let _batch = g.add_batch(vec![street.clone(), return_way, exit]).unwrap();
     let bus = &g.edges()[0];
     let other = &g.edges()[1];
     assert_eq!(bus.middle(), -other.middle());
     assert!((bus.lane_offset() + other.lane_offset() - 10.125).abs() < 1e-6);
-    // Keep room for the bus and both pedestrians waiting on the island.
+    assert_eq!(bus.middle(), 0.);
+    // The bus leaves the lane before its raw endpoint. Check the
+    // driven connector through to the next surveyed lane, including
+    // the third person encountered at the near end of the island.
     let path = bus.path();
-    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49]] {
-        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+    let next = &g.edges()[2];
+    let (end, start) = junction_stations(bus, next, true, 0.);
+    let (a, b) = (path.at(end), next.path().at(start));
+    let curve = junction_curve(a, b).unwrap();
+    for (s, target) in [(0., a), (curve.length(), b)] {
+        let q = curve.at(s);
+        assert!((q.x - target.x).hypot(q.y - target.y) < 1e-6);
+        assert!((q.ang - target.ang).abs() < 0.2);
     }
-    // The following surveyed link starts on the far side of the junction.
-    let end = path.at(path.length());
-    assert!((end.x + 468.50).hypot(end.y - 2568.34) < 0.5);
+    for [x, y] in [[-466.66, 2570.95], [-467.21, 2571.49], [-467.3573, 2570.6837]] {
+        assert!(project(path, x, y, 0., path.length()).d > 2.5);
+        assert!(project(&curve, x, y, 0., curve.length()).d > 2.5);
+    }
 
     let preserved = |change: fn(&mut RawStreetEdge)| {
         let mut edge = street.clone();

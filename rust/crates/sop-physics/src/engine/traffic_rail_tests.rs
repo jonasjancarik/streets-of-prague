@@ -3132,6 +3132,80 @@ fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
 }
 
 #[test]
+fn actual_olsanske_bus_passes_the_person_waiting_on_the_island() {
+    for wet in [0., 1.] {
+        for takeover in [0., 2547., 2550., 2555., 2557., 2560., 2562.] {
+            olsanske_island(takeover, wet);
+        }
+    }
+}
+
+fn olsanske_island(takeover: f64, wet: f64) {
+    use sop_core::traffic::{Obstacle, ObstacleKind};
+    let person = [-467.35730316460933, 2570.683680722578];
+    let BusApproach { mut scene, graph, _roads, mut traffic, world, bus } = bus_on_lane(
+        TileId(67, 62), "136", "Horčičkova", |graph, line| {
+            let edge = graph.get("307184496>29527227>0").unwrap().clone();
+            sop_core::buses::Start { line, edge, station: 6.4, along: 11519. }
+        },
+    );
+    let world = world.as_ref();
+    assert_eq!(world.road_at(person[0], person[1]), Some(false));
+    let c = &mut traffic.vehicle_mut(bus).unwrap().car;
+    (c.vx, c.vy) = (8. * c.h.cos(), 8. * c.h.sin());
+    let input = actors::Inputs::default();
+    let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut physical = false;
+    let mut closest = f64::INFINITY;
+    for _ in 0..1100 {
+        traffic.track_support(world).unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        physical |= c.y >= takeover;
+        let (s, f) = c.h.sin_cos();
+        let (dx, dy) = (person[0] - c.x, person[1] - c.y);
+        let d = c.dimensions();
+        let along = (dx * f + dy * s).abs() - d.length * 0.5;
+        let side = (dy * f - dx * s).abs() - d.width * 0.5;
+        let gap = along.max(0.).hypot(side.max(0.)) - 0.4;
+        closest = closest.min(gap);
+        assert_eq!(c.damage, 0.);
+        if c.y > 2580. {
+            eprintln!("Olšanské island wet={wet} takeover={takeover} gap={closest:.3}");
+            assert!(physical && closest > 0.85);
+            assert_eq!(a.route().head().raw().id, "29403188>1483392071>0");
+            return;
+        }
+        if physical {
+            let intent = a.motion_intent();
+            step_driver_on(&mut scene, &mut traffic, bus, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+            buffer.push(Obstacle {
+                x: person[0], y: person[1], z: Some(62.36399), vx: 0., vy: 0., r: 0.4,
+                kind: ObstacleKind::Person, car_key: None, piece_key: None,
+            })
+        };
+        let mut source = ControllerInputs {
+            near: &mut near, parked_cars: None, external_cars: &[],
+            emergencies: &[], signals: SignalProvider::Street {
+                lights: None, rail_queue: &mut |_, _| Ok(None),
+                rail_aim: &|a, at, tangent, right| {
+                    sop_core::traffic::rail_crossing::queue_line(a, at, tangent, right, world)
+                },
+            },
+        };
+        traffic.update_guarded_with_external(
+            &graph, DT, &mut source, &mut || 0.5, &mut |_| true,
+            &mut |a| physical && a.vehicle().id() == bus,
+        ).unwrap();
+    }
+    panic!("bus stopped for a person on the island, takeover={takeover} wet={wet}");
+}
+
+#[test]
 fn actual_vodickova_patrol_stays_out_of_the_turnaround_on_the_tracks() {
     use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
     let StreetDriver { graph, _roads, world, mut traffic, .. } = street_driver(
