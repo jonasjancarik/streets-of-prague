@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {frameReport} from './rust-tram-live.mjs';
+import {frameReport,readLiveFrames} from './rust-tram-live.mjs';
 
 const frames=[0,0,2,2,2,20,20,22].map((completed_world_steps,frame)=>({
   frame,scene_epoch:3,interval_ms:20,at_ms:20*frame,interval_valid:true,completed_world_steps,
@@ -9,6 +9,23 @@ const frames=[0,0,2,2,2,20,20,22].map((completed_world_steps,frame)=>({
   consumer_wait:frame===3?'road':null,
 }));
 const legs=[{first:0,end:5},{first:5,end:8}];
+
+test('long traces split inside strings, arrays and objects retain only the timed counters',async()=>{
+  const data={metadata:{frames:[0,1],note:'"frames":[\\]'},events:[],samples:[{x:['\\','],"']}],
+    frames:frames.map(f=>({...f,nested:{names:['Švandovo divadlo','"\\','},\\']}})),
+    gpu:[false,null,2],dropped_frames:0};
+  const text=JSON.stringify(data);
+  const measured=[{first:2,end:6}];
+  for(const size of [1,13,text.length]){
+    const chunks=Array.from({length:Math.ceil(text.length/size)},(_,i)=>text.slice(i*size,(i+1)*size));
+    const selected=await readLiveFrames(chunks,measured);
+    assert.deepEqual(selected,frames.slice(2,6));
+    assert.deepEqual(frameReport(selected,measured),frameReport(frames,measured));
+  }
+  await assert.rejects(readLiveFrames([text.slice(0,-2)],measured),/truncated/);
+  await assert.rejects(readLiveFrames([JSON.stringify({...data,dropped_frames:1})],measured),/incomplete/);
+  await assert.rejects(readLiveFrames([JSON.stringify({...data,metadata:{failure:'lost'}})],measured),/failed/);
+});
 
 test('live measurement separates platform waits and joins consecutive holds across labels',()=>{
   const q=frameReport(frames,legs);

@@ -6,6 +6,60 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {driverStep,legWatch,liveDrivers,lookout,railLookout} from './rust-tram-lookout.mjs';
 
+// A long wait for a scheduled car can take the native trace beyond
+// V8's string limit. Read top-level arrays one item at a time, keeping
+// only the counters used by frameReport during the measured legs.
+// Quotes and escaped backslashes can straddle two UTF-8 text chunks.
+export async function readLiveFrames(chunks,legs){
+  const frames=[];
+  let header='',item='',depth=0,quoted=false,escaped=false,inArray=false,frameArray=false,first=true;
+  for await(const text of chunks){
+    let start=0;
+    for(let i=0;i<text.length;i++){
+      const c=text[i];
+      if(quoted){
+        if(escaped)escaped=false;
+        else if(c==='\\')escaped=true;
+        else if(c==='"')quoted=false;
+        continue;
+      }
+      if(c==='"'){quoted=true;continue;}
+      if(c==='[' && depth===1){
+        header+=text.slice(start,i);
+        frameArray=/"frames"\s*:\s*$/.test(header);
+        header+='[]';
+        inArray=true;
+        first=true;
+        start=i+1;
+      }else if(inArray && depth===2 && (c===',' || c===']')){
+        item+=text.slice(start,i);
+        if(c===',' || !first || item.trim()){
+          const value=JSON.parse(item);
+          if(frameArray && legs.some(l=>value.frame>=l.first && value.frame<l.end)){
+            const {frame,phase,scene_epoch,interval_valid,interval_ms,at_ms,cpu_work_ms,
+              completed_world_steps,physics_step,required_tiles_missing,fixed_step_held,consumer_wait}=value;
+            frames.push({frame,phase,scene_epoch,interval_valid,interval_ms,at_ms,cpu_work_ms,
+              completed_world_steps,physics_step,required_tiles_missing,fixed_step_held,consumer_wait});
+          }
+        }
+        item='';
+        first=false;
+        inArray=c===',';
+        start=i+1;
+      }
+      if(c==='[' || c==='{')depth++;
+      if(c===']' || c==='}')depth--;
+    }
+    if(inArray)item+=text.slice(start);
+    else header+=text.slice(start);
+  }
+  assert(depth===0 && !quoted && !inArray,'truncated native frame trace');
+  const trace=JSON.parse(header);
+  assert(Array.isArray(trace.frames) && !trace.metadata?.failure && trace.dropped_frames===0,
+    'failed or incomplete live frame trace');
+  return frames;
+}
+
 export function frameReport(frames,legs){
   const values=[],gaps=[],cost=[],waits=new Map();
   let world=0,held=0,longest=0,frozen=0,missing=0,physics=0,frozenPhysics=0;
