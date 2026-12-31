@@ -1290,6 +1290,15 @@ isolated positions on separate tiles, a refused wake, an approaching actor
 away from the camera and a real second contact after removing and restoring
 the floor.
 
+With `--decisions`, a service also keeps four recent samples of detached
+street furniture from full replies, at least six simulation seconds apart.
+A physics refusal or a lost connection saves them in `road-objects.json`
+next to `incomplete.json`. These samples are for diagnosis only. A refusal
+at the 5 m sweep bound logs the object type, source tile and row, body
+handle, pose centre and velocity components at the failed step. Compare
+the handle across samples to distinguish sustained falls from impacts.
+No commands are replayed and the sweep bound stays in force.
+
 ### Line 9 track and clearance
 
 The [route test](../rust/crates/sop-world/tests/tram_line9_ground/spojovaci.rs)

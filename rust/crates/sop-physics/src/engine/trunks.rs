@@ -1860,6 +1860,24 @@ impl Scene {
             };
             Ok((area.expand(extra), extra, velocity, omega))
         };
+        // A speed alone cannot distinguish a hard impact from a body
+        // falling out of the road scene. Preserve the offending pose and
+        // velocity even when the failed step closes the control port.
+        let refused_prop = |p: &Prop, extra: f64, velocity: f64, omega: f64, speed: f64| {
+            let kind = match p.source {
+                PropSource::Sign(..) => "sign",
+                PropSource::Bin(..) => "bin",
+                PropSource::Board(..) => "board",
+                PropSource::Bench(..) => "bench",
+                PropSource::Pole(..) => "pole",
+                PropSource::Lamp(..) => "lamp",
+            };
+            tracing::error!(target:"sop_physics::standing", extra, velocity, omega,
+                primary_speed, speed, kind, tile=?p.home, row=?p.row, step=self.steps,
+                body=?p.body.body.into_raw_parts(), centre=?self.backend.pose(p.body).0,
+                linear=?self.backend.velocity(p.body), angular=?self.backend.angular_velocity(p.body),
+                "standing prop sweep exceeds supported bound");
+        };
         let mut refine = false;
         for p in props.clone() {
             refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
@@ -1868,7 +1886,7 @@ impl Scene {
             if !extra.is_finite()
                 || extra > 5. && (original.is_some() || prop_sweep::margin(velocity, omega, 0.) > 5.)
             {
-                tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
+                refused_prop(p, extra, velocity, omega, primary_speed);
                 return Err(Error::Limit);
             }
             refine |= extra > 5.;
@@ -1884,7 +1902,7 @@ impl Scene {
             for (i, p) in props.enumerate() {
                 let (area, extra, velocity, omega) = swept(p, speed)?;
                 if !extra.is_finite() || extra > 5. {
-                    tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,speed,"standing prop sweep exceeds supported bound");
+                    refused_prop(p, extra, velocity, omega, speed);
                     return Err(Error::Limit);
                 }
                 bodies.bodies[cars + i] = area;

@@ -259,6 +259,10 @@ let child,done,timer,unchanged,report,readClock,log='',connected=false,failedLog
 const holds=card&&!early&&!miss&&!deskOnly&&!menuCheck?trafficHolds():null;
 const executable=resolve(bin??join(root,'.night/sop-native.exe'));
 let binary_sha256;
+// A failed physics step can close the control port. Keep a short
+// history from successful replies. Never replay a gameplay command.
+const roadObjects=[];
+let seenClock=-Infinity;
 let remaining=(decisions?8:4)*1024*1024;
 const tail=[];
 let tailBytes=0;
@@ -335,6 +339,19 @@ try{
    assert(child.exitCode===null&&!child.killed);
    const s=await send(cmd,port);
    requests++;
+   if(decisions && holds && !parity && Number.isFinite(s.progress?.clock)){
+     seenClock=s.progress.clock;
+     const p=s.physics;
+     if(p?.traffic_sign_posts && seenClock-(roadObjects.at(-1)?.clock??-Infinity)>=6){
+       const props={};
+       for(const kind of ['benches','boards','lamp_posts','traffic_sign_posts','wire_poles']){
+         props[kind]=(p[kind]?.active??[]).filter(v=>v.detached);
+       }
+       props.bins=(p.poses??[]).filter(v=>v.detached);
+       roadObjects.push({clock:seenClock,props});
+       if(roadObjects.length>4)roadObjects.shift();
+     }
+   }
    if(s.game){
      assert.equal(s.headless===true,headless,'native presentation mode');
      lastFrames=s.frames;
@@ -375,7 +392,8 @@ try{
  };
  const step=card?(input,count,betweenStops=false)=>{
    const run=c=>runner.step(c.input,c.count,{onReply,
-     briefTramDrive:betweenStops&&headless&&!parity&&!deskOnly});
+     briefTramDrive:betweenStops&&headless&&!parity&&!deskOnly&&
+       !(decisions&&holds&&seenClock-(roadObjects.at(-1)?.clock??-Infinity)>=6)});
    const controls={op:'step',input,count};
    return audit?audit.next(controls,run):run(controls);
  }:runner.step;
@@ -557,6 +575,10 @@ try{
      const failure=String(error.message).split('\n')[0].slice(0,240);
      const timing={incomplete:true,direction,wetNight,afternoon,failure,driving:readClock(),binary_sha256,traffic_holds:holds?.summary()};
      writeFileSync(join(out,'incomplete.json'),JSON.stringify(timing,null,2)+'\n');
+     if(roadObjects.length && (/preflight|physics/i.test(failure) ||
+         ['ECONNREFUSED','ECONNRESET'].includes(error.code))){
+       writeFileSync(join(out,'road-objects.json'),JSON.stringify(roadObjects)+'\n');
+     }
    }catch(logError){console.warn('Incomplete timing unavailable',logError.message);}
  }
  // The port can close before winit unwinds. Let the native error reach
