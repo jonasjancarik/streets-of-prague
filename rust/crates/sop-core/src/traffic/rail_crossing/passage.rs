@@ -374,7 +374,8 @@ impl Crossing {
         level: i32,
         o: Obstacle,
     ) -> bool {
-        self.zone().contains(&|d| at(d).map(|p| p.at), own, world, level, o)
+        let Some(here) = at(0.) else { return false };
+        self.zone().conflict(&|d| at(d).map(|p| p.at), own, world, level, here.tangent, o).is_some()
     }
 }
 
@@ -384,7 +385,7 @@ pub fn wait_at(
     world: &impl Ground,
     trams: &[Obstacle],
     courses: &[Course],
-    blocked: impl FnOnce([f64; 2], f64, &dyn Fn(Obstacle) -> bool) -> Result<bool, NetworkError>,
+    visit: impl FnOnce([f64; 2], f64, &mut dyn FnMut(Obstacle)) -> Result<(), NetworkError>,
 ) -> Result<Option<entry::Entry>, NetworkError> {
     let v = agent.vehicle();
     let c = &v.car;
@@ -423,11 +424,19 @@ pub fn wait_at(
     let Some(centre) = point((zone.first + zone.exit) * 0.5) else {
         return Ok(None);
     };
-    let radius = (zone.exit - zone.first) * 0.5 + 3.
-        + if zone.left_turn.is_some() { APPROACH } else { 0. };
-    let queued = blocked(centre, radius, &|o| {
-        zone.contains(&point, CarKey(v.id().encoded()), world, level, o)
+    let radius = (zone.exit - zone.first) * 0.5 + 3. + APPROACH;
+    let mut stop = None::<f64>;
+    visit(centre, radius, &mut |o| {
+        if stop == Some(0.) || !zone.nearby(centre, o) { return; }
+        if let Some(d) = zone.conflict(&point, CarKey(v.id().encoded()), world, level, here.tangent, o) {
+            // A side road can meet the through lane a few metres
+            // before the rail. Leave that lane clear too.
+            let gap = (d - nose).max(0.).min(line);
+            stop = Some(stop.map_or(gap, |s| s.min(gap)));
+        }
     })?;
+    let queued = stop.is_some();
+    let line = stop.unwrap_or(line);
     let tram = (!queued || shared) && gate.meets_tram(&at, world, level, centre, Trams {
         bodies: trams, courses, height: v.support.height, shared,
     });

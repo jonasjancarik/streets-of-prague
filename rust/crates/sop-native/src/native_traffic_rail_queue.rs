@@ -107,13 +107,11 @@ pub(super) fn wait_at(
     trams: &[Obstacle],
     courses: &[Course],
 ) -> Result<Option<entry::Entry>, NetworkError> {
-    passage::wait_at(agent, light, world, trams, courses, |centre, radius, blocks| {
-        let mut blocked = false;
+    passage::wait_at(agent, light, world, trams, courses, |centre, radius, see| {
         snapshot.visit_combined(parked, centre, radius, &mut |row| {
-            blocked = blocked || blocks(row.value);
+            see(row.value);
             Ok(())
-        })?;
-        Ok(blocked)
+        })
     })
 }
 

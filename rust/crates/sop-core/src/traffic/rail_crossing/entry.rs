@@ -10,8 +10,11 @@ use super::Corridor;
 
 const MAX_OVERHANG: f64 = 1.6;
 
-/// Only a left turn across opposing traffic needs the longer query.
-pub const APPROACH: f64 = 18.;
+/// Include the adjacent traffic lane before the first track.
+const NEAR_LANE: f64 = 4.5;
+const PREDICTION: f64 = 24.;
+const HORIZON: f64 = 2.5;
+pub(super) const APPROACH: f64 = PREDICTION + NEAR_LANE;
 
 /// From a driver's first possible conflict to the place where the whole
 /// vehicle can wait clear. The same test applies to a crossing and to a
@@ -45,63 +48,79 @@ impl Exit {
         })
     }
 
-    pub fn contains(
+    // The grid returns entire cells, including parked rows. Discard
+    // bodies that cannot reach the arc even at their current velocity
+    // before sampling the turn at sub-metre intervals.
+    pub(super) fn nearby(self, centre: Point, o: Obstacle) -> bool {
+        let span = (self.exit - self.first) * 0.5 + o.r + self.width * 0.5;
+        let (x, y) = (o.x - centre[0], o.y - centre[1]);
+        if x*x + y*y <= span*span { return true; }
+        let speed2 = o.vx * o.vx + o.vy * o.vy;
+        if speed2 <= 1. || o.kind == ObstacleKind::Person { return false; }
+        let t = (-(x * o.vx + y * o.vy) / speed2).clamp(0., HORIZON);
+        (x + t * o.vx).powi(2) + (y + t * o.vy).powi(2) <= (span + NEAR_LANE).powi(2)
+    }
+
+    /// First place along this approach where an observed body is in
+    /// the way, or will cross the path from the side. A through driver
+    /// on the running lane has no new rail entry to arbitrate against.
+    pub(super) fn conflict(
         self,
         at: &impl Fn(f64) -> Option<Point>,
         own: CarKey,
         world: &impl Ground,
         level: i32,
+        approach: Point,
         o: Obstacle,
-    ) -> bool {
+    ) -> Option<f64> {
         if !matches!(
             o.kind,
             ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person
         ) || o.car_key == Some(own)
         {
-            return false;
+            return None;
         }
-        // A left-turning driver can enter an empty crossing and meet an
-        // oncoming car nose to nose at the exit. Check its next two seconds
-        // of travel before committing. Keep through traffic and pedestrians
-        // on the ordinary slow-queue test.
         let speed2 = o.vx * o.vx + o.vy * o.vy;
-        let approaching = o.kind != ObstacleKind::Person && speed2 > 1.
-            && self.left_turn.is_some_and(|[x, y]| o.vx * x + o.vy * y < -0.85 * speed2.sqrt());
         let slow = speed2 <= 9.;
-        if !slow && !approaching {
-            return false;
+        let moving = o.kind != ObstacleKind::Person && speed2 > 1.;
+        let along = o.vx * approach[0] + o.vy * approach[1];
+        // Do not turn normal following or a parallel lane into an
+        // obstacle. An opposing lane matters on a left turn.
+        let across = moving && along * along < 0.85 * 0.85 * speed2;
+        let opposing = moving && self.left_turn.is_some_and(|[x, y]| {
+            o.vx * x + o.vy * y < -0.85 * speed2.sqrt()
+        });
+        if !slow && !across && !opposing {
+            return None;
         }
-        // The snapshot already contains the full sequence of bumper
-        // circles. A truck can block the lane even with its cab clear.
-        // On a split crossing a pedestrian can also be waiting on the
-        // road beyond the second rail. A bus cannot enter if yielding
-        // there would leave its tail on the tracks. Test the same live
-        // footprint and deck as for vehicles, excluding the pavement.
+        // Keep the full set of frozen bumper circles, so the tail of
+        // a lorry is visible even after the cab has cleared the turn.
         let r = o.r + self.width * 0.5;
-        let mut d = self.first.max(0.);
+        let mut d = if across { (self.first - NEAR_LANE).max(0.) } else { self.first.max(0.) };
         loop {
-            let Some(p) = at(d) else { return false };
+            let p = at(d)?;
             let dx = o.x - p[0];
             let dy = o.y - p[1];
-            let arriving = approaching && {
+            let arriving = (across || opposing) && {
                 let t = -(dx * o.vx + dy * o.vy) / speed2;
-                t > 0. && t <= 2. && speed2 * t * t <= APPROACH * APPROACH
+                t > 0. && t <= HORIZON && speed2 * t * t <= PREDICTION * PREDICTION
                     && (dx + t * o.vx).powi(2) + (dy + t * o.vy).powi(2) <= r * r
             };
-            if (slow && dx * dx + dy * dy <= r * r) || arriving {
+            if (slow && d >= self.first && dx * dx + dy * dy <= r * r) || arriving {
                 if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
-                    return false;
+                    return None;
                 }
-                // Compare against the lane there, not the height of the
-                // driver's front axle some tens of metres up a slope.
-                let Some(z) = o.z else { return true };
-                let deck = world.level_height(p[0], p[1], level);
-                return !deck.is_finite() || (z - deck).abs() <= 1.7;
+                // Compare at the actual crossing on a sloping approach.
+                if let Some(z) = o.z {
+                    let deck = world.level_height(p[0], p[1], level);
+                    if deck.is_finite() && (z - deck).abs() > 1.7 { return None; }
+                }
+                return Some(d);
             }
             if d >= self.exit {
-                return false;
+                return None;
             }
-            d = (d + 0.75).min(self.exit);
+            d = (d + 0.75).min(if d < self.first { self.first } else { self.exit });
         }
     }
 }
@@ -283,18 +302,86 @@ impl State {
         if !allowed { self.yielding_s = 0.; }
     }
 
+    pub(crate) fn committed(&self) -> bool {
+        self.previous.as_ref().is_some_and(|q| q.committed)
+    }
+
+    /// The through lane can be outside the tracks and therefore has
+    /// no entry of its own. Yield to a driver already committed to the
+    /// crossing. Compare both routes, including the curved exit.
+    pub(crate) fn yield_line(&self, a: &crate::traffic::Agent) -> Option<f64> {
+        use super::passage::sample;
+        let q = self.previous.as_ref().filter(|q| q.committed)?;
+        let v = a.vehicle();
+        let c = &v.car;
+        if v.support.level.or(v.support.road_level).unwrap_or(0) != q.level {
+            return None;
+        }
+        let shape = c.dimensions();
+        let speed = a.speed();
+        let look = (speed * speed / 5. + 0.5 * speed + 5.).min(60.);
+        let range = look + shape.length + 6.;
+        if !q.path.iter().any(|[x, y]| (x-c.x).abs() <= range && (y-c.y).abs() <= range) {
+            return None;
+        }
+        let start = sample(a.route(), 0.)?;
+        let [fx, fy] = start.tangent;
+        let nose = (shape.length * 0.5 + (c.x-start.at[0])*fx + (c.y-start.at[1])*fy).max(0.);
+        if nose > shape.length + 2. { return None; }
+        let clearance = q.radius + shape.width * 0.5;
+        let mut d = 0.;
+        let mut p = start;
+        while d < nose + look {
+            let end = (d + 2.).min(nose + look);
+            let next = sample(a.route(), end)?;
+            for w in q.path.windows(2) {
+                let (u, v) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+                let cross = p.tangent[0] * v - p.tangent[1] * u;
+                if cross * cross > 0.16 * (u*u + v*v)
+                    && overlap(p.at, next.at, w[0], w[1], clearance)
+                {
+                    if d == 0. && overlap(p.at, p.at, w[0], w[1], clearance) {
+                        return None;
+                    }
+                    return Some((d - nose).max(0.));
+                }
+            }
+            p = next;
+            d = end;
+        }
+        None
+    }
+
+    /// Keep a moving bumper visible to other drivers when a new
+    /// obstruction makes its driver brake on the entry line. This must
+    /// not displace the brake order or start a new claim while stopped.
+    pub(crate) fn at_gate(
+        &mut self, gate: Option<Entry>, key: CarKey, car: &Car, level: i32, dt: f64,
+    ) -> Option<Entry> {
+        if gate.is_none() {
+            return self.clearing(key, car, level, 0.);
+        }
+        if matches!(gate, Some(Entry::Occupied(_))) && self.committed()
+            && car.vx * car.h.cos() + car.vy * car.h.sin() > 0.3
+            && self.clearing(key, car, level, dt).is_some()
+        {
+            self.current = self.previous;
+        }
+        gate
+    }
+
     /// A transverse crossing stops producing new requests when the front
     /// bumper crosses the first rail. Keep the granted path visible to
     /// competing approaches while that bumper is still travelling along it.
     /// Its endpoint already includes the full body length beyond the rails.
-    pub(crate) fn clearing(&self, key: CarKey, car: &Car, level: i32) -> Option<Entry> {
+    fn clearing(&self, key: CarKey, car: &Car, level: i32, dt: f64) -> Option<Entry> {
         let q = self.previous.as_ref()?;
         if !q.committed || q.key != key || q.level != level {
             return None;
         }
         let (s, f) = car.h.sin_cos();
         let half = car.dimensions().length * 0.5;
-        let nose = [car.x + f * half, car.y + s * half];
+        let nose = [car.x + f * half + car.vx * dt, car.y + s * half + car.vy * dt];
         let mut nearest = f64::INFINITY;
         let mut inside = false;
         for (i, p) in q.path.windows(2).enumerate() {
@@ -307,8 +394,12 @@ impl State {
             let d2 = (x - dx * u).powi(2) + (y - dy * u).powi(2);
             if d2 < nearest {
                 nearest = d2;
+                // The rail test advances in one-metre steps along the
+                // centre line. An angled bumper can reach its near edge
+                // with one corner before the centre crosses the line.
+                let corner = q.radius * (f * dy - s * dx).abs();
                 inside = f * dx + s * dy > 0.
-                    && (i > 0 || t >= 0.)
+                    && (i > 0 || t * length2 + corner >= 0.)
                     && (i + 2 < q.path.len() || t < 1.);
             }
         }
@@ -364,6 +455,31 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn through_traffic_at_either_edge_of_a_crossing_needs_room() {
+        struct Road;
+        impl Ground for Road {
+            fn height(&self, _: f64, _: f64) -> f64 { 4. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+        }
+        let zone = Exit { first: 12., exit: 26., width: 1.8, left_turn: None };
+        let car = Obstacle {
+            x: 10., y: -15., z: Some(4.), vx: 0., vy: 9., r: 0.9,
+            kind: ObstacleKind::Car, car_key: Some(CarKey(2)), piece_key: None,
+        };
+        let crossing = |o| zone.conflict(&|d| Some([d, 0.]), CarKey(1), &Road, 0, [1., 0.], o);
+        // Wait short of the near lane even when the rails themselves
+        // are empty. The same applies to a merge on the far side.
+        assert!(crossing(car).is_some_and(|s| s < 10.));
+        assert!(crossing(Obstacle { x: 24., y: 12., vy: -9., ..car }).is_some());
+        assert_eq!(crossing(Obstacle { vy: -9., ..car }), None);
+        assert_eq!(crossing(Obstacle { z: Some(8.), ..car }), None);
+        assert_eq!(crossing(Obstacle { y: -35., ..car }), None);
+        assert_eq!(crossing(Obstacle { car_key: Some(CarKey(1)), ..car }), None);
+        assert_eq!(crossing(Obstacle { x: 16., y: 0., vx: 9., vy: 0., ..car }), None);
+        assert!(crossing(Obstacle { x: 16., y: 0., vx: 0., vy: 0., ..car }).is_some());
+    }
 
     #[test]
     fn only_a_waiting_tram_facing_the_overhang_can_request_a_short_reverse() {
@@ -462,27 +578,53 @@ mod tests {
             s.begin(true);
         };
         enter(&mut s, 0.);
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
         enter(&mut s, 9.);
         c.x = -half - 0.01;
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
+        // Project both corners. On a curve one can be over the
+        // line while the bumper centre is still 10 cm short.
+        for h in [-0.15_f64, 0.15] {
+            c.x = -half * h.cos() - 0.10;
+            c.y = -half * h.sin();
+            c.h = h;
+            assert!(s.clearing(key, &c, 0, 0.).is_some());
+            c.x -= 0.30;
+            assert!(s.clearing(key, &c, 0, 0.).is_none());
+        }
+        c.h = 0.;
+        c.y = 0.;
         for x in [-half + 0.01, 0., 16. - half - 0.01] {
             c.x = x;
-            assert!(matches!(s.clearing(key, &c, 0), Some(Entry::Clearing { .. })));
+            assert!(matches!(s.clearing(key, &c, 0, 0.), Some(Entry::Clearing { .. })));
         }
         c.x = 16. - half + 0.01;
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
         c.x = 7.;
-        assert!(s.clearing(CarKey(12), &c, 0).is_none());
-        assert!(s.clearing(key, &c, 1).is_none());
+        assert!(s.clearing(CarKey(12), &c, 0, 0.).is_none());
+        assert!(s.clearing(key, &c, 1, 0.).is_none());
         c.y = 3.5;
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
         c.y = 0.;
         c.h = std::f64::consts::PI;
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
         c.h = 0.;
+        c.x = -half - 0.05;
+        c.vx = 4.8;
+        let brake = |s: &mut State, c: &Car| {
+            assert!(matches!(s.at_gate(Some(Entry::Occupied(0.)), key, c, 0, 1./60.),
+                Some(Entry::Occupied(0.))));
+            s.begin(true);
+        };
+        brake(&mut s, &c);
+        assert!(s.committed());
+        c.vx = 0.;
+        brake(&mut s, &c);
+        assert!(!s.committed());
+        enter(&mut s, 9.);
+        c.x = 7.;
         s.begin(false);
-        assert!(s.clearing(key, &c, 0).is_none());
+        assert!(s.clearing(key, &c, 0, 0.).is_none());
     }
 
     #[test]

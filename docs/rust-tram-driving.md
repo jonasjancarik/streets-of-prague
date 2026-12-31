@@ -2013,6 +2013,28 @@ matched. The bus slowed below 0.3 m/s for about a second and
 accelerated again once the estate had passed. Neither entered
 post-impact motion during the observed encounter.
 
+A through lane may be alongside the rails or on them, without a
+new crossing request. Drivers entering from the side now also check
+moving traffic on both sides of the rails. All observed body circles
+count. The earliest conflict along the turn determines the stop
+position, even if it is in the lane before the first track.
+
+Once a vehicle commits, through drivers check their own curved
+route against its path over their braking distance. They see the
+same previous step as the other crossing approaches. On Plzeňská an
+angled bumper reached the crossing with one corner first. A taxi
+braking there must still warn the hatchback approaching from the
+right while its bumper moves across the entry line. The warning
+cannot release the taxi's brakes.
+
+The reconstructions cover the merge from Jungmannova onto Vodičkova,
+the left turn from Šeříková onto Vítězná and the crossing at Bertramka.
+With the next graph tile loaded, 21, 14 and 30 dry arrival and handoff
+combinations respectively cleared with minimum body separation of
+1.14, 1.10 and 3.76 m. The permanent regressions run 12 of these and
+nearby combinations in both dry and wet conditions, checking both
+exits, vehicle damage and at least 25 cm of separation at every step.
+
 In Jindřišská the turn back at Růžová was visible one lane too
 late. On the way from Panská, Nekázanka splits the shared street
 but only supplies incoming traffic. When an ordinary driver has a

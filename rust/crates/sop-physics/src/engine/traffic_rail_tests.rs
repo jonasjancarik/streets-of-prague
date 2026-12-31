@@ -28,19 +28,32 @@ fn spawn_driver_by(
 }
 
 fn spawn_on_street(
-    id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, mut random: &mut dyn FnMut() -> f64,
+    id: TileId, entry: &str, kind: sop_core::traffic::SpawnKind, random: &mut dyn FnMut() -> f64,
     tracks_loaded: bool,
+) -> StreetDriver {
+    spawn_with_neighbours(id, &[], entry, kind, random, tracks_loaded)
+}
+
+// Load the lane graph beyond the junction before either driver chooses
+// a turn. A missing continuation at the tile boundary forces a U-turn.
+fn spawn_with_neighbours(
+    id: TileId, neighbours: &[TileId], entry: &str, kind: sop_core::traffic::SpawnKind,
+    mut random: &mut dyn FnMut() -> f64, tracks_loaded: bool,
 ) -> StreetDriver {
     use sop_core::traffic::{SpawnOutcome, SpawnSampler};
     let files = bus_files();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let path = format!("tiles/{}_{}.json", id.0, id.1);
-    let raw: serde_json::Value =
-        serde_json::from_slice(&ready(files.read(&path)).unwrap()).unwrap();
+    let mut roads = Vec::new();
+    for tile in std::iter::once(&id).chain(neighbours) {
+        let path = format!("tiles/{}_{}.json", tile.0, tile.1);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&ready(files.read(&path)).unwrap()).unwrap();
+        roads.extend(serde_json::from_value::<Vec<sop_core::network::RawStreetEdge>>(
+            raw["drive"].clone(),
+        ).unwrap());
+    }
     let mut graph = DriveGraph::default();
-    let _roads = graph
-        .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
-        .unwrap();
+    let _roads = graph.add_batch(roads).unwrap();
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()
@@ -132,7 +145,7 @@ fn update_beside_tram(
             lights: None,
             rail_queue: &mut |a, light| {
                 let Some(t) = tram else { return Ok(None) };
-                passage::wait_at(a, light, world, &t.circles, t.course.as_slice(), |_, _, _| Ok(false))
+                passage::wait_at(a, light, world, &t.circles, t.course.as_slice(), |_, _, _| Ok(()))
             },
             rail_aim: &|a, at, tangent, right| {
                 sop_core::traffic::rail_crossing::paired_street(a, at, tangent, right, world)
@@ -1428,7 +1441,7 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
             let check = |t| {
                 use sop_core::traffic::rail_crossing::{entry::Entry, passage};
                 let gate = passage::wait_at(current, None, world, &tram.circles,
-                    std::slice::from_ref(&t), |_, _, _| Ok(false)).unwrap();
+                    std::slice::from_ref(&t), |_, _, _| Ok(())).unwrap();
                 match gate {
                     Some(Entry::Occupied(line)) => Some(line),
                     Some(Entry::NoseAcross) => Some(0.),
@@ -1682,6 +1695,97 @@ fn opletalova_pass(kind: &str, start: f64, wet: f64) {
         }
     }
     panic!("{kind} still waiting at the split, start={start} wet={wet}");
+}
+
+fn drive_past_merge(
+    pair: &mut StreetDriver, ground: &impl Ground, wet: f64, takeover: usize,
+    clear: impl Fn(&sop_core::driving::Car, &sop_core::driving::Car) -> bool,
+) {
+    for frame in 0..1200 {
+        let [a, b] = pair.drive_pair(ground, wet, frame >= takeover, None);
+        let gap = body_gap(a, b);
+        assert!(gap > 0.25 && a.damage == 0. && b.damage == 0.,
+            "frame={frame} takeover={takeover} wet={wet} gap={gap} first=({}, {}) second=({}, {})",
+            a.x, a.y, b.x, b.y);
+        if clear(a, b) { return; }
+    }
+    panic!("blocked at merge, takeover={takeover} wet={wet}");
+}
+
+#[test]
+fn actual_jungmannova_merge_with_vodickova() {
+    // At the rail junction by Lazarská both drivers join the same lane.
+    // The mini is already following the rails, so only the hatchback
+    // had a new rail entry. Their front corners used to meet here.
+    use sop_core::traffic::SpawnKind;
+    for wet in [0., 1.] {
+        for (start, takeover) in [(0.10, 0), (0.20, 60), (0.25, 120)] {
+            let mut draws = [0.35, start, 0.02].into_iter();
+            let south = TileId(56, 60);
+            let mut pair = spawn_with_neighbours(
+                TileId(56, 61), &[south], "9062547253>290034580>0",
+                SpawnKind::Explicit("hatch".into()), &mut || draws.next().unwrap_or(0.5), false,
+            );
+            let tile = pair.world.clone();
+            let next = install_neighbour(&mut pair.scene, south);
+            let ground = &RoadTiles([&tile, &next]);
+            pair._roads.record_shared_lanes(ground);
+            pair.add_driver("mini", "415004426>415004424>0", 0.99, 0.5);
+            pair.assert_exits(["290034580>9062547291>0", "415004424>9062547291>0"]);
+            for a in pair.traffic.agents() {
+                assert_eq!(a.route().legs()[4].edge().unwrap().raw().id, "9062547291>25656668>0");
+            }
+            drive_past_merge(&mut pair, ground, wet, takeover, |a, b| a.y < 2183. && b.y < 2183.);
+        }
+    }
+}
+
+#[test]
+fn actual_serikova_merge_with_vitezna() {
+    // The oncoming traffic on Vítězná is a lane closer than the first
+    // rail. Leave that lane open while waiting to cross the tracks.
+    use sop_core::traffic::SpawnKind;
+    for wet in [0., 1.] {
+        for (start, takeover) in [(0.75, 0), (0.75, 70), (0.80, 120)] {
+            let mut draws = [0.35, start, 0.95].into_iter();
+            let mut pair = spawn_driver_by(
+                TileId(52, 61), "6815151918>172517>0", SpawnKind::Explicit("sedan".into()),
+                &mut || draws.next().unwrap_or(0.5),
+            );
+            let tile = pair.world.clone();
+            pair._roads.record_shared_lanes(tile.as_ref());
+            pair.add_driver("sedan", "25674495>172517>0", 0.72, 0.5);
+            pair.assert_exits(["172517>25674495>0", "172517>2100509959>0"]);
+            drive_past_merge(&mut pair, tile.as_ref(), wet, takeover, |a, b| {
+                a.x > -4246. && b.x < -4268.
+            });
+        }
+    }
+}
+
+#[test]
+fn actual_bertramka_left_across_the_tracks_and_the_through_lane() {
+    // A taxi crosses the tracks on the left turn onto Plzeňská.
+    // The faster hatchback approaches on a curve beyond the rails.
+    use sop_core::traffic::SpawnKind;
+    for wet in [0., 1.] {
+        for (start, takeover) in [(0.82, 0), (0.86, 0), (0.65, 90), (0.73, 1), (0.73, 90), (0.65, 150)] {
+            let mut draws = [0.35, 0.27, 0.01].into_iter();
+            let mut pair = spawn_driver_by(
+                TileId(49, 57), "1249818497>3874534998>0", SpawnKind::Explicit("taxi".into()),
+                &mut || draws.next().unwrap_or(0.5),
+            );
+            let tile = pair.world.clone();
+            let east = install_neighbour(&mut pair.scene, TileId(50, 57));
+            let ground = &RoadTiles([&tile, &east]);
+            pair._roads.record_shared_lanes(ground);
+            pair.add_driver("hatch", "1249876232>1182748521>0", start, 0.5);
+            pair.assert_exits(["3874534998>1108432985>0", "1182748521>1108432985>0"]);
+            drive_past_merge(&mut pair, ground, wet, takeover, |a, b| {
+                a.x < -4873. && a.y > 1397. && b.x < -4873.
+            });
+        }
+    }
 }
 
 #[test]
@@ -3124,8 +3228,10 @@ fn update_with_signals(
         signals: SignalProvider::Street {
             lights: if signals.is_some() { Some(&mut light) } else { None },
             rail_queue: &mut |a, light| {
-                rail_crossing::passage::wait_at(a, light, world, &[], &[], |_, _, blocks|
-                    Ok(cars.iter().copied().any(blocks)))
+                rail_crossing::passage::wait_at(a, light, world, &[], &[], |_, _, see| {
+                    cars.iter().copied().for_each(see);
+                    Ok(())
+                })
             },
             rail_aim: &|a, at, tangent, right| {
                 if a.route().head().raw().oneway {

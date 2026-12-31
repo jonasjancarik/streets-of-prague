@@ -288,6 +288,7 @@ pub(super) struct Scratch {
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
     migrated: Vec<bool>,
+    committed: Vec<CarKey>,
     pub(super) bus_detour:Option<crate::buses::Detour>,
     pub(super) bus_probe:Option<crate::buses::Run>,
     pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
@@ -307,7 +308,7 @@ impl Scratch {
             .obstacles
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
-            .and_then(|n| n.checked_add(agents.checked_mul(193)?))
+            .and_then(|n| n.checked_add(agents.checked_mul(193 + std::mem::size_of::<CarKey>())?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
@@ -335,6 +336,7 @@ impl Scratch {
             events: Vec::new(),
             allowed: Vec::with_capacity(agents),
             migrated: Vec::with_capacity(agents),
+            committed: Vec::with_capacity(agents),
             bus_detour:None,
             bus_probe:None,
             bus_options:None,
@@ -486,6 +488,7 @@ impl Traffic {
             work.external.clear();
             work.allowed.clear();
             work.migrated.clear();
+            work.committed.clear();
             for (i, a) in self.agents.iter_mut().enumerate() {
                 let allowed = can_advance(a);
                 a.controller.turns.begin(&a.route,a.vehicle.car.dimensions().length,allowed);
@@ -499,6 +502,7 @@ impl Traffic {
                 work.allowed.push(allowed);
                 let key = CarKey(a.vehicle.id().encoded());
                 work.index.insert(key, i);
+                if a.controller.crossing.committed() { work.committed.push(key); }
                 if a.off.abs() > 0.3 {
                     work.out.insert(key);
                 }
@@ -1569,12 +1573,15 @@ fn step(
                 None=>None,
             };
             if a.kerb.is_none() {
-                let entry = check(a, light)?.or_else(|| {
-                    let support = &a.vehicle.support;
-                    let level = support.level.or(support.road_level).unwrap_or(0);
-                    a.controller.crossing.clearing(key, &a.vehicle.car, level)
+                let gate = check(a, light)?;
+                let support = &a.vehicle.support;
+                let level = support.level.or(support.road_level).unwrap_or(0);
+                let entry = a.controller.crossing.at_gate(gate, key, &a.vehicle.car, level, dt);
+                rail_entry = entry::with_hold(entry, blocked_turn).or_else(|| {
+                    work.committed.iter().filter_map(|&k| {
+                        other.agent(k)?.controller.crossing.yield_line(a)
+                    }).reduce(f64::min).map(entry::Entry::Occupied)
                 });
-                rail_entry = entry::with_hold(entry, blocked_turn);
             }
             light
         }
