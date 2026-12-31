@@ -34,8 +34,9 @@ mod parking;
 #[cfg(feature="rapier-physics")]
 pub(crate) const PARKING_REACH: f64 = 8.;
 /// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
+/// The map of 23 December needs 17.2 MB: its lines carry about four times the points.
 /// Additional candidate storage is charged while it coexists with the live owner.
-pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
+pub const RUNTIME_STAGING_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
 /// Rapier uses each section's height. Source main.ts tests all 21 circles
 /// against levels[1].gz, including the front and rear on grades. Retain the
@@ -193,8 +194,7 @@ impl State {
         let passengers=passengers::Passengers::new(&prepared.lines,budget)?;
         #[cfg(feature="rapier-physics")]
         let physics=physics::Physics::new(&models,budget)?;
-        ensure!(
-            size_of::<Self>()
+        let peak = size_of::<Self>()
                 + bodies.capacity() * size_of::<Body>()
                 + obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
                 + audio_rows.capacity() * size_of::<TramActor>()
@@ -204,9 +204,10 @@ impl State {
                 - size_of::<sop_core::trams::board::Board>()
                 + Service::reservation_bytes(&prepared.lines)?
                 + net.retained_bytes()+passengers.retained_bytes()
-                + {#[cfg(feature="rapier-physics")]{physics.heap_bytes()}#[cfg(not(feature="rapier-physics"))]{0}}
-                <= RUNTIME_STAGING_BYTES,
-            "tram runtime constructor peak exceeds reserved capacity"
+                + {#[cfg(feature="rapier-physics")]{physics.heap_bytes()}#[cfg(not(feature="rapier-physics"))]{0}};
+        ensure!(
+            peak <= RUNTIME_STAGING_BYTES,
+            "tram runtime constructor peak of {peak} bytes exceeds the reserved {RUNTIME_STAGING_BYTES}"
         );
         let mut constructor_draws = 0;
         let service = Service::new_all(prepared.lines.clone(), budget, clock, &mut || {
