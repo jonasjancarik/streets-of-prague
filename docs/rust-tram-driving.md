@@ -2060,6 +2060,73 @@ physics handoffs, the closest approach to the passing tram was over
 and both exits without contact. The northern tile supplies the outer
 wheels of the most distant starting position.
 
+Run `1798727835131-24128` recorded a collision on Plzeňská under
+the flyover at Bertramka. The sedan was waiting on a deck at 26.77 m,
+over seven metres above the tram. Two of the recorded sedans rolled
+off in a replay from rest with no tram present. A kerb estimate
+from the outside of the ramp put the nominal lane 3.205 m from the
+axis of a 7.5 m deck.
+
+On a one-way bridge with several lanes and no fitted path, keep
+any inward correction. When shifting outwards, use only the room
+needed on the opposite side. The resulting offset at Bertramka
+is 1.875 m. A narrower left verge on Ústecká still needs a 15 cm
+correction.
+
+On the service map, 180 directed links changed. A geometry check
+compared six points on a 4.8 by 2.0 m rectangle at one-metre
+intervals along the mapped axis. It skipped the first and last
+three metres and required the axis to be on the matching deck.
+The old lanes put at least one point off the deck in 1,101 of
+14,379 samples across 24 links. All six points were on the deck
+in every sample after the change. Junctions, collisions and steering
+require separate driving tests.
+
+For the traffic controller, each group of seven circles now carries
+the frozen height of that tram section. The boarding lane uses the
+middle section. Missing height data keeps the existing conservative
+checks. The source snapshot stays planar.
+
+
+The road replay above the tram covers dry and wet handoffs.
+At the original rail height of 19.4 m the sedan must keep driving
+on the deck without damage. Lifting the same tram to the lane height
+must still stop the sedan.
+
+The same run later spent 102.8 s behind a small van on Národní.
+Its front bumper pivoted about a traction pole at the kerb. Removing
+the pole from a test scene allowed the van through. With the pole
+from the actual tile, eight of ten approaches stalled. Two others
+had already passed through the post before the physics handoff.
+The overwide survey put the end of the approach outside the road.
+When a divided exit returns more than a lane to the left, begin the
+merge earlier on the approach as well. Limit new arrivals to that
+part of the approach where the full body still fits. The test checks
+the actual pole and the whole body at each step, including the part
+before the handoff. This prevents a strike. It does not release a van
+already wedged against the post.
+
+At Olšanské náměstí a bus stopped for a person waiting on the island.
+On a multi-lane approach where the mapped road fits on both sides,
+an extra lane in one kerb estimate can shift the path towards the
+island. Keeping the mapped axis gave at least 1.21 m clearance across
+seven handoffs on both dry and wet roads. Test the connector actually
+driven as well as the lane leading into it.
+
+At Na Jarově a refuse truck remained across the tracks as it tried
+to turn left out of the median. On a two-way link the reverse lane
+does not count as another way out. Look through the link if the
+truck cannot straighten before it turns again. When neither option
+fits, compare the extra width the truck needs. On the two approaches
+to this junction that selects a straight movement from Hartigova and
+a direct right from Na Jarově.
+
+A police patrol also has a choice of route while cruising. In
+`1798730753233-14200` a patrol turned back on shared tracks by
+Václavské náměstí. The replay now takes Palackého when the rail
+data is available. The patrol still uses police admission and the
+separate handoff for a chase.
+
 A through lane may be alongside the rails or on them, without a
 new crossing request. Drivers entering from the side now also check
 moving traffic on both sides of the rails. All observed body circles
