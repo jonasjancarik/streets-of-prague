@@ -17,6 +17,62 @@ impl Course {
     }
 }
 
+/// Two drivers leaving opposite shared lanes can turn left into
+/// each other. Use the crossing queue while the full front of each
+/// vehicle can still wait on the straight approach.
+#[derive(Clone, Copy)]
+pub struct SharedTurn {
+    pub clearing: bool,
+    pub line: f64,
+    pub zone: super::entry::Exit,
+}
+
+impl SharedTurn {
+    pub fn approach(a: &Agent, world: &impl crate::play::Ground) -> Option<Self> {
+        let v = a.vehicle();
+        let c = &v.car;
+        let route = a.route();
+        let head = route.legs().front()?;
+        let on_bend = head.edge().is_none();
+        let first = if on_bend { 0. } else { head.end() - route.station() };
+        let dims = c.dimensions();
+        let speed = a.speed();
+        if first < 0. || first > dims.length * 2. + (speed * 0.5 + speed * speed / 5. + 5.).min(45.) {
+            return None;
+        }
+        let i = usize::from(!on_bend);
+        let bend = route.legs().get(i)?;
+        if !(0.55..2.4).contains(&bend.turn()?) { return None; }
+        let onward = route.legs().get(i + 1)?;
+        onward.edge()?;
+        let clear = dims.length + 1.5;
+        if onward.end() - onward.start() < clear { return None; }
+        let corner = if on_bend { head.path().at(head.start()) } else { head.path().at(head.end()) };
+        let next = onward.path().at(onward.start());
+        if (next.ang - corner.ang).sin() <= 0.5 { return None; }
+        let here = head.path().at(route.station());
+        let (s, f) = here.ang.sin_cos();
+        let nose = dims.length * 0.5 + (c.x - here.x) * f + (c.y - here.y) * s;
+        if nose < 0. || nose > dims.length + 2. {
+            return None;
+        }
+        let level = v.support.level.or(v.support.road_level).unwrap_or(0);
+        let (s, f) = corner.ang.sin_cos();
+        if !world.crossing_rail(corner.x, corner.y, level, [-s, f])
+            || world.crossing_rail(corner.x, corner.y, level, [f, s])
+        {
+            return None;
+        }
+        let clearing = on_bend || first < nose - 0.35;
+        let remaining = bend.end() - if on_bend { route.station() } else { bend.start() };
+        let line = (first - nose - dims.length * 0.5).max(0.);
+        let zone = super::entry::Exit {
+            first, exit: first + remaining + clear, width: dims.width, left_turn: Some([f, s]),
+        };
+        Some(Self { clearing, line, zone })
+    }
+}
+
 /// A driver turning left out of a shared street needs room to wait on
 /// the right before the nose begins to swing. A crossing-only gate would
 /// reject the approach because the driver already shares the other track.

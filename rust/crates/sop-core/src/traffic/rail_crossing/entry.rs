@@ -4,11 +4,107 @@ use crate::{
     driving::Car,
     network::{Point, seg_dist},
     play::Ground,
-    traffic::{CarKey, Obstacle},
+    traffic::{CarKey, Obstacle, ObstacleKind},
 };
 use super::Corridor;
 
 const MAX_OVERHANG: f64 = 1.6;
+
+/// Only a left turn across opposing traffic needs the longer query.
+pub const APPROACH: f64 = 18.;
+
+/// From a driver's first possible conflict to the place where the whole
+/// vehicle can wait clear. The same test applies to a crossing and to a
+/// turn from a shared lane into an intersecting street.
+#[derive(Clone, Copy)]
+pub struct Exit {
+    pub first: f64,
+    pub exit: f64,
+    pub width: f64,
+    pub left_turn: Option<Point>,
+}
+
+impl Exit {
+    pub fn request(
+        self,
+        at: &impl Fn(f64) -> Option<Point>,
+        line: f64,
+        level: i32,
+        clearing: bool,
+    ) -> Option<Entry> {
+        let mut path = Path::default();
+        let step = (self.exit - self.first) / (path.len() - 1) as f64;
+        for (i, point) in path.iter_mut().enumerate() {
+            // An incomplete route is not a request for priority.
+            *point = at(self.first + i as f64 * step)?;
+        }
+        Some(if clearing {
+            Entry::Clearing { level, path }
+        } else {
+            Entry::Open { line, level, path }
+        })
+    }
+
+    pub fn contains(
+        self,
+        at: &impl Fn(f64) -> Option<Point>,
+        own: CarKey,
+        world: &impl Ground,
+        level: i32,
+        o: Obstacle,
+    ) -> bool {
+        if !matches!(
+            o.kind,
+            ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person
+        ) || o.car_key == Some(own)
+        {
+            return false;
+        }
+        // A left-turning driver can enter an empty crossing and meet an
+        // oncoming car nose to nose at the exit. Check its next two seconds
+        // of travel before committing. Keep through traffic and pedestrians
+        // on the ordinary slow-queue test.
+        let speed2 = o.vx * o.vx + o.vy * o.vy;
+        let approaching = o.kind != ObstacleKind::Person && speed2 > 1.
+            && self.left_turn.is_some_and(|[x, y]| o.vx * x + o.vy * y < -0.85 * speed2.sqrt());
+        let slow = speed2 <= 9.;
+        if !slow && !approaching {
+            return false;
+        }
+        // The snapshot already contains the full sequence of bumper
+        // circles. A truck can block the lane even with its cab clear.
+        // On a split crossing a pedestrian can also be waiting on the
+        // road beyond the second rail. A bus cannot enter if yielding
+        // there would leave its tail on the tracks. Test the same live
+        // footprint and deck as for vehicles, excluding the pavement.
+        let r = o.r + self.width * 0.5;
+        let mut d = self.first.max(0.);
+        loop {
+            let Some(p) = at(d) else { return false };
+            let dx = o.x - p[0];
+            let dy = o.y - p[1];
+            let arriving = approaching && {
+                let t = -(dx * o.vx + dy * o.vy) / speed2;
+                t > 0. && t <= 2. && speed2 * t * t <= APPROACH * APPROACH
+                    && (dx + t * o.vx).powi(2) + (dy + t * o.vy).powi(2) <= r * r
+            };
+            if (slow && dx * dx + dy * dy <= r * r) || arriving {
+                if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
+                    return false;
+                }
+                // Compare against the lane there, not the height of the
+                // driver's front axle some tens of metres up a slope.
+                let Some(z) = o.z else { return true };
+                let deck = world.level_height(p[0], p[1], level);
+                return !deck.is_finite() || (z - deck).abs() <= 1.7;
+            }
+            if d >= self.exit {
+                return false;
+            }
+            d = (d + 0.75).min(self.exit);
+        }
+    }
+}
 
 /// Samples of a driver's own connector from the first rail to the place
 /// at which the whole vehicle could wait clear on the far side.
@@ -19,6 +115,9 @@ pub enum Entry {
     /// Already yielding at the entry, but a front corner fouls a waiting tram.
     NoseAcross,
     Open { line: f64, level: i32, path: Path },
+    /// The front has already entered the shared turn. Warn conflicting
+    /// drivers until the rear axle reaches the outbound road.
+    Clearing { level: i32, path: Path },
 }
 
 /// A blocked exit, a driver returning to a lane and an oncoming tram
@@ -30,7 +129,7 @@ pub fn with_hold(gate: Option<Entry>, gap: Option<f64>) -> Option<Entry> {
     Some(match gate {
         Some(NoseAcross) => NoseAcross,
         Some(Open { line, .. } | Occupied(line)) => Occupied(line.min(distance)),
-        None => Occupied(distance),
+        Some(Entry::Clearing { .. }) | None => Occupied(distance),
     })
 }
 
@@ -198,10 +297,11 @@ impl State {
         width: f64,
         others: impl Iterator<Item = &'a Self>,
     ) -> Option<f64> {
-        let (line, level, path) = match entry {
+        let (line, level, path, clearing) = match entry {
             Entry::Occupied(line) => return Some(line),
             Entry::NoseAcross => return Some(0.),
-            Entry::Open { line, level, path } => (line, level, path),
+            Entry::Open { line, level, path } => (line, level, path, false),
+            Entry::Clearing { level, path } => (0., level, path, true),
         };
         let [x, y] = path[0];
         let since = self
@@ -214,7 +314,7 @@ impl State {
             since,
             // Never add a new courtesy stop if it would require emergency
             // braking. This exception cannot override an occupied exit.
-            committed: speed > 0.3 && line < speed * speed / 9.,
+            committed: clearing || speed > 0.3 && line < speed * speed / 9.,
             radius: width * 0.5,
             level,
             path,
@@ -313,6 +413,27 @@ mod tests {
             level: 0,
             path,
         }
+    }
+
+    #[test]
+    fn a_turn_in_progress_keeps_priority_until_the_driver_is_clear() {
+        let mut inside = State::default();
+        let mut waiting = State::default();
+        // Another driver was ready first and has the smaller key. Even
+        // a stopped vehicle in the turn needs space to finish leaving.
+        assert_eq!(waiting.wait(clear(crossing()), CarKey(11), 0, 0., 2., [].into_iter()), None);
+        for tick in 1..=4 {
+            waiting.begin(true);
+            inside.begin(true);
+            if tick < 3 {
+                let clear = Entry::Clearing { level: 0, path: lane(0., false) };
+                assert_eq!(inside.wait(clear, CarKey(13), tick, 0., 2., [&waiting].into_iter()), None);
+            }
+            let hold = waiting.wait(clear(crossing()), CarKey(11), tick, 1., 2., [&inside].into_iter());
+            assert_eq!(hold, matches!(tick, 2 | 3).then_some(5.));
+        }
+        let clear = Entry::Clearing { level: 0, path: lane(0., false) };
+        assert!(matches!(with_hold(Some(clear), Some(1.)), Some(Entry::Occupied(1.))));
     }
 
     #[test]

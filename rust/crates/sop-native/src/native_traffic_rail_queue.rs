@@ -7,7 +7,8 @@ use sop_core::{
     network::NetworkError,
     play::Ground,
     routing::Route,
-    traffic::{Agent, CarKey, Obstacle, ObstacleKind, SignalAhead, rail_crossing::{Corridor, entry}},
+    traffic::{Agent, CarKey, Obstacle, SignalAhead,
+        rail_crossing::{Corridor, entry::{self, APPROACH}, left_turn::SharedTurn}},
 };
 
 pub(super) fn return_gap(strip: Corridor, agent: &Agent) -> Option<f64> {
@@ -132,9 +133,6 @@ struct Crossing {
     width: f64,
     left_turn: Option<[f64; 2]>,
 }
-
-// Only a left turn across opposing traffic needs the longer query.
-const APPROACH: f64 = 18.;
 
 impl Crossing {
     fn locate(
@@ -326,6 +324,13 @@ impl Crossing {
         false
     }
 
+    fn zone(self) -> entry::Exit {
+        entry::Exit {
+            first: self.first, exit: self.exit, width: self.width, left_turn: self.left_turn,
+        }
+    }
+
+    #[cfg(test)]
     fn contains(
         self,
         at: &impl Fn(f64) -> Option<Lane>,
@@ -334,56 +339,7 @@ impl Crossing {
         level: i32,
         o: Obstacle,
     ) -> bool {
-        if !matches!(
-            o.kind,
-            ObstacleKind::Car | ObstacleKind::Player | ObstacleKind::Person
-        ) || o.car_key == Some(own)
-        {
-            return false;
-        }
-        // A left-turning driver can enter an empty crossing and meet an
-        // oncoming car nose to nose at the exit. Check its next two seconds
-        // of travel before committing. Keep through traffic and pedestrians
-        // on the ordinary slow-queue test.
-        let speed2 = o.vx * o.vx + o.vy * o.vy;
-        let approaching = o.kind != ObstacleKind::Person && speed2 > 1.
-            && self.left_turn.is_some_and(|[x, y]| o.vx * x + o.vy * y < -0.85 * speed2.sqrt());
-        let slow = speed2 <= 9.;
-        if !slow && !approaching {
-            return false;
-        }
-        // The snapshot already contains the full sequence of bumper
-        // circles. A truck can block the lane even with its cab clear.
-        // On a split crossing a pedestrian can also be waiting on the
-        // road beyond the second rail. A bus cannot enter if yielding
-        // there would leave its tail on the tracks. Test the same live
-        // footprint and deck as for vehicles, excluding the pavement.
-        let r = o.r + self.width * 0.5;
-        let mut d = self.first.max(0.);
-        loop {
-            let Some(p) = at(d) else { return false };
-            let dx = o.x - p.at[0];
-            let dy = o.y - p.at[1];
-            let arriving = approaching && {
-                let t = -(dx * o.vx + dy * o.vy) / speed2;
-                t > 0. && t <= 2. && speed2 * t * t <= APPROACH * APPROACH
-                    && (dx + t * o.vx).powi(2) + (dy + t * o.vy).powi(2) <= r * r
-            };
-            if (slow && dx * dx + dy * dy <= r * r) || arriving {
-                if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
-                    return false;
-                }
-                // Compare against the lane there, not the height of the
-                // driver's front axle some tens of metres up a slope.
-                let Some(z) = o.z else { return true };
-                let deck = world.level_height(p.at[0], p.at[1], level);
-                return !deck.is_finite() || (z - deck).abs() <= 1.7;
-            }
-            if d >= self.exit {
-                return false;
-            }
-            d = (d + 0.75).min(self.exit);
-        }
+        self.zone().contains(&|d| at(d).map(|p| p.at), own, world, level, o)
     }
 }
 
@@ -406,48 +362,53 @@ pub(super) fn wait_at(
     if nose > shape.length + 2. {
         return Ok(None);
     }
-    let Some(gate) = Crossing::locate(
-        &at,
-        world,
-        level,
-        nose,
-        agent.speed(),
-        shape.length,
-        shape.width,
-    ) else {
+    let point = |d| at(d).map(|p| p.at);
+    let crossing = Crossing::locate(&at, world, level, nose, agent.speed(), shape.length, shape.width);
+    let (zone, line) = if let Some(gate) = crossing {
+        let line = gate.stop_before(&at, world, level);
+        if gate.red_within(light) {
+            return Ok(Some(entry::Entry::Occupied(line)));
+        }
+        (gate.zone(), line)
+    } else {
+        // A left out of a shared lane begins on the track. Use the same
+        // exit, signal and conflict checks before either driver steers.
+        let Some(turn) = SharedTurn::approach(agent, world) else { return Ok(None) };
+        if turn.clearing {
+            return Ok(turn.zone.request(&point, turn.line, level, true));
+        }
+        if light.is_some_and(|s| s.distance >= turn.line && s.distance + nose < turn.zone.exit) {
+            return Ok(Some(entry::Entry::Occupied(turn.line)));
+        }
+        (turn.zone, turn.line)
+    };
+    let Some(centre) = point((zone.first + zone.exit) * 0.5) else {
         return Ok(None);
     };
-    if gate.red_within(light) {
-        return Ok(Some(entry::Entry::Occupied(gate.stop_before(&at, world, level))));
-    }
-    let Some(centre) = at((gate.first + gate.exit) * 0.5) else {
-        return Ok(None);
-    };
-    let radius = (gate.exit - gate.first) * 0.5 + 3.
-        + if gate.left_turn.is_some() { APPROACH } else { 0. };
+    let radius = (zone.exit - zone.first) * 0.5 + 3.
+        + if zone.left_turn.is_some() { APPROACH } else { 0. };
     let mut blocked = false;
-    snapshot.visit_combined(parked, centre.at, radius, &mut |row| {
-        blocked = blocked || gate.contains(&at, CarKey(v.id().encoded()), world, level, row.value);
+    snapshot.visit_combined(parked, centre, radius, &mut |row| {
+        blocked = blocked || zone.contains(&point, CarKey(v.id().encoded()), world, level, row.value);
         Ok(())
     })?;
-    let line = gate.stop_before(&at, world, level);
-    if blocked || gate.meets_tram(&at, world, level, centre.at, trams) {
-        return Ok(Some(entry::Entry::occupied(line, c, world, level, trams)));
+    if let Some(gate) = crossing {
+        if blocked || gate.meets_tram(&at, world, level, centre, trams) {
+            return Ok(Some(entry::Entry::occupied(line, c, world, level, trams)));
+        }
+    } else if blocked {
+        // Oncoming trams have their own route forecast in
+        // left_turn::before_left. Do not yield to our own queue.
+        return Ok(Some(entry::Entry::Occupied(line)));
     }
-    let mut path = entry::Path::default();
-    let step = (gate.exit - gate.first) / (path.len() - 1) as f64;
-    for (i, point) in path.iter_mut().enumerate() {
-        // An incomplete route is not a request for priority.
-        let Some(p) = at(gate.first + step * i as f64) else { return Ok(None) };
-        *point = p.at;
-    }
-    Ok(Some(entry::Entry::Open { line, level, path }))
+    Ok(zone.request(&point, line, level, false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_world::static_tram::Rail;
+    use sop_core::traffic::ObstacleKind;
 
     #[test]
     fn forecast_matches_accepted_bodies_and_stays_inside_the_snapshot_budget() {

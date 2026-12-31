@@ -731,8 +731,7 @@ fn actual_opletalova_short_link_avoids_the_backwards_connector() {
             assert_eq!(turn.raw().id, "25655177>8346382207>0");
             let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
             for _ in 0..1800 {
-                let c = &traffic.agents()[0].vehicle().car;
-                let world = if world.ready(c.x, c.y) { world } else { next.as_ref() };
+                let world = &TwoTiles(world, &next);
                 traffic.track_support(world).unwrap();
                 let cmd = traffic.agents()[0].motion_intent();
                 step_driver_on(&mut scene, &mut traffic, actor, world, &input, cmd, road);
@@ -962,6 +961,88 @@ fn actual_ae_stops_before_turning_across_the_oncoming_15t() {
     }
 }
 
+// The crossing straddles the boundary. Both drivers must start on
+// the correct tile and see the other road and rails in their preview.
+struct TwoTiles<'a>(&'a sop_world::bounded::World, &'a sop_world::bounded::World);
+
+impl TwoTiles<'_> {
+    fn contains(world: &sop_world::bounded::World, x: f64, y: f64) -> bool {
+        world.ready_region([[x, y]; 2])
+    }
+
+    fn at(&self, x: f64, y: f64) -> &sop_world::bounded::World {
+        if Self::contains(self.0, x, y) { self.0 } else { self.1 }
+    }
+}
+
+impl Ground for TwoTiles<'_> {
+    fn ready(&self, x: f64, y: f64) -> bool { Self::contains(self.0, x, y) || Self::contains(self.1, x, y) }
+    fn height(&self, x: f64, y: f64) -> f64 { self.at(x, y).height(x, y) }
+    fn solid(&self, x: f64, y: f64) -> bool { self.at(x, y).solid(x, y) }
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> { self.at(x, y).road_at(x, y) }
+    fn level_height(&self, x: f64, y: f64, l: i32) -> f64 { self.at(x, y).level_height(x, y, l) }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        self.at(x, y).each_level(x, y, visit)
+    }
+    fn crossing_rail(&self, x: f64, y: f64, level: i32, along: [f64; 2]) -> bool {
+        self.at(x, y).crossing_rail(x, y, level, along)
+    }
+}
+
+#[test]
+fn actual_panska_two_left_turns_out_of_the_shared_running_lanes() {
+    // At Panská both vehicles already share the tracks. The old
+    // crossing-only rule let the mini pull away as soon as the refuse
+    // truck's bumper entered the junction. The two met nose to nose.
+    for wet in [0., 1.] {
+        for start in [0.62, 0.68, 0.73, 0.76, 0.79, 0.82, 0.85, 0.88, 0.92, 0.94] {
+            panska_pair(start, wet);
+        }
+    }
+}
+
+fn panska_pair(start: f64, wet: f64) {
+    use sop_core::{traffic::{SpawnKind, SpawnSampler, SpawnOutcome}, vehicle::RoadConditions};
+    let mut draws = [0.35, 0.70, 0.5].into_iter();
+    let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+        spawn_driver_by(TileId(58, 63), "25655262>21672755>0", SpawnKind::Explicit("garbage".into()),
+            &mut || draws.next().unwrap_or(0.5));
+    let other_tile = install_neighbour(&mut scene, TileId(58, 62));
+    let world = &TwoTiles(&world, &other_tile);
+    _roads.record_shared_lanes(world);
+    let edge = graph.edges().iter().find(|e| e.raw().id == "4747985363>21672755>0").unwrap();
+    let sampler = SpawnSampler::new(
+        &graph, vec![edge.clone()], SpawnKind::Explicit("mini".into()),
+    ).unwrap();
+    let mut choices = [0.35, start, 0.5].into_iter();
+    let SpawnOutcome::Spawned(other) = traffic.spawn(
+        &graph, &sampler, &mut || choices.next().unwrap_or(0.5), &mut |_, _, _| true, &mut |_| true,
+    ).unwrap() else { panic!("second driver") };
+    let target = |n: usize| traffic.agents()[n].route().legs()[2].edge().unwrap().raw().id.clone();
+    assert_eq!(target(0), "21672755>21672756>0");
+    assert_eq!(target(1), "21672755>268782596>0");
+    let mut closest = f64::INFINITY;
+    let road = RoadConditions { wet, ..Default::default() };
+    for i in 0..1800 {
+        traffic.track_support(world).unwrap();
+        let requests = [actor, other].map(|id| {
+            let cmd = traffic.agents().iter().find(|a| a.vehicle().id() == id).unwrap().motion_intent();
+            (id, Some(driver::Intent::Traffic(cmd)))
+        });
+        step_pair(&mut scene, &mut traffic, world, &input, &requests, road);
+        update_pair(&mut traffic, &graph, world, &mut || 0.5);
+        let one = &traffic.agents()[0].vehicle().car;
+        let two = &traffic.agents()[1].vehicle().car;
+        closest = closest.min(body_gap(one, two));
+        assert_eq!((one.damage, two.damage), (0., 0.));
+        assert!(closest > 0.5, "Panská {start} wet={wet}, frame {i}, gap {closest:.3}");
+        if one.y < 2672. && two.y > 2693. {
+            eprintln!("Panská {start} wet={wet} passed at {i} with clearance {closest:.3}");
+            return;
+        }
+    }
+    panic!("Panská {start} wet={wet} did not clear, minimum gap {closest:.3}");
+}
 #[test]
 fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
     for (kind, draw) in [("smallvan", 0.85), ("bike", 0.90), ("moto", 0.98), ("taxi", 0.67)] {
@@ -2130,7 +2211,26 @@ fn update_pair(
     let mut source = ControllerInputs {
         near: &mut near, parked_cars: None, external_cars: &[], emergencies: &[],
         signals: SignalProvider::Street {
-            lights: None, rail_queue: &mut |_, _| Ok(None),
+            lights: None, rail_queue: &mut |a, _| {
+                use rail_crossing::entry::Entry;
+                let Some(turn) = rail_crossing::left_turn::SharedTurn::approach(a, world) else {
+                    return Ok(None);
+                };
+                let v = a.vehicle();
+                let level = v.support.level.or(v.support.road_level).unwrap_or(0);
+                let at = |d| {
+                    let p = a.route().lookahead(d).p;
+                    Some([p.x, p.y])
+                };
+                let own = CarKey(a.vehicle().id().encoded());
+                let waiting = !turn.clearing && cars.iter().any(|o|
+                    turn.zone.contains(&at, own, world, level, *o));
+                Ok(if waiting {
+                    Some(Entry::Occupied(turn.line))
+                } else {
+                    turn.zone.request(&at, turn.line, level, turn.clearing)
+                })
+            },
             rail_aim: &|a, at, tangent, right| {
                 if a.route().head().raw().oneway {
                     rail_crossing::paired_street(a, at, tangent, right, world)
@@ -2343,8 +2443,7 @@ fn actual_postovka_sedan_waits_for_the_next_lane_then_keeps_to_plzenska() {
     let mut stopped = 0;
     let mut roads = None;
     for _ in 0..2700 {
-        let c = &traffic.agents()[0].vehicle().car;
-        let ground = if world.ready(c.x, c.y) { world.as_ref() } else { next.as_ref() };
+        let ground = &TwoTiles(&world, &next);
         traffic.track_support(ground).unwrap();
         let request = traffic.agents()[0].motion_intent();
         step_driver(&mut scene, &mut traffic, actor, ground, &input, request);
@@ -2402,12 +2501,7 @@ fn actual_motol_rider_can_restart_across_the_plzenska_tracks() {
         let mut clear = false;
         let mut rear = false;
         for _ in 0..600 {
-            let c = &traffic.agents()[0].vehicle().car;
-            let world = if east.ready(c.x, c.y) {
-                east.as_ref()
-            } else {
-                world.as_ref()
-            };
+            let world = &TwoTiles(&world, &east);
             traffic.track_support(world).unwrap();
             let request = traffic.agents()[0].motion_intent();
             step_driver_on(&mut scene, &mut traffic, actor, world, &input, request, road);

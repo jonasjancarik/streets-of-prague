@@ -1853,6 +1853,22 @@ crosses Panská, then takes the open right turn. This test reproduces
 the choice available to the following driver. It does not establish
 why the first taxi crashed.
 
+At Panská two drivers can approach the junction along opposite tram
+tracks and both turn left. In run `1798701477021-9656` a refuse truck
+heading for Politických vězňů and a mini bound for Panská met nose
+to nose. Both started inside the rail envelope, so neither qualified
+as a new entry. A driver leaving a shared track to the left now
+checks the same exit and joins the same queue as a crossing driver.
+Once the front enters the turn, the driver continues to mark the
+remaining path until the route reaches the outgoing lane. This cannot
+override another stop or force either vehicle to accelerate.
+
+The two-tile replay uses the real turn connectors with ten approach
+spacings in dry and wet conditions. Releasing priority when the nose
+entered the junction still led to contact in all seven initial dry
+cases. With priority through the turn both drivers cleared in all
+twenty runs, with more than three metres between their bodies.
+
 The service test driver also checks the corners of a 15T section
 against a slow or stopped road vehicle. It samples the chord between
 the two bogies every ten centimetres of track and checks separating
