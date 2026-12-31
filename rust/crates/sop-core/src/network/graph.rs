@@ -729,12 +729,32 @@ impl DriveGraph {
         self.edges.retain(|e| !removed.contains(&e.n));
         Ok(gone)
     }
-    // At Václavské náměstí cars reach a dead end but the tracks carry
-    // on. The connector to the reverse lane would loop through waiting
-    // passengers. Check the live exits as new tiles can add a way out.
+    // At Václavské náměstí and Jindřišská the tracks continue beyond
+    // the last exit for general traffic. A side street feeding into the
+    // shared lane can split it without offering a way out. Look through
+    // those splits from the last real choice, within the ordinary route
+    // horizon. Check live exits as another tile may open the road.
     pub(crate) fn turns_on_rails(&self, e: &DriveEdge) -> bool {
-        matches!(self.outgoing(&e.raw.v), [back]
-            if Some(back.n) == e.twin() && back.starts_on_rails.load(Relaxed))
+        let mut lane = e;
+        for _ in 0..4 {
+            let exits = self.outgoing(&lane.raw.v);
+            let Some(twin) = lane.twin() else { return false };
+            if let [back] = exits {
+                return back.n == twin && back.starts_on_rails.load(Relaxed);
+            }
+            if !lane.starts_on_rails.load(Relaxed) || exits.len() > self.budget.0.limits.candidates {
+                return false;
+            }
+            let mut onward = exits.iter().filter(|f| f.n != twin && f.allows_ordinary(false));
+            let Some(next) = onward.next() else {
+                return exits.iter().any(|f| f.n == twin && f.starts_on_rails.load(Relaxed));
+            };
+            if onward.next().is_some() || !next.starts_on_rails.load(Relaxed) {
+                return false;
+            }
+            lane = next;
+        }
+        false
     }
 
     pub fn next_edge(

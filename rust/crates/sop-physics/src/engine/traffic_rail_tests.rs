@@ -1547,6 +1547,39 @@ fn panska_pair(start: f64, wet: f64) {
     panic!("Panská {start} wet={wet} did not clear, minimum gap {closest:.3}");
 }
 #[test]
+fn actual_jindrisska_turnaround_on_the_tram_tracks_is_visible_from_the_previous_fork() {
+    let StreetDriver { graph, _roads, world, traffic, .. } = street_driver(
+        TileId(58, 63), "4747985363>21672755>0", "sedan", 0.52,
+    );
+    let edge = |id: &str| graph.edges().iter().find(|e| e.raw().id == id).unwrap();
+    let approach = edge("4747985363>21672755>0");
+    let feed = edge("21672755>25655262>0");
+    let last = edge("25655262>110622704>0");
+    let back = edge("110622704>25655262>0");
+    let selected = |lean| (0..100).filter(|i| {
+        let next = graph.next_edge(approach, *i as f64 / 100., false, lean).unwrap().unwrap();
+        next.serial() == feed.serial()
+    }).count();
+    let spawn = |edge: &Arc<sop_core::network::DriveEdge>| {
+        use sop_core::traffic::{SpawnSampler, SpawnKind};
+        let sampler = SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Ordinary).unwrap();
+        traffic.prepare_candidate(&graph, &sampler, &mut || 0.42, &mut |_, _, _| true).unwrap().is_some()
+    };
+    // Without rail evidence, keep normal routing. After the tracks
+    // load, the last real choice is at Panská, one lane before the
+    // dead end. Růžová and Nekázanka are both one-way into Jindřišská.
+    assert!(selected(true) > 0 && spawn(feed) && spawn(last));
+    _roads.record_shared_lanes(world.as_ref());
+    assert_eq!(selected(true), 0);
+    assert!(!spawn(feed) && !spawn(last));
+    // Preserve explicit routes and the sole exit of a driver who has
+    // already entered, including the legitimate turn back.
+    assert!(selected(false) > 0);
+    assert_eq!(graph.next_edge(feed, 0.5, false, true).unwrap().unwrap().serial(), last.serial());
+    assert_eq!(graph.next_edge(last, 0.5, false, true).unwrap().unwrap().serial(), back.serial());
+}
+
+#[test]
 fn actual_jindrisska_driver_avoids_a_blocked_turn_before_reaching_the_rails() {
     for (kind, draw) in [("smallvan", 0.85), ("bike", 0.90), ("moto", 0.98), ("taxi", 0.67)] {
         panska_exit(kind, draw);

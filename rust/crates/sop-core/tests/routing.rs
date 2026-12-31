@@ -70,6 +70,41 @@ fn shared_dead_end_uses_the_current_exits_and_keeps_a_sole_continuation() {
 }
 
 #[test]
+fn shared_approach_looks_past_incoming_streets_but_keeps_loaded_exits() {
+    struct Tracks;
+    impl sop_core::play::Ground for Tracks {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn crossing_rail(&self, _: f64, _: f64, _: i32, along: [f64; 2]) -> bool {
+            along[1].abs() > 0.9
+        }
+    }
+    let pts = [[0.,0.], [20.,0.], [40.,0.], [60.,0.], [80.,0.], [20.,20.], [60.,20.], [40.,20.]];
+    let street = |a: usize, b: usize, kind: &str| {
+        serde_json::from_value::<RawStreetEdge>(json!({
+            "id":format!("{a}>{b}"), "u":a.to_string(), "v":b.to_string(),
+            "hw":kind, "lanes":2, "width":7., "pts":[pts[a],pts[b]]
+        })).unwrap()
+    };
+    let road = |a, b| street(a, b, "residential");
+    let mut g = DriveGraph::default();
+    let batch = g.add_batch(vec![
+        road(0,1), road(1,2), road(2,1), road(2,3), road(3,2), road(3,4), road(4,3),
+        road(1,5), road(6,3), street(2,7,"busway"),
+    ]).unwrap();
+    let choice = |g: &DriveGraph, main| g.next_edge(&batch.edges()[0], 0., main, true)
+        .unwrap().unwrap().raw().id.clone();
+    assert_eq!(choice(&g, false), "1>2");
+    batch.record_shared_lanes(&Tracks);
+    assert_eq!(choice(&g, false), "1>5");
+    assert_eq!(choice(&g, true), "1>2");
+    let exit = g.add_batch(vec![road(3,6)]).unwrap();
+    assert_eq!(choice(&g, false), "1>2");
+    drop(g.release(exit).unwrap());
+    assert_eq!(choice(&g, false), "1>5");
+}
+
+#[test]
 fn ordinary_driver_leaves_the_spojovaci_triangle_when_an_exit_is_available() {
     let node = [
         [2333.81, 3586.95],
