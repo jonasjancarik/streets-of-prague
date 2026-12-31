@@ -525,24 +525,45 @@ pub fn junction_extent(from: &Polyline, to: &Polyline, trim: f64, start: f64) ->
         (b.x - a.x) * h.cos() + (b.y - a.y) * h.sin();
     let enter = progress(a, b, a.ang);
     let leave = progress(a, b, b.ang);
-    if (enter < 0.) == (leave < 0.) {
+    if enter >= 0. && leave >= 0. {
         return (end, trim);
     }
-    // Move only the reversing end. Keep at least a quarter metre of
-    // real lane between neighbouring connectors.
+    // Try moving just the reversing end. Leave at least a quarter
+    // metre of real lane between neighbouring connectors.
     let room = 3.;
-    let earlier = if enter < 0. {
-        (end - (room - enter)).max(start.max(from.length() / 3.) + 0.25).min(end)
-    } else { end };
-    let later = if leave < 0. {
-        (trim + (room - leave)).min(to.length() * (2. / 3.) - 0.25).max(trim)
-    } else { trim };
-    let (a, b) = (from.at(earlier), to.at(later));
-    if progress(a, b, a.ang) > 0. && progress(a, b, b.ang) > 0. && turn_of(a.ang, b.ang).abs() <= SHARP {
-        (earlier, later)
-    } else {
-        (end, trim)
+    let first = start.max(from.length() / 3.) + 0.25;
+    let last = to.length() * (2. / 3.) - 0.25;
+    let usable = |i, j| {
+        let (p, q) = (from.at(i), to.at(j));
+        progress(p, q, p.ang) > 0. && progress(p, q, q.ang) > 0.
+            && turn_of(p.ang, q.ang).abs() <= SHARP
+    };
+    let both = enter < 0. && leave < 0.;
+    if !both {
+        let earlier = if enter < 0. { (end - (room - enter)).max(first).min(end) } else { end };
+        let later = if leave < 0. { (trim + (room - leave)).min(last).max(trim) } else { trim };
+        if usable(earlier, later) {
+            return (earlier, later);
+        }
     }
+    // Past a right angle, extending one side takes room away from the
+    // other. First equalise the two projections along the tangents.
+    // Each extra metre on both sides then adds 1 + cos(turn) to each
+    // projection. Check the actual headings again on curved lanes.
+    let cos = (a.ang - b.ang).cos();
+    if both || cos < 0. {
+        let balance = (enter - leave) / (1. - cos);
+        let back = (-balance).max(0.);
+        let ahead = balance.max(0.);
+        let common = enter.min(leave) + balance.abs();
+        let extra = ((room - common) / (1. + cos)).max(0.)
+            .min(end - first - back).min(last - trim - ahead);
+        if extra >= 0. {
+            let pair = (end - back - extra, trim + ahead + extra);
+            if usable(pair.0, pair.1) { return pair; }
+        }
+    }
+    (end, trim)
 }
 // network.ts SHARP. Two eight-step S bends and at most twelve
 // circular intervals (the longer sweep is below 2π - 2.4).

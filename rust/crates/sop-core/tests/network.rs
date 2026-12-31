@@ -206,6 +206,54 @@ fn ordinary_traffic_leaves_a_reserved_tram_corridor_to_buses() {
 }
 
 #[test]
+fn ceskobrodska_to_ucnovska_can_borrow_space_from_both_approaches() {
+    // At Spojovací the last chord of the short diagonal road goes
+    // 0.73 m past the outgoing tangent. Advancing just the exit by
+    // the usual clearance would turn the first chord backwards.
+    let lane = Polyline::new(vec![
+        [2344.66510, 3581.05522], [2340.85277, 3584.54890], [2335.92769, 3589.19492],
+    ]).unwrap();
+    let exit = Polyline::new(vec![
+        [2333.95422, 3585.96923], [2337.75482, 3587.47383], [2341.55542, 3588.97843],
+        [2345.35602, 3590.48303], [2349.15673, 3591.98768],
+    ]).unwrap();
+    let trim = lane.length() / 3.;
+    let rev = |p: &Polyline| Polyline::new(p.pts().iter().rev().copied().collect()).unwrap();
+    for (a, b) in [(lane.clone(), exit.clone()), (rev(&exit), rev(&lane))] {
+        let (end, start) = junction_extent(&a, &b, trim, 0.);
+        assert!(end < a.length() - trim && start > trim);
+        assert!(end >= a.length() / 3. + 0.25 && start <= b.length() * (2. / 3.) - 0.25);
+        let (p, q) = (a.at(end), b.at(start));
+        let progress = |h: f64| (q.x - p.x) * h.cos() + (q.y - p.y) * h.sin();
+        assert!(progress(p.ang) > 2.8 && progress(q.ang) > 2.8);
+        let arc = junction_curve(p, q).unwrap();
+        let direction = |i: usize| {
+            let (s, t) = (arc.pts()[i], arc.pts()[i + 1]);
+            (t[1] - s[1]).atan2(t[0] - s[0])
+        };
+        assert!(turn_of(p.ang, direction(0)).abs() < 0.2);
+        assert!(turn_of(direction(arc.pts().len() - 2), q.ang).abs() < 0.2);
+    }
+}
+
+#[test]
+fn keep_offset_approaches_forward_when_both_lane_ends_overrun_the_turn() {
+    // At right angles, both trimmed lanes extend a metre beyond
+    // the intersection. Give the preceding connector its space too.
+    let lane = Polyline::new(vec![[-12., 0.], [5., 0.]]).unwrap();
+    for side in [-1., 1.] {
+        let exit = Polyline::new(vec![[0., -5. * side], [0., 12. * side]]).unwrap();
+        let (end, start) = junction_extent(&lane, &exit, 4., 0.);
+        let (a, b) = (lane.at(end), exit.at(start));
+        assert!((a.x + 3.).abs() < 1e-8 && (b.y - 3. * side).abs() < 1e-8);
+        for w in junction_curve(a, b).unwrap().pts().windows(2) {
+            assert!(w[1][0] > w[0][0] && (w[1][1] - w[0][1]) * side > 0.);
+        }
+        assert_eq!(junction_extent(&lane, &exit, 4., 12.5), (13., 4.));
+    }
+}
+
+#[test]
 fn an_offset_turn_borrows_space_only_on_the_reversing_end() {
     // The short approach runs four metres past the other lane,
     // as at the turns at both ends of most Legií.

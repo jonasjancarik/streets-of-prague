@@ -1204,10 +1204,22 @@ from `rust` with the directory containing the tiled map. This enumerates
 neighbouring directed edges before vehicle, access and routing decisions.
 On the Prague test map 14,595 tiles supplied 95,504 distinct lanes and
 155,608 possible connections, excluding immediate returns. Both trim
-settings had zero reversed end segments on forward chords. The regular
-trim still had 749 offset connections without a forward chord, the
-main-road trim 656. These sets overlap. The audit covers possible connections.
-A service uses only the ones selected for its vehicles.
+settings had zero reversed end segments on forward chords.
+
+At Spojovací the turn from Českobrodská into Učňovská went 0.73 m
+backwards along the exit tangent. Extending just the exit moved the
+problem to the other end. When one change cannot work or both ends
+point backwards, balance the forward projections on the two tangents
+and borrow space from both lanes. Keep at least 0.25 m between turns.
+Check the new headings before accepting the join.
+
+On that same map the number of connections without a forward chord
+fell from 749 to 225 with regular trimming and from 656 to 223 with
+main-road trimming. Across the two settings 535 distinct lane pairs
+gained a forward chord and none lost one. Eleven improved regular
+connections had a previous endpoint or midpoint within 20 m of
+line 9. A forward chord alone does not establish that a given vehicle
+has room to make the turn.
 
 Append `--offsets` to print one JSON line per unresolved connection and
 trim setting. Entry and exit contain map coordinates and heading in
