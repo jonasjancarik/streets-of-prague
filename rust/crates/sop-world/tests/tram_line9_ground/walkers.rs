@@ -118,6 +118,20 @@ fn ohrada_track_continues_across_the_tile_edge() {
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn biskupcova_walkway_stays_clear_of_the_smoothed_route() {
+    let (env, _, _) = WalkStrip::from_row([70], 65);
+    // Both samples were just outside the mapped 1.65 m road envelope
+    // but inside it when measured against the actual line 9 centreline.
+    for [x, y] in [[210.430971, 3290.392509], [209.748055, 3292.468315]] {
+        assert!(!env.track(x, y));
+        let rail = env.tram_track(x, y, 0).expect("walking clearance");
+        assert!((1.65..1.66).contains(&rail.side.abs()), "{rail:?}");
+        assert!(env.tram_track(x, y, 1).is_none());
+    }
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn spojovaci_walk_on_the_pavement_and_cross_both_tracks() {
     let (mut env, graph, _batch) = WalkStrip::new(77..=78);
     let mut spots = Vec::new();

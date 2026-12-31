@@ -2412,32 +2412,50 @@ nine walking directions per person. All 27 walks clear the first probe
 without touching either car. A person already touching the side can
 move away, and a tram on a separate deck does not block the step.
 
-Ambient walkers use the tram centreline even between services. The same
-1.65 m half-width and deck check apply to road traffic and pedestrian
-placement. A kerb on the track bed sends a walker to nearby pavement.
-Short walk edges sometimes end at the last rail. Check both approaches
-and the other pavement before accepting a new walker.
+Ambient walkers use the tram centreline even between services. Road
+traffic checks 1.65 m to either side. A walker keeps another 0.25 m
+clear for shoulder width and bends where the service route differs
+slightly from the mapped line. Both queries check the deck and use
+the adjacent rail geometry at tile cuts. The Biskupcova and Ohrada
+tests cover a walker right on the margin and one whose closest rail
+segment was just across the tile boundary.
+
+A kerb on the track bed sends a walker to nearby pavement. Short walk
+edges sometimes end at the last rail. Check both approaches and the
+other pavement before accepting a new walker.
 
 A crossing needs both a transverse route and an actual step across
-the track. Before entering, look for a gap in traffic and space to
-land beyond the tracks. Keep the chosen direction across opposite
-map tangents. A pause or a change of edge on the crossing cannot
-turn the rails into a waiting area. A pedestrian already on the track
-can pass a neighbour diagonally. Someone in front of a moving tram
-less than 2.5 seconds away can jog clear. Traffic lights, obstacles,
-closing doors, collisions and the tram's brake checks still apply.
+the track. Before entering, look for a gap in traffic and a clear
+route past the last rail. Check fixed barriers every 40 cm until
+there is room to land. When two walkers approach from opposite sides,
+check the space to the right of the person waiting on the far side,
+including the gap in traffic on that diagonal.
+
+Keep the chosen direction across opposite map tangents. A pause or a
+change of edge on the crossing cannot turn the rails into a waiting
+area. Pass a neighbour diagonally where possible. If a queue closes
+the way or two people meet head on, each person can take up to 60 cm
+of side steps over the whole crossing, preferring their right. Check
+the gap to other people even on the last step. Someone in front of a
+moving tram less than 2.5 seconds away can jog clear. Traffic lights,
+obstacles, closing doors, collisions and the tram's brake checks still
+apply.
 
 The Spojovací regression uses the paths and lights at Učňovská. A
 separate test covers the short Chmelnice crossing and the Ohrada fork.
 In four dense one-minute trials on the first kilometre, 26 of 1,588
 walkers used to travel at least 2 m along the rails and 84 started
-inside the band. With the new checks both counts were zero and 570
-crossings spanned more than 5 m across the tracks. Three people waited
-longer than a second in the band, up to 5.2 s. The same test with one
-walker in seven kept 88 crossings and no such waits. These trials use
-the actual crowd and signal simulation with no road or tram traffic.
-A separate moving-tram test checks both the pace and the jogging
-animation.
+inside the band. With the new checks both counts were zero and 576
+crossings spanned more than 5 m. Four people waited longer than a
+second in the band, up to 3.47 s. The same test with one walker in
+seven kept 88 crossings and no such waits.
+
+With the wider strip to Ohrada included, all 5,248 walks stayed below
+2 m of consecutive travel along the track. A separate set of 15,420
+starting positions tested both directions and different offsets. None
+started within 1.90 m of the track. The trials use the actual crowd and
+signal simulation with no road or tram traffic. A moving-tram test
+checks both the pace and the jogging animation.
 
 The native crowd reads a cached view of the current streamed tiles
 during a step. Forward the rail query there as well as during spawn.

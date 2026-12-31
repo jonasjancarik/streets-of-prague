@@ -18,6 +18,7 @@ fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
             let y = bounds[1] + f64::from(j) * 250. / 512.;
             if !cells.near(x, y) {
                 skipped += 1;
+                assert!(Rail::track(tram_lines(&rails, &[]), x, y).is_none());
                 for heading in [[1., 0.], [0., 1.], [-0.508, 0.861]] {
                     assert!(!rails.iter().any(|r| r.crosses_lane(x, y, heading)));
                 }
@@ -26,14 +27,14 @@ fn crossing_mask_contains_every_exact_hit_at_seams_caps_and_cell_boundaries() {
     }
     assert!(skipped > 200_000);
     for [x, y] in rails.iter().flat_map(|r| r.pts.iter().copied()) {
-        for offset in [-CROSSING_RADIUS, 0., CROSSING_RADIUS] {
+        for offset in [-WALKING_RADIUS, -CROSSING_RADIUS, 0., CROSSING_RADIUS, WALKING_RADIUS] {
             assert!(cells.near(x + offset, y) && cells.near(x, y + offset));
         }
     }
 }
 
 #[test]
-fn pedestrians_and_drivers_use_the_same_band_and_local_axis() {
+fn walkers_leave_a_margin_beyond_the_same_rail_axis() {
     let mut rail = Rail {
         kind: "tram".into(),
         pts: vec![[0., 0.], [0., 0.], [8., 0.], [8., 10.]],
@@ -50,7 +51,9 @@ fn pedestrians_and_drivers_use_the_same_band_and_local_axis() {
         assert_eq!(track.side, side);
         assert!(rail.crosses_lane(x, y, [along[1], -along[0]]));
     }
-    assert!(track_at(&rail, 1., CROSSING_RADIUS + 0.01).is_none());
+    assert!(track_at(&rail, 1., CROSSING_RADIUS + 0.01).is_some());
+    assert!(!rail.crosses_lane(1., CROSSING_RADIUS + 0.01, [0., 1.]));
+    assert!(track_at(&rail, 1., WALKING_RADIUS + 0.01).is_none());
     assert!(track_at(&rail, -2., 0.).is_none());
     rail.kind = "rail".into();
     assert!(track_at(&rail, 2., 0.).is_none());

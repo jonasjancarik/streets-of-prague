@@ -34,6 +34,9 @@ pub(crate) fn gravel(roads: &std::collections::BTreeMap<String, Vec<Polygon>>) -
     (bed.map_or(&[], Vec::as_slice), roads.get("raised_gravel").map_or(&[], Vec::as_slice))
 }
 const CROSSING_RADIUS: f64 = 1.65;
+// Keep a walker's shoulders out of the swept path even where the
+// smoothed service route runs slightly off the mapped rail centre.
+const WALKING_RADIUS: f64 = CROSSING_RADIUS + 0.25;
 
 // The portion beyond a tile cut is stored in the neighbour. The
 // native survey also ships its first ten metres with the owning tile,
@@ -47,7 +50,7 @@ impl crate::TileMetadata {
     fn tram_lines_at(&self, x: f64, y: f64) -> impl Iterator<Item = &[[f64; 2]]> {
         let [a, b, u, v] = self.r#box;
         let edge = (x - a).min(u - x).min(y - b).min(v - y);
-        let nearby = if edge <= CROSSING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
+        let nearby = if edge <= WALKING_RADIUS { self.nearby_trams.as_slice() } else { &[] };
         tram_lines(self.rails.as_deref().unwrap_or_default(), nearby)
     }
 
@@ -87,8 +90,8 @@ impl LaneCells {
                 if ![a, b, c, d].iter().all(|n| n.is_finite()) {
                     return None;
                 }
-                let [left, first] = cells.index(a.min(c) - CROSSING_RADIUS, b.min(d) - CROSSING_RADIUS);
-                let [right, last] = cells.index(a.max(c) + CROSSING_RADIUS, b.max(d) + CROSSING_RADIUS);
+                let [left, first] = cells.index(a.min(c) - WALKING_RADIUS, b.min(d) - WALKING_RADIUS);
+                let [right, last] = cells.index(a.max(c) + WALKING_RADIUS, b.max(d) + WALKING_RADIUS);
                 let mask = (u32::MAX << left) & (u32::MAX >> (31 - right));
                 for row in &mut cells.rows[first..=last] {
                     *row |= mask;
@@ -136,15 +139,17 @@ impl Rail {
         })
     }
 
-    // Use the same band, inclusive endpoints and degenerate segment
+    // Use the same axis, inclusive endpoints and degenerate segment
     // test for drivers and pedestrians. Normalise only the closest hit.
     #[inline]
     fn project(
         p: &[[f64; 2]], x: f64, y: f64, lane: Option<[f64; 2]>,
     ) -> Option<(f64, [f64; 2], f64)> {
-        const R: f64 = CROSSING_RADIUS;
+        let radius = if lane.is_some() { CROSSING_RADIUS } else { WALKING_RADIUS };
         let ([a, b], [u, v]) = (p[0], p[1]);
-        if x < a.min(u) - R || x > a.max(u) + R || y < b.min(v) - R || y > b.max(v) + R {
+        if x < a.min(u) - radius || x > a.max(u) + radius
+            || y < b.min(v) - radius || y > b.max(v) + radius
+        {
             return None;
         }
         let (dx, dy) = (u - a, v - b);
@@ -157,7 +162,7 @@ impl Rail {
         let t = (((x - a) * dx + (y - b) * dy) / d2).clamp(0., 1.);
         let (ex, ey) = (x - a - dx * t, y - b - dy * t);
         let distance = ex * ex + ey * ey;
-        (distance <= R * R).then_some((distance, [dx, dy], ex * dy - ey * dx))
+        (distance <= radius * radius).then_some((distance, [dx, dy], ex * dy - ey * dx))
     }
 }
 #[derive(Clone, Debug, serde::Deserialize)]
