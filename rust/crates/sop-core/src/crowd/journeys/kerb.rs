@@ -3,6 +3,10 @@
 //! a stopped vehicle or from the footway into the road on a red light.
 use super::*;
 
+// A crossing node can sit well back from the kerb. Limit the search by
+// route distance, then constrain the actual retreat to one 4.5 m query.
+const LOOK_BACK: f64 = 6.;
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::crowd) struct Wait {
     check: f64,
@@ -16,7 +20,7 @@ impl Crowd {
     pub(in crate::crowd) fn held_inside_crossing(&self, q: &Queries<'_>, p: &Person) -> bool {
         let start = if p.forward { 0. } else { p.edge.path().length() };
         p.journey.leg.is_none() && p.journey.gate == 0. &&
-            (0.1..=3.5).contains(&(p.station - start).abs()) &&
+            (0.1..=LOOK_BACK).contains(&(p.station - start).abs()) &&
             foot(&p.edge) && p.edge.raw().width >= 2.4 &&
             (p.journey.wait.goal.is_some() ||
                 (p.pause <= 0. && p.cap < 0.04 && p.pace < 0.04 && q.road(p.x, p.y) == Some(true)))
@@ -84,12 +88,15 @@ fn refuge(
     room: impl Fn(Point) -> bool,
 ) -> Option<Point> {
     let road = q.road(a[0], a[1])?;
-    // A passing tram can displace someone sideways off a diagonal
-    // crossing. Beyond the usual search radius, only retrace the way
-    // to their own kerb, within one step of the normal search area.
+    // A passer-by pushed sideways by a tram can only retrace the way
+    // to their own kerb. A queue further along the crossing can still
+    // reach that kerb within a short walk if it stays on the crossing.
     let offset = dist(a, anchor);
     let displaced = offset > 3.5;
-    if displaced && (!road || offset > 4.5) {
+    let (dx, dy) = (a[0] - anchor[0], a[1] - anchor[1]);
+    let along_crossing = displaced && dx * axis[0] + dy * axis[1] > 0.
+        && (dx * axis[1] - dy * axis[0]).abs() <= 1.5;
+    if displaced && (!road || offset > LOOK_BACK || (offset > 4.5 && !along_crossing)) {
         return None;
     }
     if !q.charge() {
@@ -151,7 +158,7 @@ fn refuge(
         if q.road(anchor[0], anchor[1]) != Some(false) {
             return None;
         }
-        [(anchor[0] - a[0]) / offset, (anchor[1] - a[1]) / offset]
+        if along_crossing { [-axis[0], -axis[1]] } else { [-dx / offset, -dy / offset] }
     } else {
         axis
     };
@@ -177,7 +184,10 @@ fn refuge(
         }
         return None;
     }
-    for i in 1..=12 {
+    // 16 quarter metres plus the 42 cm pavement margin still fit the
+    // local crowd query. Only walk back along the original crossing.
+    let steps = if along_crossing { 16 } else { 12 };
+    for i in 1..=steps {
         for sign in [1., -1.] {
             if displaced && sign < 0. {
                 continue;
@@ -460,6 +470,102 @@ mod tests {
             assert_eq!(query.road(p.x, p.y), Some(false));
         }
         assert!(crowd.walking_stats().traffic_waits > waits);
+    }
+
+    #[test]
+    fn narodni_trida_queue_beyond_the_first_lane_can_return_to_a_near_kerb() {
+        // The crossing is 8.67 m long. The mini and the last two walkers
+        // were facing a queue on the far footway. A line 9 waited behind
+        // the mini. The other tram track must be clear before returning.
+        struct Crossing { occupied: bool }
+        impl Environment for Crossing {
+            fn cell(&self, _: f64, _: f64) -> Result<u8, Error> { Ok(0) }
+            fn road(&self, x: f64, y: f64) -> Result<Option<bool>, Error> {
+                let col = ((x + 3313.84) * 2.).floor() as i32;
+                let row = ((y - 2180.67) * 2.).floor() as i32;
+                let road = match row {
+                    423..=425 => 44..67,
+                    426 => 44..60,
+                    427 => 43..58,
+                    428 => 43..57,
+                    429 => 43..56,
+                    430 => 43..55,
+                    431 => 42..55,
+                    432..=434 => 42..54,
+                    435..=438 => 41..53,
+                    _ => return Ok(None),
+                };
+                Ok(Some(road.contains(&col)))
+            }
+            fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn obstacles(
+                &self, _: f64, _: f64, _: f64, visit: &mut dyn FnMut(Obstruction),
+            ) -> Result<(), Error> {
+                let (s, c) = 2.17_f64.sin_cos();
+                for d in [-0.955, 0., 0.955] {
+                    visit(obstacle(-3287.27 + d * c, 2395.82 + d * s, 0.845));
+                }
+                if self.occupied {
+                    visit(Obstruction {
+                        kind: ObstructionKind::Tram, ..obstacle(-3291.12, 2395.72, 1.25)
+                    });
+                }
+                Ok(())
+            }
+        }
+        let people = [
+            [-3288.895, 2398.292], [-3287.550, 2398.548], [-3286.752, 2399.082],
+            [-3293.710, 2393.176], [-3293.261, 2393.090], [-3294.069, 2393.425],
+            [-3293.909, 2394.152], [-3294.300, 2396.289],
+        ];
+        let street = Crossing { occupied: false };
+        let mut graph = WalkGraph::default();
+        let batch = graph.add_batch(serde_json::from_value(serde_json::json!([{
+            "id":"1636909702>1636909703>0","u":"1636909702","v":"1636909703",
+            "hw":"footway","width":3,"pts":[[-3293.29,2393.74],[-3291.01,2395.34],
+                [-3289.49,2396.4],[-3288.1,2397.34],[-3286.2,2398.73]]
+        }])).unwrap()).unwrap();
+        let edge = batch.edges()[0].clone();
+        for start in [[-3289.2961, 2397.3163], [-3289.1694, 2397.3633]] {
+            let ids = CityIds::new(graph.budget(), 16).unwrap();
+            let mut crowd = Crowd::new(&graph, Limits { people: 16, ..Default::default() }).unwrap();
+            crowd.set_destinations(start, std::iter::empty());
+            for pos in people.into_iter().chain([start]) {
+                crowd.prepare_at(&graph, &street, Spot { edge: edge.clone(), station: 5.31 },
+                    Wardrobe::default(), &mut || 0.4).unwrap();
+                crowd.admit(&ids, &mut |_| true).unwrap().unwrap();
+                let p = &mut crowd.people.last_mut().unwrap().data;
+                p.edge = edge.clone();
+                p.forward = true;
+                p.station = 5.31;
+                [p.x, p.y] = pos;
+                p.heading = 0.59;
+                p.cap = 0.;
+                p.pace = 0.;
+                p.pause = 0.;
+            }
+            let walker = crowd.people.last().unwrap().id();
+            let occupied = Crossing { occupied: true };
+            let mut before = start;
+            for step in 0..420 {
+                let env = if step < 90 { &occupied } else { &street };
+                crowd.update(&graph, env, 1./60., &[], None, 1., &mut || 0.6,
+                    &mut |c| c.id() == walker, &mut |_, _| true).unwrap();
+                let p = crowd.people.last().unwrap().person();
+                let here = [p.x, p.y];
+                if step < 90 { assert!(dist(start, here) < 0.01, "moved before tram left at {step} {here:?}"); }
+                assert!(dist(before, here) <= 1.25 / 60. + 1e-8);
+                assert!(people.into_iter().all(|other| dist(here, other) >= 0.6));
+                before = here;
+                if p.station == 0. { break; }
+            }
+            let p = crowd.people.last().unwrap().person();
+            assert_eq!(p.station, 0., "waiter stranded at {start:?} now {before:?}");
+            assert_eq!(street.road(p.x, p.y).unwrap(), Some(false));
+            assert!(p.x < -3292.3 && dist(start, before) <= 4.5);
+        }
     }
 
     #[test]
