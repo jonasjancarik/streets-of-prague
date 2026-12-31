@@ -3132,6 +3132,54 @@ fn bertramka_crossing(handoff: usize, wet: f64, same_level: bool) {
 }
 
 #[test]
+fn actual_hartigova_truck_avoids_a_tight_turn_at_the_end_of_the_median() {
+    use sop_core::traffic::SpawnKind;
+    // The short two-way link across the median has only a tight
+    // left at its far end. The other edge is its own reverse.
+    let along = "370685556>25917176>0";
+    let across = "267019191>25917176>0";
+    let through = "25917176>24969860>0";
+    let median = "25917176>25917342>0";
+    for wet in [0., 1.] {
+        // From Na Jarově both turns are narrow. A direct right needs
+        // less extra width than crossing the median and then turning left.
+        for (entry, handoff) in [
+            (along, 0), (along, 390), (along, 580), (along, 630),
+            (across, 0), (across, 100), (across, 260),
+        ] {
+            let mut draws = [0.35, 0.6, 0.84].into_iter();
+            let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } =
+                spawn_on_street(TileId(76, 66), entry, SpawnKind::Explicit("garbage".into()),
+                    &mut || draws.next().unwrap_or(0.84), true);
+            let world = world.as_ref();
+            let _round = traffic.configure_refuse(actor).unwrap();
+            let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
+            let mut passed = false;
+            for frame in 0..1100 {
+                traffic.track_support(world).unwrap();
+                let physical = (frame >= handoff).then_some(actor);
+                if physical.is_some() {
+                    let intent = traffic.agents()[0].motion_intent();
+                    step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+                    drain(&mut scene);
+                }
+                update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.84, None);
+                let a = &traffic.agents()[0];
+                assert_ne!(a.route().head().raw().id, median);
+                let c = &a.vehicle().car;
+                assert_eq!(c.damage, 0.);
+                passed |= a.route().head().raw().id == through;
+                if c.x > 1770. && physical.is_some() {
+                    break;
+                }
+            }
+            let c = &traffic.agents()[0].vehicle().car;
+            assert!(passed && c.x > 1770. && c.speed() > 2., "{entry} handoff={handoff} wet={wet}");
+        }
+    }
+}
+
+#[test]
 fn actual_olsanske_bus_passes_the_person_waiting_on_the_island() {
     for wet in [0., 1.] {
         for takeover in [0., 2547., 2550., 2555., 2557., 2560., 2562.] {

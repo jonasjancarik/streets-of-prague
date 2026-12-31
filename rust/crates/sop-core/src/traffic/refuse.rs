@@ -181,13 +181,13 @@ impl CityVehicleOwner {
 // Compare the width swept by the outside front corner and inside
 // flank of a rigid body with the surveyed carriageway at the exit.
 // A long street may have a very short throat (Národní to Mikulandská).
-fn too_tight(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> bool {
+fn width_deficit(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> f64 {
     let (end, trim) = junction_stations(from, to, false, 0.);
     let a = from.path().at(end);
     let b = to.path().at(trim);
     let turn = turn_of(a.ang, b.ang);
     if turn.abs() < 1.1 {
-        return false;
+        return 0.;
     }
     // On a circular bend each end is R*(1-cos(turn)) from the
     // other end's tangent. Use the tighter end of the actual connector.
@@ -198,7 +198,7 @@ fn too_tight(from: &DriveEdge, to: &DriveEdge, [length, width]: [f64; 2]) -> boo
     let radius = approach.min(exit).max(0.) / (1. - turn.cos());
     let outer = (radius + width * 0.5).hypot(length * 0.5);
     // Allow 15 cm at each kerb.
-    outer - (radius - width * 0.5) + 0.3 > to.width()
+    (outer - (radius - width * 0.5) + 0.3 - to.width()).max(0.)
 }
 
 fn collection_turn(
@@ -217,33 +217,37 @@ fn collection_turn(
         let r = e.raw();
         e.allows_ordinary(false) && crate::refuse::street(&r.hw, r.bridge, r.tunnel)
     };
-    let impractical = |e: &DriveEdge| {
-        if crate::network::folds_back(from, e) || too_tight(from, e, body)
-            || from.raw().oneway && turning_loop(from, e)
-        {
-            return true;
+    let penalty = |e: &DriveEdge| {
+        // Keep a possible exit in preference to a forced U-turn on
+        // tracks, even when every turn needs part of the next lane.
+        if graph.turns_on_rails(e) {
+            return (true, 0.);
         }
-        // On a short median link the rear may still be in the first
-        // turn when the front has to enter the next. Check a forced
-        // second turn before committing to the link (V Jezerách).
-        if !e.raw().oneway || e.path().length() >= 3. * body[0] {
-            return false;
+        if crate::network::folds_back(from, e) || from.raw().oneway && turning_loop(from, e) {
+            return (false, f64::INFINITY);
         }
-        let mut next = graph.outgoing(&e.raw().v).iter().filter(|x| allowed(x));
-        let Some(f) = next.next() else { return false };
+        let first = width_deficit(from, e, body);
+        // The rear can still be in the first bend as the front
+        // enters the next one. This also happens on a two-way link
+        // through a median. A U-turn back along it isn't an exit.
+        if e.path().length() >= 3. * body[0] {
+            return (false, first);
+        }
+        let twin = e.twin();
+        let mut next = graph.outgoing(&e.raw().v).iter()
+            .filter(|x| Some(x.serial()) != twin && allowed(x));
+        let Some(f) = next.next() else { return (false, first) };
+        if next.next().is_some() { return (false, first); }
         let (_, start) = junction_stations(from, e, false, 0.);
         let (end, _) = junction_stations(e, f, false, start);
-        next.next().is_none() && end - start < body[0]
-            && too_tight(e, f, body)
-    };
-    // A forced U-turn across a tram platform is worse than a narrow
-    // exit into a side street. In particular, do not divert a truck
-    // away from a tight bend into a dead end on shared tracks.
-    let penalty = |e: &DriveEdge| {
-        if graph.turns_on_rails(e) { 2 } else { u8::from(impractical(e)) }
+        if end - start < body[0] {
+            (false, first.max(width_deficit(e, f, body)))
+        } else {
+            (false, first)
+        }
     };
     let cost = penalty(&chosen);
-    if cost == 0 {
+    if cost == (false, 0.) {
         return chosen;
     }
     let h = from.path().at(from.path().length()).ang;
@@ -253,7 +257,7 @@ fn collection_turn(
         let rank = penalty(e);
         let straight = turn_of(h, e.path().at(0.).ang).abs() < 0.5;
         (rank < cost).then_some(((rank, !straight, e.raw().name != from.raw().name), e))
-    }).min_by_key(|(key, _)| *key).map(|(_, e)| e.clone()).unwrap_or(chosen)
+    }).min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap()).map(|(_, e)| e.clone()).unwrap_or(chosen)
 }
 
 pub(super) fn new_route(
