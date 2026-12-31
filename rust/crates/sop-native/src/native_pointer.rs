@@ -2165,6 +2165,8 @@ mod tests {
                 time: true, season: true, weather: true, view: true, character: true, place: true,
             },
         }, Saved::None);
+        assert_eq!(screen.selected(), Item::Fresh);
+        screen.input(Key::Activate, 200.);
         let mut state = State::default();
         state.publish(Panel::Start, Some(layout(screen.portrait_rows(false), 10, true)));
         let old = go(&screen);

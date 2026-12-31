@@ -231,6 +231,7 @@ impl App {
             start::Action::Language => self.switch_language(),
             start::Action::Character(c) => self.character_pick(c),
             start::Action::Place(a) => self.start_place_action(a),
+            start::Action::Quit => self.start.quit = true,
             start::Action::Ignored | start::Action::Consumed => {}
         }
         Ok(())

@@ -1,7 +1,9 @@
-//! Shared view-model for the Source start screen (src/startscreen.ts): Continue
-//! the saved game, or a new game with the choices a Rust host can actually apply
-//! before its first scene publishes. It holds no storage, clock, world or save
-//! authority: the host reports the saved-game card, applies the returned
+//! View-model of the start screen. The home page asks what to play: Continue,
+//! Free roam or Missions. Free roam opens the choices of a new game (from
+//! src/startscreen.ts) with the camera first, Missions the duties on offer.
+//! A host can apply every choice before its first scene publishes. The model
+//! holds no storage, clock, world or save authority: the host reports the
+//! saved-game card, applies the returned
 //! [`Choice`] through its own owners and tells the screen when play begins.
 //! Source rows a host cannot apply (a place it cannot move its start to,
 //! graphics, or a character it cannot dress) stay visible with an explicit
@@ -22,7 +24,8 @@ pub const ROWS: usize = 22;
 pub const WIDTH: usize = 48;
 /// Widest Source label shown here: Czech "Roční období" (12).
 const LABEL: usize = 13;
-const MAX_ITEMS: usize = 11;
+/// Free roam has the most: the button, six choices and the way back.
+const MAX_ITEMS: usize = 8;
 const ITEM_ROW: usize = 6;
 mod choices;
 mod line9;
@@ -44,9 +47,9 @@ pub enum Key {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Item {
-    /// Continue / Start new game / Start game.
+    /// Continue on the home page. Start (new) game or Take the cab after it.
     Go,
-    /// "New game": leave the saved game for the new-game choices.
+    /// Home page: Free roam, with the choices of a new game.
     Fresh,
     Place,
     Season,
@@ -57,10 +60,29 @@ pub enum Item {
     Graphics,
     Sound,
     Language,
+    Quit,
+    /// Home page: Missions.
     Tram,
     Direction,
     Departure,
     Back,
+}
+/// What the start screen shows. Back always leads home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    Home,
+    FreeRoam,
+    Missions,
+}
+impl Page {
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Home => "How do you want to play?",
+            Self::FreeRoam => "Free roam",
+            Self::Missions => "Missions",
+        }
+    }
 }
 /// Source TIMES (seconds since midnight), after "Now".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -98,8 +120,9 @@ const SEASONS: [Season; 4] = [
     Season::Winter,
 ];
 const KINDS: [Kind; 6] = sop_core::weather::KINDS;
-/// Source chip order, without VR (VR keeps its own button and a page reload).
-const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
+/// The camera cards, from the farthest to the closest. The usual one is in
+/// the middle.
+const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::Third, SourceView::First];
 
 /// Source season.ts seasonOfDay.
 pub fn season_of_day(day: f64) -> Season {
@@ -288,6 +311,8 @@ pub enum Action {
     Character(Character),
     /// Source Place chip: the host moves its held start or opens its map.
     Place(PlaceAction),
+    /// Leave the game from the home page.
+    Quit,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DisplayKey {
@@ -313,7 +338,10 @@ pub struct Screen {
     open: bool,
     phase: Phase,
     saved: Saved,
+    /// The home page offers Continue.
     resuming: bool,
+    /// Free roam is open. An open mission is `roster.departure`.
+    free: bool,
     notice: Notice,
     selected: u8,
     now: [u8; 2],
@@ -360,6 +388,7 @@ impl Default for Screen {
             phase: Phase::Choosing,
             saved: Saved::Off,
             resuming: false,
+            free: false,
             notice: Notice::None,
             selected: 0,
             now: [0; 2],
@@ -539,6 +568,30 @@ impl Screen {
     pub fn saved(&self) -> &Saved {
         &self.saved
     }
+    pub fn page(&self) -> Page {
+        if self.departure().is_some() {
+            Page::Missions
+        } else if self.free {
+            Page::FreeRoam
+        } else {
+            Page::Home
+        }
+    }
+    /// The camera of the new game while its three cards are on the screen.
+    pub fn camera_cards(&self) -> Option<usize> {
+        (self.open && self.phase == Phase::Choosing && self.page() == Page::FreeRoam)
+            .then(|| VIEWS.iter().position(|v| *v == self.view).unwrap_or(1))
+    }
+    fn go_home(&mut self, focus: Item) {
+        self.roster.close();
+        self.free = false;
+        self.resuming = matches!(self.saved, Saved::Found(_));
+        self.notice = Notice::None;
+        self.expanded = None;
+        let (items, n) = self.items_visible();
+        self.selected = items[..n].iter().position(|i| *i == focus).unwrap_or(0) as u8;
+        self.touch();
+    }
     pub fn notice(&self) -> Notice {
         self.notice
     }
@@ -649,14 +702,14 @@ impl Screen {
         if self.phase != Phase::Choosing || !matches!(self.saved, Saved::Reading) {
             return;
         }
-        let found = matches!(saved, Saved::Found(_));
         self.saved = saved;
-        // A late slot read updates the card to restore on Back. It must not
-        // move the controller focus to Go while someone selects a departure.
-        if !self.saved_during_selection(found) {
-            self.resuming = found;
+        // Continue takes the first place on the home page. Keep the focus on
+        // a row that someone already moved to. The other pages only find a
+        // Continue on the way back.
+        if self.page() == Page::Home && matches!(self.saved, Saved::Found(_)) {
+            self.resuming = true;
             self.expanded = None;
-            self.selected = 0;
+            self.selected += u8::from(self.selected > 0);
         }
         self.touch();
     }
@@ -669,6 +722,7 @@ impl Screen {
         self.phase = Phase::Choosing;
         self.expanded=None;
         self.resuming = false;
+        self.free = true;
         self.notice = notice;
         self.selected = 0;
         self.touch();
@@ -682,36 +736,18 @@ impl Screen {
         }
     }
     fn items_visible(&self) -> ([Item; MAX_ITEMS], usize) {
-        let mut out = [Item::Go; MAX_ITEMS];
-        let mut n = 1;
-        let mut push = |item| {
-            out[n] = item;
-            n += 1;
+        use Item::*;
+        let list: &[Item] = match (self.page(), self.resuming, self.roster.offered) {
+            (Page::Home, true, true) => &[Go, Fresh, Tram, Graphics, Sound, Language, Quit],
+            (Page::Home, true, false) => &[Go, Fresh, Graphics, Sound, Language, Quit],
+            (Page::Home, false, true) => &[Fresh, Tram, Graphics, Sound, Language, Quit],
+            (Page::Home, false, false) => &[Fresh, Graphics, Sound, Language, Quit],
+            (Page::FreeRoam, ..) => &[Go, View, Place, Time, Season, Weather, Character, Back],
+            (Page::Missions, ..) => &[Go, Direction, Departure, Season, Weather, Back],
         };
-        if self.departure().is_some() {
-            for item in [Item::Direction, Item::Departure, Item::Season, Item::Weather,
-                Item::Sound, Item::Language, Item::Back] {
-                push(item);
-            }
-            return (out,n);
-        }
-        if self.resuming { push(Item::Fresh); }
-        if self.roster.offered { push(Item::Tram); }
-        if !self.resuming {
-            for item in [Item::Place, Item::Season, Item::Time, Item::Weather] {
-                push(item);
-            }
-        }
-        for item in [
-            Item::View,
-            Item::Character,
-            Item::Graphics,
-            Item::Sound,
-            Item::Language,
-        ] {
-            push(item);
-        }
-        (out, n)
+        let mut out = [Go; MAX_ITEMS];
+        out[..list.len()].copy_from_slice(list);
+        (out, list.len())
     }
     /// Whether the button can start now (Source: never before the slot is known).
     fn can_go(&self) -> bool {
@@ -720,7 +756,7 @@ impl Screen {
     fn editable(&self, item: Item) -> bool {
         match item {
             Item::Go => self.can_go(),
-            Item::Fresh | Item::Sound | Item::Language | Item::Tram | Item::Direction | Item::Departure | Item::Back => true,
+            Item::Fresh | Item::Sound | Item::Language | Item::Quit | Item::Tram | Item::Direction | Item::Departure | Item::Back => true,
             Item::Season => self.supports.season,
             Item::Time => self.supports.time,
             Item::Weather => self.supports.weather,
@@ -767,16 +803,10 @@ impl Screen {
                     self.touch();
                     return Action::Consumed;
                 }
-                if self.departure().is_some() {
-                    self.close_line9();
-                    return Action::Consumed;
-                }
-                // Back from the new-game choices to the saved game it left.
-                if !self.resuming && matches!(self.saved, Saved::Found(_)) {
-                    self.resuming = true;
-                    self.notice = Notice::None;
-                    self.selected = 0;
-                    self.touch();
+                match self.page() {
+                    Page::Home => {}
+                    Page::FreeRoam => self.go_home(Item::Fresh),
+                    Page::Missions => self.go_home(Item::Tram),
                 }
                 return Action::Consumed;
             }
@@ -784,7 +814,12 @@ impl Screen {
             Key::Right => 1,
             Key::Activate => 0,
         };
-        let item = items[usize::from(self.selected.min(n - 1))];
+        let mut item = items[usize::from(self.selected.min(n - 1))];
+        // The focus rests on Start. The cards beside it still turn with the
+        // arrows, so the camera is one press away.
+        if item == Item::Go && step != 0 && self.page() == Page::FreeRoam {
+            item = Item::View;
+        }
         if !self.editable(item) {
             return Action::Consumed;
         }
@@ -815,7 +850,11 @@ impl Screen {
             }
             Item::Go if step == 0 => return self.go(today),
             Item::Tram if step==0 => self.open_line9(None),
-            Item::Back if step==0 => self.close_line9(),
+            Item::Back if step==0 => {
+                let from = if self.free { Item::Fresh } else { Item::Tram };
+                self.go_home(from);
+            }
+            Item::Quit if step==0 => return Action::Quit,
             Item::Direction | Item::Departure => self.change_service(item,step,chip),
             // Source: pressing the map chip opens the map; Enter on the row
             // does the same (the chip most worth a press). Arrows walk the
@@ -843,7 +882,7 @@ impl Screen {
                 });
             }
             Item::Fresh if step == 0 => {
-                // Source "New game": the choices come back, the button stays put.
+                self.free = true;
                 self.resuming = false;
                 self.notice = Notice::None;
                 self.selected = 0;
@@ -946,9 +985,10 @@ impl Screen {
     fn cell(&self, item: Item) -> (&'static str, Value) {
         match item {
             Item::Go => ("", Value::Text(self.go_label())),
-            Item::Fresh => ("", Value::Text("New game")),
-            Item::Tram => ("",Value::Text("Drive a tram   -   Line 9")),
-            Item::Back => ("",Value::Text("Back to main menu")),
+            Item::Fresh => ("Free roam", Value::Text("Go anywhere, on foot or by car")),
+            Item::Tram => ("Missions",Value::Text("Drive tram 9 across the city")),
+            Item::Back => ("",Value::Text("Back")),
+            Item::Quit => ("",Value::Text("Quit")),
             Item::Direction => ("Direction",Value::Text(self.departure().unwrap().direction.destination())),
             Item::Departure => ("Departure",Value::Minute(self.departure().unwrap().minute)),
             Item::Place => (
@@ -974,7 +1014,7 @@ impl Screen {
             ),
             Item::Weather => ("Weather", Value::Weather(self.weather)),
             Item::View => (
-                "View",
+                "Camera",
                 Value::Text(match self.view {
                     SourceView::Overhead => "From above",
                     SourceView::First => "First person",
@@ -1038,7 +1078,6 @@ impl Screen {
         let item = self.selected();
         match item {
             Item::Go if !self.can_go() => "GAME IS STILL GETTING READY",
-            Item::Tram => "DRIVE THE 15T FROM TERMINUS TO TERMINUS",
             _ if self.departure().is_some() => "SEPARATE DUTY - YOUR SAVED GAME IS KEPT",
             Item::Place if !self.editable(item) => {
                 "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET"
@@ -1180,6 +1219,9 @@ impl Screen {
         let title = poster;
         if title {
             push_hud(&mut lines[0], t("Streets of Prague"));
+            if self.phase == Phase::Choosing {
+                push_hud(&mut lines[1], t(self.page().heading()));
+            }
         }
         if let Some(card) = self.card() {
             for (line, text) in lines.iter_mut().skip(if title {2} else {0}).zip(&card) {
@@ -1210,8 +1252,8 @@ impl Screen {
                     line.push(' ');
                 }
                 push_hud(line, &value);
-                if self.expanded==Some(*item) {
-                    offset=self.write_choices(*item,&mut lines[ITEM_ROW+i+1..ROWS-2]);
+                if self.spread(*item) {
+                    offset+=self.write_choices(*item,&mut lines[ITEM_ROW+i+offset+1..ROWS-2]);
                 }
             }
         }
@@ -1220,19 +1262,15 @@ impl Screen {
             push_hud(&mut lines[ROWS - 4], t(self.message()));
         }
         if self.phase == Phase::Choosing {
-            // An expanded three-row grid below the eleven-item native menu
-            // may occupy this last slot. The two interactive footers stay put.
-            if lines[ROWS-3].is_empty() {
-                push_hud(
-                    &mut lines[ROWS - 3],
-                    if self.expanded.is_some(){t(self.load(ready))}else{t("UP DOWN SELECT - LEFT RIGHT CHANGE")},
-                );
-            }
+            push_hud(
+                &mut lines[ROWS - 3],
+                if self.expanded.is_some(){t(self.load(ready))}else{t("UP DOWN SELECT - LEFT RIGHT CHANGE")},
+            );
             push_hud(
                 &mut lines[ROWS - 2],
                 t(if self.expanded.is_some() {
                     "CLICK AN OPTION - ESC CLOSE"
-                } else if self.departure().is_some() || (!self.resuming && matches!(self.saved, Saved::Found(_))) {
+                } else if self.page() != Page::Home {
                     "ENTER CHOOSE - ESC BACK"
                 } else {
                     "ENTER CHOOSE"
@@ -1256,7 +1294,7 @@ impl Screen {
         &self.lines
     }
     fn save_warning(&self) -> Option<&'static str> {
-        if self.phase != Phase::Choosing || self.departure().is_some() { return None; }
+        if self.phase != Phase::Choosing || self.page() != Page::Home { return None; }
         match self.saved {
             Saved::Lost => Some(text(self.lang, "The saved game from an earlier version can’t be opened.")),
             Saved::Unavailable => Some(text(self.lang, "COULD NOT READ THE SAVE")),
@@ -1273,6 +1311,7 @@ impl Screen {
         let n=if beta.is_some(){0}else{n};
         Items {
             beta,
+            page: self.page(),
             open: self.open,
             phase: self.phase,
             resuming: self.resuming,
@@ -1383,6 +1422,7 @@ pub struct ItemView {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Items {
     pub beta: Option<BetaView>,
+    pub page: Page,
     pub open: bool,
     pub phase: Phase,
     pub resuming: bool,
@@ -1460,12 +1500,16 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     }
     match en {
         // Source startscreen.ts/startmap.ts Place strings, as cs.ts has them.
-        "Drive a tram   -   Line 9" => "Řídit tramvaj   -   Linka 9",
+        "How do you want to play?" => "Jak chcete hrát?",
+        "Free roam" => "Volná hra",
+        "Go anywhere, on foot or by car" => "Kamkoli, pěšky i autem",
+        "Missions" => "Mise",
+        "Drive tram 9 across the city" => "Projeďte Prahu s tramvají 9",
+        "Quit" => "Ukončit hru",
         "Take the cab" => "Převzít řízení",
         "Direction" => "Směr",
         "Departure" => "Odjezd",
-        "Back to main menu" => "Zpět do hlavní nabídky",
-        "DRIVE THE 15T FROM TERMINUS TO TERMINUS" => "ŘIĎ 15T Z KONEČNÉ NA KONEČNOU",
+        "Back" => "Zpět",
         "SEPARATE DUTY - YOUR SAVED GAME IS KEPT" => "SAMOSTATNÁ SLUŽBA - ULOŽENÁ HRA ZŮSTANE",
         "Random street" => "Náhodná ulice",
         "Random" => "Náhodná",
@@ -1498,7 +1542,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Season" => "Roční období",
         "Time" => "Čas",
         "Weather" => "Počasí",
-        "View" => "Pohled",
+        "Camera" => "Kamera",
         "Character" => "Postava",
         "Graphics" => "Grafika",
         "Streets of Prague" => "Ulice Prahy",

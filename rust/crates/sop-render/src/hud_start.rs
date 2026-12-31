@@ -15,7 +15,9 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
     let (w, h) = (width as f32, height as f32);
     let end = (bottom + right * 0.07).round();
     let side = if w <= 0.8 * h {
-        if end <= 0.77 * h {
+        // The shortcuts reach not quite half way across. There the lower
+        // edge of the dark wedge is at 0.69 of the height.
+        if end <= 0.69 * h {
             return;
         }
         // In portrait the sky already has its wedge above the stripe.
@@ -214,6 +216,7 @@ impl State {
         self.title(None);
         self.feedback(Feedback::default());
         if self.valid
+            && !self.sliding()
             && self.start == Some(cs)
             && self.extent == (width, height)
             && self.lines[..self.count] == *lines

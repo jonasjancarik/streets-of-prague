@@ -129,6 +129,7 @@ fn every_row_stays_inside_the_panel_and_rows_do_not_overlap() {
                 assert!(x>=l && y>=t && e<=r && z<=b,"{name} row {i} at {w}x{h}");
             }
             // The full-screen shade is the first quad. Everything else is ours.
+            // The window clips the wedge at its bottom edge.
             for v in &state.vertices()[6..] {
                 let x=(f64::from(v.position[0])+1.)*0.5*f64::from(w);
                 let y=(1.-f64::from(v.position[1]))*0.5*f64::from(h);

@@ -22,12 +22,11 @@ the same city settings with a separate throwaway profile and controls.
 
 ### From the main menu
 
-In the streamed native city with trams enabled, choose **Drive a tram – Line 9**.
+In the streamed native city with trams enabled, choose **Missions**.
 Pick a direction, departure, season and weather. **Take the cab** opens
 the first-person view on the departure platform 30 seconds before the
-booked minute. Use **Back to main menu** or **Esc** to return to the
-previous start card. In Czech the actions are **Řídit tramvaj**, **Převzít
-řízení** and **Zpět do hlavní nabídky**.
+booked minute. Use **Back** or **Esc** to return to the first
+page. In Czech the actions are **Mise**, **Převzít řízení** and **Zpět**.
 
 | Working | First platform | Last platform | Calls | Journey |
 | --- | --- | --- | --- | --- |

@@ -7,6 +7,10 @@ and horn input. Closing restores the pause state from before opening. A
 successfully loaded scene becomes the new pause authority instead of inheriting
 the old menu's state.
 
+The menu is a slanted panel that comes in from the left edge, like the menu on the
+start screen, and leaves the game visible at the right. It appears at once when the
+system asks for less motion.
+
 Every settings page has the same frame: the tabs Game, Display, Controls,
 Sound and More, a back button on the pages below a tab, a close button, the rows, one
 line about the selected row, and the keys. Up/Down select. Left/Right change a
@@ -22,6 +26,27 @@ More leads to credits, feedback and news, privacy and the game version
 every page in the game, takes pictures and changes level with the mouse, the
 keyboard and a controller. `--life` adds people and traffic, `--levels` leaves
 the pictures out and `--quick` takes only the pictures.
+
+## Start screen
+
+The start screen has three pages. Their model is `sop-app/src/start.rs`:
+
+- **Home**: Continue (only with a save), Free roam, Missions (only where line 9 can be
+  driven), Graphics, Sound, Language and Quit.
+- **Free roam**: Start, Camera, Place, Time, Season, Weather, Character and Back. Left
+  and Right on Start or Camera turn through the camera cards; a click on a card picks it.
+- **Missions**: Take the cab, Direction, Departure, Season, Weather and Back, with the
+  timetable of the chosen duty beside them.
+
+`sop-render/src/hud_poster_menu.rs` places the rows and `hud_slant.rs` the slanted plates
+and the three cards. The pictures on the cards are drawn by the poster
+(`start_poster.rs`). An upright window has no room for cards and lists the three cameras
+in a row of buttons.
+
+The pictures are one street in the game, `public/start/camera-*.webp`. After a big change
+to how the city looks, take new ones with `pipeline/camera_cards.py`; the commands are at
+the top of the file. `SOP_MENU_PICTURES=DIR` with the ignored tests `menu_pictures` and
+`start_page_pictures` of `sop-render` draws every page without starting the game.
 
 ## Graphics levels
 

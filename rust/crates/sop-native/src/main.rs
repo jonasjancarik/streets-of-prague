@@ -11267,6 +11267,8 @@ impl App {
         }
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         self.mission_portraits.dialogue=None;
+        // Scripted pictures show every menu in its final place.
+        gpu.renderer.slide_menus(!self.options.scripted && self.reduced_motion.value != Some(true));
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
             // the existing navigation-map pass; these are its words and keys.
@@ -15464,6 +15466,7 @@ impl App {
         self.flush_hidden_save();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
+        if std::mem::take(&mut self.start.quit) { self.request_exit(event_loop); }
         let startup_pending = self.startup_pending();
         if let Some(stream) = &mut self.streaming {
             let _handoff = native_cpu_phase("event_handoff");
