@@ -486,8 +486,13 @@ impl PullAside {
         let model = car.four_wheel()?;
         let rear = -model.axles.rear;
         let mut axis = Corridor::backing(car);
-        if !still(car) || !model.class.ordinary() || axis.half > 2.5
-            || !(0.9..=1.75).contains(&rear) || model.physical_spec.radius > 7.
+        let compact = model.class.ordinary() && axis.half <= 2.5
+            && (0.9..=1.75).contains(&rear) && model.physical_spec.radius <= 7.;
+        // A rigid lorry can make the small parallel offset. A return
+        // across another lane or a trailer needs a different envelope.
+        let rigid = !rejoin && model.class.heavy_road() && axis.half <= 5.
+            && (1.75..=2.5).contains(&rear);
+        if !still(car) || !(compact || rigid)
         {
             return None;
         }
@@ -521,7 +526,17 @@ impl PullAside {
             if initial.abs() > 0.06 || !(0.1..=0.5).contains(&move_out) {
                 return None;
             }
-            (-side.signum() * move_out, 6.)
+            let shift = -side.signum() * move_out;
+            let travel = 6_f64.max(2. * axis.half);
+            if rigid {
+                // The second derivative of the cubic rear-axle path
+                // is linear. Bound its magnitude over the entire move.
+                let delta = shift - rear * initial.sin();
+                let curvature = 4. * initial.tan().abs() / travel
+                    + 6. * delta.abs() / (travel * travel);
+                if curvature > model.physical_spec.radius.recip() { return None; }
+            }
+            (shift, travel)
         };
         // Reject curves under either vehicle or immediately beyond the exit.
         let end = -behind + travel + axis.half + 1.;
@@ -684,7 +699,7 @@ impl PullAside {
     }
 
     pub fn swept(self) -> Corridor {
-        if self.rejoin || !self.axis.reverse {
+        if self.rejoin || !self.axis.reverse || self.axis.half > 2.5 {
             // Bound every corner through the turn on the original axes.
             // Include tracking and between-sample error.
             let mut strip = self.axis;
@@ -907,6 +922,68 @@ mod tests {
         assert!(PullAside::plan(&car, track, true).is_none());
     }
 
+    #[test]
+    fn rigid_lorry_pull_aside_checks_swing_and_occupied_exit() {
+        let open = Street {
+            loaded: true,
+            blocked: false,
+            paved: true,
+        };
+        // The rear crosses the edge of the test street at x = -3.8.
+        // The entire starting footprint is on the loaded side.
+        let track = |s| [13. - s, 0.];
+        let parked =
+            Car::from_profile(profile(FourWheelClass::Hatch, None).unwrap(), -7., 3.2, 0.)
+                .unwrap();
+        for class in [
+            FourWheelClass::Garbage,
+            FourWheelClass::Truck,
+            FourWheelClass::Artic,
+        ] {
+            let mut car = Car::from_profile(
+                profile(class, None).unwrap(),
+                4.2,
+                2.62,
+                0.024,
+            )
+            .unwrap();
+            assert!(PullAside::plan(&car, track, true).is_none());
+            if class == FourWheelClass::Artic {
+                assert!(PullAside::new(&car, track).is_none());
+                continue;
+            }
+            let turn = PullAside::new(&car, track).unwrap();
+            let strip = turn.swept();
+            assert!(strip.reversing() && strip.car(0., &parked));
+            assert!(strip.blocked(0., [-3., 5.], [0., -1.], [0.55; 2]));
+            assert!(!strip.blocked(0., [-3., 7.], [0., 0.], [0.55; 2]));
+            assert!(turn.paved(&open));
+            assert!(!turn.paved(&Street {
+                blocked: true,
+                ..open
+            }));
+            assert!(!turn.paved(&Street {
+                paved: false,
+                ..open
+            }));
+            for n in 0..=100 {
+                let d = turn.travel * f64::from(n) / 100.;
+                let body = turn.at(d);
+                let radius = car.four_wheel().unwrap().physical_spec.radius;
+                assert!(turn.path(d).2.abs() * radius <= 1.);
+                for along in [-body.half, body.half] {
+                    for side in [-body.width, body.width] {
+                        assert!(strip.blocked(0., body.at(along, side), [0.; 2], [0.; 2]));
+                    }
+                }
+            }
+            car.vx = 0.1;
+            assert!(PullAside::new(&car, track).is_none());
+            car.vx = 0.;
+            car.h += 0.15;
+            assert!(PullAside::new(&car, track).is_none());
+        }
+    }
     #[test]
     fn reverse_away_from_a_stopped_tram_needs_a_straight_and_clear_exit() {
         let mut car = Car::from_profile(

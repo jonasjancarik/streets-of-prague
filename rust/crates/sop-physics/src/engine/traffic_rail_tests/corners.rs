@@ -439,6 +439,101 @@ fn actual_plzenska_lane_change_keeps_the_rear_of_the_tram_clear() {
     }
 }
 
+#[test]
+fn actual_stefanikova_rigid_lorry_backs_clear_of_the_waiting_cab() {
+    use sop_core::{
+        traffic::{
+            MotionIntent,
+            rail_crossing::{Corridor, reposition::PullAside},
+        },
+        vehicle::RoadConditions,
+    };
+    let h = 1.6064707807661716_f64;
+    let lead = (-4421.246085355658, 1519.4089097715919, h);
+    let track = |d: f64| [lead.0 + (5.1 + d) * h.cos(), lead.1 + (5.1 + d) * h.sin()];
+    let rails: [&[[f64; 2]]; 3] = [
+        &[[-4420.29, 1492.62], [-4424.42, 1608.34]],
+        &[[-4427.08, 1597.02], [-4423.34, 1492.79]],
+        &[[-4420.29, 1492.62], [-4424.04, 1597.17]],
+    ];
+    for kind in ["garbage", "truck"] {
+        for wet in [0., 1.] {
+            for pause in [0, 100] {
+                let mut d = street_driver(TileId(51, 58), "25675064>25675061>0", kind, 0.5);
+                // Pose of the refuse truck after contact with an AI tram.
+                let c = &mut d.traffic.vehicle_mut(d.actor).unwrap().car;
+                (c.x, c.y, c.h, c.vx, c.vy) = (
+                    -4419.120229550145,
+                    1533.275694387356,
+                    -1.511509018137248,
+                    0.,
+                    0.,
+                );
+                c.braking = true;
+                let world = d.world.as_ref();
+                let road = RoadConditions {
+                    wet,
+                    ..Default::default()
+                };
+                let mut turn = None::<PullAside>;
+                let mut done = None;
+                let mut settled = false;
+                for i in 0..1700 {
+                    d.traffic.track_support(world).unwrap();
+                    let c = &d.traffic.agents()[0].vehicle().car;
+                    if i == pause {
+                        assert!(rail_gap(c, &rails) < 1.3);
+                        let t = PullAside::new(c, track).unwrap();
+                        assert!(t.paved(world) && t.clear_exit(rails));
+                        assert!(!t.clear_exit([
+                            &[track(0.), track(50.)][..],
+                            &[[-4419., 1533.], [-4419., 1550.]][..]
+                        ]));
+                        turn = Some(t);
+                    }
+                    let mut request = MotionIntent {
+                        heading: c.h,
+                        target: [c.x, c.y],
+                        braking: true,
+                        speed: 0.,
+                    };
+                    if let Some(t) = turn {
+                        if let Some(req) = t.pedal(c, world) {
+                            assert!(req.speed < 0.);
+                            request = req;
+                        } else {
+                            // A finished manoeuvre is released by the host. Brake
+                            // for two more seconds to verify the resting footprint.
+                            turn = None;
+                            done = Some(i);
+                        }
+                    }
+                    assert_eq!(c.damage, 0.);
+                    assert!(c.speed() < 0.7 && gap_to_section(c, lead) > 3.5);
+                    if done.is_some_and(|at| i >= at + 120) {
+                        assert!(c.speed() < 0.04);
+                        assert!(rail_gap(c, &rails) > 1.7);
+                        assert!(Corridor::new(c).crossing(rails).is_none());
+                        settled = true;
+                        break;
+                    }
+                    step_driver_on(
+                        &mut d.scene,
+                        &mut d.traffic,
+                        d.actor,
+                        world,
+                        &d.input,
+                        request,
+                        road,
+                    );
+                    drain(&mut d.scene);
+                }
+                assert!(settled, "{kind} wet {wet} brake {pause}");
+            }
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.
