@@ -364,6 +364,41 @@ fn grouped_crossing_and_one_way_signs_keep_the_verge_clearance() -> anyhow::Resu
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn lazarska_joins_asphalt_and_setts_at_road_height() -> anyhow::Result<()> {
+    let tile = City::open()?.tile(TileId(56, 60))?;
+    // The survey leaves a tapered strip of bare ground across
+    // Magdalény Rettigové. It is just 5 mm wide in the wheel track.
+    // Ask for the highest contact near the old 12 cm step so that
+    // a second surface underneath cannot mask a protruding triangle.
+    for (x, y) in [
+        (-3250.12, 2178.0874),
+        (-3249.85, 2178.0754),
+        (-3249.64, 2178.0661),
+        (-3249.40, 2178.0554),
+        (-3249.10, 2178.0420),
+    ] {
+        for y in [y - 0.1, y, y + 0.1] {
+            let z = tile.world.level_height(x, y, 0);
+            let surface = super::contact(&tile, x, y, z + 0.12, 0);
+            assert!(
+                (surface - z).abs() < 0.01,
+                "wheel at {x},{y} road={z} contact={surface}"
+            );
+        }
+    }
+    // The real pavement half a metre past the eastern kerb stays raised.
+    let y = 2179.;
+    let road = super::contact(&tile, -3248.35, y, tile.world.ground(-3248.35, y), 0);
+    let walk = super::contact(&tile, -3247.35, y, tile.world.ground(-3247.35, y), 0);
+    assert!(
+        (0.10..0.15).contains(&(walk - road)),
+        "kerb {road} to {walk}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn lazarska_drive_lanes_stay_inside_the_kerb_by_the_living_street_sign() -> anyhow::Result<()> {
     use sop_core::network::{DriveGraph, RawStreetEdge};
     let city = City::open()?;

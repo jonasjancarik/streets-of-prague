@@ -379,6 +379,86 @@ pub(crate) fn coverage<'a>(
 ) -> Result<(Mask, u64)> {
     coverage_prepared(polys.map(|p|(p,None)),extra,None,cancel,work,bounds,crate::ground_work::Profile::Shared)
 }
+// Asphalt and sett boundaries do not always coincide. A thin
+// strip of terrain left between them can stand a full kerb above both
+// streets. Check the two materials on opposite sides of the actual cut.
+// No face is removed, and the same cut feeds the picture and contacts.
+fn join_road_surfaces(
+    world: &World,
+    r: &crate::kerb_height::Raster,
+    road: &[Polygon],
+    sett: &[Polygon],
+    t: &mut [[f64; 3]; 3],
+    work: &mut u64,
+    limit: u64,
+) -> Result<()> {
+    let [a, b, c] = *t;
+    let length2 = |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+    let ab = length2(a, b);
+    let bc = length2(b, c);
+    let ca = length2(c, a);
+    let twice_area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let (a, b, len2) = if ab >= bc && ab >= ca {
+        (a, b, ab)
+    } else if bc >= ca {
+        (b, c, bc)
+    } else {
+        (c, a, ca)
+    };
+    const GAP: f64 = 0.025;
+    if len2 == 0. || twice_area * twice_area > GAP * GAP * len2 {
+        return Ok(());
+    }
+    *work += 32;
+    ensure!(*work <= limit, "street joint work");
+    let (x, y) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+    // Keep islands, bridge fades and the edges of ordinary pavements.
+    let mask = r.source();
+    let i = ((x - mask.box_[0]) * 4.).floor() as usize;
+    let j = ((y - mask.box_[1]) * 4.).floor() as usize;
+    if i >= mask.w || j >= mask.h || mask.drop[j * mask.w + i] != 255 {
+        return Ok(());
+    }
+    // Probe across the longest side, twice the maximum gap width.
+    let side = 2. * GAP / len2.sqrt();
+    let (dx, dy) = ((b[1] - a[1]) * side, (a[0] - b[0]) * side);
+    let mut covers = |family: &[Polygon], side: f64| -> Result<bool> {
+        for p in family {
+            *work += 1 + 2 * p.iter().map(|ring| 1 + ring.len() as u64).sum::<u64>();
+            ensure!(*work <= limit, "street joint coverage work");
+            if [0.25, 0.75].into_iter().all(|u| {
+                in_polygon(
+                    p,
+                    a[0] + u * (b[0] - a[0]) + side * dx,
+                    a[1] + u * (b[1] - a[1]) + side * dy,
+                )
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    if !(covers(road, 1.)? && covers(sett, -1.)? || covers(road, -1.)? && covers(sett, 1.)?) {
+        return Ok(());
+    }
+    // The clipped face may already contain part of a crossing ramp.
+    // Use the road's grade once and only on the same height layer.
+    let mut joined = *t;
+    for [x, y, z] in &mut joined {
+        let depth = r
+            .street_depth(*x, *y)
+            .map_err(|_| anyhow::anyhow!("street joint depth"))?
+            * crate::kerb_height::KERB_HEIGHT;
+        let h = world.capture_base_on(*x, *y, None) - depth;
+        if !(-0.01..=depth + 0.01).contains(&(*z - h)) {
+            return Ok(());
+        }
+        *z = h;
+    }
+    *t = joined;
+    Ok(())
+}
+
 fn coverage_prepared<'a>(
     polys:impl Iterator<Item=(&'a Polygon,Option<[f64;4]>)>,extra:&[[[f64;3];3]],extra_bounds:Option<&[[f64;4]]>,cancel:Option<&dyn Fn()->bool>,work:u64,bounds:Option<[f64;4]>,profile:crate::ground_work::Profile,
 )->Result<(Mask,u64)>{
@@ -715,6 +795,13 @@ impl World {
             }
             Ok(())
         };
+        let surfaces = k.raster.as_ref().zip(tile.roads.get("road")).zip(tile.roads.get("sett"));
+        let join = |t: &mut [[f64; 3]; 3], work: &mut u64| -> Result<()> {
+            if let Some(((r, road), sett)) = surfaces {
+                join_road_surfaces(self, r, road, sett, t, work, work_limit)?;
+            }
+            Ok(())
+        };
         let mut terrain_source=|mut t: [[f64;3];3]| {
             if !quality && !k.has_crossings() { lower(&mut t)?; }
             ensure!(!cancelled(), "R1 lattice cancelled");
@@ -744,6 +831,7 @@ impl World {
                 // The cut, not the coarse input triangle, owns the vertices
                 // that meet the road at the edges of a tram crossing.
                 if !quality && k.has_crossings() { lower(&mut t)?; }
+                if !quality { join(&mut t, &mut work)?; }
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
                 if quality{push(&mut seeds,t)}else{terrain_picture.render_witness(profile,
                     &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),0,cancel)}
@@ -754,7 +842,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),Some(k),cancel,work_limit,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
+        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),Some(k),cancel,work_limit,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;join(&mut t,&mut work)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         // Keep the existing bank mask partition on quays. It supplies
