@@ -1,0 +1,314 @@
+//! R2 replays of the turns where road vehicles stopped line 9.
+use super::*;
+
+#[test]
+fn actual_lazarska_traffic_clears_the_kerb_and_living_street_sign() {
+    // At Magdalény Rettigové the fallen sign held up three cars
+    // and a cyclist. Check both the through movement and the right
+    // turn, before and after the approach comes under tyre physics.
+    for kind in ["estate", "pickup", "bike"] {
+        for (choice, exit) in [
+            (0.05, "27024738>27024739>0"),
+            (0.9, "27024738>2742486431>0"),
+        ] {
+            for (handoff, wet) in [(0, 0.), (220, 1.)] {
+                lazarska_kerb_pass(kind, choice, exit, handoff, wet);
+            }
+        }
+    }
+}
+
+fn lazarska_kerb_pass(kind: &str, choice: f64, exit: &str, handoff: usize, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let north = TileId(56, 61);
+    let mut draws = [0.58, 0.45, 0.05].into_iter();
+    let mut driver = spawn_with_neighbours(
+        TileId(56, 60),
+        &[north],
+        "25656667>25656665>0",
+        SpawnKind::Explicit(kind.into()),
+        &mut || draws.next().unwrap_or(choice),
+        false,
+    );
+    let tile = driver.world.clone();
+    let north = install_neighbour(&mut driver.scene, north);
+    let world = &RoadTiles([&tile, &north]);
+    driver._roads.record_shared_lanes(world);
+    let mut legs = driver.traffic.agents()[0]
+        .route()
+        .legs()
+        .iter()
+        .filter_map(|l| l.edge());
+    assert_eq!(legs.nth(1).unwrap().raw().id, "25656665>27024738>0");
+    assert_eq!(legs.next().unwrap().raw().id, exit);
+    let StreetDriver {
+        mut scene,
+        graph,
+        mut traffic,
+        actor,
+        input,
+        ..
+    } = driver;
+    let road = sop_core::vehicle::RoadConditions {
+        wet,
+        ..Default::default()
+    };
+    for frame in 0..1050 {
+        traffic.track_support(world).unwrap();
+        let physical = (frame >= handoff).then_some(actor);
+        if physical.is_some() {
+            let intent = traffic.agents()[0].motion_intent();
+            step_driver_on(&mut scene, &mut traffic, actor, world, &input, intent, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || choice, None);
+        let a = &traffic.agents()[0];
+        let c = &a.vehicle().car;
+        let gap = post_clearance(c, [-3246.62476, 2175.06016], 0.1);
+        assert!(
+            gap > 0.08,
+            "{kind} {exit} {handoff} frame {frame} gap {gap}"
+        );
+        assert_eq!(c.damage, 0., "{kind} {exit} {handoff} frame {frame}");
+        if (-3246.5..-3237.).contains(&c.x) {
+            let (s, f) = c.h.sin_cos();
+            let side = 0.5 * c.dimensions().width;
+            assert_eq!(
+                world.road_at(c.x + s * side, c.y - f * side),
+                Some(true),
+                "kerb {kind} {exit} {handoff} frame {frame}"
+            );
+        }
+        if c.x < -3264. || c.y > 2186. {
+            assert_eq!(a.route().head().raw().id, exit);
+            return;
+        }
+    }
+    panic!("failed to pass the junction {kind} {exit} {handoff}");
+}
+
+#[test]
+fn actual_ae_stays_below_the_far_kerb_after_leaving_opletalova() {
+    // The rear reference can reach the exit with the body still
+    // diagonally across the street. Follow the actual front axle
+    // until the bus is parallel to the façade at the far pavement.
+    for wet in [0., 1.] {
+        for y in [2936., 2939.9, 2944.] {
+            for cap in [None, Some(1.8)] {
+                ae_far_kerb(y, cap, wet);
+            }
+        }
+        // The last two stops put the nose just over the edge of
+        // the junction. Include a slower crawl after the restart.
+        ae_far_kerb(2939.9, Some(9.), wet);
+        ae_far_kerb(2943., Some(1.8), wet);
+        ae_far_kerb(2944., Some(0.8), wet);
+    }
+}
+
+fn ae_far_kerb(take: f64, cap: Option<f64>, wet: f64) {
+    let BusApproach {
+        mut scene,
+        graph,
+        _roads,
+        mut traffic,
+        world,
+        bus,
+    } = bus_approach(
+        TileId(60, 64),
+        "AE",
+        "Náměstí Republiky",
+        187.,
+        "1166042420>5066391878>0",
+    );
+    let world = world.as_ref();
+    _roads.record_shared_lanes(world);
+    let input = actors::Inputs::default();
+    let road = sop_core::vehicle::RoadConditions {
+        wet,
+        ..Default::default()
+    };
+    scene.prepare_r2_original(1, None, &input).unwrap();
+    let mut start = None;
+    let mut pause = None;
+    let mut checked = false;
+    for frame in 0..1800 {
+        traffic.track_support(world).unwrap();
+        let a = traffic.bus_agent(bus).unwrap();
+        let c = &a.vehicle().car;
+        if start.is_none() && (c.y >= take || a.requires_physical_turn()) {
+            assert!(c.y < 2942., "left turn handoff at {}", c.y);
+            start = Some(frame);
+        }
+        if start.is_some() {
+            let mut request = a.motion_intent();
+            if cap.is_some() && c.y >= take && pause.is_none() {
+                pause = Some(frame + 100);
+            }
+            if pause.is_some_and(|until| frame < until) {
+                request.speed = 0.;
+                request.braking = true;
+            }
+            if let Some(limit) = cap
+                && c.y > 2947.
+                && c.x > -2219.
+                && request.speed > limit
+            {
+                request.speed = limit;
+                request.braking = true;
+            }
+            let (s, f) = c.h.sin_cos();
+            let axles = c.four_wheel().unwrap().axles;
+            let x = c.x + f * axles.front + s * axles.track * 0.5;
+            let y = c.y + s * axles.front - f * axles.track * 0.5;
+            if (-2232.60..-2217.66).contains(&x) {
+                checked = true;
+                assert_eq!(
+                    world.road_at(x, y),
+                    Some(true),
+                    "wheel at {x},{y} from {take} cap={cap:?} wet={wet}"
+                );
+            }
+            assert_eq!(c.damage, 0.);
+            let d = c.dimensions();
+            let corner_x = c.x + f * d.length * 0.5 + s * d.width * 0.5;
+            let corner_y = c.y + s * d.length * 0.5 - f * d.width * 0.5;
+            if (-2232.60..-2217.66).contains(&corner_x) {
+                let wall = 2966.18 + 0.12985 * (corner_x + 2217.66);
+                assert!(wall - corner_y > 3.5, "from {take} cap={cap:?} wet={wet}");
+            }
+            if c.x < -2231. {
+                assert!(checked && (cap.is_none() || pause.is_some()));
+                assert_eq!(a.route().head().raw().id, "25655177>8346382207>0");
+                return;
+            }
+            step_driver_on(&mut scene, &mut traffic, bus, world, &input, request, road);
+            drain(&mut scene);
+        }
+        update_beside_tram(
+            &mut traffic,
+            &graph,
+            start.map(|_| bus),
+            world,
+            &mut || 0.5,
+            None,
+        );
+    }
+    panic!("AE stuck leaving Opletalova from {take} cap={cap:?} wet={wet}");
+}
+
+#[test]
+fn actual_reckova_collection_truck_clears_the_posts_on_hartigova() {
+    // From Rečkova the truck crosses one roadway, the tram and
+    // then a second roadway. On a wet night it wedged against the
+    // lamp and traction pole with its tail across line 9.
+    for wet in [0., 1.] {
+        for take in [0., 3459., 3464.] {
+            reckova_posts(false, 0.88, take, wet);
+        }
+        // The middle link can also be the first street of the round.
+        for draw in [0.20, 0.42, 0.60, 0.80, 0.999] {
+            reckova_posts(true, draw, 0., wet);
+        }
+    }
+}
+
+fn reckova_posts(direct: bool, draw: f64, take: f64, wet: f64) {
+    use sop_core::traffic::SpawnKind;
+    let id = TileId(70, 66);
+    let south = TileId(70, 65);
+    let link = "21673416>29527237>0";
+    let entry = if direct { link } else { "25973228>21673416>0" };
+    let mut draws = [0.35, draw, 0.01].into_iter();
+    let (mut driver, tile) = spawn_with_tile(
+        id,
+        &[south],
+        entry,
+        SpawnKind::Explicit("garbage".into()),
+        &mut || draws.next().unwrap_or(0.01),
+        true,
+    );
+    let primary = driver.world.clone();
+    let south = install_neighbour(&mut driver.scene, south);
+    let world = &RoadTiles([&primary, &south]);
+    driver._roads.record_shared_lanes(world);
+    let StreetDriver {
+        mut scene,
+        graph,
+        mut traffic,
+        actor,
+        input,
+        ..
+    } = driver;
+    let _round = traffic.configure_refuse(actor).unwrap();
+    let route = traffic.agents()[0].route();
+    let mut legs = route.legs().iter().filter_map(|l| l.edge());
+    assert_eq!(legs.nth(usize::from(!direct)).unwrap().raw().id, link);
+    assert_eq!(legs.next().unwrap().raw().id, "29527237>12215840815>0");
+    if direct {
+        let car = &traffic.agents()[0].vehicle().car;
+        let along = car.dimensions().length * 0.5;
+        let p = route.lookahead(0.).p;
+        assert!(
+            route.station() + along + (p.x - car.x).hypot(p.y - car.y) <= route.legs()[0].end()
+        );
+    }
+    let (pole, lamp) = install_street_posts(
+        &mut scene,
+        id,
+        tile,
+        7,
+        Some((57146, [351.72863, 3473.19931])),
+    );
+    let lamp = lamp.unwrap();
+    let [x, y, _] = pole.point();
+    let [a, b] = lamp.point();
+    assert!((x - 351.16124).hypot(y - 3476.35513) < 0.02);
+    assert!((a - 350.92545).hypot(b - 3475.90942) < 0.02);
+    let road = sop_core::vehicle::RoadConditions {
+        wet,
+        ..Default::default()
+    };
+    let mut physical = None;
+    for frame in 0..1200 {
+        traffic.track_support(world).unwrap();
+        let agent = &traffic.agents()[0];
+        let c = &agent.vehicle().car;
+        if c.y >= take {
+            physical = Some(actor);
+        }
+        for (post, radius) in [
+            ([x, y], 0.18),
+            ([a, b], 0.18),
+            ([349.21344, 3475.35815], 0.10),
+        ] {
+            let gap = post_clearance(c, post, radius);
+            assert!(
+                gap > 0.15,
+                "{draw} {take} {wet} frame {frame} gap {gap} at {post:?}"
+            );
+        }
+        assert_eq!(c.damage, 0.);
+        if c.x < 334. {
+            assert!(physical.is_some() && c.speed() > 2.);
+            return;
+        }
+        if physical.is_some() {
+            let request = agent.motion_intent();
+            step_driver_on(
+                &mut scene,
+                &mut traffic,
+                actor,
+                world,
+                &input,
+                request,
+                road,
+            );
+            assert_eq!(scene.take_wire_pole_knocks(1).unwrap().records().count(), 0);
+            assert_eq!(scene.take_lamp_post_knocks(1).unwrap().records().count(), 0);
+            drain(&mut scene);
+        }
+        update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.01, None);
+    }
+    panic!("truck stuck crossing Hartigova {draw} {take} {wet}");
+}

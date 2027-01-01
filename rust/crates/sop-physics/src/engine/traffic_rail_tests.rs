@@ -1,6 +1,9 @@
 //! Real road geometry, R2 control and fixed traffic obstacles from line 9.
 use super::*;
 
+#[path = "traffic_rail_tests/corners.rs"]
+mod corners;
+
 struct StreetDriver {
     scene: Box<Scene>,
     graph: DriveGraph,
@@ -3226,6 +3229,15 @@ fn actual_ujezd_queue_takes_the_right_track_across_the_straight_junction() {
     }
 }
 
+fn post_clearance(c: &sop_core::driving::Car, [x, y]: [f64; 2], radius: f64) -> f64 {
+    let (s, f) = c.h.sin_cos();
+    let d = c.dimensions();
+    let (dx, dy) = (x - c.x, y - c.y);
+    let along = (dx * f + dy * s).abs() - d.length * 0.5;
+    let side = (dy * f - dx * s).abs() - d.width * 0.5;
+    along.max(0.).hypot(side.max(0.)) - radius
+}
+
 #[test]
 fn actual_ucnovska_small_cars_can_finish_the_sharp_turn_on_wet_pavement() {
     use sop_core::driving::VehicleKind::FourWheel;
@@ -3275,9 +3287,10 @@ fn actual_ucnovska_small_cars_can_finish_the_sharp_turn_on_wet_pavement() {
     }
 }
 
-fn install_traction_pole(
+fn install_street_posts(
     scene: &mut Scene, id: TileId, tile: sop_world::tile_job::PreparedTile, ordinal: u32,
-) -> Arc<sop_world::native_wire_poles::Pole> {
+    lamp: Option<(u32, [f64; 2])>,
+) -> (Arc<sop_world::native_wire_poles::Pole>, Option<Arc<crate::native_lamp_post_source::Lamp>>) {
     use sop_world::{
         native_wire_poles::{LiveSource, Pole},
         native_wires::{Coverage, Error},
@@ -3337,7 +3350,32 @@ fn install_traction_pole(
         1, &[LiveSource { ticket, world, receipt: &receipt }], std::slice::from_ref(&pole), None,
         wire_poles::Work::prepare(&cache, &scope, &scratch).unwrap(),
     ).unwrap().publish();
-    pole
+    let lamp = lamp.map(|(id, facing)| {
+        use crate::native_lamp_post_source::{Lamp, Owner, Style};
+        let data = sop_world::street_lamps::Source::decode(
+            &index, &ready(files.read("lamps.bin.gz")).unwrap(),
+            &sop_core::network::GraphBudget::new(Default::default()),
+        ).unwrap();
+        let row = *data.rows().iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.kind, 0);
+        let [x, y] = row.point;
+        let models = Arc::new(sop_world::models::street_lamps::Prepared::prepare().unwrap());
+        let owner = Owner { ticket, world, digest: tile.source_digest };
+        let style = Style {
+            model: 0, ground: world.lamp_terrain(x, y).unwrap(),
+            angle: (facing[1] - y).atan2(facing[0] - x),
+        };
+        let lamp = Lamp::survey(&data, row, owner, &models, style).unwrap();
+        let _charge = cache.reserve_temporary_cpu(lamp.retained_bytes()).unwrap();
+        let scratch = cache.reserve_temporary_cpu(Scene::lamp_post_construction_bytes()).unwrap();
+        scene.prepare_lamp_posts(
+            1, &[lamp_posts::LiveSource { ticket, world, descriptor: &lamp }],
+            std::slice::from_ref(&lamp), None,
+            lamp_posts::Work::prepare(&cache, &scope, &scratch).unwrap(),
+        ).unwrap().publish();
+        lamp
+    });
+    (pole, lamp)
 }
 
 #[test]
@@ -3363,7 +3401,7 @@ fn narodni_post_pass(kind: &str, start: f64, handoff: usize, wet: f64) {
     );
     let StreetDriver { mut scene, graph, _roads, mut traffic, world, actor, input } = driver;
     let world = world.as_ref();
-    let pole = install_traction_pole(&mut scene, id, tile, 15);
+    let (pole, _) = install_street_posts(&mut scene, id, tile, 15, None);
     let [x, y, _] = pole.point();
     assert!((x + 3747.807).hypot(y - 2414.344) < 0.01);
     let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
@@ -3745,13 +3783,8 @@ fn olsanska_sign_pass(handoff: usize, wet: f64) {
         }
         update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.5, None);
         let c = &traffic.agents()[0].vehicle().car;
-        let (s, f) = c.h.sin_cos();
-        let d = c.dimensions();
-        for (min, [x, y]) in clearance.iter_mut().zip([[89.43087, 2684.69116], [89.11677, 2675.69664]]) {
-            let (dx, dy) = (x - c.x, y - c.y);
-            let along = (dx * f + dy * s).abs() - d.length * 0.5;
-            let side = (dy * f - dx * s).abs() - d.width * 0.5;
-            *min = min.min(along.max(0.).hypot(side.max(0.)) - 0.1);
+        for (min, post) in clearance.iter_mut().zip([[89.43087, 2684.69116], [89.11677, 2675.69664]]) {
+            *min = min.min(post_clearance(c, post, 0.1));
         }
         assert_eq!(c.damage, 0.);
         assert!(clearance[1] > 1.75, "frame={frame} handoff={handoff} wet={wet} {clearance:?}");
