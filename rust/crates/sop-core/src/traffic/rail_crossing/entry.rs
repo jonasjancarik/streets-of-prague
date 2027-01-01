@@ -105,7 +105,16 @@ impl Exit {
         let opposing = moving && self.left_turn.is_some_and(|[x, y]| {
             o.vx * x + o.vy * y < -0.85 * speed2.sqrt()
         });
-        if !slow && !across && !opposing {
+        // A rolling queue may accelerate briefly and stop again. While
+        // there is room to recheck, keep following a moving leader. At
+        // the last safe braking point require its tail to be past the
+        // exit, even if it is still accelerating. Include the same
+        // reaction and service braking as the crossing search, plus
+        // the stop margin and half a metre of sampling uncertainty.
+        let braking = approach.speed * approach.speed / 5. + approach.speed * 0.5;
+        let following = along > 0. && !across
+            && self.first - approach.nose <= braking + 0.8 + 0.5;
+        if !slow && !across && !opposing && !following {
             return None;
         }
         // Keep the full set of frozen bumper circles, so the tail of
@@ -128,7 +137,7 @@ impl Exit {
                         d.min(self.first), t + r / speed2.sqrt() + 0.45,
                     ))
             };
-            if (slow && d >= self.first && dx * dx + dy * dy <= r * r) || arriving {
+            if ((slow || following) && d >= self.first && dx * dx + dy * dy <= r * r) || arriving {
                 if o.kind == ObstacleKind::Person && world.road_at(o.x, o.y) == Some(false) {
                     return None;
                 }
@@ -530,6 +539,64 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_rolling_queue_can_stop_again_after_the_first_rail() {
+        struct Road;
+        impl Ground for Road {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                4.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        let zone = Exit {
+            first: 13.5,
+            exit: 36.,
+            width: 2.55,
+            left_turn: None,
+        };
+        let leader = Obstacle {
+            x: 16.,
+            y: 0.,
+            z: Some(4.),
+            vx: 4.5,
+            vy: 0.,
+            r: 1.275,
+            kind: ObstacleKind::Car,
+            car_key: Some(CarKey(2)),
+            piece_key: None,
+        };
+        let blocked = |nose, speed, tail| {
+            let approach = Approach {
+                tangent: [1., 0.],
+                nose,
+                speed,
+            };
+            zone.conflict(&|d| Some([d, 0.]), CarKey(1), &Road, 0, approach, tail)
+                .is_some()
+        };
+        // Rear reference of a second bus in the queue at Spojovaci.
+        assert!(!blocked(8.52, 1., leader));
+        for speed in [3.6, 5., 8.] {
+            assert!(blocked(8.52, speed, leader));
+            assert!(blocked(8.52, speed, Obstacle { x: 36.5, ..leader }));
+            assert!(!blocked(8.52, speed, Obstacle { x: 39., ..leader }));
+            assert!(!blocked(8.52, speed, Obstacle { y: 3.2, ..leader }));
+            assert!(!blocked(
+                8.52,
+                speed,
+                Obstacle {
+                    z: Some(11.),
+                    ..leader
+                }
+            ));
+            assert!(!blocked(8.52, speed, Obstacle { vx: -4.5, ..leader }));
+        }
+        // A shorter vehicle follows the same rule with its own nose.
+        assert!(!blocked(2.4, 3.6, leader));
+        assert!(blocked(2.4, 7., leader));
+    }
     #[test]
     fn through_traffic_at_either_edge_of_a_crossing_needs_room() {
         struct Road;

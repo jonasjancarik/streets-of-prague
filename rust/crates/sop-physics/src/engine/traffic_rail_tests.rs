@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "traffic_rail_tests/corners.rs"]
 mod corners;
+#[path = "traffic_rail_tests/crossings.rs"]
+mod crossings;
 
 struct StreetDriver {
     scene: Box<Scene>,
