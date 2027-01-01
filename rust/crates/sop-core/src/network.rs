@@ -610,7 +610,10 @@ pub(crate) fn turn_radius(from: &DriveEdge, to: &DriveEdge, room: TurnRoom) -> O
     let mut approach = (dx * b.ang.sin() - dy * b.ang.cos()) * side;
     let mut exit = (dy * a.ang.cos() - dx * a.ang.sin()) * side;
     if matches!(room, TurnRoom::WithApproaches) {
-        if approach <= 0. || exit <= 0. { return None; }
+        // A lane end on the wrong side of a tangent consumes some
+        // of the available space. Keep that distance signed. Treating
+        // the turn as unconstrained here can send a driver back into
+        // the intersection on a very short exit.
         // Give the driver the benefit of a whole lane of lateral
         // movement and the available straight on each side. Leave
         // the adjacent junction its third, as in junction_extent.

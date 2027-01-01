@@ -273,6 +273,80 @@ fn actual_ostrovni_roaming_cars_leave_the_narrow_turn_to_assigned_traffic() {
     }
 }
 
+#[test]
+fn actual_bolzanova_drivers_do_not_circle_on_the_opletalova_crossing() {
+    use sop_core::{traffic::SpawnKind, vehicle::RoadConditions};
+    for wet in [0., 1.] {
+        for (pick, kind) in [(0.25, "sedan"), (0.42, "estate")] {
+            for hand in [0, 90, 132] {
+                // Both recorded drivers approached from Bolzanova. Their former
+                // right turn began with 1.39 m almost opposite the approach
+                // and then a 0.41 m exit. Both continued circling the tracks.
+                let mut draw = [0.35, pick, 0.40, 0.01].into_iter();
+                let mut d = spawn_with_neighbours(
+                    TileId(60, 64),
+                    &[TileId(60, 63)],
+                    "1808613944>25655177>0",
+                    SpawnKind::Ordinary,
+                    &mut || draw.next().unwrap_or(0.01),
+                    true,
+                );
+                let a = &d.traffic.agents()[0];
+                assert_eq!(a.vehicle().car.logical_key(), kind);
+                assert_eq!(
+                    a.route().legs()[2].edge().unwrap().raw().id,
+                    "25655177>8346382207>0"
+                );
+                let ground = d.world.as_ref();
+                let mut cleared = false;
+                for i in 0..780 {
+                    d.traffic.track_support(ground).unwrap();
+                    let a = &d.traffic.agents()[0];
+                    let c = &a.vehicle().car;
+                    assert_eq!(c.damage, 0.);
+                    assert!(
+                        c.h.cos() < -0.5,
+                        "{kind} handover {hand} wet {wet} turned away at step {i}"
+                    );
+                    if c.x < -2231. {
+                        assert!(i > hand && c.speed() > 2.);
+                        let p = a.route().lookahead(0.).p;
+                        assert!((c.x - p.x).hypot(c.y - p.y) < 1.);
+                        cleared = true;
+                        break;
+                    }
+                    let physical = (i >= hand).then_some(d.actor);
+                    if physical.is_some() {
+                        let request = a.motion_intent();
+                        step_driver_on(
+                            &mut d.scene,
+                            &mut d.traffic,
+                            d.actor,
+                            ground,
+                            &d.input,
+                            request,
+                            RoadConditions {
+                                wet,
+                                ..Default::default()
+                            },
+                        );
+                        drain(&mut d.scene);
+                    }
+                    update_beside_tram(
+                        &mut d.traffic,
+                        &d.graph,
+                        physical,
+                        ground,
+                        &mut || 0.01,
+                        None,
+                    );
+                }
+                assert!(cleared, "{kind} handover {hand} wet {wet}");
+            }
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.
