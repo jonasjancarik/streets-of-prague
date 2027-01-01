@@ -329,7 +329,14 @@ fn hartigova_corner_signs_stay_out_of_the_next_tiles_traffic() -> anyhow::Result
         for [dx, dy] in [[0., 0.], [0.35, 0.], [-0.35, 0.], [0., 0.35], [0., -0.35]] {
             assert_eq!(west.world.road_at(pole.x + dx, pole.y + dy), Some(false), "{pole:?}");
         }
-        assert!(pole.y > 3567., "{pole:?}");
+        // The original nearest kerb position (685.545, 3567.759)
+        // cleared both traffic masks but stood on the warning studs.
+        // Leave the entire lowered 4 m crossing and the post radius
+        // clear along its measured kerb, on the Na Vápence side.
+        let dx = pole.x - 684.98332;
+        let dy = pole.y - 3567.59510;
+        let past_ramp = dx * 0.181877 + dy * 0.983321;
+        assert!(past_ramp > 2.35, "{pole:?}");
     }
     Ok(())
 }

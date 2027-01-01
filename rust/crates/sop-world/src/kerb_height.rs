@@ -51,6 +51,22 @@ pub(crate) struct Lowered {
     half: f64,
 }
 impl Lowered {
+    fn offsets(&self, x: f64, y: f64) -> (f64, f64) {
+        let (dx, dy) = (x - self.at[0], y - self.at[1]);
+        let depth = dx * self.out[0] + dy * self.out[1];
+        let side = (dx * self.along[0] + dy * self.along[1]).abs();
+        (depth, side)
+    }
+
+    /// Keep a relocated post off the lowered kerb and the 80 cm
+    /// guidance strip leading from it onto the pavement. The last
+    /// quarter-metre step of zebra::tactile can pass the 4 m mark.
+    pub(crate) fn crossing_landing(&self, x: f64, y: f64) -> bool {
+        let (depth, side) = self.offsets(x, y);
+        ((-1.0..=1.5).contains(&depth) && side <= self.half)
+            || ((0.0..=4.25).contains(&depth) && side <= 0.4)
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.at.iter().copied().all(finite) && self.half.is_finite() && self.half > 0.
             && [self.out,self.along].iter().all(|v| (v[0].hypot(v[1])-1.).abs() < 1e-6)
@@ -122,9 +138,7 @@ impl Raster {
         if !finite(x) || !finite(y) { return Err(QueryError::Invalid); }
         let mut low = 0_f64;
         for e in &self.lowered {
-            let (dx,dy) = (x-e.at[0], y-e.at[1]);
-            let d = dx*e.out[0] + dy*e.out[1];
-            let s = (dx*e.along[0] + dy*e.along[1]).abs();
+            let (d, s) = e.offsets(x, y);
             if !(-1.0..=1.5).contains(&d) || s > e.half+1. { continue; }
             low = low.max(((1.5-d)/1.2).min(1.) * (e.half+1.-s).min(1.));
         }
@@ -203,6 +217,17 @@ pub fn street_depth(k: Option<&Raster>, x: f64, y: f64) -> Result<f64, QueryErro
 #[cfg(test)]
 mod crossing_tests {
     use super::*;
+    #[test]
+    fn signs_leave_the_ramp_and_the_central_guidance_strip_clear() {
+        let end = Lowered { at: [2., 1.], out: [1., 0.], along: [0., -1.], half: 2. };
+        assert!(end.crossing_landing(2.5, 2.9));
+        assert!(end.crossing_landing(2.5, -0.9));
+        assert!(!end.crossing_landing(2.5, 3.2));
+        assert!(end.crossing_landing(6.1, 1.35));
+        assert!(!end.crossing_landing(6.1, 1.6));
+        assert!(!end.crossing_landing(6.5, 1.));
+    }
+
     #[test]
     fn crossing_ramps_do_not_stack_or_lift_the_street() {
         let mut raster = Raster::new(Input {

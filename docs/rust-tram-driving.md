@@ -2215,6 +2215,12 @@ road. The remaining one marked a crossing in tile 22,55. All
 31 retained locations passed the clearance check on both the
 beta and December 23 maps.
 
+A review at eye height found the new post standing on the red
+warning studs at the crossing. Reserve the lowered kerb and the
+80 cm guidance strip when choosing a site. Of the 31 signs, 12
+shared nine positions on crossing approaches. Both maps kept
+all 31 clear of the approaches after this change.
+
 A blocked exit needs a separate check even when the approach has
 enough space for a vehicle length beyond the last rail. If the route
 turns more than 45° within that distance plus 1.5 m, allow room for
