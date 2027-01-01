@@ -134,6 +134,35 @@ impl Check<'_> {
 }
 
 impl Dispatch {
+    // A tram can arrive long after a collision. A seated driver who
+    // stopped outside the contact island may still be a loose Source
+    // body, without the wheel readback needed by prepare_clearance.
+    // Ask only for a normal physics import of the exact car spotted
+    // on a fresh city round. No input, ownership or dispatch change.
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn driver_for_physics(
+        &self,
+        owner: &State,
+        epoch: u32,
+        now: f64,
+        motion: &NativeMotion,
+    ) -> Option<CityActorId> {
+        let w = self.wait?;
+        if !matches!(w.stage, Stage::Watching)
+            || w.target.epoch != epoch
+            || !(0. ..=1.).contains(&(now - w.last))
+        {
+            return None;
+        }
+        let row = motion.loose().iter().find(|r| r.vehicle().id() == w.target.car)?;
+        let c = &row.vehicle().car;
+        if row.held() || c.external_motion.is_some() || c.damage >= 35. {
+            return None;
+        }
+        let (current, _) = obstruction(owner, epoch, motion, |v| v.id() != w.target.car)?;
+        w.target.same(current).then_some(current.car)
+    }
+
     // Arm only on a successful button press while the offer is visible.
     // Leaving an earlier, unrelated radio session open is not a report.
     pub(crate) fn call(&mut self, tram: TramId) {
@@ -352,6 +381,8 @@ mod tests {
         for (direction, served, front, kind, x, y, h) in [
             (Direction::ToSpojovaci, 2, 516.7631944776192, "hatch",
                 -11427.914110239752, 673.1612911522062, 0.6053541550044494),
+            (Direction::ToSpojovaci, 13, 6779.258771075632, "hatch",
+                -5444.4997861383035, 1360.4972204231851, 1.787511202279028),
             (Direction::ToRepy, 15, 23753.741092727385, "taxi",
                 -2681.6918678667735, 2688.676795443663, 0.14092605228020685),
         ] {
@@ -408,6 +439,34 @@ mod tests {
                 }
                 check.commit(plan);
                 if let Some(r) = receipt.take() { r.apply(&mut owner); }
+                if step == 2 && served == 13 {
+                    // Erbenova. A second tram had hit the car while the
+                    // player was 267 m away. Even when the cab stopped,
+                    // the car was outside the 16 m admission square.
+                    let centre = owner.service.actor(id).unwrap().parts[1];
+                    assert!((centre.x - x).abs() > 16.);
+                    let stalled = dispatch.driver_for_physics(&owner, 7, now, &motion);
+                    assert_eq!(stalled, Some(block));
+                    assert_eq!(dispatch.driver_for_physics(&owner, 8, now, &motion), None);
+                    assert_eq!(dispatch.driver_for_physics(&owner, 7, now + 2., &motion), None);
+                    let mut physical = crate::native_ridden_host::Plan::default();
+                    for requested in [None, stalled] {
+                        physical.prepare(
+                            None, Some(&motion), None, None, None, std::iter::empty(),
+                            None, requested, [[centre.x, centre.y]], [None; 2], &Flat,
+                            &mut None, |_| Ok(false),
+                        ).unwrap();
+                        if requested.is_none() {
+                            assert!(physical.is_empty());
+                        } else {
+                            let row = physical.values[0].as_ref().unwrap();
+                            assert_eq!(row.id, block);
+                            assert!(row.intent.is_none());
+                            assert_eq!(physical.len(), 1);
+                        }
+                    }
+                    assert!(motion.loose()[0].vehicle().car.external_motion.is_none());
+                }
                 if step == 120 {
                     assert_eq!(dispatch.status()["stage"], "available");
                     let panel = &mut owner.service.actor_mut(id).unwrap().manual.as_mut().unwrap().t15.as_mut().unwrap().panel;

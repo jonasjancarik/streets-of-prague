@@ -370,7 +370,12 @@ impl App {
         // the whole preflight/Source prefix finishes, not merely this guard.
         if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
-        let admission = ridden_plan.prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
+        let stalled_driver = self.tram_service.owner.as_ref().and_then(|owner| {
+            self.tram_service.obstruction.driver_for_physics(
+                owner, self.scene_epoch, self.progress.clock.t, &self.city_motion.as_ref()?.0,
+            )
+        });
+        let admission = ridden_plan.prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,stalled_driver,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
         match admission {
             Ok(()) => {},
             Err(crate::native_ridden_host::AdmissionError::Fault(error)) => return Err(error),

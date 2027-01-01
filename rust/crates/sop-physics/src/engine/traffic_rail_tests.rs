@@ -2961,6 +2961,93 @@ fn actual_pitterova_pickup_pulls_forward_away_from_a_braked_hatch() {
 }
 
 #[test]
+fn actual_erbenova_seated_hatch_can_clear_both_tracks_after_a_cold_import() {
+    use sop_core::{
+        traffic::rail_crossing::{Corridor, RAIL_MARGIN},
+        vehicle::RoadConditions,
+    };
+    let tracks: [&[[f64; 2]]; 2] = [
+        &[[-5523.99, 1345.7], [-5434.81, 1364.1], [-5345.42, 1381.58]],
+        &[[-5310.53, 1390.62], [-5430.61, 1368.03], [-5524.47, 1348.7]],
+    ];
+    let lead = (-5453.39047, 1360.26640, 0.20346914);
+    for wet in [0., 1.] {
+        let StreetDriver {
+            mut scene,
+            mut traffic,
+            world,
+            actor,
+            input,
+            ..
+        } = street_driver(TileId(47, 57), "8481134121>31781518>0", "hatch", 0.48);
+        let world = world.as_ref();
+        let road = RoadConditions {
+            wet,
+            ..Default::default()
+        };
+        let v = traffic.vehicle_mut(actor).unwrap();
+        v.support = Default::default();
+        let c = &mut v.car;
+        (c.x, c.y, c.h) = (-5444.499786, 1360.497220, 1.7875112);
+        (c.vx, c.vy, c.w) = (-0.0006166, -0.0004997, 0.0092641);
+        c.damage = 8.;
+        assert!(c.external_motion.is_none());
+        let mut lane = None;
+        let mut stopped = 0;
+        for i in 0..1800 {
+            traffic.track_support(world).unwrap();
+            let c = &traffic.agents()[0].vehicle().car;
+            // Keep the normal loose-car brake until a supported readback
+            // and the usual four seconds to react to the waiting tram.
+            if i == 240 {
+                let m = c.external_motion.unwrap();
+                assert!(m.wheel_contact.iter().all(|&b| b) && m.up > 0.95);
+                let exit = Corridor::new(c)
+                    .crossing(tracks)
+                    .unwrap()
+                    .paved_exit(world)
+                    .unwrap();
+                // A pedestrian waiting on the far side must still prevent entry.
+                assert!(exit.blocked(0., [-5445.80, 1364.52], [0.; 2], [0.55; 2]));
+                lane = Some(exit);
+            }
+            let request = lane.and_then(|path| {
+                let [along, _] = path.local(c.x, c.y);
+                if let Some(pedal) = path.pedal(c.x, c.y, c.h) {
+                    assert!(path.paved(world, along) && pedal.speed > 0.);
+                    Some(driver::Intent::Traffic(pedal))
+                } else {
+                    assert!(along >= path.distance());
+                    stopped += 1;
+                    None
+                }
+            });
+            assert!(gap_to_section(c, lead) > 0.25 && c.w.abs() < 0.12);
+            step_pair(
+                &mut scene,
+                &mut traffic,
+                world,
+                &input,
+                &[(actor, request)],
+                road,
+            );
+            if stopped >= 120 {
+                break;
+            }
+        }
+        let c = &traffic.agents()[0].vehicle().car;
+        let gap = rail_gap(c, &tracks);
+        eprintln!(
+            "Erbenova wet={wet}, rail gap {gap:.3}, speed {:.3}, damage {:.3}",
+            c.speed(),
+            c.damage
+        );
+        assert!(stopped >= 120 && c.speed() < 0.08 && gap >= RAIL_MARGIN);
+        assert_eq!(c.damage, 8.);
+    }
+}
+
+#[test]
 fn actual_slanska_hatch_opens_the_rear_gap_before_the_queue_fills() {
     use sop_core::{
         driving::Car, traffic::{MotionIntent, SpawnKind, SpawnOutcome, SpawnSampler, rail_crossing::{Corridor, reposition::PullAside}},

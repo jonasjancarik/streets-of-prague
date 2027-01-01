@@ -372,6 +372,7 @@ impl Plan {
         fire:Option<&crate::native_fire::State>,
         retained: impl Iterator<Item = CityActorId>,
         owned: Option<CityActorId>,
+        stalled_driver: Option<CityActorId>,
         centres: impl IntoIterator<Item=[f64;2]>+Clone,
         primaries: [Option<(&Car,f64)>;2],
         world: &impl Ground,
@@ -404,7 +405,13 @@ impl Plan {
             // into the next solve even outside the camera square.
             let required = !kept && matches!(candidate.intent, Some(Intent::Traffic(a))
                 if v.requires_traffic_body() || a.requires_physical_turn());
-            let initial=required||v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
+            // The stopped driver's obligation is still a loose-body brake.
+            // Admit the same lease to the ordinary support and contact
+            // checks before the clearance controller can command a pedal.
+            let stalled = Some(id) == stalled_driver && candidate.loose
+                && candidate.intent.is_none() && v.crashed_driver()
+                && crate::native_physics::ridden::admitted(&v.car);
+            let initial=required||stalled||v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             // A detached body can travel beyond every primary. Seed the
             // same transitive closure before any legacy proxy is collected.
             let contact = !kept && props(ParkedProbe::new(&v.car, v.support.height))
@@ -559,7 +566,7 @@ mod source_retirement_tests {
             let banks = (plan.values.as_ptr(), plan.retired.as_ptr());
             for owned in [None, Some(id)] {
                 plan.prepare(Some(traffic),None,None,None,None,
-                    std::iter::empty(),owned,[],[None;2],&Flat,&mut None,|_|Ok(false)).unwrap();
+                    std::iter::empty(),owned,None,[],[None;2],&Flat,&mut None,|_|Ok(false)).unwrap();
                 assert_eq!(banks, (plan.values.as_ptr(), plan.retired.as_ptr()));
                 if owned.is_some() {
                     assert!(plan.is_empty());
