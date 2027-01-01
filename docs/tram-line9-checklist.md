@@ -380,6 +380,18 @@ Při jízdě 25832 čekala devítka 104,6 s už na přejezdu za Spojovací. Druh
 
 Ve 29 069 pozorováních pohybu chodců v pásu trati se jediný souběh delší než 2 m objevil u Hlavního nádraží. Chodec 1716 při jízdě 22132 šel po cestě 6,09 až 6,20 m nad kolejemi. Ve všech třech jízdách ze Spojovací byla kontrola až po obě zastávky Nákladové nádraží Žižkov bez nálezu.
 
+### Opakované zkoušky na místech z předchozí série
+
+U Spojovací přední autobus linky 109 krátce zrychlil nad 3 m/s, ale za přejezdem musel znovu zastavit. Před opravou vjel zadní vůz ve všech deseti zkouškách do pásu kolejí. Když před vjezdem zkontroloval i konec rozjíždějící se kolony, zastavil nejméně 2,05 m od osy nejbližší koleje. Po uvolnění výjezdu oba autobusy pokračovaly. Každý z pěti okamžiků převzetí autobusu fyzikou se zkoušel za sucha i za mokra.
+
+Ve Štefánikově dokázal popelářský i běžný nákladní vůz při volném prostoru za sebou poodjet šikmo dozadu. V osmi zkouškách za sucha a mokra zůstala karoserie na konci manévru alespoň 1,84 m od osy koleje. Zkouška s návěsem, překážkou za vozem nebo neprůjezdným povrchem vyžaduje zamítnutí manévru.
+
+Na mostě Legií se při přehrání zastavení z jízdy 18000 podařilo odlišit SUV pod mostem podle úrovně vozovky, výšky kol a polohy karoserie. U nakloněného auta nebo neúplných údajů zůstává původní bezpečnostní rezerva.
+
+Na Senovážném náměstí se při přechodu mezi dvěma úseky pruhu změnil směr, podle kterého se počítal boční odstup auta. Sedan při rychlosti 6 m/s poskočil o 91 cm zpět. Když fyzika převzala řízení právě v tomto kroku, dostala rychlost 54,2 m/s dozadu. Ve všech šesti kombinacích karoserie a povrchu pak auto do 0,7 s zasáhlo místo zaparkované řady. Zkouška porovnává polohy karoserií se záznamy zaparkovaných vozů a nesimuluje jejich poškození.
+
+Po opravě se boční odstup mění plynule. V témže kroku jel sedan 5,33 m/s dopředu. Při převzetí v daném kroku, o krok dřív nebo o krok později projelo všech 18 kombinací bez poškození, s odstupem od zaparkované řady přes 26 m. Kratší poskok zmizel také při odbočení do Opletalovy.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
