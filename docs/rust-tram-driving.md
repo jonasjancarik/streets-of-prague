@@ -2492,6 +2492,26 @@ started within 1.90 m of the track. The trials use the actual crowd and
 signal simulation with no road or tram traffic. A moving-tram test
 checks both the pace and the jogging animation.
 
+At Anděl some mapped links lie entirely in the junction. If every
+ordinary starting position is on the rails, look for a mapped footway
+on the same level within 32 m. Use its nearest clear point off the
+road and keep that path for the first step. A streamed choice can wait
+for ground data without drawing a new person or choosing a street
+added during the wait. This fallback applies to initial placement
+and relocation. It never advances a walking person across traffic
+or changes where a rider lands after a collision.
+
+A separate line 9 survey sampled 14,089 positions on walking routes
+within 12.5 m of the line, at roughly 3 m intervals. Twelve combinations
+of direction, side and lane gave 169,068 proposed starts. The original
+initial population accepted 1,222 points in the track band that routine
+offscreen maintenance already rejected. With the fallback, none started
+in the band. In 12 seconds of individual walking with traffic lights
+and no vehicles, 240 of those 1,222 entered the band. None walked 2 m
+along it or waited a full second on the rails. The installed-map test
+`andel_scatter_starts_off_the_track_even_when_the_entire_link_is_on_it`
+compares the two population paths on three links at that junction.
+
 The native crowd reads a cached view of the current streamed tiles
 during a step. Forward the rail query there as well as during spawn.
 A test of the underlying tile alone missed this distinction. In the

@@ -598,7 +598,23 @@ impl Crowd {
                     p.cap = f64::INFINITY;
                     p.dodge = 0.;
                     p.dodge_to = 0.;
+                    let (station, side) = (p.station, p.side);
                     self.position_walker(q, p);
+                    // Ambient choices may already decline a bad point.
+                    // A callback must keep the actual rider position.
+                    if accept.is_none() && !matches!(c.mode, Mode::Callback) && q.on_track(p) {
+                        let at = p.edge.path().at(station);
+                        let r = Self::PAVEMENT_REACH + 2.;
+                        let bounds = [[at.x - r, at.y - r], [at.x + r, at.y + r]];
+                        if !ready(bounds) {
+                            (p.station, p.side) = (station, side);
+                            return Ok(SpawnProgress::Support(bounds));
+                        }
+                        let mut p = c.person.take().unwrap();
+                        self.place_on_pavement(q, &mut p, station, c.indexed());
+                        c.person = Some(p);
+                    }
+                    let p = c.person.as_mut().unwrap();
                     if let Some(check) = accept.as_mut()
                         && (!q.standing_room(p, p.x, p.y) || !check(p)?)
                     {

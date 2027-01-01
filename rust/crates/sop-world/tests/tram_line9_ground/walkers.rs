@@ -268,6 +268,69 @@ fn walkers_observe_the_rails_on_their_own_deck() {
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn andel_scatter_starts_off_the_track_even_when_the_entire_link_is_on_it() {
+    use sop_core::crowd::SpawnProgress;
+
+    let (env, graph, _batch) = WalkStrip::from_row([51], 57);
+    // Each busway is split into tiny links at the crossing. Even
+    // trying the other end and the other side can leave a walker
+    // inside the tracks. Exercise direct and streamed population.
+    for id in [
+        "4599699671>4599701612>0",
+        "4599701586>4718293058>0",
+        "4599701612>6371476020>0",
+    ] {
+        let edge = graph.edges().iter().find(|e| e.raw().id == id).unwrap();
+        for fraction in [0.25, 0.75] {
+            let spot = Spot {
+                edge: edge.clone(),
+                station: edge.path().length() * fraction,
+            };
+            let at = edge.path().at(spot.station);
+            for variant in 0..12 {
+                let draws = [
+                    if variant % 2 == 0 { 0.25 } else { 0.75 },
+                    if variant % 4 < 2 { 0.05 } else { 0.95 },
+                    [0.01, 0.5, 0.99][variant / 4],
+                ];
+                let make = || Crowd::new(&graph, Limits::streamed(&graph, 1)).unwrap();
+                let mut direct = make();
+                let mut first = draws.into_iter();
+                let p = direct
+                    .prepare_at(&graph, &env, spot.clone(), Default::default(), &mut || {
+                        first.next().unwrap_or(0.5)
+                    })
+                    .unwrap();
+                assert!(
+                    env.tram_track(p.x, p.y, 0).is_none(),
+                    "{id} {fraction} {variant}"
+                );
+                assert!((p.x - at.x).hypot(p.y - at.y) < 17.);
+                let mut streamed = make();
+                let mut c = streamed.begin_population_add(&graph, spot.clone()).unwrap();
+                let mut first = draws.into_iter();
+                let progress = streamed
+                    .advance_spawn_at_cursor(
+                        &mut c,
+                        &env,
+                        Default::default(),
+                        &mut || first.next().unwrap_or(0.5),
+                        &mut |_| true,
+                    )
+                    .unwrap();
+                assert_eq!(progress, SpawnProgress::Ready);
+                let q = streamed.pending().unwrap();
+                assert_eq!(
+                    (p.x, p.y, p.station, p.edge.serial()),
+                    (q.x, q.y, q.station, q.edge.serial())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn chmelnice_crossing_and_ohrada_fork_have_safe_spawn_positions() {
     let (env, graph, _batch) = WalkStrip::new([70, 71, 72, 74, 75]);
     let ids = CityIds::new(graph.budget(), 1).unwrap();

@@ -171,6 +171,67 @@ impl Trip {
 }
 
 #[test]
+fn retry_an_entirely_rail_bound_link_after_the_pavement_loads() {
+    use sop_core::crowd::SpawnProgress;
+
+    // Both ends are still over the double track. The nearer
+    // alternatives are a footbridge and a path in the road.
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(json!([
+        {"id":"cross","u":"a","v":"b","hw":"footway","width":2,"pts":[[-0.5,0],[0.5,0]]},
+        {"id":"bridge","u":"c","v":"d","hw":"footway","width":2,"level":1,"pts":[[0,-8],[0,8]]},
+        {"id":"road","u":"e","v":"f","hw":"footway","width":2,"pts":[[6,-8],[6,8]]},
+        {"id":"walk","u":"g","v":"h","hw":"footway","width":2,"pts":[[-12,-8],[-12,8]]}
+    ])).unwrap()).unwrap();
+    let street = Street::default();
+    let mut group = Crowd::new(&graph, Limits::streamed(&graph, 1)).unwrap();
+    let spot = Spot {
+        edge: graph.edges()[0].clone(),
+        station: 0.5,
+    };
+    let mut c = group.begin_population_add(&graph, spot).unwrap();
+    let mut draws = 0;
+    let hold = group
+        .advance_spawn_at_cursor(
+            &mut c,
+            &street,
+            Default::default(),
+            &mut || {
+                draws += 1;
+                0.5
+            },
+            &mut |bounds| bounds[0][0] > -12.,
+        )
+        .unwrap();
+    assert!(matches!(hold, SpawnProgress::Support(_)));
+    assert!(group.pending().is_none() && draws > 0);
+    // A closer footway loaded during suspension is outside this choice.
+    let _extra = graph
+        .add_batch(
+            serde_json::from_value(json!([
+                {"id":"late","u":"i","v":"j","hw":"footway","width":2,"pts":[[-8,-8],[-8,8]]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+    group.sync_graph(&graph).unwrap();
+    let ok = group
+        .advance_spawn_at_cursor(
+            &mut c,
+            &street,
+            Default::default(),
+            &mut || panic!("constructor replay"),
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(ok, SpawnProgress::Ready);
+    let p = group.pending().unwrap();
+    assert_eq!(p.edge.raw().id, "walk");
+    assert_eq!(p.x, -12.);
+    assert!(street.tram_track(p.x, p.y, 0).is_none());
+}
+
+#[test]
 fn no_strolling_on_empty_tracks_but_the_footbridge_stays_open() {
     for level in [0, 1] {
         for forward in [true, false] {

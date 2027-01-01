@@ -47,6 +47,21 @@ fn index_parts(pair: &[[f64; 2]]) -> usize {
     ((dx.max(dy) / 24.).ceil() as usize).max(1)
 }
 
+impl Segment<'_> {
+    fn closest(&self, x: f64, y: f64) -> (f64, f64) {
+        let dx = self.b[0] - self.a[0];
+        let dy = self.b[1] - self.a[1];
+        let den = dx * dx + dy * dy;
+        let t = clamp(
+            ((x - self.a[0]) * dx + (y - self.a[1]) * dy) / if den == 0. { 1. } else { den },
+            0.,
+            1.,
+        );
+        let d = distance(x - self.a[0] - dx * t, y - self.a[1] - dy * t);
+        (d, self.start + t * distance(dx, dy))
+    }
+}
+
 impl Person {
     pub(super) fn enter_edge(&mut self, edge: Arc<WalkEdge>, forward: bool) {
         let station = if forward { 0. } else { edge.path().length() };
@@ -198,6 +213,67 @@ impl Crowd {
             Ok(out)
         }
     }
+    // Even the last retry on a short link can be inside the tracks.
+    // Use the nearest open footway on the same deck. Retain the real
+    // path and station so the next stride follows the pavement.
+    pub(super) const PAVEMENT_REACH: f64 = 32.;
+
+    pub(super) fn place_on_pavement(
+        &self,
+        q: &Queries<'_>,
+        p: &mut Person,
+        station: f64,
+        domain: &[Arc<WalkEdge>],
+    ) {
+        let at = p.edge.path().at(station);
+        let level = p.edge.raw().level.unwrap_or(0);
+        let cx = (at.x / 16.).floor() as i32;
+        let cy = (at.y / 16.).floor() as i32;
+        let mut best = Self::PAVEMENT_REACH;
+        let mut target = None;
+        // Two 16 m cells plus the 12 m between a projected point and
+        // its nearest index sample. Only inspect the original streets
+        // when a streamed placement has yielded to load more ground.
+        for i in cx - 3..=cx + 3 {
+            for j in cy - 3..=cy + 3 {
+                for s in self.segments_in_cell([i, j]) {
+                    if !q.charge() {
+                        return;
+                    }
+                    if s.edge.side() != 0. || s.edge.raw().level.unwrap_or(0) != level {
+                        continue;
+                    }
+                    let (d, station) = s.closest(at.x, at.y);
+                    if d >= best
+                        || domain
+                            .binary_search_by_key(&s.edge.serial().0, |e| e.serial().0)
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    let point = s.edge.path().at(station);
+                    if q.standing_room(p, point.x, point.y)
+                        && q.road(point.x, point.y) == Some(false)
+                    {
+                        best = d;
+                        target = Some((s.edge, station, point));
+                    }
+                }
+            }
+        }
+        if let Some((edge, station, point)) = target {
+            p.edge = Arc::clone(edge);
+            p.station = station.min(edge.path().length());
+            p.x = point.x;
+            p.y = point.y;
+            p.heading = if p.forward {
+                point.ang
+            } else {
+                point.ang + std::f64::consts::PI
+            };
+        }
+    }
+
     pub(super) fn nearest_inner(&self, q: &Queries<'_>, x: f64, y: f64) -> Option<Spot> {
         let mut best = None;
         let mut best_d = f64::INFINITY;
@@ -213,16 +289,7 @@ impl Crowd {
                         if !q.charge() {
                             return best;
                         }
-                        let dx = s.b[0] - s.a[0];
-                        let dy = s.b[1] - s.a[1];
-                        let den = dx * dx + dy * dy;
-                        let t = clamp(
-                            ((x - s.a[0]) * dx + (y - s.a[1]) * dy)
-                                / if den == 0. { 1. } else { den },
-                            0.,
-                            1.,
-                        );
-                        let d = distance(x - s.a[0] - dx * t, y - s.a[1] - dy * t);
+                        let (d, station) = s.closest(x, y);
                         if d < best_d
                             && !self
                                 .sides
@@ -232,7 +299,7 @@ impl Crowd {
                             best_d = d;
                             best = Some(Spot {
                                 edge: Arc::clone(s.edge),
-                                station: s.start + t * distance(dx, dy),
+                                station,
                             });
                         }
                     }
@@ -590,7 +657,11 @@ impl Crowd {
         p.cap = f64::INFINITY;
         p.dodge = 0.;
         p.dodge_to = 0.;
+        let station = p.station;
         self.position_walker(q, p);
+        if q.survey.is_none() && q.on_track(p) {
+            self.place_on_pavement(q, p, station, &self.indexed);
+        }
     }
     pub(super) fn past_corner(&mut self,q:&Queries<'_>,p:&mut Person,r:&mut dyn FnMut()->f64){
         p.stuck=0.;p.dodge=0.;p.dodge_to=0.;let station=p.station;
