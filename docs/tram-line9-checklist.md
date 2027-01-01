@@ -301,6 +301,26 @@ Ranní spoj z Řep přijel o 30 s dříve. Na Újezdě ale dvakrát přes minutu
 
 Všech šest jízd mělo do ukončení nulový počet incidentů, vynechaných zastávek, překročení rychlosti i hlášení dispečerovi. Podmínku dokončení tří služeb v každém směru tato série nesplnila.
 
+### Chodci a zablokované odbočky na různých sestaveních
+
+Všechny jízdy použily stejné řízení `f42c1f6e0b2c` a trasu `7a03cd482`. Během každé jízdy zůstaly počty vynechaných zastávek, incidentů hráče, překročení rychlosti i hlášení dispečerovi na nule. Do cíle dojely tři ze sedmi. Pro posouzení opakovatelnosti je potřeba dalších šest jízd na jednom sestavení.
+
+| Sestavení | Záznam | Odjezd | Zastávky | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Příjezd (s) | Nejvíc ve voze |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| `51ea75bcd456` | 27940 | Spojovací 08:05 | 38/38 | 57,6 | 41,2 | Jindřišská | +36 | 24 |
+| `81a09be7e3bd` | 12068 | Spojovací 08:05 | 5/38 | 150,8 | 150,8 | Ohrada | — | 3 |
+| `81a09be7e3bd` | 17860 | Řepy 22:30, déšť | 38/38 | 0,0 | 0,0 | — | -6 | 20 |
+| `52a186918227` | 27164 | Spojovací 08:05 | 15/38 | 0,0 | 0,0 | — | — | 7 |
+| `500503986c20` | 7936 | Spojovací 08:05 | 18/38 | 844,2 | 234,4 | Jindřišská | — | 10 |
+| `500503986c20` | 2096 | Řepy 22:30, déšť | 38/38 | 24,0 | 16,2 | Vodičkova | -17 | 27 |
+| `500503986c20` | 27972 | Spojovací 22:30, déšť | 5/38 | 255,6 | 255,6 | Ohrada | — | 5 |
+
+V jízdě 27940 se mezi Spojovací a Nákladovým nádražím Žižkov u žádného sledovaného chodce neobjevily dva metry souvislé chůze podél kolejí. Pět pozdějších případů vedlo ke kontrole kontaktu s bokem tramvaje, mostů a hranic mapových dlaždic. V jízdě 17860 se jediný podezřelý chodec nacházel o 6,3 m výš než tramvaj v podjezdu. Ve třech jízdách na `500503986c20` byl nejdelší souvislý pohyb chodce podél trasy v pásu do 1,65 m od její osy 1,38 m.
+
+V jízdě 12068 stála auta před Ohradou kvůli poražené značce z rohu ulice Na Vápence. Jízdu 27164 ukončila chyba `actual medical car`. V testu se stejná chyba projevila při dohledávání vlastní vyhořelé sanitky. V jízdě 7936 blokoval průjezd autobus AE, který při odbočování z Opletalovy vyjel na chodník. Později se po pádu značky na Lazarské zastavila tři auta a cyklista. V jízdě 27972 zůstal při odbočení z Rečkovy na Hartigovu stát popelářský vůz u lampy.
+
+Na Lazarské ústí krátký obousměrný úsek do širší křižovatky. Hra odvozovala šířku pruhu ze šířky křižovatky, a vedla tak auta přes obrubník. Po opravě zůstávají středy obou pruhů od sloupku obytné zóny nejméně 2,39 m. Při odbočení cyklisty se navíc v místě přechodu asfaltu v dlažbu projevila 5 mm široká spára se schodem 12 cm. Po srovnání spáry cyklista projel všech 14 variant bez poškození. Na Rečkově popelářský vůz při všech 32 zkouškách projel kolem lampy a trakčního sloupu bez kontaktu. Zkoušky zahrnují jízdu za mokra, rozjezd po zastavení i různá místa přechodu na fyzikální simulaci vozidla.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
