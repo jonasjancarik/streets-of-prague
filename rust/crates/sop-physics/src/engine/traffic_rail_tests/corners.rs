@@ -1,6 +1,51 @@
 //! R2 replays of the turns where road vehicles stopped line 9.
 use super::*;
 
+// A sedan at (-2551.3, 2807.5) was turning around in the side arm
+// of Jindřišská. The end of the road is over six metres from the
+// rails, but the loop went between the lamp and the trolley pole.
+#[test]
+fn actual_jindrisska_turnaround_reaches_the_track_beyond_the_dead_end() {
+    use sop_core::traffic::SpawnKind;
+    let mut draws = [0.35, 0.1].into_iter();
+    let d = spawn_driver_by(
+        TileId(59, 63),
+        "25655272>303400857>0",
+        SpawnKind::Explicit("sedan".into()),
+        &mut || draws.next().unwrap_or(0.96),
+    );
+    let g = &d.graph;
+    let fork = g.get("25655272>303400857>0").unwrap();
+    let lead = "303400857>4752631098>0";
+    let last = "4752631098>303406585>0";
+    let return_lane = "303406585>4752631098>0";
+    let next = |draw, ambient| {
+        g.next_edge(fork, draw, false, ambient)
+            .unwrap()
+            .unwrap()
+            .raw()
+            .id
+            .clone()
+    };
+    let draw = [0.01, 0.99]
+        .into_iter()
+        .find(|&r| next(r, true) == lead)
+        .unwrap();
+    // Both arms have a narrow stretch where two-way traffic must take
+    // turns. The car reached this dead end from the previous junction.
+    d._roads.record_shared_lanes(d.world.as_ref());
+    assert_eq!(next(draw, true), "303400857>25655265>0");
+    assert_eq!(next(draw, false), lead);
+    assert_eq!(
+        g.next_edge(g.get(last).unwrap(), 0.5, false, true)
+            .unwrap()
+            .unwrap()
+            .raw()
+            .id,
+        return_lane
+    );
+}
+
 #[test]
 fn actual_lazarska_traffic_clears_the_kerb_and_living_street_sign() {
     // At Magdalény Rettigové the fallen sign held up three cars

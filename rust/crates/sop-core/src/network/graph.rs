@@ -251,6 +251,7 @@ pub struct DriveEdge {
     n: EdgeSerial,
     refs: AtomicU32,
     starts_on_rails: AtomicBool,
+    turnaround_on_rails: AtomicBool,
     twin: AtomicU64,
     twin_ref: Mutex<Weak<DriveEdge>>,
     owner: Arc<()>,
@@ -278,6 +279,42 @@ impl DriveEdge {
     pub fn twin_edge(&self)->Option<Arc<Self>>{
         self.twin_ref.lock().expect("graph twin query").upgrade()
     }
+    // The last lane can end short of the track while the turning loop
+    // reaches it. Keep this separate from a lane shared with a tram.
+    // Through traffic on either lane is still legal.
+    fn rail_turnaround(&self, ground: &impl crate::play::Ground) -> bool {
+        let Some(incoming) = self.twin_edge() else {
+            return false;
+        };
+        let r = incoming.raw();
+        if r.oneway
+            || r.bridge
+            || r.tunnel
+            || r.level.unwrap_or(0) != 0
+            || r.levels.is_some()
+            || r.deck.is_some()
+        {
+            return false;
+        }
+        let (end, start) = junction_stations(&incoming, self, false, 0.);
+        let a = incoming.path().at(end);
+        let b = self.path().at(start);
+        if turn_of(a.ang, b.ang).abs() <= SHARP {
+            return false;
+        }
+
+        // Sample the generated loop. Its tangent can be parallel to
+        // either rail, so check both axes at every vertex.
+        let mut points = [[0.; 2]; JUNCTION_POINTS];
+        junction_samples(a, b, &mut points).iter().any(|&[x, y]| {
+            ground.crossing_rail(x, y, 0, [1., 0.]) || ground.crossing_rail(x, y, 0, [0., 1.])
+        })
+    }
+
+    fn unsafe_return(&self) -> bool {
+        self.starts_on_rails.load(Relaxed) || self.turnaround_on_rails.load(Relaxed)
+    }
+
     /// The start of the opposing lane is at our exit. Use the same
     /// double sample on the loaded map as the rail U-turn check.
     pub(crate) fn opposing_track_at_exit(&self) -> bool {
@@ -364,6 +401,8 @@ impl DriveBatch {
                     && !ground.crossing_rail(p.x, p.y, 0, [c, s])
             }) {
                 edge.starts_on_rails.store(true, Relaxed);
+            } else if !edge.turnaround_on_rails.load(Relaxed) && edge.rail_turnaround(ground) {
+                edge.turnaround_on_rails.store(true, Relaxed);
             }
         }
     }
@@ -648,6 +687,7 @@ impl DriveGraph {
                     n,
                     refs: AtomicU32::new(0),
                     starts_on_rails: AtomicBool::new(false),
+                    turnaround_on_rails: AtomicBool::new(false),
                     twin: AtomicU64::new(0),
                     twin_ref: Mutex::new(Weak::new()),
                     owner: self.owner.clone(),
@@ -730,26 +770,26 @@ impl DriveGraph {
         Ok(gone)
     }
     // At Václavské náměstí and Jindřišská the tracks continue beyond
-    // the last exit for general traffic. A side street feeding into the
-    // shared lane can split it without offering a way out. Look through
-    // those splits from the last real choice, within the ordinary route
-    // horizon. Check live exits as another tile may open the road.
+    // the last exit for general traffic. A side street can also end
+    // just short of the rails. Look through forced continuations from
+    // the last real choice, within the ordinary route horizon.
+    // Check live exits as another tile may open the road.
     pub(crate) fn turns_on_rails(&self, e: &DriveEdge) -> bool {
         let mut lane = e;
         for _ in 0..4 {
             let exits = self.outgoing(&lane.raw.v);
             let Some(twin) = lane.twin() else { return false };
             if let [back] = exits {
-                return back.n == twin && back.starts_on_rails.load(Relaxed);
+                return back.n == twin && back.unsafe_return();
             }
-            if !lane.starts_on_rails.load(Relaxed) || exits.len() > self.budget.0.limits.candidates {
+            if exits.len() > self.budget.0.limits.candidates {
                 return false;
             }
             let mut onward = exits.iter().filter(|f| f.n != twin && f.allows_ordinary(false));
             let Some(next) = onward.next() else {
-                return exits.iter().any(|f| f.n == twin && f.starts_on_rails.load(Relaxed));
+                return exits.iter().any(|f| f.n == twin && f.unsafe_return());
             };
-            if onward.next().is_some() || !next.starts_on_rails.load(Relaxed) {
+            if onward.next().is_some() {
                 return false;
             }
             lane = next;
@@ -1153,6 +1193,51 @@ impl DriveGraph {
 mod local_receipt_tests {
     use super::*;
     fn raw()->RawStreetEdge{serde_json::from_str(r#"{"id":"a","u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6}"#).unwrap()}
+    #[test]
+    fn only_a_forced_turnaround_fouling_the_track_closes_the_approach() {
+        struct Rail(f64);
+        impl crate::play::Ground for Rail {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+            fn crossing_rail(&self, x: f64, _: f64, level: i32, along: Point) -> bool {
+                level == 0 && (x - self.0).abs() <= 1.65 && along[0].abs() > 0.5
+            }
+        }
+        let edge = |from: i32, to: i32| {
+            serde_json::from_value::<RawStreetEdge>(serde_json::json!({
+                "id":format!("{from}>{to}"), "u":from.to_string(), "v":to.to_string(),
+                "hw":"residential", "lanes":2, "width":6., "pts":[[from * 30, 0], [to * 30, 0]]
+            }))
+            .unwrap()
+        };
+        let mut graph = DriveGraph::default();
+        let roads = graph
+            .add_batch(vec![edge(0, 1), edge(1, 0), edge(1, 2), edge(2, 1)])
+            .unwrap();
+        let first = &roads.edges()[0];
+        let last = &roads.edges()[2];
+        // An ordinary crossing on the approach and a distant line are fine.
+        for x in [15., 80.] {
+            roads.record_shared_lanes(&Rail(x));
+            assert!(!graph.turns_on_rails(first));
+            assert!(!graph.turns_on_rails(last));
+        }
+        roads.record_shared_lanes(&Rail(64.));
+        assert!(graph.turns_on_rails(last));
+        assert!(graph.turns_on_rails(first));
+        assert!(!last.opposing_track_at_exit());
+        // Loading a real exit changes which movements are compulsory.
+        let exit = graph.add_batch(vec![edge(2, 3)]).unwrap();
+        assert!(!graph.turns_on_rails(first));
+        assert!(!graph.turns_on_rails(last));
+        graph.release(exit).unwrap();
+        assert!(graph.turns_on_rails(first));
+    }
+
     #[test]
     fn elastic_graph_credit_survives_concurrent_acquisition_and_failed_growth() {
         let used = Arc::new(AtomicUsize::new(0));
