@@ -243,6 +243,12 @@ impl Approach {
         if !self.wait
             && let Some(turn) = &self.path
             && turn.turn > 0.21
+            // A spatial query returns whole cells. Use only the local
+            // horizon for an oncoming section's instantaneous tangent.
+            // A distant tram can follow a bend before reaching the car.
+            // The crossing forecast follows its route through that bend.
+            && (projection > 0.
+                || (o.x - turn.car[0]).hypot(o.y - turn.car[1]) <= self.reach)
         {
             // Orient the chord against the car, on either track. Only
             // oncoming trams need the additional lateral steering below.

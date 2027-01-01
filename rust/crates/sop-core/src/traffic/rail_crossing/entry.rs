@@ -11,7 +11,7 @@ use super::Corridor;
 const MAX_OVERHANG: f64 = 1.6;
 
 /// Include the adjacent traffic lane before the first track.
-const NEAR_LANE: f64 = 4.5;
+pub(super) const NEAR_LANE: f64 = 4.5;
 const PREDICTION: f64 = 24.;
 const HORIZON: f64 = 2.5;
 pub(super) const APPROACH: f64 = PREDICTION + NEAR_LANE;
@@ -269,6 +269,10 @@ struct Request {
 }
 
 impl Request {
+    fn starts_at(&self, level: i32, [x, y]: Point) -> bool {
+        self.level == level && (x - self.path[0][0]).hypot(y - self.path[0][1]) < 3.
+    }
+
     fn order(&self) -> (bool, u64, u64) {
         (!self.committed, self.since, self.key.0)
     }
@@ -349,6 +353,10 @@ impl State {
     pub(crate) fn begin(&mut self, allowed: bool) {
         self.previous = self.current.take().filter(|_| allowed);
         if !allowed { self.yielding_s = 0.; }
+    }
+
+    pub(crate) fn committed_at(&self, level: i32, start: Point) -> bool {
+        self.previous.as_ref().is_some_and(|q| q.committed && q.starts_at(level, start))
     }
 
     pub(crate) fn committed(&self) -> bool {
@@ -492,11 +500,10 @@ impl State {
             Entry::Open { line, level, path } => (line, level, path, false),
             Entry::Clearing { level, path } => (0., level, path, true),
         };
-        let [x, y] = path[0];
         let since = self
             .previous
             .as_ref()
-            .filter(|q| q.level == level && (x - q.path[0][0]).hypot(y - q.path[0][1]) < 3.)
+            .filter(|q| q.starts_at(level, path[0]))
             .map_or(tick, |q| q.since);
         let request = Request {
             key,
@@ -726,8 +733,12 @@ mod tests {
             s.begin(true);
         };
         enter(&mut s, 0.);
+        assert!(!s.committed_at(0, [0., 0.]));
         assert!(s.clearing(key, &c, 0, 0.).is_none());
         enter(&mut s, 9.);
+        assert!(s.committed_at(0, [0.5, 0.]));
+        assert!(!s.committed_at(1, [0., 0.]));
+        assert!(!s.committed_at(0, [0., 3.]));
         c.x = -half - 0.01;
         assert!(s.clearing(key, &c, 0, 0.).is_none());
         // Project both corners. On a curve one can be over the

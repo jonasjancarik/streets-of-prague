@@ -66,6 +66,33 @@ pub struct Crossing {
     left_turn: Option<[f64; 2]>,
 }
 
+const MAX_SPAN: f64 = 24.;
+
+pub(super) fn far_side(
+    at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground, level: i32,
+    start: f64, length: f64, width: f64,
+) -> f64 {
+    // A refuge between bands must fit this vehicle plus 1.5 m.
+    // Check the corners as well as the centre on skew crossings.
+    // A short refuge can still be blocked by the back of a queue
+    // just entering the next band. Check one vehicle into that
+    // entrance, but leave its far exit to the next approach.
+    let mut far = start;
+    let mut probe = far + 0.5;
+    while probe <= far + length + 3.5 && probe <= start + MAX_SPAN - 0.5 {
+        let Some(p) = at(probe) else { break };
+        if p.over(world, level, width, false) {
+            if probe - 0.25 - far >= length + 1.5 {
+                far = probe;
+                break;
+            }
+            far = probe + 0.25;
+        }
+        probe += 0.5;
+    }
+    far
+}
+
 impl Crossing {
     pub fn locate(
         at: &impl Fn(f64) -> Option<Lane>,
@@ -77,19 +104,25 @@ impl Crossing {
         width: f64,
     ) -> Option<Self> {
         // Braking distance at 2.5 m/s² plus reaction and steering room.
-        let look = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
+        let normal = nose + (speed * speed / 5. + speed * 0.5 + 5.).min(60.);
+        let mut look = normal;
+        let [u, v] = at(0.)?.tangent;
         let mut first = None;
         let mut last = 0.;
         // A turning lane can cross the same fan as the through
         // movement. Bound the search by path length, independent of
         // the change in heading through the switches.
-        const MAX_SPAN: f64 = 24.;
         let mut d = 0.;
         while d <= look + MAX_SPAN + 4. {
             if first.is_none() && d > look || first.is_some() && d > last + 4. {
                 break;
             }
             let Some(p) = at(d) else { break };
+            // The inside front of the vehicle can swing across a rail
+            // before the route reaches it. Check up to one more body.
+            if first.is_none() && u * p.tangent[0] + v * p.tangent[1] < 0.86 {
+                look = normal + length;
+            }
             if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
                 // Already committed? Do not stop a driver on the first
                 // track just because there is a second one ahead.
@@ -121,24 +154,7 @@ impl Crossing {
         if !outside {
             return None;
         }
-        // A refuge between bands must fit this vehicle plus 1.5 m.
-        // Check the corners as well as the centre on skew crossings.
-        // A short refuge can still be blocked by the back of a queue
-        // just entering the next band. Check one vehicle into that
-        // entrance, but leave its far exit to the next approach.
-        let mut far = last + 0.5;
-        let mut probe = far + 0.5;
-        while probe <= far + length + 3.5 && probe <= last + MAX_SPAN {
-            let Some(p) = at(probe) else { break };
-            if p.over(world, level, width, false) {
-                if probe - 0.25 - far >= length + 1.5 {
-                    far = probe;
-                    break;
-                }
-                far = probe + 0.25;
-            }
-            probe += 0.5;
-        }
+        let mut far = far_side(at, world, level, last + 0.5, length, width);
         // A queue can leave room to get the tail over the rail but
         // force the driver to stop half way around the corner. On a
         // sharp exit, require room for the whole body to line up with
@@ -195,6 +211,31 @@ impl Crossing {
             }
         }
         line
+    }
+
+    // A long chassis can cut well inside a turn. In that case the
+    // distance along its rear-axle path can considerably overstate
+    // the space still ahead of the *actual* inner front corner.
+    fn turning_room(
+        self, at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground,
+        level: i32, car: &crate::driving::Car,
+    ) -> Option<f64> {
+        let p = at(self.first + 0.5)?;
+        let (s, c) = car.h.sin_cos();
+        if c * p.tangent[0] + s * p.tangent[1] > 0.96 { return None; }
+        let [x, y] = p.at;
+        let track = world.tram_track(x, y, level)?;
+        let [u, v] = track.along;
+        let across = p.tangent[0] * v - p.tangent[1] * u;
+        if across.abs() < 0.5 { return None; }
+        let side = track.side + (car.x - x) * v - (car.y - y) * u;
+        let parallel = (c * u + s * v).abs();
+        let reach = 0.5 * (self.length * (c * v - s * u).abs() + self.width * parallel);
+        let room = side.abs() - reach - super::RAIL_MARGIN;
+        // The middle of a long vehicle can cross the axis before its
+        // rear reference enters the turn. Keep the same request while
+        // either end still overhangs the track.
+        (side * across < 0. || room <= 0.).then_some(room)
     }
 
     pub fn red_within(self, line: f64, light: Option<SignalAhead>) -> bool {
@@ -314,13 +355,14 @@ impl Crossing {
         view: Trams<'_>,
     ) -> bool {
         use crate::trams::{HALF, STEP};
-        let reach = (self.exit - self.first) * 0.5 + Course::REACH + HALF + self.width;
+        let span = (self.exit - self.first) * 0.5 + HALF + self.width;
         for (n, tram) in view.bodies.chunks_exact(21).enumerate() {
             let mid = tram[10];
+            let course = view.courses.get(n);
+            let reach = span + course.map_or(0., Course::reach);
             if (mid.x - centre[0]).abs() > reach || (mid.y - centre[1]).abs() > reach {
                 continue;
             }
-            let course = view.courses.get(n);
             if view.height.zip(course.and_then(|c| c.height).or(mid.z))
                 .is_some_and(|(z, h)| (z - h).abs() > 1.7)
             {
@@ -363,7 +405,7 @@ impl Crossing {
                     meets([a.x, a.y], [b.x, b.y], i as f64 * STEP - 2. * HALF + a.r)
                 });
                 let coming = || speed >= 0.45 && course.is_some_and(|c| {
-                    c.points.windows(2).enumerate().any(|(i, q)| {
+                    c.points().windows(2).enumerate().any(|(i, q)| {
                         let s = i as f64 * Course::STEP;
                         s <= speed * clears + r && meets(q[0], q[1], s)
                     })
@@ -535,10 +577,15 @@ pub fn wait_at(
         return Ok(None);
     }
     let point = |d| at(d).map(|p| p.at);
+    let mut corner = None;
     let (mut gate, line, shared) = if let Some(gate) =
         Crossing::locate(&at, world, level, nose, agent.speed(), shape.length, shape.width)
     {
-        (gate, gate.stop_before(&at, world, level), false)
+        let stop = gate.stop_before(&at, world, level);
+        corner = gate.turning_room(&at, world, level, c);
+        // Keep this projection local to the turn.
+        let line = corner.unwrap_or(stop).clamp((stop - shape.length).max(0.), stop);
+        (gate, line, false)
     } else if let Some(turn) = SharedTurn::approach(agent, world) {
         if turn.clearing {
             return Ok(turn.zone.request(&point, turn.line, level, true));
@@ -577,9 +624,26 @@ pub fn wait_at(
     if (!queued || shared) && !trams.is_empty() {
         // A tight connector can keep the rear in the tram's path
         // longer than a nominal 4.5 m/s crossing would suggest.
-        gate.bend_limit = agent.route().lookahead(gate.exit).limit
-            .clamp(Route::MIN_TURN, Route::TIGHT_TURN);
+        // Include the driver's actual speed policy on that bend. In
+        // particular a scheduled bus takes a 4.5 m/s turn at 4.05.
+        let limit = agent.route().lookahead(gate.exit).limit;
+        gate.bend_limit = (limit.max(Route::MIN_TURN) * agent.cruise().min(1.))
+            .min(Route::TIGHT_TURN);
     }
+    // Include the bend before the first track in an entry request.
+    // Two left turns may need each other's approach as their exit.
+    let mut request = zone;
+    if corner.is_some() {
+        request.first = (zone.first - entry::NEAR_LANE).max(0.);
+    }
+    // A driver already granted this crossing can pass the last safe
+    // braking point with the front corner while the lane is still clear.
+    // Avoid a new forecast stop on the rail itself. Keep all actual
+    // bodies, occupied exits and red lights in force.
+    let entered = gate.speed > 0.3
+        && corner.is_some_and(|gap| gap < gate.speed * gate.speed / 9.)
+        && point(request.first).is_some_and(|p| agent.committed_to_crossing(level, p));
+    let courses = if entered { &[][..] } else { courses };
     let tram = (!queued || shared) && gate.meets_tram(&at, world, level, centre, Trams {
         bodies: trams, courses, height: v.support.height, shared,
     });
@@ -592,5 +656,5 @@ pub fn wait_at(
         }
         return Ok(Some(entry::Entry::occupied(line, c, world, level, trams)));
     }
-    Ok(zone.request(&point, line, level, false))
+    Ok(request.request(&point, line, level, false))
 }

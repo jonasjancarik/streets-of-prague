@@ -678,6 +678,10 @@ impl Agent {
         }
     }
 
+    pub(super) fn committed_to_crossing(&self, level: i32, start: Point) -> bool {
+        self.controller.crossing.committed_at(level, start)
+    }
+
     pub fn for_tram(&self) -> Option<Point> {
         self.controller.for_tram
     }

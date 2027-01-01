@@ -1,20 +1,51 @@
 use crate::traffic::Agent;
 
+const COURSE_POINTS: usize = 46;
+
 /// A view down the actual route at the same instant as the 21 frozen
-/// circles. Include 45 m beyond the cab, sampled at 3 m intervals. A
-/// stationary tram occupies only its own three sections.
+/// circles. A stationary tram occupies only its three sections.
 pub struct Course {
     pub(super) height: Option<f64>,
     pub(super) speed: f64,
-    pub(super) points: [[f64; 2]; 16],
+    points: [[f64; 2]; COURSE_POINTS],
+    segments: usize,
 }
 
 impl Course {
     pub(super) const STEP: f64 = 3.;
-    pub(super) const REACH: f64 = 15. * Self::STEP;
 
     pub fn new(height: Option<f64>, speed: f64, at: impl Fn(f64) -> [f64; 2]) -> Self {
-        Self { height, speed, points: std::array::from_fn(|i| at(i as f64 * Self::STEP)) }
+        Self::until(height, speed, f64::INFINITY, at)
+    }
+
+    /// End the forecast at the next scheduled stop, even if it falls
+    /// between two samples. The cab cannot run through a scheduled dwell.
+    pub fn until(
+        height: Option<f64>, speed: f64, ahead: f64, at: impl Fn(f64) -> [f64; 2],
+    ) -> Self {
+        // At 48 km/h a fixed 45 m forecast sees barely three seconds.
+        // A bus needs to check the turn before committing its front and
+        // still has a full chassis to get across at cornering speed.
+        let ahead = ahead.max(0.);
+        let mut points = [[0.; 2]; COURSE_POINTS];
+        let distance = if speed < 0.45 {
+            0.
+        } else {
+            (9. * speed).max(45.).min(ahead)
+        };
+        let segments = ((distance / Self::STEP).ceil() as usize).min(COURSE_POINTS - 1);
+        for (i, p) in points[..=segments].iter_mut().enumerate() {
+            *p = at((i as f64 * Self::STEP).min(ahead));
+        }
+        Self { height, speed, points, segments }
+    }
+
+    pub(super) fn reach(&self) -> f64 {
+        self.segments as f64 * Self::STEP
+    }
+
+    pub(super) fn points(&self) -> &[[f64; 2]] {
+        &self.points[..=self.segments]
     }
 }
 
@@ -49,13 +80,16 @@ impl SharedTurn {
         }
         let i = usize::from(!on_bend) + usize::from(preceding);
         let bend = route.legs().get(i)?;
-        if !(0.55..2.4).contains(&bend.turn()?) { return None; }
+        // The leg angle uses the mapped road. A fitted approach and
+        // exit can turn farther. Apply the same bend threshold as above
+        // and require the actual lane tangents to cross to the left.
+        if !(0.45..2.4).contains(&bend.turn()?) { return None; }
         let onward = route.legs().get(i + 1)?;
         onward.edge()?;
         let clear = dims.length + 1.5;
         // A short exit can itself lead onto another connector. The
         // passage samples through it until even the tail has cleared.
-        let corner = if on_bend { head.path().at(head.start()) } else { approach.path().at(approach.end()) };
+        let corner = bend.path().at(bend.start());
         let next = onward.path().at(onward.start());
         if (next.ang - corner.ang).sin() <= 0.5 { return None; }
         let here = head.path().at(route.station());
@@ -74,9 +108,34 @@ impl SharedTurn {
         let clearing = on_bend || first < nose - 0.35;
         let remaining = bend.end() - if on_bend { route.station() } else { bend.start() };
         let line = (first - nose - dims.length * 0.5).max(0.);
+        // A short connector can end before the opposing track.
+        // Leave the same room to wait on its far side as at a crossing.
+        let far = super::passage::far_side(
+            &|d| super::passage::sample(route, d), world, level, first + remaining,
+            dims.length, dims.width,
+        );
         let zone = super::entry::Exit {
-            first, exit: first + remaining + clear, width: dims.width, left_turn: Some([f, s]),
+            first, exit: far + clear, width: dims.width, left_turn: Some([f, s]),
         };
         Some(Self { clearing, line, zone })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forecast_reaches_the_fast_approach_but_stops_at_the_next_platform() {
+        let path = |d: f64| [0., d];
+        for (speed, reach) in [(0., 0.), (0.44, 0.), (2., 45.), (13.29, 120.), (20., 135.)] {
+            let course = Course::new(None, speed, path);
+            assert_eq!(course.reach(), reach);
+            assert_eq!(course.points().last(), Some(&path(reach)));
+        }
+        let platform = Course::until(None, 13.29, 82., path);
+        assert_eq!(platform.points().len(), 29);
+        assert_eq!(platform.points()[27], path(81.));
+        assert_eq!(platform.points().last(), Some(&path(82.)));
     }
 }

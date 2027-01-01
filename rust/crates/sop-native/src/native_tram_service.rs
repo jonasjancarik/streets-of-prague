@@ -520,7 +520,15 @@ impl State {
             let actor = self.service.actor(body.key.id()).expect("just frozen tram");
             let front = self.service.front(actor);
             let speed = if actor.ghost > 0. { 0. } else { actor.speed };
-            let course = Course::new(body.heights[2], speed, |d| {
+            // Scheduled cars stop at the next platform before continuing.
+            // A manually driven cab can pass the marker, so keep its full path.
+            let ahead = if actor.manual.is_none() {
+                let line = self.service.line_for(actor);
+                line.ahead(front, line.halts[actor.halt].station)
+            } else {
+                f64::INFINITY
+            };
+            let course = Course::until(body.heights[2], speed, ahead, |d| {
                 let p = self.service.path_at(actor, front + d);
                 [p.x, p.y]
             });
