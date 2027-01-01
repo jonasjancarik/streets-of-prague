@@ -101,13 +101,22 @@ impl<H: HostBodies, E: native_police::Environment> Events<'_, '_, H, E> {
         }
         Ok(())
     }
-    fn release(&mut self, key: Key) -> Result<(), NetworkError> {
+    fn release(&mut self, key: Key, reason: &'static str) -> Result<(), NetworkError> {
         if let Key::City(id) = key
             && self.traffic.vehicle(id).is_some()
         {
             self.motion
                 .release_source_fire(self.traffic, id, self.environment.world())
                 .map_err(invalid)?;
+            // A blast can release a driver even if this car never catches
+            // fire. Record the same lease as the road and tram contacts.
+            if tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG)
+                && let Some(v) = self.motion.vehicle(id)
+            {
+                let c = &v.car;
+                tracing::debug!(target:"sop_native::tram_lookout", stamp=self.stamp, ?id, reason,
+                    kind=c.logical_key(), x=c.x, y=c.y, h=c.h, speed=c.speed(), "fire release");
+            }
         }
         Ok(())
     }
@@ -335,7 +344,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             if !ready {
                 return Ok(false);
             }
-            self.release(key)?;
+            self.release(key, "ignition")?;
             self.crowd.publish_source_birth_flee(
                 self.birth.cursor.as_mut().unwrap(),
                 birth_key,
@@ -517,7 +526,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 continue;
             }
             if k > 0. {
-                self.release(other)?;
+                self.release(other, "blast")?;
             }
             let physics = &mut self.physics;
             let epoch = u64::from(self.epoch);

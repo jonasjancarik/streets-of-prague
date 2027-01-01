@@ -6111,17 +6111,27 @@ impl App {
                 // its driver route long before the cab reached it. Log
                 // the ownership change with both actors at the impact.
                 if tracing::enabled!(target:"sop_native::tram_lookout", tracing::Level::DEBUG) {
+                    // Keep the solved positions of both vehicles. A parked
+                    // car can be displaced well before the next slow sample.
+                    let pose = |key| {
+                        let native_motion::Key::City(id) = key else { return None };
+                        let c = motion.vehicle(id).or_else(|| traffic.vehicle(id))
+                            .map(|v| &v.car)
+                            .or_else(|| self.parking.live.as_deref()?.mission_body(id).map(|p| p.car))?;
+                        Some((c.logical_key(), [c.x, c.y, c.h], [c.vx, c.vy], c.damage))
+                    };
                     for hit in motion.events().iter().filter(|h|
                         h.detached.is_some() || h.detached_source.is_some())
                     {
                         tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
                             clock=self.progress.clock.t, a=?hit.a, b=?hit.b,
                             detached=?hit.detached, source=?hit.detached_source,
+                            pose_a=?pose(hit.a), pose_b=?pose(hit.b),
                             point=?hit.contact.point, speed=hit.contact.hit, "road contact release");
                     }
                     for hit in motion.tram_events().iter().filter(|h| h.detached.is_some()) {
                         tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
-                            clock=self.progress.clock.t, tram=?hit.tram.id(), car=?hit.car,
+                            clock=self.progress.clock.t, tram=?hit.tram.id(), car=?hit.car, pose=?pose(hit.car),
                             point=?hit.contact.point, speed=hit.contact.hit, shove=hit.rigid_shove,
                             "tram contact release");
                     }
