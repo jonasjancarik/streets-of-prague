@@ -17,8 +17,11 @@ OSM's: only the position of each OSM node on a track changes, to the nearest poi
 a surveyed axis of the same kind that runs the same way and belongs to that track. moved()
 gives the moves keyed by the node's WGS84 coordinates, so osm_area (the rails drawn in
 the tiles) and build_lines (the lines the trams run along) move the very same nodes the
-same way, and the lines keep sharing their points. Where DI has no axis near a track,
-OSM's position is kept.
+same way, and the lines keep sharing their points.
+
+Tram tracks get one continuity check across way boundaries. A shift that folds a gentle
+through track can be interpolated from the shifts on either side. An unmatched point
+keeps its OSM position unless it is on such a bend between two matched neighbours.
 
 A DI axis belongs to the OSM track nearest to it: with two tracks side by side 3 m
 apart and OSM's one drawn 2 m off towards its neighbour, the neighbour's axis is
@@ -188,6 +191,73 @@ def match(nodes, ways, lines):
     return moved
 
 
+def align_tram_bends(nodes, ways, moves):
+    """Keep independent survey matches from folding an otherwise gentle through track.
+
+    Work across OSM way boundaries. A switch, a crossing and a dead end are anchors.
+    Interpolate the neighbours' *displacements*, preserving the bend in the OSM
+    track. Both the line builder and the ground tiles use the resulting moves.
+    """
+    adjacent = {}
+    for way in ways:
+        for a, b in zip(way, way[1:]):
+            if a != b:
+                adjacent.setdefault(a, set()).add(b)
+                adjacent.setdefault(b, set()).add(a)
+    links = {n: sorted(ends) for n, ends in adjacent.items() if len(ends) == 2
+             and n in nodes and ends.issubset(nodes)}
+    gentle = math.cos(TURN)
+    limit = .8  # same chord direction bound as tram_curves.surveyed
+
+    def point(n):
+        return moves.get(n, nodes[n])
+
+    def cosine(a, b, c, d):
+        x, y = b[0] - a[0], b[1] - a[1]
+        u, v = d[0] - c[0], d[1] - c[1]
+        length = math.hypot(x, y) * math.hypot(u, v)
+        return (x * u + y * v) / length if length > 1e-8 else -1.
+
+    def bend(n, at=point):
+        a, b = links[n]
+        return cosine(at(a), at(n), at(n), at(b))
+
+    # Visit the worst angles first, in the same order whichever direction
+    # a way was read. Try again after an adjacent match has been corrected.
+    bad = []
+    for n, (a, b) in links.items():
+        if n in moves or (a in moves and b in moves):
+            angle = bend(n)
+            if angle < limit and bend(n, nodes.__getitem__) >= gentle:
+                bad.append((angle, n))
+    bad.sort()
+    for _ in range(2):
+        for _angle, n in bad:
+            if bend(n) >= limit:
+                continue
+            a, b = links[n]
+            da, db = (math.dist(nodes[n], nodes[k]) for k in (a, b))
+            old = point(n)
+            target = tuple(nodes[n][i] + (db * (point(a)[i] - nodes[a][i])
+                                          + da * (point(b)[i] - nodes[b][i])) / (da + db)
+                           for i in (0, 1))
+            guards = {k: min(limit, bend(k)) for k in (a, b) if k in links}
+            # Reduce the adjustment if fitting the full shift would put
+            # the kink on the next segment instead.
+            for fraction in (1., .75, .5, .25):
+                p = tuple(u + fraction * (v - u) for u, v in zip(old, target))
+                if any(cosine(nodes[n], nodes[k], p, point(k)) < gentle for k in (a, b)):
+                    continue
+
+                def proposed(k, at=n, pos=p):
+                    return pos if k == at else point(k)
+
+                if (bend(n, proposed) >= limit
+                        and all(bend(k, proposed) >= c for k, c in guards.items())):
+                    moves[n] = p
+                    break
+
+
 def osm_tracks(pbf):
     """OSM's tram, railway and funicular tracks from the local extract, via osmium's OPL:
     ({node id: (lon, lat)}, {way id: ({"railway": kind}, node ids)})."""
@@ -243,7 +313,10 @@ def moved(nodes=None, ways=None):
         if not ids or not surveyed[kind]:
             continue
         x, y = TO_JTSK.transform(np.array([nodes[n][0] for n in ids]), np.array([nodes[n][1] for n in ids]))
-        got = match(dict(zip(ids, zip(x, y))), tracks, surveyed[kind])
+        source = dict(zip(ids, zip(x, y)))
+        got = match(source, tracks, surveyed[kind])
+        if kind == "tram":
+            align_tram_bends(source, tracks, got)
         if got:
             gid = list(got)
             glon, glat = TO_WGS.transform(*np.array([got[n] for n in gid]).T)

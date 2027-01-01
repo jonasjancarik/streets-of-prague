@@ -3188,8 +3188,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   than 0.4 m, and in Újezd one moved 2.7 m, off the kerb it ran into. The tiles' rails (`osm_area.py`) and the
   lines the trams run along (`build_lines.py`) move the same nodes the same way, so a
   tram stays on its drawn track and the lines still share their points at the switches.
-  The network, switches, bridges and tunnels stay OSM's. Where the survey has no axis
-  (about 2% of Prague's track nodes, mostly the newest lines), OSM's position is kept.
+  The network, switches, bridges and tunnels stay OSM's. A node with exactly two
+  neighbours gets a continuity check, including where two ways meet. If snapping
+  turns a bend of at most 25° into one over 36.87°, interpolate the survey shifts
+  on either side. Keep the adjustment only if both segments still run in their
+  original directions within 25° and neither neighbour develops a sharp bend.
+  An unmatched node keeps its OSM position unless it lies on such a bend between
+  two matched nodes.
   Between tram nodes, `tram_curves.py` follows the surveyed axis when a single
   short stretch connects both ends. Otherwise it estimates the bend from the
   neighbouring segments of the same OSM way. It keeps every original node and
