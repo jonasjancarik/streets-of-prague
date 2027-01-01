@@ -20,6 +20,11 @@ pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
     }
 }
 
+fn sharp_left(leg: &RouteLeg) -> bool {
+    leg.turn().is_some_and(|t| (1.1..2.6).contains(&t))
+        && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
+}
+
 // A turn can be preceded by a short approach and the straight connector
 // through the other carriageway. Measure distance through all of them
 // from the rear cursor, including any part of the current leg already used.
@@ -28,9 +33,7 @@ fn sharp_left_exit(route: &Route, reach: f64) -> Option<&DriveEdge> {
     let mut distance = legs[0].start() - route.station();
     for (i, leg) in legs.iter().take(4).enumerate() {
         if distance >= reach { break; }
-        if leg.turn().is_some_and(|t| (1.1..2.6).contains(&t))
-            && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
-        {
+        if sharp_left(leg) {
             return legs.get(i + 1)?.edge().map(Arc::as_ref);
         }
         distance += leg.end() - leg.start();
@@ -44,9 +47,16 @@ fn wide_bus_exit(edge: &DriveEdge) -> bool {
 
 // A narrow exit does not have room for the bus to cut inside. Check
 // the outgoing road even when a short link separates two connectors.
-fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Option<f64> {
+fn bus_left_preview(
+    route: &Route,
+    heading: f64,
+    front: f64,
+    speed: f64,
+    reference: external_motion::HeavyReference,
+) -> Option<f64> {
     let restart = 0.4 * (5. - speed).max(0.);
-    route.legs().iter().take(5).find_map(|leg| {
+    let legs = route.legs();
+    legs.iter().take(5).enumerate().find_map(|(i, leg)| {
         let edge = leg.edge()?;
         if turn_of(heading, leg.path().at(leg.start()).ang) <= 0.6 {
             return None;
@@ -65,6 +75,19 @@ fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Opti
             return None;
         };
         let sight = front + across;
+        // A short approach between two turns may not fit the axles.
+        // Look through it before the front passes the bend. Stop adding
+        // the rear offset once the rear itself has entered that bend.
+        if (2..=3).contains(&i) && wide_bus_exit(edge)
+            && legs[i - 2].edge().is_some()
+            && legs[i - 2].end() - legs[i - 2].start() < reference.wheelbase
+            && sharp_left(&legs[i - 1])
+        {
+            let extended = sight + restart + reference.centre_offset;
+            if turn_of(heading, route.lookahead(extended).p.ang) > 0.6 {
+                return Some(extended);
+            }
+        }
         (turn_of(heading, route.lookahead(sight).p.ang) > 0.6).then_some(sight + restart)
     })
 }
@@ -1904,10 +1927,11 @@ fn step(
         // rear route reference, stop line and signed speed request intact.
         let preview = if migrated && retreat == 0. && a.bus.is_some() && a.kerb.is_none()
             && let Some(bus) = c.four_wheel().filter(|v| v.class == FourWheelClass::Bus)
+            && let Some(reference) = heavy_reference
         {
             let overhang = (length * 0.5 - bus.axles.front).max(0.);
             let front = preview + length * 0.5;
-            if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed) {
+            if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed, reference) {
                 sight
             } else if wide_bus_exit(a.route.head()) && turn_of(c.h, p.ang) > 0.10
                 && a.route.station() - a.route.legs()[0].start() < length
@@ -1917,8 +1941,7 @@ fn step(
                 // until the chassis catches up with the lane direction.
                 let lag = turn_of(c.h, p.ang);
                 preview + length * 0.75 * clamp((lag - 0.10) / 0.42, 0., 1.)
-            } else if let Some(reference) = heavy_reference
-                && a.route.legs()[0].edge().is_some_and(|e| e.two_way() && e.width() <= 8.)
+            } else if a.route.legs()[0].edge().is_some_and(|e| e.two_way() && e.width() <= 8.)
                 && turn_of(c.h, p.ang) > 0.16
             {
                 // The rear reference can reach a narrow exit while the
