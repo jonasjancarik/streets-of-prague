@@ -6128,6 +6128,22 @@ impl App {
                             detached=?hit.detached, source=?hit.detached_source,
                             pose_a=?pose(hit.a), pose_b=?pose(hit.b),
                             point=?hit.contact.point, speed=hit.contact.hit, "road contact release");
+                        #[cfg(feature = "rapier-physics")]
+                        if self.options.rapier_r2 {
+                            // A release pose is after resolution. Preserve the matching
+                            // presolve velocities and impulse for the same pair and step.
+                            for contact in self.physics.r2_contacts().filter(|c| {
+                                let native_physics::actors::Key::Car(Some(other)) = c.key else {
+                                    return false;
+                                };
+                                let a = c.source.map_or(native_motion::Key::Foreground, native_motion::Key::City);
+                                let b = native_motion::Key::City(other);
+                                (hit.a == a && hit.b == b) || (hit.a == b && hit.b == a)
+                            }) {
+                                tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
+                                    clock=self.progress.clock.t, ?contact, "road release solver contact");
+                            }
+                        }
                     }
                     for hit in motion.tram_events().iter().filter(|h| h.detached.is_some()) {
                         // Closing speed alone cannot tell a car driving into
