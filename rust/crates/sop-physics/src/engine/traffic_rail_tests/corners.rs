@@ -196,6 +196,83 @@ fn actual_opletalova_truck_advances_across_the_short_middle_lane() {
     }
 }
 
+#[test]
+fn actual_ostrovni_roaming_cars_leave_the_narrow_turn_to_assigned_traffic() {
+    use sop_core::traffic::SpawnKind;
+    let entry = "282761013>25657278>0";
+    let narrow = "25657278>2271360532>0";
+    let through = "25657278>1636909698>0";
+    let id = TileId(56, 61);
+    let neighbours = [TileId(56, 62), TileId(55, 61)];
+    // The car left the common tram lane for a single two-way lane.
+    // Its outside front corner reached the one-way post on the corner.
+    let mut draws = [0.35, 0.62, 0.99].into_iter();
+    let assigned = spawn_with_neighbours(
+        id,
+        &neighbours,
+        entry,
+        SpawnKind::Explicit("classic".into()),
+        &mut || draws.next().unwrap_or(0.7),
+        true,
+    );
+    let r = assigned.traffic.agents()[0].route();
+    assert_eq!(r.legs()[2].edge().unwrap().raw().id, narrow);
+    drop(assigned);
+    for wet in [0., 1.] {
+        let road = sop_core::vehicle::RoadConditions {
+            wet,
+            ..Default::default()
+        };
+        for (draw, kind) in [(0.87081, "classic"), (0.272, "sedan"), (0.624, "van")] {
+            for handoff in [0, 110, 180] {
+                let mut draws = [0.35, draw, 0.62, 0.99].into_iter();
+                let StreetDriver {
+                    mut scene,
+                    graph,
+                    _roads,
+                    mut traffic,
+                    world,
+                    actor,
+                    input,
+                } = spawn_with_neighbours(
+                    id,
+                    &neighbours,
+                    entry,
+                    SpawnKind::Ordinary,
+                    &mut || draws.next().unwrap_or(0.7),
+                    true,
+                );
+                let world = world.as_ref();
+                let a = &traffic.agents()[0];
+                assert_eq!(a.vehicle().car.four_wheel().unwrap().class.body_key(), kind);
+                assert_eq!(a.route().legs()[2].edge().unwrap().raw().id, through);
+                let mut gap = f64::INFINITY;
+                for frame in 0..800 {
+                    traffic.track_support(world).unwrap();
+                    let physical = (frame >= handoff).then_some(actor);
+                    if physical.is_some() {
+                        let req = traffic.agents()[0].motion_intent();
+                        step_driver_on(&mut scene, &mut traffic, actor, world, &input, req, road);
+                        drain(&mut scene);
+                    }
+                    update_beside_tram(&mut traffic, &graph, physical, world, &mut || 0.7, None);
+                    let c = &traffic.agents()[0].vehicle().car;
+                    gap = gap.min(post_clearance(c, [-3293.69233, 2385.69386], 0.1));
+                    assert_eq!(c.damage, 0., "{kind} handoff {handoff} wet {wet}");
+                    if c.y < 2377. {
+                        break;
+                    }
+                }
+                let c = &traffic.agents()[0].vehicle().car;
+                assert!(
+                    gap > 0.25 && c.y < 2377. && c.speed() > 2.,
+                    "{kind} handoff {handoff} wet {wet} gap {gap}"
+                );
+            }
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.

@@ -583,6 +583,19 @@ pub(crate) fn turn_radius(from: &DriveEdge, to: &DriveEdge, room: TurnRoom) -> O
     let a = from.path().at(end);
     let b = to.path().at(trim);
     let turn = turn_of(a.ang, b.ang);
+    // A car leaving a tram street for one narrow, two-way lane
+    // cannot borrow a whole lane to swing out on either side. Use
+    // the actual connector for the free choice between exits.
+    let room = if matches!(room, TurnRoom::WithApproaches)
+        && (1.1..=SHARP).contains(&turn.abs())
+        && to.raw().lanes == Some(1.)
+        && narrow(to.raw())
+        && from.opposing_track_at_exit()
+    {
+        TurnRoom::Connector
+    } else {
+        room
+    };
     match room {
         TurnRoom::Connector if turn.abs() < 1.1 => return None,
         // A genuine hairpin uses a separate turning loop.
