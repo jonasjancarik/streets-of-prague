@@ -113,12 +113,12 @@ fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {
 }
 
 #[derive(Clone, Copy)]
-struct BusBody {
+struct RearOverhang {
     half_width: f64,
     tail: f64,
 }
 
-impl BusBody {
+impl RearOverhang {
     // At a folded junction the rear reference can pass a very short
     // exit while the closest point still lies on the bend. The final
     // tangent of that bend can even face backwards. Compare only the
@@ -141,7 +141,7 @@ fn physical_station(
     [x, y]: [f64; 2],
     heading: f64,
     reach: f64,
-    bus: Option<BusBody>,
+    overhang: Option<RearOverhang>,
     car: Option<[f64; 2]>,
 ) -> f64 {
     let p = on_leg(head, x, y);
@@ -149,12 +149,17 @@ fn physical_station(
     let near = (x - end.x).hypot(y - end.y) <= reach;
     let returning = head.turn().is_some_and(|t| t >= 3.05)
         && turn_of(heading, next.path().at(next.start()).ang).abs() < 0.8;
-    if let Some(bus) = bus
+    if let Some(body) = overhang
         && head.end() - head.start() <= 2. && next.end() - next.start() <= 2.
         && next.end() > next.start()
+        && body.spans_exit([x, y], heading, next.path().at(next.end()), p.d)
+        // The inside wheels can cut across a very short bend. Its
+        // closest sample may never reach the end before the whole
+        // truck is past the next lane. Accept only the adjacent lane,
+        // with a closer projection and its end still within the tail.
         && (p.s == head.end() || (head.turn().is_some()
-            && turn_of(end.ang, next.path().at(next.start()).ang).abs() > std::f64::consts::FRAC_PI_2))
-        && bus.spans_exit([x, y], heading, next.path().at(next.end()), p.d)
+            && (turn_of(end.ang, next.path().at(next.start()).ang).abs() > std::f64::consts::FRAC_PI_2
+                || (next.edge().is_some() && on_leg(next, x, y).d < p.d))))
     {
         return head.end() + (next.end() - next.start());
     }
@@ -167,11 +172,11 @@ fn physical_station(
         // On the 253 a rear reference 3.5 m from the next arc can
         // still have its inside wheels in the 3.2 m corridor. Only use
         // the projected half-width after exhausting the incoming lane.
-        let side = if let Some(bus) = bus
+        let side = if let Some(body) = overhang
             && p.s == head.end() && angle < 0.8
             && head.edge().is_some() && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
         {
-            bus.half_width * angle.cos()
+            body.half_width * angle.cos()
         } else if let Some([length, width]) = car
             && p.s == head.end() && angle < 0.8
             && head.turn().is_some_and(|t| (1.1..2.4).contains(&t))
@@ -215,27 +220,25 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     // Source places route traffic directly. Every physical driver instead
     // needs the same trimmed comparison against the real chassis reference.
     let station = if let Some(next) = a.route.legs().get(1) {
-        let bus = (a.bus.is_some()
-            && c.four_wheel().is_some_and(|v| v.class == FourWheelClass::Bus))
-            .then(|| BusBody {
-                half_width: c.dimensions().width / 2.,
-                tail: c.dimensions().length / 2. - offset,
-            });
+        let overhang = (offset > 0.).then(|| RearOverhang {
+            half_width: c.dimensions().width / 2.,
+            tail: c.dimensions().length / 2. - offset,
+        });
         let car = c.four_wheel().filter(|v| v.class.ordinary()).map(|_| {
             let dims = c.dimensions();
             [dims.length, dims.width]
         });
-        let s = physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., bus, car);
-        // A connector shorter than the bus overhang can disappear
+        let s = physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60., overhang, car);
+        // A connector shorter than the rear overhang can disappear
         // inside a turn together with its short exit lane. Test the
         // actual exit axis, not the tangent of an intermediate sample.
-        if let Some(bus) = bus
+        if let Some(body) = overhang
             && s == head.end() && head.edge().is_some()
             && next.turn().is_some_and(|t| (0.6..2.4).contains(&t))
             && next.end() - next.start() <= 2.
             && let Some(exit) = a.route.legs().get(2)
             && exit.edge().is_some() && exit.end() - exit.start() <= 2.
-            && bus.spans_exit([x, y], c.h, exit.path().at(exit.end()), on_leg(head, x, y).d)
+            && body.spans_exit([x, y], c.h, exit.path().at(exit.end()), on_leg(head, x, y).d)
         {
             s + (next.end() - next.start()) + (exit.end() - exit.start())
         } else {
@@ -468,7 +471,7 @@ mod junction_tests {
 
     #[test]
     fn short_exit_must_be_inside_the_rear_overhang_and_aligned() {
-        let bus = BusBody { half_width: 1.275, tail: 3.48 };
+        let bus = RearOverhang { half_width: 1.275, tail: 3.48 };
         let end = PathPoint { x: 0., y: 0., ang: 0. };
         // Rear reference when turning into Opletalova, in the axes
         // of the trimmed link. Preserve the same limits on both sides.
@@ -520,7 +523,7 @@ mod junction_tests {
             assert!(s > lane.end() + 2. && s <= lane.end() + curve.end());
             let far = [p.x + 12. * p.ang.cos(), p.y + 12. * p.ang.sin()];
             let ahead = lane.path().at(lane.end() - 0.6);
-            for side in [None, Some(BusBody { half_width: 1.275, tail: 3.48 })] {
+            for side in [None, Some(RearOverhang { half_width: 1.275, tail: 3.48 })] {
                 assert_eq!(physical_station(lane, curve, at, p.ang + PI, 2., side, None), lane.end());
                 assert!(physical_station(lane, curve, far, p.ang, 2., side, None) <= lane.end());
                 assert!(physical_station(lane, curve, [ahead.x, ahead.y], ahead.ang, 2., side, None) < lane.end());

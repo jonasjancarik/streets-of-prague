@@ -117,6 +117,85 @@ fn actual_galandova_both_start_lanes_cross_the_rails_at_the_tile_boundary() {
     }
 }
 
+#[test]
+fn actual_opletalova_truck_advances_across_the_short_middle_lane() {
+    use sop_core::traffic::SpawnKind;
+    for wet in [0., 1.] {
+        for take in [-2231., -2226., -2221., -2216.] {
+            let mut draws = [0.35, 0.25, 0.01].into_iter();
+            let mut d = spawn_with_neighbours(
+                TileId(60, 64),
+                &[TileId(60, 63)],
+                "8346382207>25655177>0",
+                SpawnKind::Explicit("garbage".into()),
+                &mut || draws.next().unwrap_or(0.01),
+                true,
+            );
+            let primary = d.world.clone();
+            let south = install_neighbour(&mut d.scene, TileId(60, 63));
+            let ground = &RoadTiles([&primary, &south]);
+            d._roads.record_shared_lanes(ground);
+            let _round = d.traffic.configure_refuse(d.actor).unwrap();
+            let mut physical = None;
+            let mut passed = false;
+            for i in 0..1200 {
+                d.traffic.track_support(ground).unwrap();
+                let a = &d.traffic.agents()[0];
+                let c = &a.vehicle().car;
+                if c.x >= take {
+                    physical = Some(d.actor);
+                }
+                let v = c.four_wheel().unwrap();
+                let rear = (v.axles.front - v.axles.rear) * 0.42;
+                let (x, y) = (c.x - rear * c.h.cos(), c.y - rear * c.h.sin());
+                let r = a.route();
+                let p = r.lookahead(0.).p;
+                let gap = (x - p.x).hypot(y - p.y);
+                assert_eq!(c.damage, 0.);
+                // With the original projection the rear reference moved
+                // more than 16 m while the route stopped on the 1.90 m
+                // bend. The next 0.41 m lane lies under the overhang.
+                if c.y > 2965. {
+                    assert!(physical.is_some() && c.speed() > 2.);
+                    assert_eq!(
+                        r.head().raw().id,
+                        "5066391877>12534792700>0",
+                        "handoff {take}, wet={wet}"
+                    );
+                    assert!(gap < 1., "handoff {take}, wet={wet}, gap {gap} at {i}");
+                    passed = true;
+                    break;
+                }
+                if physical.is_some() {
+                    let req = a.motion_intent();
+                    step_driver_on(
+                        &mut d.scene,
+                        &mut d.traffic,
+                        d.actor,
+                        ground,
+                        &d.input,
+                        req,
+                        sop_core::vehicle::RoadConditions {
+                            wet,
+                            ..Default::default()
+                        },
+                    );
+                    drain(&mut d.scene);
+                }
+                update_beside_tram(
+                    &mut d.traffic,
+                    &d.graph,
+                    physical,
+                    ground,
+                    &mut || 0.01,
+                    None,
+                );
+            }
+            assert!(passed, "handoff {take}, wet={wet}");
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.
