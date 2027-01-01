@@ -1191,7 +1191,9 @@ impl State {
         }
         // No vehicle or lease yet. Retry ordinary patrol selection on its
         // existing timer when this offscreen street has not loaded.
-        if !frame.environment.world().ready(p.x, p.y) {
+        if !frame.environment.world().ready(p.x, p.y)
+            || !traffic.rail_start_allowed(&candidate, frame.environment.world())?
+        {
             self.hold = None;
             self.response_demand = None;
             return Ok(());

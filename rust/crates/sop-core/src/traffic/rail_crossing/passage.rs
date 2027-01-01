@@ -418,6 +418,103 @@ fn a_tight_turn_needs_time_to_clear_the_last_rail() {
     assert!((tight.clearance_time(12., Some(18.)) - (16. / 2.7 + 0.45)).abs() < 1e-8);
 }
 
+/// Test a proposed starting pose before it acquires a city identity.
+/// A new driver cannot give way at a crossing already under the car,
+/// or closer than the normal approach's braking distance. Along a shared
+/// lane also check the current tram bodies and their forecast paths.
+pub fn can_start(
+    route: &Route,
+    kind: &str,
+    world: &impl Ground,
+    bodies: &[Obstacle],
+    courses: &[Course],
+) -> Result<bool, NetworkError> {
+    let edge = route.head();
+    let level = crate::network::level_on_lane(edge, route.station()).unwrap_or(0);
+    let [length, width] = crate::traffic::spawn_dimensions(kind)?;
+    let speed = edge.speed() * 0.6;
+    let half = length * 0.5;
+    // Admission may place a heavy body ahead of the rear cursor and
+    // already turned on its axle chord across a short connector.
+    let (start, offset) = crate::traffic::controller::spawn_alignment(route, kind);
+    let rear = offset - half;
+    let nose = offset + half;
+    let (s, c) = start.ang.sin_cos();
+    let body = |d: f64| Lane {
+        at: [start.x + c * d, start.y + s * d],
+        tangent: [c, s],
+    };
+    let at = |d: f64| {
+        if d <= 0. {
+            return body(d);
+        }
+        let p = route.lookahead(d).p;
+        let (s, c) = p.ang.sin_cos();
+        Lane {
+            at: [p.x, p.y],
+            tangent: [c, s],
+        }
+    };
+    let end = nose + (speed * speed / 5. + speed * 0.5 + 1.5).min(60.);
+    let mut shared = false;
+    let mut d = rear;
+    loop {
+        // At a bend check both the nose sticking out on the tangent
+        // and the actual connector chosen by the road controller.
+        let p = at(d);
+        if p.over(world, level, width, false)
+            || (d > 0. && d <= nose && body(d).over(world, level, width, false))
+        {
+            return Ok(false);
+        }
+        if !bodies.is_empty() && !shared {
+            shared = p.over(world, level, width, true)
+                || (d > 0. && d <= nose && body(d).over(world, level, width, true));
+        }
+        if d >= end {
+            break;
+        }
+        let boundary = if d < 0. {
+            0.
+        } else if d < nose {
+            nose
+        } else {
+            end
+        };
+        d = (d + 0.75).min(boundary);
+    }
+    if !shared {
+        return Ok(true);
+    }
+    let gate = Crossing {
+        first: rear,
+        exit: end,
+        left_turn: None,
+        speed,
+        length,
+        width,
+        nose,
+        bend_limit: route
+            .lookahead(end)
+            .limit
+            .clamp(Route::MIN_TURN, Route::TIGHT_TURN),
+    };
+    // A car already driving on the rails can rely on a following tram
+    // to maintain separation. A new one must leave it room to brake.
+    let view = Trams {
+        bodies,
+        courses,
+        height: (level == 0 && world.ready(start.x, start.y)).then(|| world.height(start.x, start.y)),
+        shared: false,
+    };
+    let centre = [start.x, start.y];
+    // The front corner can extend beyond the start of the bend.
+    // Test the initial rigid body as well as the planned movement.
+    let initial = Crossing { exit: nose, ..gate };
+    Ok(!initial.meets_tram(&|d| Some(body(d)), world, level, centre, Trams { ..view })
+        && !gate.meets_tram(&|d| Some(at(d)), world, level, centre, view))
+}
+
 pub fn wait_at(
     agent: &Agent,
     light: Option<SignalAhead>,

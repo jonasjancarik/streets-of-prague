@@ -591,11 +591,11 @@ impl App {
             return Ok(());
         };
         let pickup = Pickup::new(g, kerb.clone(), SearchLimits::default())?;
-        let t = self
+        let (t, trams, courses) = self
             .city_traffic
             .as_mut()
             .context("taxi traffic")?
-            .taxi_boundary()?;
+            .taxi_search_boundary()?;
         let height = Some(self.game.active_ground(&world).height(w.x, w.y));
         let mut booking = if staged.is_none() {
             pickup.nearest_free(t, firm, at, height)?
@@ -633,7 +633,12 @@ impl App {
                 }
                 Ok(native_traffic::birth_allowed(&world,[x,y]))
             };
-            let candidate=match t.advance_candidate(g,&search.sampler,&mut search.cursor,&mut draw,&mut allowed)?{
+            let candidate=match t.advance_candidate_if(
+                g, &search.sampler, &mut search.cursor, &mut draw, &mut allowed,
+                |route, kind| sop_core::traffic::rail_crossing::passage::can_start(
+                    route, kind, &world, trams, courses,
+                ),
+            )?{
                 SpawnProgress::Waiting(point)=>{
                     search.point=point;
                     self.taxi.spawn=Some(search);

@@ -256,6 +256,13 @@ pub(crate) fn traffic_turn_radius(kind: &str) -> f64 {
         .map_or(0., |r| r.spec.radius)
 }
 
+/// Chassis geometry for the rear-cursor vehicles before the paint draw.
+pub(crate) fn traffic_long_axles(kind: &str) -> Option<(FourWheelClass, Axles)> {
+    HEAVY_CATALOG.iter().chain(BUS_CATALOG)
+        .find(|r| r.class.body_key() == kind)
+        .map(|r| (r.class, r.axles))
+}
+
 /// Old saves describe six dents before the constructor picks a variant.
 /// All Source variants of each type share the outline used by Car.uncrush.
 /// Refuse an ambiguous future entry instead of drawing a second variant.

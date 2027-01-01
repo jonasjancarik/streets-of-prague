@@ -486,7 +486,9 @@ impl State {
                             && env.world.grid_at(point[0], point[1]) != 255))
                     },
                 )?;
-                if let sop_core::traffic::SpawnProgress::Ready(candidate) = progress {
+                if let sop_core::traffic::SpawnProgress::Ready(candidate) = progress
+                    && traffic.rail_start_allowed(&candidate, env.world)?
+                {
                     use sop_core::traffic::AdmissionGate;
                     match traffic.stage_refuse(graph, candidate, Some(prefix.scope), ready, random)? {
                         native_traffic::RefuseConstruction::Ready(actual) => owner.publish_round(

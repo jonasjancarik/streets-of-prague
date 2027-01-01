@@ -1,6 +1,122 @@
 //! R2 replays of the turns where road vehicles stopped line 9.
 use super::*;
 
+#[test]
+fn actual_erbenova_start_needs_room_to_stop_before_the_first_track() {
+    use sop_core::traffic::{
+        SpawnCursor, SpawnKind, SpawnProgress, SpawnSampler, rail_crossing::passage,
+    };
+    let short = "8481134121>31781518>0";
+    let d = street_driver(TileId(47, 57), short, "hatch", 0.48);
+    let g = &d.graph;
+    let world = d.world.as_ref();
+    let ids = CityIds::new(g.budget(), 8).unwrap();
+    let t = Traffic::new(g, ids, TrafficLimits::default()).unwrap();
+    for kind in ["hatch", "bike", "moto", "van", "taxi", "truck", "garbage"] {
+        for (eid, ok) in [(short, false), ("31850403>8481134121>0", true)] {
+            let sampler = SpawnSampler::new(
+                g,
+                vec![g.get(eid).unwrap().clone()],
+                SpawnKind::Explicit(kind.into()),
+            )
+            .unwrap();
+            for x in [0.02, 0.5, 0.75, 0.92] {
+                let mut rng = [0.35, x].into_iter();
+                let mut draw = || rng.next().unwrap_or(0.7);
+                let candidate = t
+                    .prepare_candidate(g, &sampler, &mut draw, &mut |_, _, _| true)
+                    .unwrap()
+                    .unwrap();
+                // The last draw on the longer road still leaves braking room for
+                // a car. A lorry's forward axle chord puts its nose too close.
+                let long = matches!(kind, "truck" | "garbage");
+                assert_eq!(
+                    candidate.can_start_near_rails(world, &[], &[]).unwrap(),
+                    ok && !(long && x == 0.92),
+                    "{eid} {kind} {x}"
+                );
+            }
+            let mut cursor = SpawnCursor::new(g, &sampler);
+            let progress = t
+                .advance_candidate_if(
+                    g,
+                    &sampler,
+                    &mut cursor,
+                    &mut || 0.5,
+                    &mut |_, _, _| Ok(Some(true)),
+                    |route, k| passage::can_start(route, k, world, &[], &[]),
+                )
+                .unwrap();
+            assert!(
+                matches!(
+                    (progress, ok),
+                    (SpawnProgress::Ready(_), true) | (SpawnProgress::Empty, false)
+                ),
+                "{eid} {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn actual_seifertova_start_in_a_shared_lane_checks_the_approaching_tram_and_deck() {
+    use sop_core::traffic::rail_crossing::{left_turn::Course, passage};
+    let d = street_driver(TileId(65, 63), "29403192>29403191>0", "sedan", 0.46);
+    let world = d.world.as_ref();
+    let r = d.traffic.agents()[0].route();
+    let p = r.lookahead(0.).p;
+    let (s, c) = p.ang.sin_cos();
+    let height = world.height(p.x, p.y);
+    let can_start =
+        |trams: &[_], courses: &[_]| passage::can_start(r, "sedan", world, trams, courses).unwrap();
+    assert!(can_start(&[], &[]));
+    let here = stopped_tram_on_straight(p.x, p.y, p.ang);
+    assert!(!can_start(&here, &[]));
+    let behind = stopped_tram_on_straight(p.x - 15. * c, p.y - 15. * s, p.ang);
+    let course = |z| Course::new(Some(z), 11., |d| [p.x + (d - 10.) * c, p.y + (d - 10.) * s]);
+    assert!(can_start(&behind, &[]));
+    assert!(!can_start(&behind, &[course(height)]));
+    assert!(can_start(&behind, &[course(height + 6.)]));
+}
+
+// Before the 22:30 departure an NPC tram repeatedly met a road user
+// at (-11812.60, 693.04). Both directions of Galandova cross a pair of
+// tracks between the two one-way carriageways of Makovskeho.
+#[test]
+fn actual_galandova_both_start_lanes_cross_the_rails_at_the_tile_boundary() {
+    use sop_core::traffic::{SpawnKind, SpawnSampler};
+    let mut d = street_driver(TileId(22, 55), "26006154>26006156>0", "hatch", 0.2);
+    let west = install_neighbour(&mut d.scene, TileId(21, 55));
+    let world = &RoadTiles([d.world.as_ref(), west.as_ref()]);
+    let g = &d.graph;
+    let ids = CityIds::new(g.budget(), 8).unwrap();
+    let t = Traffic::new(g, ids, TrafficLimits::default()).unwrap();
+    for eid in ["26006156>26006230>0", "26006230>26006156>0"] {
+        let sampler = SpawnSampler::new(
+            g,
+            vec![g.get(eid).unwrap().clone()],
+            SpawnKind::Explicit("hatch".into()),
+        )
+        .unwrap();
+        for x in [0.35, 0.5, 0.65] {
+            let mut rng = [0.35, x].into_iter();
+            let candidate = t
+                .prepare_candidate(
+                    g,
+                    &sampler,
+                    &mut || rng.next().unwrap_or(0.7),
+                    &mut |_, _, _| true,
+                )
+                .unwrap()
+                .unwrap();
+            assert!(
+                !candidate.can_start_near_rails(world, &[], &[]).unwrap(),
+                "{eid} {x}"
+            );
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.

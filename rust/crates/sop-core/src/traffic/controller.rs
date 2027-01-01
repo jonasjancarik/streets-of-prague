@@ -20,6 +20,21 @@ pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
     }
 }
 
+// Ordinary constructors use the surveyed lane even if the station
+// reaches past the trimmed end. Long vehicles use the same axle chord
+// as initialise_heavy_centre, relative to their rear cursor.
+pub(super) fn spawn_alignment(route: &Route, kind: &str) -> (PathPoint, f64) {
+    if let Some((class, axles)) = crate::vehicle::traffic_long_axles(kind)
+        && let Some(reference) = external_motion::axle_reference(class, axles)
+    {
+        let mut rear = route.lookahead(0.).p;
+        rear.ang = heavy_centre(route, rear, reference).2;
+        (rear, reference.centre_offset)
+    } else {
+        (route.head().path().at(route.station()), 0.)
+    }
+}
+
 fn sharp_left(leg: &RouteLeg) -> bool {
     leg.turn().is_some_and(|t| (1.1..2.6).contains(&t))
         && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.

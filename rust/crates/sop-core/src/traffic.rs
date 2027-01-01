@@ -145,13 +145,21 @@ impl SpawnSampler {
         Ok(Some(first.clone())) // exact source zero/rounding fallback
     }
 }
+fn spawn_dimensions(kind: &str) -> Result<[f64; 2], NetworkError> {
+    use crate::two_wheel::{Kind, profile};
+    let cycle = match kind {
+        "bike" => profile(Kind::Bike),
+        "moto" => profile(Kind::Moto),
+        _ => {
+            return crate::vehicle::saved_body_dimensions(kind)
+                .ok_or(NetworkError::Invalid("spawn dimensions"));
+        }
+    };
+    Ok([cycle.spec().length, cycle.spec().width])
+}
+
 fn spawn_length(kind: &str) -> Result<f64, NetworkError> {
-    Ok(match kind {
-        "bike" => crate::two_wheel::profile(crate::two_wheel::Kind::Bike).spec().length,
-        "moto" => crate::two_wheel::profile(crate::two_wheel::Kind::Moto).spec().length,
-        _ => crate::vehicle::saved_body_dimensions(kind)
-            .ok_or(NetworkError::Invalid("spawn dimensions"))?[0],
-    })
+    Ok(spawn_dimensions(kind)?[0])
 }
 
 struct Body {
@@ -303,6 +311,14 @@ impl SpawnCandidate {
     }
     pub fn courier(&self) -> Option<&str> {
         self.courier
+    }
+    pub fn can_start_near_rails(
+        &self,
+        world: &impl crate::play::Ground,
+        bodies: &[Obstacle],
+        courses: &[rail_crossing::left_turn::Course],
+    ) -> Result<bool, NetworkError> {
+        rail_crossing::passage::can_start(&self.route, self.kind, world, bodies, courses)
     }
     pub fn ordinary(&self) -> bool {
         self.ordinary
@@ -742,6 +758,19 @@ impl Traffic {
     /// Pause exactly before Source avoid classification. The selected edge,
     /// station and consumed RNG prefix remain opaque until actual Ground is ready.
     pub fn advance_candidate(&self,g:&DriveGraph,sampler:&SpawnSampler,cursor:&mut SpawnCursor,r:&mut dyn FnMut()->f64,avoid:&mut impl FnMut(Point,&DriveEdge,f64)->Result<Option<bool>,NetworkError>)->Result<SpawnProgress,NetworkError>{
+        self.advance_candidate_if(g, sampler, cursor, r, avoid, |_, _| Ok(true))
+    }
+    /// Reject an unsafe route within this sampler's existing attempt budget.
+    /// No identity or appearance draws have been issued at this point.
+    pub fn advance_candidate_if(
+        &self,
+        g: &DriveGraph,
+        sampler: &SpawnSampler,
+        cursor: &mut SpawnCursor,
+        r: &mut dyn FnMut() -> f64,
+        avoid: &mut impl FnMut(Point, &DriveEdge, f64) -> Result<Option<bool>, NetworkError>,
+        can_start: impl Fn(&Route, &str) -> Result<bool, NetworkError>,
+    ) -> Result<SpawnProgress, NetworkError> {
         if cursor.finished||!g.owns_identity(&cursor.owner)||!std::sync::Arc::ptr_eq(&sampler.identity,&cursor.sampler){return Err(NetworkError::Invalid("retained Source spawn cursor owner"));}
         // Both sealed collections were admitted atomically under one owner.
         // Their first handle proves that owner without rescanning each pass.
@@ -872,6 +901,7 @@ impl Traffic {
             let length = spawn_length(kind)?;
             let speed=edge.speed()*0.6;
             if controller::narrow::ahead(&route,length).first().is_some_and(|p|p.at-length/2.-1.<speed*speed/6.+4.){continue;}
+            if !can_start(&route, kind)? { continue; }
             let box_on = ordinary
                 && !lorry
                 && if kind == "bike" {

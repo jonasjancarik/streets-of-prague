@@ -1250,10 +1250,23 @@ impl NativeTraffic {
         self.tram_obstacles.capacity() * std::mem::size_of::<Obstacle>()
             + self.tram_courses.capacity() * std::mem::size_of::<left_turn::Course>()
     }
+    pub(crate) fn rail_start_allowed(
+        &self, candidate: &SpawnCandidate, world: &impl Ground,
+    ) -> Result<bool, NetworkError> {
+        candidate.can_start_near_rails(world, &self.tram_obstacles, &self.tram_courses)
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn taxi_search_boundary(
+        &mut self,
+    ) -> Result<(&mut Traffic, &[Obstacle], &[left_turn::Course]), NetworkError> {
+        if !self.population_edit_ready(){return Err(NetworkError::Invalid("taxi population boundary"));}
+        Ok((&mut self.traffic, &self.tram_obstacles, &self.tram_courses))
+    }
+
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn taxi_boundary(&mut self) -> Result<&mut Traffic,NetworkError> {
-        if !self.population_edit_ready(){return Err(NetworkError::Invalid("taxi population boundary"));}
-        Ok(&mut self.traffic)
+        self.taxi_search_boundary().map(|(traffic, _, _)| traffic)
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
@@ -2437,6 +2450,16 @@ impl NativeTraffic {
                 break;
             }
             let candidate = if let Some(pending) = self.pending.take() {
+                // A missing tile or body can defer publication. Recheck
+                // the same choice against newly visible rails and the
+                // current tram positions without rerolling its attempt.
+                if !self.rail_start_allowed(&pending.candidate, world)? {
+                    batch.remaining -= 1;
+                    if matches!(batch.kind, BatchKind::Refill) {
+                        break;
+                    }
+                    continue;
+                }
                 pending.candidate
             } else {
                 let resumed_probe = batch.selection.is_some();
@@ -2473,7 +2496,12 @@ impl NativeTraffic {
                     Ok(birth_allowed(world,p))
                 };
                 let selection=batch.selection.as_mut().unwrap();
-                match self.traffic.advance_candidate(graph,&selection.sampler,&mut selection.cursor,random,&mut avoid)? {
+                match self.traffic.advance_candidate_if(
+                    graph, &selection.sampler, &mut selection.cursor, random, &mut avoid,
+                    |route, kind| traffic::rail_crossing::passage::can_start(
+                        route, kind, world, &self.tram_obstacles, &self.tram_courses,
+                    ),
+                )? {
                     traffic::SpawnProgress::Ready(candidate)=>{
                         reusable = batch.selection.take().filter(|_| !resumed_probe);
                         candidate
@@ -3195,6 +3223,92 @@ mod presentation_tests {
         map.wall=true;
         assert_eq!(birth_allowed(&map,[1.;2]),Some(false));
     }
+    #[test]
+    fn a_newly_loaded_crossing_cancels_the_waiting_choice_before_the_body_draw() {
+        struct Crossing;
+        impl Ground for Crossing {
+            fn ready(&self, _: f64, _: f64) -> bool {
+                true
+            }
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+            fn crossing_rail(&self, x: f64, _: f64, _: i32, along: [f64; 2]) -> bool {
+                (x - 150.).abs() <= 1.65 && along[0].abs() >= 0.5
+            }
+        }
+        let mut graph = DriveGraph::default();
+        let roads = graph
+            .add_batch(vec![
+                serde_json::from_value(serde_json::json!({
+                    "id":"a>b","u":"a","v":"b","hw":"residential","oneway":true,
+                    "width":3.75,"lanes":1,"pts":[[100.,0.],[200.,0.]]
+                }))
+                .unwrap(),
+            ])
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+        let sampler = SpawnSampler::new(
+            &graph,
+            roads.edges().to_vec(),
+            SpawnKind::Explicit("hatch".into()),
+        )
+        .unwrap();
+        let game = Game::default();
+        let mut frame = Frame {
+            game: &game,
+            dt: 0.1,
+            clock: 0.,
+            density: Density {
+                graphics: 1.,
+                country: 1.,
+                quiet: false,
+            },
+            edges: Candidates::Query(&mut || panic!("no new sampler")),
+            offscreen: &mut |_, _| true,
+            profile: Profile::NativeKnownActors,
+        };
+        for kind in [BatchKind::Initial, BatchKind::Refill] {
+            let candidate = traffic
+                .traffic
+                .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
+                .unwrap()
+                .unwrap();
+            assert!(
+                traffic
+                    .rail_start_allowed(&candidate, &GroundProbe::default())
+                    .unwrap()
+            );
+            traffic.batch = Some(Batch {
+                kind,
+                remaining: 1,
+                selection: None,
+            });
+            traffic.pending = Some(Pending {
+                candidate,
+                gate: None,
+            });
+            let before = traffic.ids.available();
+            traffic
+                .continue_batch(
+                    &graph,
+                    &Crossing,
+                    &mut frame,
+                    &mut || panic!("no paint draw"),
+                    &mut Readiness::Legacy(&mut |_| panic!("no body admission")),
+                    &mut Receipt::default(),
+                )
+                .unwrap();
+            assert!(traffic.pending.is_none() && traffic.batch.is_none());
+            assert_eq!(traffic.ids.available(), before);
+            assert!(traffic.agents().is_empty());
+        }
+    }
+
     #[test]
     #[cfg(not(target_arch="wasm32"))]
     fn street_share_waits_before_life_and_stays_fixed_between_rounds() {

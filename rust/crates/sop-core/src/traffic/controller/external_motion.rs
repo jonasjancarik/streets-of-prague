@@ -10,12 +10,18 @@ pub(super) struct HeavyReference {
 }
 pub(super) fn heavy_reference(car: &Car) -> Option<HeavyReference> {
     let c = car.four_wheel()?;
-    let wheelbase = match c.class {
+    axle_reference(c.class, c.axles)
+}
+pub(super) fn axle_reference(
+    class: FourWheelClass,
+    axles: crate::vehicle::Axles,
+) -> Option<HeavyReference> {
+    let wheelbase = match class {
         FourWheelClass::Bus | FourWheelClass::Minibus => 6.,
         FourWheelClass::Truck
         | FourWheelClass::Artic
         | FourWheelClass::Garbage
-        | FourWheelClass::Fire => c.axles.front - c.axles.rear,
+        | FourWheelClass::Fire => axles.front - axles.rear,
         _ => return None,
     };
     Some(HeavyReference {
