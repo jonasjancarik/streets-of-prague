@@ -346,6 +346,12 @@ Při ranní jízdě 24748 musela devítka zastavit 360 m před Jindřišskou. V 
 
 Za deště zůstal u Senovážného náměstí prázdný autobus vedle hořících aut. Při jízdě 29764 zbývaly k jeho boku místy jen centimetry. V opačném směru při jízdě 29708 se osobní auto při otáčení ve slepé ulici dostalo z vozovky až na koleje. Odpoledne už před příjezdem devítky došlo na Seifertově i u výjezdu z Erbenovy ke střetu auta s jinou tramvají. V obou případech zůstal řidič v autě.
 
+### Průjezdy po střetu a volba trasy
+
+- **Jindřišská.** Konec slepé ulice je přes šest metrů od trati, ale otáčecí oblouk při jízdě 29708 vedl až 77 cm od osy koleje. Při kontrole 25 481 směrových úseků poblíž pražských kolejí vyšlo 16 takových nebezpečných otoček. Běžný provoz s možností volby se jim vyhne už na poslední odbočce. Na zadané trase zůstává ulice dostupná.
+- **Seifertova.** Při přehrání situace z jízdy 20348 mohl řidič vycouvat do svého pruhu. Kontrola ověřuje oba pruhy, koleje, volnou dráhu celého vozu i okolní provoz. Na suchu i za mokra zůstalo při míjení auta a tramvaje nejméně 1,33 m mezi karoseriemi.
+- **Erbenova.** Při jízdě 29548 zůstalo obsazené auto po střetu na přejezdu bez aktivní simulace kol. Opakované zjištění téže překážky před stojící devítkou vrátí vůz do simulace kol. Samotné zjištění nedává povel k rozjezdu. Test s chodcem ve výjezdu průjezd odmítá. Při volném výjezdu na suchu i za mokra řidič přejel obě koleje bez dalšího poškození. Po zastavení bylo od karoserie k nejbližší **ose koleje** 1,72 m při požadovaných 1,70 m.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
