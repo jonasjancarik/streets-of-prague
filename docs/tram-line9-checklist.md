@@ -329,6 +329,23 @@ Na Lazarské ústí krátký obousměrný úsek do širší křižovatky. Hra od
 
 Po úpravě řízení nákladních aut a autobusů odjela tramvaj v 08:05 ze Spojovací a do Řep dorazila se zpožděním 40 s (sestavení `d49bfe59878f`, záznam 18360). Obsloužila všech 38 zastávek bez měřeného čekání v provozu, střetu, překročení rychlosti či hlášení dispečerovi. Na trase nastoupilo 61 cestujících, ve voze jich bylo nejvíc 24. Kontrola zachytila 553 chodců v půdorysu trati. Jediný delší souběh byl na cestě více než 6 m nad kolejemi u Hlavního nádraží.
 
+### Šest jízd na stejném sestavení po opravě spojů kolejnic
+
+Na sestavení `3b6b0b9ee083` se stejnou mapou, trasou a řízením nedojela žádná ze šesti jízd. U pěti jízd se tramvaj za 150 s neposunula ani o metr. Jízdu 18292 zastavil limit fyziky kvůli poražené značce hluboko pod povrchem. Ve všech šesti záznamech zůstaly počty vynechaných zastávek, incidentů hráče, překročení rychlosti i hlášení dispečerovi na nule.
+
+| Záznam | Odjezd | Zastávky | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Příjezd (s) | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 24748 | Spojovací 08:05 | 14/38 | 150,2 | 150,2 | Jindřišská | — | 12 |
+| 18292 | Řepy 22:30, déšť | 20/38 | 0,0 | 0,0 | — | — | 26 |
+| 29764 | Spojovací 22:30, déšť | 14/38 | 152,2 | 152,2 | Jindřišská | — | 6 |
+| 29708 | Řepy 08:05 | 23/38 | 309,8 | 157,6 | Jindřišská | — | 26 |
+| 20348 | Spojovací 16:30 | 12/38 | 150,0 | 150,0 | Viktoria Žižkov | — | 13 |
+| 29548 | Řepy 16:30 | 13/38 | 162,0 | 151,0 | Bertramka | — | 9 |
+
+Při ranní jízdě 24748 musela devítka zastavit 360 m před Jindřišskou. V Opletalově stál cyklista před kolejemi. Kvůli němu zabrzdil odbočující popelářský vůz, který ještě zadní částí zasahoval do trati. Do vozu narazila jiná tramvaj. Oba případy možné chůze podél kolejí při této jízdě byly na stejné cestě nad tratí u Hlavního nádraží.
+
+Za deště zůstal u Senovážného náměstí prázdný autobus vedle hořících aut. Při jízdě 29764 zbývaly k jeho boku místy jen centimetry. V opačném směru při jízdě 29708 se osobní auto při otáčení ve slepé ulici dostalo z vozovky až na koleje. Odpoledne už před příjezdem devítky došlo na Seifertově i u výjezdu z Erbenovy ke střetu auta s jinou tramvají. V obou případech zůstal řidič v autě.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
