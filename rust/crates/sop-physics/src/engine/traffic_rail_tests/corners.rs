@@ -274,6 +274,109 @@ fn actual_ostrovni_roaming_cars_leave_the_narrow_turn_to_assigned_traffic() {
 }
 
 #[test]
+fn actual_senovazne_offsets_keep_forward_motion_through_a_physics_handoff() {
+    // At a 2.25 m offset the connector changes tangent from 0.124 to
+    // -0.329 at frame 505. A one-frame backwards step used to start
+    // R2 at -54 m/s, reaching the parked row near x=-2281 in 0.62 s.
+    for kind in ["sedan", "estate", "classic"] {
+        for wet in [0., 1.] {
+            for hand in [504, 505, 506] {
+                senovazne_handoff(kind, wet, hand, 0.99);
+            }
+        }
+    }
+    // The branch to Opletalova also had a shorter backward step.
+    senovazne_handoff("sedan", 0., usize::MAX, 0.01);
+}
+
+fn senovazne_handoff(kind: &str, wet: f64, hand: usize, turn: f64) {
+    use sop_core::{traffic::SpawnKind, vehicle::RoadConditions};
+    let mut draws = [0.35, 0.73, turn].into_iter();
+    let mut d = spawn_with_neighbours(
+        TileId(60, 64),
+        &[TileId(59, 63), TileId(60, 63)],
+        "25655163>25655180>0",
+        SpawnKind::Explicit(kind.into()),
+        &mut || draws.next().unwrap_or(turn),
+        true,
+    );
+    let primary = d.world.clone();
+    let west = install_neighbour(&mut d.scene, TileId(59, 63));
+    let south = install_neighbour(&mut d.scene, TileId(60, 63));
+    let world = &RoadTiles([&primary, &west, &south]);
+    d._roads.record_shared_lanes(world);
+    let straight = turn > 0.5;
+    let out = d.traffic.agents()[0].route().legs()[2].edge().unwrap();
+    assert_eq!(
+        out.raw().id,
+        if straight {
+            "25655180>8346382207>0"
+        } else {
+            "25655180>1166042422>0"
+        }
+    );
+    let road = RoadConditions {
+        wet,
+        ..Default::default()
+    };
+    let mut shifted = false;
+    let mut previous = None::<[f64; 2]>;
+    let end = if straight { -2232. } else { -2244. };
+    for i in 0..=790 {
+        d.traffic.track_support(world).unwrap();
+        let a = &d.traffic.agents()[0];
+        let c = &a.vehicle().car;
+        let forward = c.vx * c.h.cos() + c.vy * c.h.sin();
+        assert_eq!(c.damage, 0.);
+        if let Some([x, y]) = previous.replace([c.x, c.y]) {
+            let (dx, dy) = (c.x - x, c.y - y);
+            assert!(
+                dx.hypot(dy) <= 10. * DT && dx * c.h.cos() + dy * c.h.sin() >= -1e-6,
+                "{kind} wet={wet} hand={hand} frame={i} step={dx},{dy}"
+            );
+            assert!(
+                forward >= 0. && c.speed() < 10.,
+                "{kind} wet={wet} hand={hand} frame={i} forward={forward} speed={}",
+                c.speed()
+            );
+        }
+        if i < hand && a.source_state().off > 2. {
+            shifted = true;
+        }
+        if c.x > end {
+            assert!(shifted);
+            if straight {
+                assert!(i > hand && c.external_motion.is_some());
+            }
+            return;
+        }
+        let physical = (i >= hand).then_some(d.actor);
+        if physical.is_some() {
+            let req = a.motion_intent();
+            step_driver_on(
+                &mut d.scene,
+                &mut d.traffic,
+                d.actor,
+                world,
+                &d.input,
+                req,
+                road,
+            );
+            drain(&mut d.scene);
+        }
+        update_beside_tram(
+            &mut d.traffic,
+            &d.graph,
+            physical,
+            world,
+            &mut || turn,
+            None,
+        );
+    }
+    panic!("{kind} wet={wet} hand={hand} failed to clear the connector");
+}
+
+#[test]
 fn actual_bolzanova_drivers_do_not_circle_on_the_opletalova_crossing() {
     use sop_core::{traffic::SpawnKind, vehicle::RoadConditions};
     for wet in [0., 1.] {

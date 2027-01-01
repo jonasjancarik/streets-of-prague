@@ -498,7 +498,7 @@ impl Traffic {
         r: &mut dyn FnMut() -> f64,
         can_advance: &mut impl FnMut(&Agent) -> bool,
     ) -> Result<&[TrafficEvent], NetworkError> {
-        self.update_guarded_with_external(g,dt,inputs,r,can_advance,&mut |_|false)
+        self.update_motion(g, dt, inputs, r, can_advance, None, None)
     }
     pub fn update_guarded_with_external(
         &mut self,
@@ -521,6 +521,23 @@ impl Traffic {
         r: &mut dyn FnMut() -> f64,
         can_advance: &mut impl FnMut(&Agent) -> bool,
         external: &mut impl FnMut(&Agent)->bool,
+        observe: Option<SpeedObserver<'_>>,
+    ) -> Result<&[TrafficEvent], NetworkError> {
+        self.update_motion(g, dt, inputs, r, can_advance, Some(external), observe)
+    }
+
+    // Only a host with an external mover can hand a route follower's
+    // computed velocity to physics on the next step. Preserve the
+    // original path projection for a standalone Source controller.
+    #[allow(clippy::too_many_arguments)]
+    fn update_motion(
+        &mut self,
+        g: &DriveGraph,
+        dt: f64,
+        inputs: &mut ControllerInputs<'_>,
+        r: &mut dyn FnMut() -> f64,
+        can_advance: &mut impl FnMut(&Agent) -> bool,
+        mut mover: Option<&mut dyn FnMut(&Agent) -> bool>,
         observe: Option<SpeedObserver<'_>>,
     ) -> Result<&[TrafficEvent], NetworkError> {
         if !dt.is_finite() || dt < 0. {
@@ -555,7 +572,7 @@ impl Traffic {
                 let allowed = can_advance(a);
                 a.controller.turns.begin(&a.route,a.vehicle.car.dimensions().length,allowed);
                 a.controller.crossing.begin(allowed);
-                let migrated=external(a);
+                let migrated = mover.as_mut().is_some_and(|owns| owns(a));
                 if migrated != a.vehicle.car.external_motion.is_some(){return Err(NetworkError::Invalid("traffic external mover ownership"));}
                 work.migrated.push(migrated);
                 if !allowed {
@@ -608,8 +625,7 @@ impl Traffic {
                         external: &external,
                         parked:inputs.parked_cars,
                     };
-                    let migrated=work.migrated[i];
-                    step(a, g, &others, &mut work, dt, inputs, r,migrated, observe)?;
+                    step(a, g, &others, &mut work, dt, inputs, r, mover.is_some(), observe)?;
                 }
                 Ok(())
             })();
@@ -932,9 +948,10 @@ fn step(
     dt: f64,
     inputs: &mut ControllerInputs<'_>,
     r: &mut dyn FnMut() -> f64,
-    migrated: bool,
+    handoff_enabled: bool,
     observe: Option<SpeedObserver<'_>>,
 ) -> Result<(), NetworkError> {
+    let migrated = work.migrated[other.at];
     // Police.rejoin runs after the chase solve, before Traffic.update.
     // Produce the next control just as for post-solve births. A translated
     // route pose here would invalidate the very body we must import.
@@ -1923,8 +1940,22 @@ fn step(
     a.off += v * dt;
     if (a.off-nominal).abs()<0.1{a.controller.turns.passing=false;}else if room && (lo>nominal || hi<nominal){a.controller.turns.passing=true;}
     if a.off != 0. {
-        x += p.ang.sin() * a.off;
-        y -= p.ang.cos() * a.off;
+        if !handoff_enabled {
+            x += p.ang.sin() * a.off;
+            y -= p.ang.cos() * a.off;
+        } else if !migrated && !birth_step {
+            // Moving a lateral offset with a single segment normal
+            // teleports the car at every change of tangent. R2 can
+            // inherit that displacement as a violent reverse velocity.
+            // Integrate the right normal over the next stretch of lane.
+            // Dividing the chord by the distance along the route keeps
+            // this continuous even on a hairpin. With span >= 2*|off|
+            // the turn alone costs at most half the forward progress.
+            let span = width.max(2. * a.off.abs());
+            let ahead = a.route.lookahead(span).p;
+            x += (ahead.y - p.y) * (a.off / span);
+            y -= (ahead.x - p.x) * (a.off / span);
+        }
         ang -= v.atan2(a.speed.max(1.5));
     }
     if migrated || birth_step {
