@@ -423,7 +423,7 @@ pub fn junction_stations(
     let trim = junction_trim(from, to, main);
     let (end, next) = junction_extent(from.path(), to.path(), trim, start);
     if from.raw().oneway == to.raw().oneway || from.raw().level != to.raw().level {
-        return (end, next);
+        return through_lane_shift(from, to, start, end, next).unwrap_or((end, next));
     }
     if to.raw().oneway {
         let a = from.path().at(end);
@@ -447,6 +447,45 @@ pub fn junction_stations(
         let split = divided_approach_end(from, to, trim);
         (split.filter(|&s| s >= start && s < end).unwrap_or(end), next)
     }
+}
+
+// When a divided road widens, its fitted through lane can move by
+// more than one and a half lanes. Let that move take up to three
+// seconds at road speed within the adjacent thirds of both links.
+fn through_lane_shift(
+    from: &DriveEdge, to: &DriveEdge, start: f64, end: f64, next: f64,
+) -> Option<(f64, f64)> {
+    let (a, b) = (from.raw(), to.raw());
+    let (incoming, outgoing) = (a.lanes?, b.lanes?);
+    if !a.oneway || !b.oneway || a.level != b.level || a.bridge != b.bridge || a.tunnel != b.tunnel
+        || incoming < 2. || outgoing <= incoming || b.width <= a.width
+    {
+        return None;
+    }
+    let p = from.path().at(end);
+    let q = to.path().at(next);
+    if turn_of(p.ang, q.ang).abs() >= 0.2 { return None; }
+    let (x, y) = (q.x - p.x, q.y - p.y);
+    let side = |h: f64| y * h.cos() - x * h.sin();
+    let (left, right) = (side(p.ang), side(q.ang));
+    let lane = b.width / outgoing;
+    if left * right <= 0. || left.abs().min(right.abs()) <= 1.5 * lane { return None; }
+
+    let reach = (1.5 * from.speed().min(to.speed())).min(24.);
+    let i = (from.path().length() - reach.min(from.path().length() / 3.))
+        .max(start + 0.25).min(end);
+    let j = reach.min(to.path().length() / 3.).max(next);
+    if i == end && j == next { return None; }
+    let a = from.path().at(i);
+    let b = to.path().at(j);
+    // A bend farther down either arm can defeat the longer merge.
+    // Accept a forward chord only when it reduces the sharper kink.
+    let deflection = |u: PathPoint, v: PathPoint| {
+        let chord = (v.y - u.y).atan2(v.x - u.x);
+        turn_of(u.ang, chord).abs().max(turn_of(chord, v.ang).abs())
+    };
+    (turn_of(a.ang, b.ang).abs() < 0.2 && deflection(a, b) < deflection(p, q).min(0.3))
+        .then_some((i, j))
 }
 
 pub(crate) fn wide_approach(edge: &DriveEdge) -> bool {

@@ -347,6 +347,98 @@ fn actual_bolzanova_drivers_do_not_circle_on_the_opletalova_crossing() {
     }
 }
 
+#[test]
+fn actual_plzenska_lane_change_keeps_the_rear_of_the_tram_clear() {
+    use sop_core::{traffic::SpawnKind, vehicle::RoadConditions};
+    // The westbound primary gains a third lane. The short connection
+    // between its fitted lane paths sent a van into the side of line 9
+    // near (-6052.38, 1246.48). Also exercise the other arm of the fork.
+    let track = (1209.57_f64 - 1283.58).atan2(-6226.94 + 5864.43);
+    let (sin, cos) = track.sin_cos();
+    for wet in [0., 1.] {
+        for kind in ["van", "sedan", "estate"] {
+            for (start, take, exit) in [
+                (0.084, -5998., 0.01),
+                (0.084, -6024., 0.01),
+                (0.084, -6037., 0.01),
+                (0.88, -6030., 0.01),
+                (0.084, -6030., 0.99),
+            ] {
+                let mut draw = [0.35, start, exit].into_iter();
+                let mut d = spawn_with_neighbours(
+                    TileId(45, 57),
+                    &[TileId(44, 57)],
+                    "331512879>359220356>0",
+                    SpawnKind::Explicit(kind.into()),
+                    &mut || draw.next().unwrap_or(exit),
+                    true,
+                );
+                let primary = d.world.clone();
+                let west = install_neighbour(&mut d.scene, TileId(44, 57));
+                let ground = &RoadTiles([&primary, &west]);
+                d._roads.record_shared_lanes(ground);
+                let next = d.traffic.agents()[0].route().legs()[2].edge().unwrap();
+                assert_eq!(
+                    next.raw().id,
+                    if exit < 0.5 {
+                        "359220356>31850569>0"
+                    } else {
+                        "359220356>4153791498>0"
+                    }
+                );
+                let mut cleared = false;
+                for i in 0..680 {
+                    d.traffic.track_support(ground).unwrap();
+                    let a = &d.traffic.agents()[0];
+                    let c = &a.vehicle().car;
+                    assert_eq!(c.damage, 0.);
+                    // Distance from the innermost corner, not the centre,
+                    // to the straight surveyed tram axis on this block.
+                    let side = (c.x + 5864.43) * sin - (c.y - 1283.58) * cos;
+                    let (s, f) = (c.h - track).sin_cos();
+                    let size = c.dimensions();
+                    let gap = side - 0.5 * (s.abs() * size.length + f.abs() * size.width);
+                    assert!(
+                        gap > 1.7,
+                        "{kind} wet {wet} start {start} handover {take} step {i} gap {gap}"
+                    );
+                    if c.x < -6080. {
+                        assert!(c.speed() > 5.);
+                        cleared = true;
+                        break;
+                    }
+                    let physical = (c.x <= take).then_some(d.actor);
+                    if physical.is_some() {
+                        let request = a.motion_intent();
+                        step_driver_on(
+                            &mut d.scene,
+                            &mut d.traffic,
+                            d.actor,
+                            ground,
+                            &d.input,
+                            request,
+                            RoadConditions {
+                                wet,
+                                ..Default::default()
+                            },
+                        );
+                        drain(&mut d.scene);
+                    }
+                    update_beside_tram(
+                        &mut d.traffic,
+                        &d.graph,
+                        physical,
+                        ground,
+                        &mut || exit,
+                        None,
+                    );
+                }
+                assert!(cleared, "{kind} handover {take} wet {wet}");
+            }
+        }
+    }
+}
+
 // A sedan at (-2551.3, 2807.5) was turning around in the side arm
 // of Jindřišská. The end of the road is over six metres from the
 // rails, but the loop went between the lamp and the trolley pole.
