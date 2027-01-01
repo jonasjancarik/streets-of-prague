@@ -392,6 +392,21 @@ Na Senovážném náměstí se při přechodu mezi dvěma úseky pruhu změnil s
 
 Po opravě se boční odstup mění plynule. V témže kroku jel sedan 5,33 m/s dopředu. Při převzetí v daném kroku, o krok dřív nebo o krok později projelo všech 18 kombinací bez poškození, s odstupem od zaparkované řady přes 26 m. Kratší poskok zmizel také při odbočení do Opletalovy.
 
+### Kdy je za odbočením volno
+
+Při odbočení přes koleje rozhoduje místo pro celou karoserii včetně zadního převisu. Na konci krátké spojovací křivky může ještě zbývat druhá kolej. U tramvaje v běžném provozu se sleduje skutečná trasa nejvýše po následující zastávku. Při 48 km/h výhled 45 m pokryl jen 3,4 s, nyní dosáhne na 120 m. U tramvaje řízené hráčem se počítá i s průjezdem kolem označníku.
+
+| Místo | Co se v místní zkoušce měnilo | Výsledek |
+| --- | --- | --- |
+| Basilejské náměstí | Načasování příjezdu tramvaje linky 7 při odbočování autobusu 133, povrch a okamžik převzetí fyzikou | Ve 195 pokusech včetně kontrolních jízd bez tramvaje vyjel autobus z křižovatky. Nejmenší odstup od tramvaje byl 89 cm. |
+| Hartigova a Na Hlídce | Dvě protisměrná odbočení vlevo, obsazená i volná trať, dvě možné trasy policejní hlídky | Ze 120 dvojic odjely vždy oba vozy. Po prvních 5 s strávily současně v klidu nejvýše 2,65 s celkem. |
+| Senovážné náměstí před Jindřišskou | Brzdění z jízdy 25832 i plynulý průjezd. Stejná situace s místním výběrem překážek a se všemi články tramvaje v dohledu | Ve 160 dvojicích a dalších 216 dvojicích po 50 ms se shodla doba průjezdu i nejmenší odstup. Odstup byl alespoň 76 cm. |
+| Plzeňská u Motola | Autobus 180 stojící na červené v poloze z jízdy 8616 i příjezd z větší vzdálenosti | Všech 104 pokusů skončilo průjezdem za poslední kolej. Nejmenší odstup byl 41 cm. |
+
+Odstupy se měří v půdorysu vůči každému ze tří článků 15T po 1/60 s. V těchto zkouškách má tramvaj předepsaný pohyb. Spolehlivost celé směny ověřují samostatné jízdy.
+
+Na mírném oblouku před Spojovací se brzdná dráha počítá podél pruhu. Kolmá vzdálenost rohu nárazníku od koleje by byla příliš krátká a autobus 109 by si předčasně vynutil přednost. Při odbočení kombíku do Učňovské strávil autobus 3,35 s pod rychlostí 0,3 m/s. Když začínal o 5 m dál, projel první bez zastavení. Všech 24 variant včetně mokré vozovky a devíti různých okamžiků převzetí fyzikou skončilo bez poškození. Nejmenší odstup mezi vozidly byl 9,85 m.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
