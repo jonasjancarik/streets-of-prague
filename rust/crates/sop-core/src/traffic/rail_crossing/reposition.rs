@@ -508,7 +508,7 @@ impl PullAside {
         let (shift, travel) = if rejoin {
             // Only reverse to the right of the car's own heading. The
             // rear wheels must already point into the return lane.
-            if !(0.3..=0.55).contains(&initial) || !(-0.5..=1.).contains(&side)
+            if initial <= 0. || initial > 0.55 || !(-0.5..=1.).contains(&side)
                 || model.class == crate::vehicle::FourWheelClass::Taxi
             {
                 return None;
@@ -535,6 +535,56 @@ impl PullAside {
         Some(Self { axis, rear, initial, shift, travel, rejoin })
     }
 
+    // Some streets have two separately surveyed lanes, each with a
+    // tram track. Check both lane centres along the whole reverse move,
+    // including the overhang, so that a nearby parallel road cannot
+    // stand in for the return lane.
+    fn paired_lanes(self, edge: &crate::network::DriveEdge) -> bool {
+        use crate::network::{level_on_lane, project};
+        let Some(twin) = edge.twin_edge() else {
+            return false;
+        };
+        let fits = |e: &crate::network::DriveEdge, side: f64, sign: f64| {
+            let raw = e.raw();
+            if raw.oneway
+                || raw.bridge
+                || raw.tunnel
+                || raw.lanes != Some(2.)
+                || !e.allows_ordinary(false)
+                || e.refs() == 0
+            {
+                return false;
+            }
+            let Some([right, left]) = raw.source_lane.as_ref().and_then(|l| l.kerbs) else {
+                return false;
+            };
+            let a = self.axis;
+            let path = e.path();
+            let [x, y] = a.at(0., side);
+            let start = project(path, x, y, 0., path.length()).s;
+            (-3..=self.travel.ceil() as i32 + 3).all(|i| {
+                let d = f64::from(i);
+                let s = start + sign * d;
+                if !(0. ..=path.length()).contains(&s) || level_on_lane(e, s).unwrap_or(0) != 0 {
+                    return false;
+                }
+                let p = path.at(s);
+                let [x, y] = a.at(d, side);
+                let error = (x - p.x).hypot(y - p.y);
+                let offset = e.relative_at(s);
+                let lane = e.middle() + offset;
+                let room = offset
+                    .min(e.stretch_at(s).width * 0.5 - offset)
+                    .min(right - lane)
+                    .min(left + lane);
+                error < 0.6
+                    && error + a.width + 0.15 < room
+                    && sign * (a.c * p.ang.cos() + a.s * p.ang.sin()) > 0.98
+            })
+        };
+        fits(edge, self.shift, -1.) && fits(&twin, self.shift - 3.3, 1.)
+    }
+
     /// Back onto the parallel track only on a surveyed street that
     /// allows driving along it. No turnout, crossing or parking strip.
     pub fn return_to_lane(
@@ -547,20 +597,40 @@ impl PullAside {
         let turn = Self::plan(car, track, true)?;
         let exit = turn.at(turn.travel);
         let a = turn.axis;
+        // Curvature is bounded by the second derivative of the lateral
+        // offset. For the cubic reverse path this derivative is linear,
+        // so its magnitude is largest at one of the endpoints.
+        let limit = 0.16_f64.min(car.four_wheel()?.physical_spec.radius.recip());
+        let steerable = [0., turn.travel].into_iter().all(|d| {
+            let (_, angle, curvature) = turn.path(d);
+            curvature.abs() <= limit * angle.cos().powi(3)
+        });
         let lane = graph.edges().iter().any(|e| {
             let raw = e.raw();
-            if e.refs() == 0 || raw.bridge || raw.tunnel || super::paired_kerb(raw).is_none() {
+            if e.refs() == 0 || raw.bridge || raw.tunnel {
+                return false;
+            }
+            let paired = super::paired_kerb(raw).is_some() && turn.initial >= 0.3;
+            if !paired && (raw.oneway || raw.lanes != Some(2.) || raw.source_lane.is_none()) {
                 return false;
             }
             let path = e.path();
             let p = project(path, exit.x, exit.y, 0., path.length());
+            if !paired {
+                return steerable && p.d <= 0.6 && turn.paired_lanes(e);
+            }
             let centre = path.at(p.s);
             let right = (exit.x - centre.x) * p.ang.sin() - (exit.y - centre.y) * p.ang.cos();
-            right > 0. && p.d <= 1.8 && p.s >= 2. * a.half && p.s + turn.travel + a.half <= path.length()
+            right > 0.
+                && p.d <= 1.8
+                && p.s >= 2. * a.half
+                && p.s + turn.travel + a.half <= path.length()
                 && level_on_lane(e, p.s).unwrap_or(0) == 0
                 && a.c * p.ang.cos() + a.s * p.ang.sin() < -0.98
         });
-        if !lane { return None; }
+        if !lane {
+            return None;
+        }
         for i in -3..=(turn.travel.ceil() as i32 + 3) {
             for side in [turn.shift, turn.shift - 3.3] {
                 let [x, y] = a.at(f64::from(i), side);

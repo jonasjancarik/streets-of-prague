@@ -363,7 +363,7 @@ fn actual_sedan_passes_the_opposing_tram_on_senovazne() {
 fn actual_angled_estate_backs_into_its_lane_beside_the_stopped_tram() {
     use sop_core::{
         driving::Car,
-        traffic::{MotionIntent, rail_crossing::reposition::PullAside},
+        traffic::rail_crossing::reposition::PullAside,
         vehicle::{FourWheelClass, profile},
     };
     let tram = [
@@ -376,9 +376,14 @@ fn actual_angled_estate_backs_into_its_lane_beside_the_stopped_tram() {
     let edge = "25655163>25655180>0";
     for wet in [0., 1.] {
         let mut driver = street_driver(TileId(60, 64), edge, "estate", 0.79);
-        let StreetDriver { scene, graph, traffic, world, actor, input, .. } = &mut driver;
+        let StreetDriver {
+            graph,
+            traffic,
+            world,
+            actor,
+            ..
+        } = &mut driver;
         let world = world.as_ref();
-        let road = sop_core::vehicle::RoadConditions { wet, ..Default::default() };
         let v = traffic.vehicle_mut(*actor).unwrap();
         v.support = Default::default();
         let c = &mut v.car;
@@ -387,51 +392,169 @@ fn actual_angled_estate_backs_into_its_lane_beside_the_stopped_tram() {
         let turn = PullAside::return_to_lane(c, track, graph, world).expect("paired street");
         let s = turn.swept();
         // The sedan following the refuse truck subsequently occupied the gap.
-        let sedan = Car::from_profile(profile(FourWheelClass::Sedan, None).unwrap(),
-            -2290.8, 2934.6, 0.35).unwrap();
+        let sedan = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(),
+            -2290.8,
+            2934.6,
+            0.35,
+        )
+        .unwrap();
         assert!(s.car(0., &sedan));
         assert!(s.incoming_gap(&sedan).is_none());
-        let mut following = Car::from_profile(profile(FourWheelClass::Sedan, None).unwrap(),
-            -2314., 2927., 0.35).unwrap();
+        let mut following = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(),
+            -2314.,
+            2927.,
+            0.35,
+        )
+        .unwrap();
         let stop = s.incoming_gap(&following).unwrap();
         assert!(stop > 6.);
         following.x += following.h.cos() * (stop - 0.8);
         following.y += following.h.sin() * (stop - 0.8);
         assert!(!s.car(0., &following));
         assert!(PullAside::return_to_lane(c, |d| track(d + 3.), graph, world).is_none());
-        let mut held = 0;
-        for frame in 0..1800 {
-            traffic.track_support(world).unwrap();
-            let c = &traffic.agents()[0].vehicle().car;
-            let intent = if frame >= 120 { turn.pedal(c, world) } else { None };
-            if intent.is_none() && frame >= 120 { held += 1; }
-            let request = intent.unwrap_or(MotionIntent {
-                speed: 0., heading: c.h, target: [c.x, c.y], braking: true,
-            });
-            assert!(request.speed <= 0.);
-            step_driver_on(scene, traffic, *actor, world, input, request, road);
-            drain(scene);
-            let car = &traffic.agents()[0].vehicle().car;
-            let along = (car.x - x) * h.cos() + (car.y - y) * h.sin();
-            assert!(along > 9.9 && car.speed() < 1.4 && car.w.abs() < 0.12);
-            if held >= 80 { break; }
-        }
-        let mut v = traffic.detach_after_body_contact(*actor).unwrap();
-        assert!(v.complete_source_contact_release());
-        v.publish_source_loose().unwrap();
-        let c = &v.car;
-        eprintln!("Senovazne estate wet {wet} stopped {:.3} {:.3} {:.3}", c.x,c.y,c.h);
-        assert!(held >= 80 && c.speed() < 0.08 && turn.arrived(c));
-        let before = (c.x, c.y, c.h, c.damage, c.external_motion.unwrap().sequence);
-        assert!(traffic.rejoin_shared_lane(graph, v, &mut || 0.5).is_ok());
-        let a = &traffic.agents()[0];
-        let c = &a.vehicle().car;
-        assert_eq!(a.vehicle().id(), *actor);
-        assert_eq!(a.route().head().raw().id, edge);
-        assert_eq!((c.x, c.y, c.h, c.damage, c.external_motion.unwrap().sequence), before);
-        drive_near_tram_on(driver, tram, 0.5, usize::MAX, road,
-            sop_core::traffic::Agent::motion_intent, |a| a.vehicle().car.x > -2253.);
+        reverse_and_pass(driver, tram, wet, turn, edge, -2253.);
     }
+}
+
+#[test]
+fn actual_seifertova_driver_backs_onto_the_opposite_track_and_resumes() {
+    use sop_core::{
+        driving::Car,
+        traffic::rail_crossing::reposition::PullAside,
+        vehicle::{FourWheelClass, profile},
+    };
+    // Tram 321 displaced the sedan between Lipanská and Viktoria Žižkov.
+    // These are the three sections of the waiting line 9, not the impact.
+    let tram = [
+        (-916.85937, 2720.91708, 2.949943266),
+        (-927.11804, 2722.90758, 2.949943266),
+        (-937.37672, 2724.89808, 2.949943266_f64),
+    ];
+    let (x, y, h) = tram[2];
+    let track = |s: f64| [x + (5.1 + s) * h.cos(), y + (5.1 + s) * h.sin()];
+    let edge = "29403192>29403191>0";
+    for wet in [0., 1.] {
+        let mut d = street_driver(TileId(65, 63), edge, "sedan", 0.46);
+        let StreetDriver {
+            graph,
+            traffic,
+            world,
+            actor,
+            ..
+        } = &mut d;
+        let world = world.as_ref();
+        let v = traffic.vehicle_mut(*actor).unwrap();
+        v.support = Default::default();
+        let c = &mut v.car;
+        (c.x, c.y, c.h, c.damage) = (-955.65239, 2728.18136, 0.09986328, 12.);
+        (c.vx, c.vy, c.w) = (0., 0., 0.);
+        let turn = PullAside::return_to_lane(c, track, graph, world).expect("two surveyed lanes");
+        assert!(turn.rejoining() && turn.swept().reversing());
+        let vehicle = Car::from_profile(
+            profile(FourWheelClass::Sedan, None).unwrap(),
+            -967.4,
+            2727.3,
+            -0.19,
+        )
+        .unwrap();
+        assert!(turn.swept().car(0., &vehicle));
+        assert!(PullAside::return_to_lane(c, |s| track(s + 10.), graph, world).is_none());
+        // The return requires two actual lanes. Neither a car facing
+        // away from its own lane, nor an empty graph can authorize it.
+        assert!(PullAside::return_to_lane(c, track, &DriveGraph::default(), world).is_none());
+        let h = c.h;
+        c.h = -0.3;
+        assert!(PullAside::return_to_lane(c, track, graph, world).is_none());
+        c.h = h;
+        reverse_and_pass(d, tram, wet, turn, edge, -910.);
+    }
+}
+
+fn reverse_and_pass(
+    mut driver: StreetDriver,
+    tram: [(f64, f64, f64); 3],
+    wet: f64,
+    turn: sop_core::traffic::rail_crossing::reposition::PullAside,
+    edge: &str,
+    clear_x: f64,
+) {
+    use sop_core::traffic::MotionIntent;
+    let StreetDriver {
+        scene,
+        graph,
+        traffic,
+        world,
+        actor,
+        input,
+        ..
+    } = &mut driver;
+    let world = world.as_ref();
+    let road = sop_core::vehicle::RoadConditions {
+        wet,
+        ..Default::default()
+    };
+    let (x, y, h) = tram[2];
+    let damage = traffic.agents()[0].vehicle().car.damage;
+    let mut held = 0;
+    for frame in 0..1800 {
+        traffic.track_support(world).unwrap();
+        let c = &traffic.agents()[0].vehicle().car;
+        let intent = if frame >= 120 {
+            turn.pedal(c, world)
+        } else {
+            None
+        };
+        if intent.is_none() && frame >= 120 {
+            held += 1;
+        }
+        let request = intent.unwrap_or(MotionIntent {
+            speed: 0.,
+            heading: c.h,
+            target: [c.x, c.y],
+            braking: true,
+        });
+        assert!(request.speed <= 0.);
+        step_driver_on(scene, traffic, *actor, world, input, request, road);
+        drain(scene);
+        let car = &traffic.agents()[0].vehicle().car;
+        let along = (car.x - x) * h.cos() + (car.y - y) * h.sin();
+        assert!(along > 9.9 && gap_to_section(car, tram[2]) > 0.25);
+        assert!(car.speed() < 1.4 && car.w.abs() < 0.12);
+        if held >= 80 {
+            break;
+        }
+    }
+    let mut v = traffic.detach_after_body_contact(*actor).unwrap();
+    assert!(v.complete_source_contact_release());
+    v.publish_source_loose().unwrap();
+    let c = &v.car;
+    eprintln!("{edge} wet={wet} stopped {:.3} {:.3} {:.3}", c.x, c.y, c.h);
+    assert!(held >= 80 && c.speed() < 0.08 && turn.arrived(c));
+    assert_eq!(c.damage, damage);
+    let before = (c.x, c.y, c.h, c.damage, c.external_motion.unwrap().sequence);
+    assert!(traffic.rejoin_shared_lane(graph, v, &mut || 0.5).is_ok());
+    let a = &traffic.agents()[0];
+    let c = &a.vehicle().car;
+    assert_eq!(a.vehicle().id(), *actor);
+    assert_eq!(a.route().head().raw().id, edge);
+    assert_eq!(
+        (c.x, c.y, c.h, c.damage, c.external_motion.unwrap().sequence),
+        before
+    );
+    drive_near_tram_on(
+        driver,
+        tram,
+        0.5,
+        usize::MAX,
+        road,
+        sop_core::traffic::Agent::motion_intent,
+        |a| {
+            assert_eq!(a.vehicle().car.damage, damage);
+            a.vehicle().car.x > clear_x
+        },
+    );
 }
 
 #[test]
