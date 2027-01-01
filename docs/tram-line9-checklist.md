@@ -352,6 +352,34 @@ Za deště zůstal u Senovážného náměstí prázdný autobus vedle hořící
 - **Seifertova.** Při přehrání situace z jízdy 20348 mohl řidič vycouvat do svého pruhu. Kontrola ověřuje oba pruhy, koleje, volnou dráhu celého vozu i okolní provoz. Na suchu i za mokra zůstalo při míjení auta a tramvaje nejméně 1,33 m mezi karoseriemi.
 - **Erbenova.** Při jízdě 29548 zůstalo obsazené auto po střetu na přejezdu bez aktivní simulace kol. Opakované zjištění téže překážky před stojící devítkou vrátí vůz do simulace kol. Samotné zjištění nedává povel k rozjezdu. Test s chodcem ve výjezdu průjezd odmítá. Při volném výjezdu na suchu i za mokra řidič přejel obě koleje bez dalšího poškození. Po zastavení bylo od karoserie k nejbližší **ose koleje** 1,72 m při požadovaných 1,70 m.
 
+### Kde může začít jízda auta u kolejí
+
+Před zařazením do provozu hra zkontroluje celou karoserii včetně převisu, vybranou odbočku a prostor pro zabrzdění. Na souběžné koleji navíc porovná polohu a očekávaný průjezd tramvaje ve stejné výšce. Pokud volba čekala na načtení mapy, kontrola se opakuje. Pravidlo nebrání pozdějšímu průjezdu přes koleje.
+
+Na mapě `1fc762a18d6a` bylo v okolí kolejí 16 749 vhodných úseků dlouhých aspoň 12 m. Pro hatchback jsem na každém zkusil pět poloh. Z 83 745 možností prošlo 79 113. Nezávislá kontrola na 15 řezech karoserie našla 2 688 zásahů do příčných kolejí, z nich neprošel žádný. Na souběžných kolejích bez přítomné tramvaje prošlo 2 669 z 3 138 poloh. U Galandovy na rozhraní dvou dílů mapy nevyhovovala ani jedna z deseti poloh v obou směrech. Ze starého záznamu střetu před odjezdem z Řep nelze určit, kde auto vzniklo.
+
+- **Opletalova.** Na oblouku dlouhém 1,90 m zůstával bod trasy pod zadní částí popelářského vozu až 16,6 m za autem. Po zohlednění převisu vůz přejel navazující úsek dlouhý 0,41 m při všech čtyřech okamžicích převzetí fyzikou na suchu i za mokra. Za křižovatkou byl rozdíl vždy menší než metr.
+- **Ostrovní.** Při volbě mezi výjezdy už řidič nemůže při odbočení z kolejí do úzké obousměrné ulice počítat s dalším pruhem. Volně jedoucí vůz při opakování 48 pokusů na mokru minul sloupek nejméně o 4,35 m. Původně jej srazil pokaždé. Samotné propadnutí značky při jízdě 18292 se nepodařilo zopakovat. Zkouška ověřuje volbu trasy, příčina propadnutí zůstává otevřená.
+
+### Šest jízd po kontrole vjezdu aut na trať
+
+Všech šest jízd proběhlo na stejném sestavení `9bc10751346b`, s řízením `f42c1f6e0b2c` a trasami `7a03cd482a0f`. Dojely obě noční jízdy. Podmínky splnila jen jízda 22132 z Řep. V opačném směru narazila před Kavalírkou dodávka do boku zadního článku devítky. Ve výsledku je jeden incident. Žádná jízda nevynechala zastávku, nepřekročila rychlost ani nepoužila pomoc dispečera.
+
+| Záznam | Odjezd | Zastávky | Čekání celkem (s) | Nejdelší (s) | Před zastávkou | Příjezd (s) | Nejvíc ve voze |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 16644 | Spojovací 08:05 | 14/38 | 150,2 | 150,2 | Jindřišská | — | 8 |
+| 22132 | Řepy 22:30, déšť | 38/38 | 0,0 | 0,0 | — | +3 | 26 |
+| 10848 | Spojovací 22:30, déšť | 38/38 | 0,0 | 0,0 | — | +59 | 16 |
+| 8616 | Řepy 08:05 | 15/38 | 150,8 | 150,8 | Arbesovo náměstí | — | 15 |
+| 25832 | Spojovací 16:30 | 14/38 | 255,2 | 150,6 | Jindřišská | — | 16 |
+| 18000 | Řepy 16:30 | 18/38 | 149,8 | 149,6 | Národní divadlo | — | 18 |
+
+Při jízdě 16644 zůstalo na trati auto po střetu na Senovážném náměstí. Při jízdě 8616 za Andělem stál na protější straně ulice po kontaktu s jinou tramvají popelářský vůz. Roh karoserie zasahoval do průjezdného profilu.
+
+Při jízdě 25832 čekala devítka 104,6 s už na přejezdu za Spojovací. Druhý ze dvou autobusů popojel za prvním na koleje, aniž měl místo za nimi. Před Jindřišskou pak zůstala proti odbočujícímu sedanu. Při jízdě 18000 zastavilo zkušební řízení před Národním divadlem kvůli SUV na komunikaci o 5,33 m níž. Čekání v tabulce zahrnuje i tuto chybu zkušebního řízení. Nezahrnuje vyčkávání na čas odjezdu.
+
+Ve 29 069 pozorováních pohybu chodců v pásu trati se jediný souběh delší než 2 m objevil u Hlavního nádraží. Chodec 1716 při jízdě 22132 šel po cestě 6,09 až 6,20 m nad kolejemi. Ve všech třech jízdách ze Spojovací byla kontrola až po obě zastávky Nákladové nádraží Žižkov bez nálezu.
+
 ### Obsazenost při odjezdu z konečné
 
 V pěti dřívějších jízdách se podařilo obsloužit všech 38 zastávek. Sestavení se lišila a některé jízdy měly incident. Pro počty cestujících se započítává i taková jízda, když záznam obsahuje každou výměnu včetně výstupu na konečné.
