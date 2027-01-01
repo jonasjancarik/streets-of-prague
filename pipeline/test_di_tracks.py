@@ -2,8 +2,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from shapely import LineString, STRtree
 
 from di_tracks import TO_JTSK, TO_WGS, align_tram_bends, key, match, moved
+from tram_curves import smooth, spans
 
 
 class MatchTest(unittest.TestCase):
@@ -47,6 +49,26 @@ class TramBendTest(unittest.TestCase):
             self.assertAlmostEqual(moves[2][0], -4405.257, places=3)
             self.assertAlmostEqual(moves[2][1], 1384.846, places=3)
             self.assertEqual(moves[3], (-4404.9000, 1382.1727))
+
+    def test_line_9_to_jindrisska_runs_forward_after_rounding(self):
+        # OSM way 477083005. The first six centimetres at the join used to
+        # run back towards Hlavní nádraží. Compare both consumers of the fit.
+        nodes = dict(enumerate([(-2381.6581, 2906.1594), (-2384.1777, 2905.2040),
+                                (-2393.0034, 2902.3493), (-2397.2838, 2900.9163)]))
+        moves = dict(enumerate([(-2382.0521, 2907.2866), (-2382.0156, 2907.3392),
+                                (-2393.3479, 2903.3354), (-2397.2359, 2901.3315)]))
+        align_tram_bends(nodes, [list(nodes)], moves)
+        points = [moves[n] for n in nodes]
+        survey = STRtree([])
+        route = [points[0]]
+        for mid, end in zip(spans(points, survey), points[1:]):
+            route.extend(mid)
+            route.append(end)
+        rails = smooth(LineString(points), survey)
+        self.assertEqual(list(rails.coords), route)
+        x = [round(p[0], 2) for p in route]
+        self.assertEqual(x[:2], [-2382.05, -2384.56])
+        self.assertTrue(all(b < a for a, b in zip(x, x[1:])))
 
     def test_short_final_segment_stays_forward(self):
         # A survey match 2 cm beyond the next point left a 176 degree reversal.

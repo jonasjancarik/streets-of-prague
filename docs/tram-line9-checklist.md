@@ -44,6 +44,12 @@ V kořeni tohoto worktree spustí `node scripts/rust-tram-play.mjs` nativní hru
 
 Příprava kolejí pro vykreslení prošla na všech 84 dílech trasy v obou místních mapách. Včetně výhybek vozovny Motol se na nativní mapě vešla do 7,03 MiB z povolených 8 MiB. Webové mapě chybějí podklady pro rozmístění značek u parkovišť, proto pro ni výsledek kontroly sloupků neplatí.
 
+Na dvou místech v Praze se sice shodovaly osy navazujících úseků, ale mezi konci jednotlivých kolejnic zůstávala mezera. Na Andělu měřila v prosincové mapě až 77 cm, na Pankráci 57 cm. Pokud se v bodě setkají právě dva konce a nejde o prudkou vratnou zatáčku, vykreslení nyní používá v místě spoje stejný příčný směr pro obě dvojice kolejnic.
+
+Při nové přípravě mapy kontroluje `di_tracks.py` také posun dráhy po přichycení k zaměřené ose. Z 57 146 různých poloh bodů v podkladu se změnilo 23, včetně spoje dvou úseků na Andělu. Výhybky zůstaly na původním místě. Po výpočtu křivek a zaokrouhlení na centimetry zmizely tři úseky nulové délky a pět úseků mířících zpět. Na Andělu se změna směru zmenšila z 64,39° na 0,02°. Touto konkrétní odbočkou jezdí linky 12, 15 a 20. Zkoušky služby devítky níže používaly původní data.
+
+Přímo na lince 9 směrem k Jindřišské vznikl v prosincovém podkladu na úseku `477083005` šest centimetrů dlouhý krok zpět. Po přichycení k ose se v uzlu `13063264536` náhle měnil směr o 144,22°. Po opravě se směr mění o 2,84° jako v původním zákresu. Kontrola přípravy tras před změnou a po ní se stejnými vstupy zachovala všech 37 variant linek a 2 551 zastavení v původním pořadí. Všech 120 průjezdů dotčenými úseky mělo shodné koncové body v trase i v podkladech kolejí. Délka obou směrů devítky včetně smyček se zkrátila o 10 cm.
+
 Před úpravou provozu se všechny tři zkušební jízdy s běžnou hustotou aut zastavily. Automatická kontrola ukončí jízdu, když se tramvaj za 150 sekund neposune ani o metr.
 
 | Zkušební jízda | Obslouženo | Poslední průjezd a místo zastavení |
@@ -320,6 +326,8 @@ V jízdě 27940 se mezi Spojovací a Nákladovým nádražím Žižkov u žádn�
 V jízdě 12068 stála auta před Ohradou kvůli poražené značce z rohu ulice Na Vápence. Jízdu 27164 ukončila chyba `actual medical car`. V testu se stejná chyba projevila při dohledávání vlastní vyhořelé sanitky. V jízdě 7936 blokoval průjezd autobus AE, který při odbočování z Opletalovy vyjel na chodník. Později se po pádu značky na Lazarské zastavila tři auta a cyklista. V jízdě 27972 zůstal při odbočení z Rečkovy na Hartigovu stát popelářský vůz u lampy.
 
 Na Lazarské ústí krátký obousměrný úsek do širší křižovatky. Hra odvozovala šířku pruhu ze šířky křižovatky, a vedla tak auta přes obrubník. Po opravě zůstávají středy obou pruhů od sloupku obytné zóny nejméně 2,39 m. Při odbočení cyklisty se navíc v místě přechodu asfaltu v dlažbu projevila 5 mm široká spára se schodem 12 cm. Po srovnání spáry cyklista projel všech 14 variant bez poškození. Na Rečkově popelářský vůz při všech 32 zkouškách projel kolem lampy a trakčního sloupu bez kontaktu. Zkoušky zahrnují jízdu za mokra, rozjezd po zastavení i různá místa přechodu na fyzikální simulaci vozidla.
+
+Po úpravě řízení nákladních aut a autobusů odjela tramvaj v 08:05 ze Spojovací a do Řep dorazila se zpožděním 40 s (sestavení `d49bfe59878f`, záznam 18360). Obsloužila všech 38 zastávek bez měřeného čekání v provozu, střetu, překročení rychlosti či hlášení dispečerovi. Na trase nastoupilo 61 cestujících, ve voze jich bylo nejvíc 24. Kontrola zachytila 553 chodců v půdorysu trati. Jediný delší souběh byl na cestě více než 6 m nad kolejemi u Hlavního nádraží.
 
 ### Obsazenost při odjezdu z konečné
 
