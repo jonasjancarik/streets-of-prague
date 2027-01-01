@@ -67,6 +67,9 @@ pub struct Crossing {
 }
 
 const MAX_SPAN: f64 = 24.;
+// The inside-corner check and the extra lookahead serve the same
+// turn. On shallow approaches keep measuring along the lane.
+const BEND_COS: f64 = 0.86;
 
 pub(super) fn far_side(
     at: &impl Fn(f64) -> Option<Lane>, world: &impl Ground, level: i32,
@@ -120,7 +123,7 @@ impl Crossing {
             let Some(p) = at(d) else { break };
             // The inside front of the vehicle can swing across a rail
             // before the route reaches it. Check up to one more body.
-            if first.is_none() && u * p.tangent[0] + v * p.tangent[1] < 0.86 {
+            if first.is_none() && u * p.tangent[0] + v * p.tangent[1] < BEND_COS {
                 look = normal + length;
             }
             if world.crossing_rail(p.at[0], p.at[1], level, p.tangent) {
@@ -222,7 +225,7 @@ impl Crossing {
     ) -> Option<f64> {
         let p = at(self.first + 0.5)?;
         let (s, c) = car.h.sin_cos();
-        if c * p.tangent[0] + s * p.tangent[1] > 0.96 { return None; }
+        if c * p.tangent[0] + s * p.tangent[1] >= BEND_COS { return None; }
         let [x, y] = p.at;
         let track = world.tram_track(x, y, level)?;
         let [u, v] = track.along;
@@ -302,7 +305,7 @@ impl Crossing {
     fn final_straight(self, at: &impl Fn(f64) -> Option<Lane>, shared: bool) -> Option<f64> {
         let [fx, fy] = at(self.exit)?.tangent;
         let [u, v] = at(0.)?.tangent;
-        if !shared && self.bend_limit >= Route::TIGHT_TURN && fx * u + fy * v >= 0.86 { return None; }
+        if !shared && self.bend_limit >= Route::TIGHT_TURN && fx * u + fy * v >= BEND_COS { return None; }
         let mut end = self.exit;
         while end - 1. >= self.first {
             let Some(p) = at(end - 1.) else { break };
