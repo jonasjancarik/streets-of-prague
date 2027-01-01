@@ -96,10 +96,12 @@ fn spawn_with_tile(
         .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
         .unwrap()
         .unwrap();
-    let SpawnOutcome::Spawned(actor) = traffic
-        .admit_vehicle(&graph, candidate, &mut |_| true, &mut random, Default::default())
-        .unwrap()
-    else {
+    let outcome = if candidate.kind() == "police" {
+        traffic.admit_police(&graph, candidate, &mut || true, &mut random)
+    } else {
+        traffic.admit_vehicle(&graph, candidate, &mut |_| true, &mut random, Default::default())
+    };
+    let SpawnOutcome::Spawned(actor) = outcome.unwrap() else {
         panic!("road constructor {:?}", sampler.kind())
     };
     traffic.track_support(world).unwrap();
@@ -229,6 +231,7 @@ fn actual_senovazne_approach_takes_its_track_before_rigid_contact() {
 }
 
 struct TestTram {
+    local_cells: bool,
     sections: [(f64, f64, f64); 3],
     circles: [sop_core::traffic::Obstacle; 21],
     course: Option<sop_core::traffic::rail_crossing::left_turn::Course>,
@@ -249,7 +252,7 @@ impl TestTram {
                 kind: ObstacleKind::Tram, car_key: None, piece_key: None,
             }
         });
-        Self { sections, circles, course: None }
+        Self { local_cells: false, sections, circles, course: None }
     }
 
     fn along(track: &sop_core::network::Polyline, front: f64, speed: f64, z: Option<f64>) -> Self {
@@ -1652,6 +1655,11 @@ impl<const N: usize> Ground for RoadTiles<'_, N> {
     fn level_height(&self, x: f64, y: f64, l: i32) -> f64 { self.at(x, y).level_height(x, y, l) }
     fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
         self.at(x, y).each_level(x, y, visit)
+    }
+    fn tram_track(&self, x: f64, y: f64, level: i32) -> Option<sop_core::play::TramTrack> {
+        sop_world::bounded::World::walking_track(x, y, level, |u, v| {
+            self.0.iter().copied().find(|w| Self::contains(w, u, v))
+        })
     }
     fn crossing_rail(&self, x: f64, y: f64, level: i32, along: [f64; 2]) -> bool {
         self.at(x, y).crossing_rail(x, y, level, along)
@@ -4229,10 +4237,21 @@ fn update_with_signals(
     signals: Option<(&sop_core::signals::Catalogue, f64)>, tram: Option<&TestTram>,
 ) {
     use sop_core::traffic::rail_crossing;
-    let mut near = |_, _, buffer: &mut ObstacleBuffer| {
+    let mut near = |p: [f64; 2], r: f64, buffer: &mut ObstacleBuffer| {
         for &o in cars { buffer.push(o)?; }
         if let Some(t) = tram {
             for (i, o) in t.circles.iter().enumerate() {
+                // The native short-range scan sees only 10 m cells touching
+                // the car's query. The crossing forecast still sees the fleet.
+                if t.local_cells {
+                    let inside = |v: f64, centre: f64| {
+                        let cell = |x: f64| (x / 10.).floor() as i32;
+                        (cell(centre - r)..=cell(centre + r)).contains(&cell(v))
+                    };
+                    if !inside(o.x, p[0]) || !inside(o.y, p[1]) {
+                        continue;
+                    }
+                }
                 let h = t.sections[i / 7].2;
                 buffer.push_rail(*o, [h.cos(), h.sin()])?;
             }
