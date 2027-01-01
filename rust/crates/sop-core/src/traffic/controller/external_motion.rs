@@ -41,6 +41,18 @@ impl Agent {
     /// this branch can change, then use ordinary steering and readback.
     pub fn requires_physical_turn(&self) -> bool {
         let Some(reference) = heavy_reference(&self.vehicle.car) else { return false };
+        // A stopped bus needs room to turn from rest. Hand it off
+        // before the nose enters the turn, while there is still room
+        // to steer across a wide exit at parking speed.
+        let car = &self.vehicle.car;
+        if self.bus.is_some() && self.kerb.is_none()
+            && car.four_wheel().is_some_and(|v| v.class == FourWheelClass::Bus)
+        {
+            let sight = reference.centre_offset + car.dimensions().length * 0.5 + 2.;
+            if sharp_left_exit(&self.route, sight).is_some_and(wide_bus_exit) {
+                return true;
+            }
+        }
         folded_reference(&self.route, reference, self.speed)
     }
 

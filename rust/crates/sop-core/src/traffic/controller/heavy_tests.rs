@@ -38,6 +38,60 @@ fn karmelitska_minibus_keeps_a_continuous_reference_across_the_whole_connector()
 }
 
 #[test]
+fn the_initial_heading_uses_the_same_axle_chord_as_the_centre() {
+    // At a bend the back of a long vehicle is on the approach and
+    // the front is already turning. A tangent at the rear alone
+    // leaves the nose more than a metre outside the intended path.
+    let mut graph = DriveGraph::default();
+    let pts = [[0., 0.], [20., 0.], [23., 3.], [23., 20.]];
+    let street = serde_json::from_value(serde_json::json!({
+        "id":"a>b>0","u":"a","v":"b","hw":"residential","oneway":true,
+        "width":3.5,"pts":pts,"sourceLane":{"path":pts,"middle":0.,"offset":0.,"speed":8.}
+    }))
+    .unwrap();
+    let _batch = graph.add_batch(vec![street]).unwrap();
+    let mut choice = RouteChoice {
+        random: &mut || 0.5,
+        pick: None,
+    };
+    let route = Route::new(
+        &graph,
+        graph.edges()[0].clone(),
+        19.,
+        &mut choice,
+        RouteOptions {
+            main: true,
+            lean: false,
+        },
+        SearchLimits::default(),
+    )
+    .unwrap();
+    let p = route.lookahead(0.).p;
+    for class in [
+        FourWheelClass::Garbage,
+        FourWheelClass::Bus,
+        FourWheelClass::Minibus,
+    ] {
+        let mut car = Car::from_profile(
+            crate::vehicle::profile(class, None).unwrap(),
+            p.x,
+            p.y,
+            p.ang,
+        )
+        .unwrap();
+        let reference = external_motion::heavy_reference(&car).unwrap();
+        let f = route.lookahead(reference.wheelbase).p;
+        let heading = (f.y - p.y).atan2(f.x - p.x);
+        assert!(turn_of(p.ang, heading) > 0.4);
+        initialise_heavy_centre(&mut car, &route);
+        assert!(turn_of(car.h, heading).abs() < 1e-8);
+        let x = car.x - car.h.cos() * reference.centre_offset;
+        let y = car.y - car.h.sin() * reference.centre_offset;
+        assert!((x - p.x).hypot(y - p.y) < 1e-8);
+    }
+}
+
+#[test]
 fn an_existing_fold_in_a_surveyed_lane_still_requires_the_early_handoff() {
     // A bend inside a lane never passes through the junction builder.
     // Preserve the last continuous tick even if the survey itself folds.

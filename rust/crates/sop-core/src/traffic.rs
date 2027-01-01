@@ -808,6 +808,21 @@ impl Traffic {
                 }
                 if last < 4. { continue; }
             }
+            // A rigid lorry cannot start its turn when its nose is already
+            // across the junction. At a forced sharp turn keep the whole
+            // body on the approach. Long vehicles use a rear route cursor,
+            // up to a quarter of the body length behind the centre.
+            if matches!(kind, "garbage" | "truck" | "artic")
+                && let [exit] = g.outgoing(&edge.raw().v)
+                && edge.twin() != Some(exit.serial())
+            {
+                let (end, start) = junction_stations(&edge, exit, false, 0.);
+                let angle = turn_of(edge.path().at(end).ang, exit.path().at(start).ang).abs();
+                if (1.1..2.6).contains(&angle) {
+                    last = last.min(end - spawn_length(kind)? * 0.75);
+                    if last < 4. { continue; }
+                }
+            }
             let station = 4. + sample(r)? * (last - 4.);
             (edge, station, kind, ordinary)
             };

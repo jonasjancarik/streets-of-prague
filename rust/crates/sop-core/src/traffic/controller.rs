@@ -9,14 +9,37 @@ pub(super) mod narrow;
 pub use external_motion::MotionIntent;
 
 // Fresh route-driven heavy vehicles are published before their first update.
-// Place their body at the same centre that update derives from the rear cursor.
+// Use the same axle chord for both centre and heading as the first update.
 pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
     if let Some(reference) = external_motion::heavy_reference(car) {
         let p = route.lookahead(0.).p;
-        let (x, y, _) = heavy_centre(route, p, reference);
+        let (x, y, angle) = heavy_centre(route, p, reference);
         car.x = x;
         car.y = y;
+        car.h = angle;
     }
+}
+
+// A turn can be preceded by a short approach and the straight connector
+// through the other carriageway. Measure distance through all of them
+// from the rear cursor, including any part of the current leg already used.
+fn sharp_left_exit(route: &Route, reach: f64) -> Option<&DriveEdge> {
+    let legs = route.legs();
+    let mut distance = legs[0].start() - route.station();
+    for (i, leg) in legs.iter().take(4).enumerate() {
+        if distance >= reach { break; }
+        if leg.turn().is_some_and(|t| (1.1..2.6).contains(&t))
+            && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
+        {
+            return legs.get(i + 1)?.edge().map(Arc::as_ref);
+        }
+        distance += leg.end() - leg.start();
+    }
+    None
+}
+
+fn wide_bus_exit(edge: &DriveEdge) -> bool {
+    edge.two_way() && edge.width() >= 12. && edge.raw().source_lane.is_some()
 }
 
 // A narrow exit does not have room for the bus to cut inside. Check
@@ -30,9 +53,9 @@ fn bus_left_preview(route: &Route, heading: f64, front: f64, speed: f64) -> Opti
         }
         let across = if edge.raw().oneway && edge.raw().lanes.unwrap_or(1.) >= 2. {
             0.
-        } else if edge.two_way() && ((edge.width() >= 12. && edge.raw().source_lane.is_some())
-            || (edge.width() >= 6. && edge.path().length() < front
-                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.9))
+        } else if wide_bus_exit(edge)
+            || (edge.two_way() && edge.width() >= 6. && edge.path().length() < front
+                && turn_of(heading, leg.path().at(leg.start()).ang) > 0.9)
         {
             // A short exit link can be shorter than the wheelbase.
             // Look past the lane offset before the nose reaches the
@@ -1886,6 +1909,14 @@ fn step(
             let front = preview + length * 0.5;
             if let Some(sight) = bus_left_preview(&a.route, p.ang, front, a.speed) {
                 sight
+            } else if wide_bus_exit(a.route.head()) && turn_of(c.h, p.ang) > 0.10
+                && a.route.station() - a.route.legs()[0].start() < length
+            {
+                // A rear projection on the exit does not mean the whole
+                // bus has straightened. Retain the longer sight line
+                // until the chassis catches up with the lane direction.
+                let lag = turn_of(c.h, p.ang);
+                preview + length * 0.75 * clamp((lag - 0.10) / 0.42, 0., 1.)
             } else if let Some(reference) = heavy_reference
                 && a.route.legs()[0].edge().is_some_and(|e| e.two_way() && e.width() <= 8.)
                 && turn_of(c.h, p.ang) > 0.16
@@ -1901,23 +1932,19 @@ fn step(
         } else {
             preview
         };
-        // On a sharp left a rigid collection truck can run its nose
-        // into the far kerb before the rear reference reaches the bend.
-        // Look one axle offset farther through that connector, without
-        // changing the reference used for queues or turn speed.
+        // On a sharp left the outside front corner of a collection
+        // truck reaches the turn well before its rear reference. Aim
+        // through the short approach even while crossing a prior link.
         let preview = if migrated && retreat == 0. && a.refuse.is_some() && a.kerb.is_none()
             && let Some(v) = c.four_wheel().filter(|v| v.class == FourWheelClass::Garbage)
             && let Some(reference) = heavy_reference
         {
-            let front = preview + reference.centre_offset + v.axles.front;
-            let head = &a.route.legs()[0];
-            if (head.edge().is_none() || head.end() - a.route.station() < front)
-                && a.route.legs().iter().take(2).any(|leg| {
-                    leg.turn().is_some_and(|turn| turn > 1.1)
-                        && turn_of(leg.path().at(leg.start()).ang, leg.path().at(leg.end()).ang) > 0.
-                })
+            let sight = preview + 2. * reference.centre_offset + v.axles.front;
+            if sharp_left_exit(&a.route, sight).is_some()
+                && (a.route.legs()[0].turn().is_some_and(|t| t > 1.1)
+                    || turn_of(p.ang, a.route.lookahead(sight).p.ang) > 0.08)
             {
-                front
+                sight
             } else {
                 preview
             }
