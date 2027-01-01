@@ -3,6 +3,7 @@
 //! polyline along its own tangent leaves a wedge on the outside rail.
 use super::{Meter, Result, ensure};
 type P = [f64; 2];
+const ALIGNMENT: f64 = 0.8;
 
 struct End {
     point: P,
@@ -57,6 +58,22 @@ impl Joints {
             }
         }
         ends.sort_unstable_by_key(|e| e.point.map(f64::to_bits));
+        // With exactly two ends the bisector can share the bend. Require
+        // each half to meet the usual angular limit. A switch, a crossing
+        // or two ends pointing back along the same road get no extra reach.
+        m.work(ends.len() as u64)?;
+        for group in ends.chunk_by_mut(|a, b| a.point == b.point) {
+            let [a, b] = group else { continue };
+            let dot = a.across[0] * b.across[0] + a.across[1] * b.across[1];
+            // Normals point out from the joint, so cos(bend) = -dot.
+            if dot <= -ALIGNMENT || -dot < 2. * ALIGNMENT * ALIGNMENT - 1. {
+                continue;
+            }
+            let (x, y) = (a.across[0] - b.across[0], a.across[1] - b.across[1]);
+            let len = x.hypot(y);
+            a.across = [x / len, y / len];
+            b.across = [-a.across[0], -a.across[1]];
+        }
         m.external_bytes += ends.capacity() * size_of::<End>();
         Ok(Self(ends))
     }
@@ -75,7 +92,7 @@ impl Joints {
             }
             m.work(1)?;
             let dot = e.across[0] * lateral[0] + e.across[1] * lateral[1];
-            if dot.abs() < 0.8 {
+            if dot.abs() < ALIGNMENT {
                 continue;
             }
             sum[0] += e.across[0] * dot.signum();

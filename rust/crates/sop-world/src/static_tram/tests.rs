@@ -228,6 +228,60 @@ fn rail_ends_share_an_axis_through_a_switch_and_material_change() {
 }
 
 #[test]
+fn two_ends_of_a_sharp_bend_keep_both_rails_connected() {
+    // At Anděl the only continuation of the approach from Nádražní
+    // starts at a 60° angle. Independent normals leave a 72 cm gap.
+    let mut m = Meter {
+        profile: crate::ground_work::Profile::Shared,
+        budget: Budget {
+            preparation_bytes: PREPARATION_BYTES,
+            retained_bytes: OUTPUT_BYTES,
+        },
+        stats: Stats::default(),
+        cancel: &|| false,
+        external_bytes: 0,
+    };
+    let p = [-4407.13, 1384.66];
+    // The finer survey splits the incoming leg just 63 cm before p.
+    for (a, b) in [
+        ([-4404.90, 1382.17], [-4405.78, 1388.73]),
+        ([-4406.69, 1384.21], [-4406.12, 1387.43]),
+    ] {
+        let tracks = [vec![a, p], vec![p, b]];
+        let joins = joints::Joints::new(&[], &tracks, &[], &[], &mut m).unwrap();
+        let lines = tracks.each_ref().map(Vec::as_slice);
+        let g = geometry::joined_ribbons(
+            &lines,
+            &[[-0.648, -0.792], [0.648, 0.792]],
+            true,
+            Some(&joins),
+            &mut m,
+        )
+        .unwrap();
+        assert_eq!(g.positions[2..4], g.positions[8..10]);
+        assert_eq!(g.positions[6..8], g.positions[12..14]);
+        let [x, _, z] = g.positions[2];
+        let [u, _, w] = g.positions[6];
+        assert!(((x - u).hypot(z - w) - 1.296).abs() < 1e-10);
+        for (i, band) in g.positions.chunks_exact(4).enumerate() {
+            let (start, end) = if i < 2 { (a, p) } else { (p, b) };
+            for j in 0..2 {
+                let [x, _, z] = band[j];
+                let [u, _, w] = band[j + 2];
+                assert!((u - x) * (end[0] - start[0]) - (w - z) * (end[1] - start[1]) > 0.);
+            }
+        }
+    }
+
+    // Perpendicular ends meeting at one coordinate do not form a bend.
+    let corner = [vec![[0., -3.], [0., 0.]], vec![[0., 0.], [4., 0.]]];
+    let joins = joints::Joints::new(&[], &corner, &[], &[], &mut m).unwrap();
+    for axis in [[1., 0.], [0., -1.]] {
+        assert_eq!(joins.at([0., 0.], axis, &mut m).unwrap().0, axis);
+    }
+}
+
+#[test]
 fn source_gauge_and_direction_keep_track_coordinate() {
     let cancel = || false;
     let mut m = Meter {
