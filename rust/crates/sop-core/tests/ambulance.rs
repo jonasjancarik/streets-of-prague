@@ -159,8 +159,10 @@ fn an_ambulance_burn_can_retain_only_its_own_seated_crew() {
         if !aboard {
             crew.release(&mut rig, [&pair[0], &pair[1]]).unwrap();
         }
+        let before = MedicalCar::from_car(rig.id(), &rig.car).unwrap();
         // A flag without the real fire transition never suffices.
         rig.car.burnt = Some(true);
+        assert!(MedicalCar::from_car(rig.id(), &rig.car).is_err());
         assert!(crew.board(&mut rig).is_err());
         rig.car.burnt = None;
         rig.car.damage = BURNING;
@@ -174,6 +176,16 @@ fn an_ambulance_burn_can_retain_only_its_own_seated_crew() {
         let owner = if own { rig.id() } else { pair[0].id() };
         let burn = blaze.take_burn(1, Key::City(owner), 42).unwrap();
         rig.car.burn_from_source(burn).unwrap();
+        // A wreck still has a position. Both the retirement snapshot
+        // and medics on foot can need it before the crew comes back.
+        let memo = MedicalCar::from_car(rig.id(), &rig.car);
+        assert_eq!(memo.is_ok(), own, "{memo:?}, aboard={aboard}, own={own}");
+        if let Ok(after) = memo {
+            assert_eq!(after.id, before.id);
+            assert_eq!(after.point, before.point);
+            assert_eq!(after.rear(), before.rear());
+            assert!(MedicalCar::from_car(pair[0].id(), &rig.car).is_err());
+        }
         for _ in 0..2 {
             assert_eq!(crew.board(&mut rig).is_ok(), aboard && own);
         }

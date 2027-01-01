@@ -98,8 +98,11 @@ pub struct MedicalCar {
     pub half_width: f64,
 }
 impl MedicalCar {
+    /// Position of a rig already in service. The crew may need the
+    /// location of their own wreck after a fire, even at retirement.
+    /// This grants no authority to adopt a vehicle or board it.
     pub fn from_car(id: CityActorId, car: &Car) -> Result<Self, NetworkError> {
-        if !crate::traffic::CityVehicle::supported_ambulance_body(car) {
+        if !crate::traffic::CityVehicle::retained_ambulance_body(id, car) {
             return Err(NetworkError::Invalid("actual medical car"));
         }
         Ok(Self {
