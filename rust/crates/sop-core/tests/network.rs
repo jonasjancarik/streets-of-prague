@@ -111,6 +111,64 @@ fn shoulder_of_a_parallel_ramp_does_not_move_the_lane_off_its_deck() {
 }
 
 #[test]
+fn lazarska_kerbs_do_not_follow_the_mouth_of_the_side_street() {
+    // At Magdalény Rettigové the fitted westbound lane ran through
+    // the living street sign. The measured street is narrower than
+    // the mapped eight metres, even though the fit gets wider.
+    let west: RawStreetEdge = serde_json::from_value(json!({
+        "id":"25656665>27024738>0", "u":"25656665", "v":"27024738",
+        "hw":"residential", "width":8, "kerb":[3.51,3.72],
+        "pts":[[-3236.70,2170.15],[-3250.58,2170.78]],
+        "sourceLane":{
+            "path":[[-3236.254,2172.282],[-3249.891,2175.762]],
+            "center":[[-3236.707,2170.005],[-3250.491,2172.746]],
+            "kerbs":[6.007,6.007],"rel":[2.322,3.075],
+            "middle":0.91137,"offset":3.23369,"width":9.289,"speed":9
+        }
+    }))
+    .unwrap();
+    let mut east = west.clone();
+    std::mem::swap(&mut east.u, &mut east.v);
+    east.id = "27024738>25656665>0".into();
+    east.pts.reverse();
+    east.kerb = Some([Some(3.44), Some(3.52)]);
+    let rev = east.source_lane.as_mut().unwrap();
+    rev.path = vec![[-3250.944, 2170.469], [-3237.160, 2167.727]];
+    rev.center.as_mut().unwrap().reverse();
+    rev.rel = None;
+    rev.middle = -0.91137;
+    rev.offset = 1.41095;
+    for pair in [[west.clone(), east.clone()], [east, west.clone()]] {
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(Vec::from(pair)).unwrap();
+        let edges = graph.edges();
+        for edge in edges {
+            let path = edge.path();
+            let gap = project(path, -3246.62476, 2175.06016, 0., path.length()).d;
+            assert!(gap > 2., "gap to post {gap}");
+        }
+        assert_eq!(edges[0].middle(), -edges[1].middle());
+        assert!(edges[0].lane_offset() + edges[1].lane_offset() > 3.5);
+    }
+    let preserve = |change: fn(&mut RawStreetEdge)| {
+        let mut e = west.clone();
+        change(&mut e);
+        let mut graph = DriveGraph::default();
+        let _batch = graph.add_batch(vec![e.clone()]).unwrap();
+        assert_eq!(graph.edges()[0].path().pts(), e.source_lane.unwrap().path);
+    };
+    preserve(|e| e.kerb = Some([Some(5.), Some(4.)]));
+    preserve(|e| e.kerb = Some([Some(1.5), Some(3.5)]));
+    preserve(|e| e.source_lane.as_mut().unwrap().center = Some(e.pts.clone()));
+    preserve(|e| e.source_lane.as_mut().unwrap().center.as_mut().unwrap()[0][1] += 2.);
+    preserve(|e| e.source_lane.as_mut().unwrap().speed = 6.);
+    preserve(|e| e.lanes = Some(3.));
+    preserve(|e| e.bridge = true);
+    preserve(|e| e.oneway = true);
+    preserve(|e| e.pts[0][0] += 10.);
+}
+
+#[test]
 fn olsanske_namesti_two_way_bus_path_avoids_the_crossing_island() {
     let street: RawStreetEdge = serde_json::from_value(json!({
         "id":"29527227>29403188>0", "u":"29527227", "v":"29403188", "hw":"tertiary",

@@ -84,6 +84,43 @@ impl SurveyLane {
     }
 }
 
+// When a side street widens just one junction mouth, a short
+// survey can send one lane over the kerb and the other towards the
+// middle. Check the two lane centres together in both directions.
+// A uniform shift or a street wide enough for the fit is legitimate.
+fn flared_junction(e: &RawStreetEdge, lane: &SurveyLane) -> bool {
+    let ([a, b], Some([Some(right), Some(left)]), Some([p, q]), Some(width)) =
+        (e.pts.as_slice(), e.kerb, lane.center.as_deref(), lane.width)
+    else {
+        return false;
+    };
+    if e.oneway
+        || e.lanes.is_some_and(|n| n > 2.)
+        || lane.kerbs.is_none()
+        || width <= e.width
+        || right + left >= e.width
+        || right + left < 4.6
+    {
+        return false;
+    }
+    // Both kerbs still allow the ordinary two-way offset plus the
+    // metre of clearance used by offset_with_middle.
+    let kerb = (e.width * 0.25 + 1.)..=e.width * 0.5;
+    if !kerb.contains(&right) || !kerb.contains(&left) {
+        return false;
+    }
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx.hypot(dy);
+    if length <= 1e-6 || length >= SurveyLane::MIN_LENGTH {
+        return false;
+    }
+    let outside = |c: &Point| {
+        let middle = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / length;
+        middle + width * 0.25 > right || middle - width * 0.25 < -left
+    };
+    outside(p) != outside(q)
+}
+
 /// At some short junction links the survey has no fitted kerbs and
 /// borrows a centre from a different arm of the junction. At Olšanské
 /// náměstí this shifted both directions by 4.9 m, aiming buses at the
@@ -108,8 +145,9 @@ pub(super) fn check_junction_middle(e: &mut RawStreetEdge) {
             let [u, v] = lane.path[0];
             (u - x) * dy - (v - y) * dx < -e.width * distance(dx, dy)
         };
-    if !(unmeasured || merged)
-        || lane.rel.is_some()
+    let flare = flared_junction(e, lane);
+    if !(unmeasured || merged || flare)
+        || lane.rel.is_some() && !flare
         || lane.stretches.is_some()
         || lane.levels.is_some()
         || e.bridge
