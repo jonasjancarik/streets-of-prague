@@ -364,6 +364,63 @@ fn grouped_crossing_and_one_way_signs_keep_the_verge_clearance() -> anyhow::Resu
 
 #[test]
 #[ignore = "uses the installed native Praha bank"]
+fn lazarska_drive_lanes_stay_inside_the_kerb_by_the_living_street_sign() -> anyhow::Result<()> {
+    use sop_core::network::{DriveGraph, RawStreetEdge};
+    let city = City::open()?;
+    let tile = city.tile(TileId(56, 60))?;
+    let worker = tile.world.traffic_signs.get().unwrap().worker();
+    let origin = f64::from(-3247.4_f32) * 1e5 + f64::from(2174.6_f32);
+    let (part, plate) = worker
+        .traffic
+        .as_ref()
+        .unwrap()
+        .posts
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.from.contains(&origin))
+        .expect("Magdalény Rettigové");
+    assert!(!plate.wall && plate.signs.contains(&34));
+    let pole = worker
+        .posts
+        .iter()
+        .find(|p| p.mesh == 0 && p.part == part as i32)
+        .unwrap();
+    // Position used by the tyre-physics regression.
+    assert!((pole.x + 3246.62476).hypot(pole.y - 2175.06016) < 0.02);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&ready(city.files.read("tiles/56_60.json")).unwrap())?;
+    let mut graph = DriveGraph::default();
+    let _roads = graph
+        .add_batch(serde_json::from_value::<Vec<RawStreetEdge>>(
+            raw["drive"].clone(),
+        )?)
+        .unwrap();
+    for id in ["25656665>27024738>0", "27024738>25656665>0"] {
+        let path = graph
+            .edges()
+            .iter()
+            .find(|r| r.raw().id == id)
+            .unwrap()
+            .path();
+        assert!(project(path, pole.x, pole.y, 0., path.length()).d > 2.5);
+        let steps = (path.length() * 4.).ceil() as usize;
+        for i in 0..=steps {
+            let at = path.at(i as f64 * path.length() / steps as f64);
+            let (s, c) = at.ang.sin_cos();
+            for side in [-1.3, 0., 1.3] {
+                assert_eq!(
+                    tile.world.road_at(at.x + s * side, at.y - c * side),
+                    Some(true),
+                    "{id} {i}/{steps} {side}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the installed native Praha bank"]
 fn olsanska_crossing_sign_stays_clear_of_both_roads() -> anyhow::Result<()> {
     let city = City::open()?;
     let (path, _, end) = city.line9()?;
