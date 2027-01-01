@@ -92,6 +92,40 @@ test('Slánská taxi queue on the bridge clears the nose only with vertical clea
   assert(!straight(0,4,[taxi],0,0,48000,[],true,cab).emergency);
 });
 
+test('Most Legií allows the tram above an upright SUV only with both measured heights',()=>{
+  // The actual 85/21 encounter on the approach to Národní divadlo in local rail axes.
+  const cab={matrix:[[],[],[],[0,13.16093,0,1]],primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}}};
+  const transform={origin:[3.848,.301,7.83437],axes:[[0,1,0],[-1,0,0],[0,0,1]]};
+  const suv={...car,id:{slot:21,generation:33},class:'suv',x:3.848,y:.301,h:1.70484,
+    vx:0,vy:0,level:-1,height:7.83416,loose:false,braking:true,transform};
+  const sight=patch=>straight(0,0,[{...suv,...patch}],.007,0,48000,[],true,cab);
+  const bridge=sight({});
+  assert.equal(bridge.limit,Infinity);
+  assert.equal(bridge.otherDeck[0].id,21);
+  for(const patch of [{height:10},{level:0},{loose:true},{class:'truck'},{class:'unknown'},
+    {transform:null},{transform:{origin:transform.origin}},
+    {transform:{...transform,origin:[3.848,.301,11]}},
+    {transform:{...transform,origin:[5,.301,7.83]}},
+    {transform:{...transform,axes:[[0,0,1],[0,1,0],[-1,0,0]]}}]){
+    assert.equal(sight(patch).limit,0);
+  }
+  assert.equal(sight({x:18,transform:{...transform,origin:[18,.301,7.83]}}).otherDeck.length,0);
+});
+
+test('a queue below the bridge still has to clear the grade envelope as the cab approaches',()=>{
+  const cab={matrix:[[],[],[],[0,13.16,0,1]],primitive:{Box:{half:[5.1,1.57,1.25],offset:[0,1.85,0]}}};
+  const scan=lookout([[0,0],[90,0]]);
+  const road=(x,sign,level)=>({...car,id:{slot:x,generation:4},class:'suv',level,height:7.83,loose:false,
+    x,y:.3,h:sign*Math.PI/2,vx:0,vy:0,braking:true,transform:{origin:[x,.3,7.83],axes:[[0,sign,0],[-sign,0,0],[0,0,1]]}});
+  const read=(level,front=0)=>scan(front,0,[road(14,1,level),road(22,-1,level)],0,0,46000,[],true,cab,{clock:10});
+  const unknown=read(null),below=read(-1);
+  assert(unknown.box);
+  assert.equal(below.box,null);
+  assert(below.cars.some(c=>c.id===14 && c.conflicting));
+  assert.equal(below.otherDeck.length,0);
+  assert.equal(read(-1,10).otherDeck[0].id,14);
+});
+
 test('riders occupy the rails even when the four-wheel pose list is empty',()=>{
   for(const kind of ['bike','moto']){
     const rider={id:{slot:38,generation:5},kind,x:30,y:.49,h:-Math.PI/2,vx:0,vy:-4.7};

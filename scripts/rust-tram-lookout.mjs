@@ -153,6 +153,19 @@ export function railLookout(pts){
   };
 }
 
+// Classes from vehicle_profiles.rs with height at most 2.30 m and
+// half-diagonal under 3.13 m. An upright car can gain another 10 cm
+// from roll and pitch. Keep the 4.3 m bound for other road users.
+const lightRoad=new Set(['hatch','sedan','suv','van','coupe','estate','mini',
+  'mpv','smallvan','classic','taxi','pickup','police']);
+function roadRoof(vehicle){
+  if(!(vehicle.level<0 && vehicle.loose===false && lightRoad.has(vehicle.class)))return 4.3;
+  const {axes,origin}=vehicle.transform??{};
+  if(!(axes?.[2]?.[2]>.9995 && axes[2][2]<=1.00001 &&
+    Math.hypot(origin?.[0]-vehicle.x,origin?.[1]-vehicle.y)<.02))return 4.3;
+  return 2.45;
+}
+
 // The crossing at Slánská is under a road. Bound the height interval
 // from the actual leading section, including the distance from its
 // centre to the cab, one physics tick of lag, the 14% survey threshold
@@ -166,7 +179,7 @@ function clearDeck(vehicle,lead,ahead,speed){
      !Number.isFinite(box?.half?.[0]) || !Number.isFinite(box.half[1]) || !Number.isFinite(box.offset?.[1]))return false;
   const margin=.45+.14*(ahead+box.half[0]+Math.abs(speed)/60);
   const roof=box.offset[1]+box.half[1];
-  return Math.min(road,pose)-rail>roof+margin || rail-Math.max(road,pose)>4.3+margin;
+  return Math.min(road,pose)-rail>roof+margin || rail-Math.max(road,pose)>roadRoof(vehicle)+margin;
 }
 
 // Don't put the middle section across the entry when the exit of a
@@ -426,11 +439,12 @@ export function lookout(pts,clearance=null){
           roomByLorry(c,p,left,front+ahead,segments,lead)));
       if(walking)limit=Math.min(limit,.75);
       const conflicting=sweep || (close && !walking);
-      // A queue high above the cab cannot trap us at the advance
+      // A queue on a separate deck cannot trap us at the advance
       // reservation line. Keep each vehicle in all braking and speed
       // checks until clearDeck proves clearance at its actual distance.
       if(junction && conflicting && Math.abs(parallel)<.8 &&
-        !(c.level>0 && c.height>lead?.matrix?.[3]?.[1] && clearDeck(c,lead,0,speed))){
+        !(((c.level>0 && c.height>lead?.matrix?.[3]?.[1]) ||
+          (c.level<0 && c.height<lead?.matrix?.[3]?.[1])) && clearDeck(c,lead,0,speed))){
         crossing.push({ahead,side:Math.sign(Math.sin(c.h)*p.fx-Math.cos(c.h)*p.fy)});
       }
       // Approach a braking car on the opposite track at a speed that
