@@ -6130,8 +6130,15 @@ impl App {
                             point=?hit.contact.point, speed=hit.contact.hit, "road contact release");
                     }
                     for hit in motion.tram_events().iter().filter(|h| h.detached.is_some()) {
+                        // Closing speed alone cannot tell a car driving into
+                        // a stopped train from a late brake by the tram driver.
+                        let train = self.tram_service.owner.as_ref()
+                            .and_then(|owner| owner.service.actor(hit.tram.id()));
                         tracing::debug!(target:"sop_native::tram_lookout", contact_sequence,
                             clock=self.progress.clock.t, tram=?hit.tram.id(), car=?hit.car, pose=?pose(hit.car),
+                            tram_speed=train.map(|v| v.speed), tram_station=train.map(|v| v.station),
+                            tram_blocker=?train.and_then(|v| v.blocker), tram_held=train.map(|v| v.held),
+                            lead_section=?train.map(|v| [v.parts[2].x, v.parts[2].y, v.parts[2].angle]),
                             point=?hit.contact.point, speed=hit.contact.hit, shove=hit.rigid_shove,
                             "tram contact release");
                     }
