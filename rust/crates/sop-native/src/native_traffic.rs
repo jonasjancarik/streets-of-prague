@@ -579,6 +579,9 @@ struct Circle {
     // Immutable parked snapshots stamp this before sorting. Live circles
     // have no row and are visited through their ordinary body handle.
     parked_row: u32,
+    // Preserve heading with the frozen pose. The live owner can already
+    // have turned, changed controller or left this parking bank.
+    car_axis: [f32; 2],
     value: Obstacle,
     body: Option<BodyKey>,
 }
@@ -601,13 +604,14 @@ impl Snapshot {
         }
     }
     fn push(&mut self, value: Obstacle) -> Result<(), NetworkError> {
-        self.push_body(value, None, false)
+        self.push_body(value, None, false, [0.; 2])
     }
     fn push_body(
         &mut self,
         value: Obstacle,
         body: Option<BodyKey>,
         resting: bool,
+        car_axis: [f32; 2],
     ) -> Result<(), NetworkError> {
         if self.circles.len() >= self.cap {
             return Err(NetworkError::Limit("native traffic circles"));
@@ -633,6 +637,7 @@ impl Snapshot {
             cell: CellKey::new(resting, cell),
             order: u32::try_from(self.circles.len()).map_err(|_| NetworkError::Limit("native traffic circle order"))?,
             parked_row: u32::MAX,
+            car_axis,
             value,
             body,
         });
@@ -709,6 +714,7 @@ impl Snapshot {
                 },
                 Some(key),
                 resting,
+                [cs as f32, sn as f32],
             )?;
         }
         Ok(())
@@ -1607,10 +1613,25 @@ impl NativeTraffic {
     /// Retained pre-controller membership/order, source moving hash then resting
     /// hash. IDs actually retired by this NativeKnownActors step are excluded;
     /// a same-lease shunt is not a retirement and remains queryable.
-    pub fn frozen_obstacles(&self,p:[f64;2],radius:f64,visit:&mut dyn FnMut(Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{
-        self.snapshot.visit_combined(&self.parking_frozen,p,radius,&mut|c|{
-            if matches!(c.body,Some(BodyKey::City(id)) if self.retired_mask.contains(&id)){return Ok(())}
-            visit(c.value)
+    pub fn frozen_obstacles(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut dyn FnMut(Obstacle) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.frozen_oriented_obstacles(p, radius, &mut |o, _| visit(o))
+    }
+    pub(crate) fn frozen_oriented_obstacles(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut dyn FnMut(Obstacle, [f64; 2]) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.snapshot.visit_combined(&self.parking_frozen, p, radius, &mut |c| {
+            if matches!(c.body, Some(BodyKey::City(id)) if self.retired_mask.contains(&id)) {
+                return Ok(());
+            }
+            visit(c.value, c.car_axis.map(f64::from))
         })
     }
     pub fn frozen_cars_near(

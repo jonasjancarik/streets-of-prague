@@ -46,7 +46,15 @@ mod tests {
         let host=Game::default();let seen=|_|true;
         {
             let scene=Environment{host:&host,traffic:&traffic,motion:&motion,seen:&seen};
-            let mut visits=0;scene.near(point,8.,&mut|o|{assert_eq!(o.car_key,Some(key));visits+=1;Ok(())}).unwrap();assert!(visits>0);
+            let mut visits = 0;
+            scene.near(point, 8., &mut |o, axis| {
+                assert_eq!(o.car_key, Some(key));
+                assert!((axis[0] - 0.3_f64.cos()).abs() < 1e-7);
+                assert!((axis[1] - 0.3_f64.sin()).abs() < 1e-7);
+                visits += 1;
+                Ok(())
+            }).unwrap();
+            assert!(visits > 0);
             let car=scene.car(key).unwrap();assert_eq!(car.point,point);assert!(!car.player);assert_eq!(car.mode,CarMode::Other);assert!(car.for_tram.is_none());
             assert!(scene.car(CarKey(1)).is_err(),"unowned identity still refuses");
         }
@@ -66,9 +74,9 @@ impl<H: HostBodies> Scene for Environment<'_, H> {
         &self,
         p: [f64; 2],
         r: f64,
-        visit: &mut dyn FnMut(Obstacle) -> Result<(), NetworkError>,
+        visit: &mut dyn FnMut(Obstacle, [f64; 2]) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
-        self.traffic.frozen_obstacles(p, r, visit)
+        self.traffic.frozen_oriented_obstacles(p, r, visit)
     }
     fn car(&self, key: CarKey) -> Result<CarInfo, NetworkError> {
         let mut found = None;

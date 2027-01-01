@@ -12,7 +12,7 @@ impl sop_core::play::Ground for Flat{
 pub(super) struct Empty;
 impl Scene for Empty{
     fn seen(&self,_:[f64;2])->bool{true}
-    fn near(&self,_:[f64;2],_:f64,_:&mut dyn FnMut(sop_core::traffic::Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{Ok(())}
+    fn near(&self,_:[f64;2],_:f64,_:&mut dyn FnMut(sop_core::traffic::Obstacle,[f64;2])->Result<(),NetworkError>)->Result<(),NetworkError>{Ok(())}
     fn car(&self,_:sop_core::traffic::CarKey)->Result<sop_core::trams::CarInfo,NetworkError>{Err(NetworkError::Invalid("analytic scene has no cars"))}
 }
 #[test]

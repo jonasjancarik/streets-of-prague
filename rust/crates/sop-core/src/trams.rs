@@ -7,6 +7,7 @@ use crate::{
 };
 pub mod board;
 mod crossing;
+mod road;
 mod person;
 pub use person::person_hit;
 pub mod line9;
@@ -317,11 +318,13 @@ pub struct CarInfo {
 }
 pub trait Scene {
     fn seen(&self, p: Point) -> bool;
+    /// Visit obstacles in frozen order. The second argument is the car's
+    /// forward unit vector in the same snapshot, or zero for a round probe.
     fn near(
         &self,
         p: Point,
         r: f64,
-        visit: &mut dyn FnMut(Obstacle) -> Result<(), NetworkError>,
+        visit: &mut dyn FnMut(Obstacle, Point) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError>;
     fn car(&self, key: CarKey) -> Result<CarInfo, NetworkError>;
 }
@@ -1222,36 +1225,6 @@ struct RailStep<'a> {
     crossing: Option<&'a crossing::Crossing>,
     spatial: &'a spatial::Pool,
 }
-// Road vehicles have continuous extents between the 3.5 m look-ahead
-// stations. A compact car angled across the track can sit between two
-// probes with its bumper inside the swept body at both low and high speed.
-fn road_in_gap(a: Point, b: Point, centre: Point, radius: f64) -> Option<f64> {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let (x, y) = (centre[0] - a[0], centre[1] - a[1]);
-    let length2 = dx * dx + dy * dy;
-    let dot = dx * x + dy * y;
-    if dot <= 0. || dot >= length2 {
-        return None;
-    }
-    let cross = dx * y - dy * x;
-    (cross * cross < radius * radius * length2).then(|| dot / length2)
-}
-
-#[test]
-fn road_clearance_between_probes_does_not_expand_into_the_parallel_lane() {
-    let a = [1.0_f64, 0.];
-    let b = [4.5, 0.];
-    let p = [2.75, 1.98];
-    let radius = 1.3 + 0.88;
-    assert!((p[0] - a[0]).hypot(p[1] - a[1]) > radius);
-    assert!((p[0] - b[0]).hypot(p[1] - b[1]) > radius);
-    assert_eq!(road_in_gap(a, b, p, radius), Some(0.5));
-    assert_eq!(road_in_gap(b, a, p, radius), Some(0.5));
-    assert!(road_in_gap(a, b, [2.75, 2.19], radius).is_none());
-    assert!(road_in_gap(a, b, [6., 0.], radius).is_none());
-    assert!(road_in_gap(a, a, a, radius).is_none());
-}
-
 impl RailStep<'_> {
     fn actor(&self, id: TramId) -> Option<&Actor> {
         self.before.iter().chain(self.after).find(|a| a.id == id)
@@ -1366,17 +1339,18 @@ impl RailStep<'_> {
                 let mut blocked = None;
                 // Query the preceding segment and the usual 3 m
                 // endpoint neighbourhood in one ordered scan.
-                scene.near([p.x, p.y], 6.5, &mut |o| {
+                scene.near([p.x, p.y], 6.5, &mut |o, axis| {
                     if blocked.is_some() || matches!(o.kind, ObstacleKind::Tram | ObstacleKind::Piece) {
                         return Ok(());
                     }
-                    let radius = 1.3 + o.r;
+                    let radius = road::HALF_WIDTH + o.r;
                     let mut gap = d;
                     if (o.x - p.x).hypot(o.y - p.y) >= radius {
                         if o.kind != ObstacleKind::Car {
                             return Ok(());
                         }
-                        let Some(f) = road_in_gap(previous, [p.x, p.y], [o.x, o.y], radius) else {
+                        let Some(f) = road::between(previous, [p.x, p.y], [o.x, o.y], axis, o.r)
+                        else {
                             return Ok(());
                         };
                         gap -= (1. - f) * d.min(3.5);

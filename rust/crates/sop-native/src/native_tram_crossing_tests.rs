@@ -12,6 +12,147 @@ use sop_core::{
 use std::sync::Arc;
 
 #[test]
+fn actual_vozovna_zizkov_brakes_for_the_sedan_corner_and_restarts() {
+    use crate::{
+        native_motion::{Limits, NativeMotion},
+        native_traffic::{self, NativeTraffic, parked_queries::Builder},
+        native_tram_environment::Environment,
+    };
+    use sop_core::{
+        city_identity::CityIds,
+        driving::Car,
+        network::DriveGraph,
+        play::Game,
+        support::Support,
+        traffic::{CarKey, ParkedCar, source_constructor_profile},
+        vehicle::FourWheelClass,
+    };
+    use sop_world::streaming::{Budget, Cache};
+
+    let Some((budget, prepared, _)) = super::actual_bank() else {
+        eprintln!("Vozovna Žižkov clearance requires SOP_NATIVE_TRAM_BANK");
+        return;
+    };
+    let line = prepared
+        .lines
+        .iter()
+        .find(|line| line.reference == "9")
+        .unwrap()
+        .clone();
+    let mut clock = Clock {
+        t: 127230.,
+        linked_time: false,
+    };
+    let mut service = Service::new(line.clone(), &budget, &clock, &mut || 0.1).unwrap();
+
+    // Hold the sedan at its observed cross-track pose while the tram brakes.
+    let graph = DriveGraph::default();
+    let ids = CityIds::new_with_parked_pool(graph.budget(), 4, 0, 1).unwrap();
+    let pool = ids.parked_pool().unwrap();
+    let mut room = pool.reserve_capacity(1).unwrap();
+    let (profile, paint) = source_constructor_profile(FourWheelClass::Sedan, &mut || 0.5).unwrap();
+    let car = Car::from_profile(
+        profile,
+        680.0666173065964,
+        3557.0393204090346,
+        1.4001856739571954,
+    )
+    .unwrap();
+    let point = [car.x, car.y];
+    let mut support = Support::default();
+    assert!(support.restore_surface(car.x, car.y, 0, 0.));
+    let parked = ParkedCar::from_prepared(&pool, &mut room, car, support, paint).unwrap();
+    let cache = Cache::<()>::new(Budget {
+        cpu_bytes: 8 * 1024 * 1024,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut builder =
+        Builder::reserve(&cache, 1, Builder::circle_count(parked.car()).unwrap()).unwrap();
+    builder
+        .push(parked.id(), parked.car(), parked.support())
+        .unwrap();
+    let bank = builder.finish(&prepared.index, 1, &pool).unwrap();
+    let mut traffic = NativeTraffic::new(
+        &graph,
+        ids,
+        native_traffic::Limits {
+            agents: 4,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    traffic
+        .install_parked_sources(&cache, &prepared.index, 1, std::iter::once(bank))
+        .unwrap();
+    let motion = NativeMotion::with_graph(
+        Limits {
+            loose: 4,
+            slots: 16,
+            candidates: 32,
+            pairs: 32,
+            events: 32,
+        },
+        graph.budget(),
+    )
+    .unwrap();
+    let host = Game::default();
+    let scene = Environment {
+        host: &host,
+        traffic: &traffic,
+        motion: &motion,
+        seen: &|_| true,
+    };
+
+    let stop = line
+        .halts
+        .iter()
+        .position(|h| h.name == "Vozovna Žižkov")
+        .unwrap();
+    let start = line.halts[stop].station + 28.;
+    let id = service
+        .actors()
+        .iter()
+        .min_by(|a, b| {
+            (a.station - start)
+                .abs()
+                .total_cmp(&(b.station - start).abs())
+        })
+        .unwrap()
+        .id;
+    let v = service.actor_mut(id).unwrap();
+    v.halt = stop + 1;
+    v.station = start - HALF;
+    v.dwell = 0.;
+    v.pending = 0.;
+    v.speed = 4.2;
+    let dt = 1. / 60.;
+    for _ in 0..360 {
+        clock.advance(dt);
+        service
+            .update(&clock, dt, point, 430., &scene, false, &mut || 0.1)
+            .unwrap();
+        let v = service.actor(id).unwrap();
+        assert_eq!(v.shove_count, 0);
+        let nose = line.at(service.front(v));
+        assert!(nose.x < 678., "passed the occupied section at {nose:?}");
+    }
+    let v = service.actor(id).unwrap();
+    assert_eq!(v.blocker, Some(CarKey(parked.id().encoded())));
+    assert!(v.speed < 0.1 && v.held > 1.);
+    assert!(service.front(v) > start + 5.);
+    for _ in 0..300 {
+        clock.advance(dt);
+        service
+            .update(&clock, dt, point, 430., &Empty, false, &mut || 0.1)
+            .unwrap();
+    }
+    let v = service.actor(id).unwrap();
+    assert!(v.blocker.is_none() && v.speed > 3.);
+    assert!(line.at(service.front(v)).x > point[0] + 4.);
+}
+
+#[test]
 fn actual_line9_t15_clears_andels_triple_crossing_without_ghosting() {
     let Some(public) = std::env::var_os("SOP_NATIVE_PUBLIC") else {
         eprintln!("Anděl crossing requires SOP_NATIVE_PUBLIC");

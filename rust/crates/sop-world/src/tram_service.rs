@@ -290,7 +290,7 @@ mod tests {
             &self,
             _: [f64; 2],
             _: f64,
-            _: &mut dyn FnMut(Obstacle) -> Result<(), NetworkError>,
+            _: &mut dyn FnMut(Obstacle, [f64; 2]) -> Result<(), NetworkError>,
         ) -> Result<(), NetworkError> {
             Ok(())
         }
